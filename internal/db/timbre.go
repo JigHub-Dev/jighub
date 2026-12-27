@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -44,8 +45,14 @@ func ponerTimbre(ctx context.Context, pool *pgxpool.Pool) error {
 	if puesto {
 		return nil
 	}
-	if _, err := pool.Exec(ctx, timbreDeLaCola); err != nil {
-		return fmt.Errorf("avisos de la cola: %w", err) // idioma: no
-	}
-	return nil
+	// Poner un disparador frena las escrituras de river_job mientras espera: mismo plazo y reintentos que una migración.
+	return sinEstorbar(ctx, "avisos de la cola", func() error { // idioma: no
+		return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, ponerPlazo("SET LOCAL")); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, timbreDeLaCola)
+			return err
+		})
+	})
 }

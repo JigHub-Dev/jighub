@@ -64,4 +64,7 @@ type ModerationVM struct {
 	RetirarTextos   string
 	RetirarLista    string
 	Recent          bool // solo los reportes de las últimas 24 h
+
+	// AppealsUnread: no se pudieron leer las apelaciones.
+	AppealsUnread bool
 }

@@ -20,7 +20,7 @@ templ OrgImageSection(vm OrgImageVM) {
 			@OrgFace(vm.Name, vm.URL)
 			<div class="foto-controles">
 				if !photoUploadOn(ctx) {
-					<p class="mut">{ PhotoUploadOff }</p>
+					<p class="mut">{ textos.ComunidadGenteFotoApagada.T(ctx) }</p>
 				} else {
 					<form class="form" method="post" action={ templ.SafeURL(vm.Action) } enctype="multipart/form-data" hx-boost="false">
 						<div class="campo">

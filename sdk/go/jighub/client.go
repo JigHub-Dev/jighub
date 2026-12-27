@@ -54,12 +54,14 @@ func WithUserAgent(ua string) Option {
 	return func(c *Client) { c.userAgent = strings.TrimSpace(ua) + " " + c.userAgent }
 }
 
-// WithMaxRetries fija cuántas veces se reintenta una petición que recibió 429 (3 por defecto; 0 no reintenta). Las creaciones
-// se repiten además una vez tras un corte de red y ante un 409 `request_in_progress`, con la misma Idempotency-Key.
+// WithMaxRetries fija cuántas veces se reintenta una petición que recibió 429 (3 por defecto; 0 no reintenta nunca). Las
+// creaciones se repiten además ante un 409 `request_in_progress`. Con la instalación reiniciándose (502, 503 o conexión
+// cortada) se repite hasta 30 s en total: las lecturas, las creaciones con su Idempotency-Key y, de lo demás que escribe, solo
+// lo que consta que no llegó o no se hizo.
 func WithMaxRetries(n int) Option { return func(c *Client) { c.maxRetries = max(n, 0) } }
 
 // WithMaxRetryWait fija lo más que el cliente espera en un reintento (60 s por defecto). Si Retry-After pide más, no espera y
-// devuelve el 429 como *Error, con RetryAfter.
+// devuelve el error como *Error, con RetryAfter.
 func WithMaxRetryWait(d time.Duration) Option { return func(c *Client) { c.maxWait = d } }
 
 // WithETagCache hace que el cliente guarde en memoria las lecturas con su ETag y las revalide con If-None-Match: un 304 se
@@ -176,7 +178,8 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		key = k
 	}
 
-	cut := false
+	at := &attempts{read: method == http.MethodGet || method == http.MethodHead, keyed: creation, start: time.Now()}
+	throttled := 0 // 429 y 409 `request_in_progress`, que van por WithMaxRetries
 	for attempt := 1; ; attempt++ {
 		var rd io.Reader
 		if body != nil {
@@ -207,11 +210,33 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		}
 		res, data, err := c.send(req)
 		if err != nil {
-			if !creation || cut || attempt > c.maxRetries || ctx.Err() != nil {
+			if c.maxRetries == 0 || ctx.Err() != nil || isCertificate(err) {
+				return at.doubted(0, err)
+			}
+			sent, repeatable := !notSent(err), at.read || at.keyed
+			if sent && !at.read {
+				err = explain(unknownText, err)
+				if at.doubt == nil {
+					at.doubt = err
+				}
+			}
+			if sent && !repeatable {
 				return err
 			}
-			cut = true
-			if err := c.sleep(ctx, networkRetryWait); err != nil {
+			if !likeRestart(err) {
+				if !repeatable || at.odd > 0 {
+					return at.doubted(0, err)
+				}
+				at.odd++
+			}
+			wait, ok := at.wait(0, c.maxWait)
+			if !ok {
+				if !sent {
+					err = explain(downText, err)
+				}
+				return at.doubted(0, err)
+			}
+			if err := c.sleep(ctx, wait); err != nil {
 				return err
 			}
 			continue
@@ -223,8 +248,9 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		switch {
 		case res.StatusCode == http.StatusTooManyRequests,
 			creation && res.StatusCode == http.StatusConflict && parseError(res, data).Code == "request_in_progress":
-			wait, ok := retryAfter(res.Header, attempt)
-			if attempt <= c.maxRetries && ok && wait <= c.maxWait {
+			wait, ok := retryAfter(res.Header, throttled+1)
+			if throttled < c.maxRetries && ok && wait <= c.maxWait {
+				throttled++
 				if err := c.sleep(ctx, wait); err != nil {
 					return err
 				}
@@ -232,14 +258,44 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 			}
 			e := parseError(res, data)
 			e.RetryAfter = wait
-			return e
+			status := res.StatusCode
+			if status == http.StatusConflict { // sigue en curso: tampoco aclara nada
+				status = 0
+			}
+			return at.doubted(status, e)
+		case res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusServiceUnavailable:
+			applied, stop := outage(data)
+			e := parseError(res, data)
+			e.RetryAfter = asked(res.Header)
+			notDone := applied == "no"
+			said := explain(downText, e)
+			if !at.read && !notDone {
+				said = explain(unknownText, e)
+				if at.doubt == nil {
+					at.doubt = said
+				}
+			}
+			if stop {
+				return at.doubted(res.StatusCode, e)
+			}
+			if c.maxRetries == 0 || (!at.read && !at.keyed && !notDone) {
+				return at.doubted(res.StatusCode, said)
+			}
+			wait, ok := at.wait(e.RetryAfter, c.maxWait)
+			if !ok {
+				return at.doubted(res.StatusCode, said)
+			}
+			if err := c.sleep(ctx, wait); err != nil {
+				return err
+			}
+			continue
 		case res.StatusCode == http.StatusNotModified:
 			if useCache && hit.etag != "" {
 				return decode(hit.body, out)
 			}
 			return ErrNotModified
 		case res.StatusCode < 200 || res.StatusCode > 299:
-			return parseError(res, data)
+			return at.doubted(res.StatusCode, parseError(res, data))
 		}
 		if useCache && res.Header.Get("ETag") != "" {
 			c.cache.put(u, cached{etag: res.Header.Get("ETag"), body: data})

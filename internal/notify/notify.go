@@ -28,6 +28,7 @@ import (
 
 	"jighub/internal/antes"
 	"jighub/internal/autoria"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 )
@@ -205,6 +206,15 @@ type Event struct {
 	// apague esa categoría. Vacío, es una excepción de operación y solo sale a quien encendió los inmediatos. Las menciones,
 	// decisiones y reparos ya se sabe cuáles son.
 	Mail string
+	// Wordings es el texto del aviso en cada idioma, cuando va a varias personas: a cada una le llega el suyo. Title y Body son
+	// los del evento (actividad y webhooks) y lo que queda si falta el idioma de alguien.
+	Wordings map[idioma.Lengua]Wording
+}
+
+// Wording es un aviso dicho en un idioma; vacío, se queda lo del evento.
+type Wording struct {
+	Title string `json:"title,omitempty"`
+	Body  string `json:"body,omitempty"`
 }
 
 // Directory responde las preguntas de «quién» que dependen de las cuentas de la instalación. La implementación por
@@ -297,7 +307,7 @@ func (h *Hub) Publish(ctx context.Context, ev Event) (bool, error) {
 	defer cancel()
 	if h.queue != nil {
 		f := Fanout{ProjectID: ev.Project.ID, Security: ev.Kind == KindSecurity, Href: ev.Href, Targets: ev.Targets, Except: ev.Except,
-			Coalesce: ev.Coalesce, Resolves: ev.Resolves}
+			Coalesce: ev.Coalesce, Resolves: ev.Resolves, Wordings: ev.Wordings}
 		row, fresh, nested, err := h.save(ctx, params, f)
 		if err != nil || !fresh {
 			return false, err
@@ -504,10 +514,18 @@ func (h *Hub) deliver(ctx context.Context, ev Event, row store.Event) error {
 	readers := NewReader(h.q)
 	by, _ := ev.Data["by"].(string)
 	actorOf, byOf := h.answersFor(ctx, ev.Project, ev.Actor), h.answersFor(ctx, ev.Project, by)
+	// A quien dejó el reparo no se le avisa de su propio reparo, aunque responda por lo revisado.
+	// `by` es su nombre de cuenta: no hace falta que lo haya vinculado como nombre de jig. Si no se sabe quién es, se avisa.
+	var suyo uuid.UUID
+	if ev.Kind == KindConcern && by != "" {
+		if u, err := h.q.GetUserByHandleLower(ctx, by); err == nil {
+			suyo = u.ID
+		}
+	}
 	// El fallo de una persona no deja sin aviso a las demás; a quien falte se le deja al repetir.
 	var failed []error
 	for _, d := range Plan(ev, who) {
-		if containsID(ev.Except, d.User) {
+		if containsID(ev.Except, d.User) || d.User == suyo {
 			continue
 		}
 		// Venga de Targets o de un rol, el aviso de un proyecto solo llega a quien lo lee ahora.
@@ -562,6 +580,15 @@ func (h *Hub) deliverOne(ctx context.Context, d Delivery, ev Event, row store.Ev
 }
 
 func (h *Hub) write(ctx context.Context, q store.Querier, d Delivery, ev Event, row store.Event) error {
+	if len(ev.Wordings) > 0 {
+		w := ev.Wordings[idioma.Actual(conIdiomaDe(ctx, q, d.User))]
+		if w.Title != "" {
+			ev.Title = w.Title
+		}
+		if w.Body != "" {
+			ev.Body = w.Body
+		}
+	}
 	pid := row.ProjectID
 	var txp *int64
 	if ev.Tx > 0 {

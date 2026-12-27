@@ -65,9 +65,9 @@ func (h *Hub) upsertIssueDigest(ctx context.Context, q store.Querier, d Delivery
 	if err != nil {
 		return err
 	}
-	// El enlace del evento es el del issue; el del resumen, la lista.
+	// El enlace del evento es el del issue, y ahí lleva mientras el resumen tenga solo ese; con más, a la lista.
 	href := ev.Href
-	if href != "" {
+	if href != "" && len(cur.Numbers) > 1 {
 		href = path.Dir(href)
 	}
 	pid := ev.Project.ID

@@ -145,7 +145,7 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID, final bool) (time.Durat
 		return time.Minute, nil // la cola la pospone y sigue sola
 	}
 	defer release()
-	r := &runner{s: s, m: m}
+	r := &runner{s: s, m: m, final: final}
 	wait, err := r.work(ctx)
 	// En el último intento, pasar del plazo del trabajo la cierra: si no, quedaría «en marcha» para siempre.
 	if err != nil && final && errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -163,19 +163,25 @@ func (s *Service) Run(ctx context.Context, id uuid.UUID, final bool) (time.Durat
 		s.revoked(ctx, m, err)
 		return 0, nil
 	}
+	// Si el origen no contesta se insiste un par de horas; lo demás, pocas veces.
+	transient := errors.Is(err, issueimport.ErrUnreachable)
 	var f *failure
 	if !errors.As(err, &f) {
 		if ctx.Err() != nil { // el servidor se está apagando: la cola lo reintenta al volver
 			return 0, ctx.Err()
 		}
 		f = &failure{code: "inesperado", msg: "Fallo inesperado: " + oneLine(issueimport.Reason(err))} // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
+		if transient {
+			f = &failure{code: "origen", msg: oneLine(issueimport.Reason(err))}
+		}
 	}
+	final = final || !transient && attempt(ctx) >= plainAttempts
 	if f.permanent || final {
 		s.finish(ctx, m, StFailed, f.msg, f.code, f.msg)
 		return 0, nil
 	}
-	s.note(ctx, id, "Falló un intento: %s", f.msg)                                                                                                // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
-	_ = s.Q.SetMigrationDetail(ctx, store.SetMigrationDetailParams{ID: id, Detail: "Reintentando en un momento: " + f.msg, Requests: m.Requests}) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
+	s.note(ctx, id, "Falló un intento: %s", f.msg)                                                                                       // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
+	_ = s.Q.SetMigrationDetail(ctx, store.SetMigrationDetailParams{ID: id, Detail: "Se reintenta sola: " + f.msg, Requests: m.Requests}) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	return 0, err
 }
 
@@ -210,7 +216,10 @@ type runner struct {
 	cp     conv.Project
 	loaded bool
 	ix     *CommitIndex
+	tipSHA string            // el commit de origen más nuevo que está en el tronco (pieces.go, place)
+	walked bool              // ya se leyó la historia del origen
 	token  string            // el del origen, en claro y solo mientras corre
+	final  bool              // es el último intento: lo que no llegue queda anotado
 	tally  issueimport.Tally // archivos copiados fuera de la pieza de issues (copiar.go)
 
 	labelCache map[string]uuid.UUID // etiquetas del proyecto por nombre en minúsculas
@@ -277,7 +286,7 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 		if err := r.s.Q.StartMigrationStep(ctx, store.StartMigrationStepParams{MigrationID: cur.ID, Piece: piece}); err != nil {
 			return 0, err
 		}
-		pr := &progress{r: r, piece: piece}
+		pr := &progress{r: r, piece: piece, before: int(step.Created)}
 		skipped := r.oversized()
 		wait, err := r.runPiece(ctx, piece, pr)
 		if n := r.oversized() - skipped; n > 0 && piece != PieceIssues { // los de issues ya los dice su importación
@@ -335,6 +344,10 @@ func (r *runner) work(ctx context.Context) (time.Duration, error) {
 			return 0, err
 		}
 		r.s.note(ctx, cur.ID, "%s: %s", PieceTitleFor(r.m.Provider, piece), detail)
+	}
+	// Al final: sus peticiones no le quitan cupo del origen a las piezas.
+	if r.loaded {
+		r.codeLeft(ctx)
 	}
 	r.relink(ctx)
 	r.s.finish(ctx, cur, StDone, "Migración lista", "", "") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
@@ -457,6 +470,7 @@ func (r *runner) runPiece(ctx context.Context, piece string, pr *progress) (time
 type progress struct {
 	r        *runner
 	piece    string
+	before   int // lo que esta migración ya había creado de la pieza antes de repetirla (corte, cupo, reinicio)
 	total    int
 	created  int
 	existing int
@@ -473,8 +487,10 @@ func (p *progress) flush(ctx context.Context, force bool) {
 	}
 	p.last = time.Now()
 	c := context.WithoutCancel(ctx)
-	_ = p.r.s.Q.SetMigrationStepProgress(c, store.SetMigrationStepProgressParams{MigrationID: p.r.m.ID, Piece: p.piece, Total: int32(p.total), Created: int32(p.created),
-		Existing: int32(p.existing), Unlinked: int32(p.unlinked), Failed: int32(p.failed), Detail: p.detail})
+	created, existing := p.counts()
+	// Mientras se repite, lo ya creado no baja de lo que se sabía.
+	_ = p.r.s.Q.SetMigrationStepProgress(c, store.SetMigrationStepProgressParams{MigrationID: p.r.m.ID, Piece: p.piece, Total: int32(p.total), Created: int32(max(created, p.before)),
+		Existing: int32(existing), Unlinked: int32(p.unlinked), Failed: int32(p.failed), Detail: p.detail})
 	if p.r.prov != nil {
 		_ = p.r.s.Q.SetMigrationDetail(c, store.SetMigrationDetailParams{ID: p.r.m.ID, Detail: PieceTitle(p.piece), Requests: int32(p.r.prov.Requests())})
 	}
@@ -495,6 +511,13 @@ func (p *progress) tick(ctx context.Context) error {
 	return nil
 }
 
+// counts reparte lo mirado entre lo nuevo y lo que ya estaba: lo que creó un intento anterior de esta migración se ve ahora
+// como «ya estaba», pero es nuevo.
+func (p *progress) counts() (created, existing int) {
+	again := min(p.before, p.existing)
+	return p.created + again, p.existing - again
+}
+
 func (p *progress) summary() string {
 	var parts []string
 	add := func(n int, one, many string) {
@@ -502,8 +525,9 @@ func (p *progress) summary() string {
 			parts = append(parts, fmt.Sprintf("%d %s", n, pluralWord(n, one, many)))
 		}
 	}
-	add(p.created, "nuevo", "nuevos")
-	add(p.existing, "ya estaba", "ya estaban")    // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
+	created, existing := p.counts()
+	add(created, "nuevo", "nuevos")
+	add(existing, "ya estaba", "ya estaban")      // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	add(p.unlinked, "sin enlazar", "sin enlazar") // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	add(p.failed, "falló", "fallaron")            // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	if len(parts) == 0 {

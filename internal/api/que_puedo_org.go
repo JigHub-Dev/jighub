@@ -80,6 +80,7 @@ func (a *API) whatCanIDoInOrg(w http.ResponseWriter, r *http.Request, c caller) 
 		}
 		out.Cannot = append(out.Cannot, d)
 	}
+	hereSaid(w, out.Can, out.Cannot, out.PeopleOnly)
 	ok(w, out)
 }
 

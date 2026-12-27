@@ -304,7 +304,7 @@ var (
 	EnjambreAccesoTropiezosResueltos       = t("Resolved", "Resueltos")
 	EnjambreAccesoVeces                    = idioma.NuevoPlural("%s time", "%s times", "%s vez", "%s veces")
 	EnjambreAccesoVecesContando            = idioma.Nuevo1[int](" (%d counting other projects)", " (%d contando otros proyectos)")
-	EnjambreAccesoTropiezoUltima           = t("last", "última")
+	EnjambreAccesoTropiezoUltima           = t("last seen", "última")
 	EnjambreAccesoTropiezoVolvio           = t("happened again", "volvió a pasar")
 	EnjambreAccesoTropiezoLesPaso          = idioma.Nuevo1[string]("Happened to %s", "Les pasó a %s")
 	EnjambreAccesoEjemplos                 = t("Examples", "Ejemplos")

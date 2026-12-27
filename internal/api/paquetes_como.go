@@ -69,8 +69,8 @@ func (a *API) pkgSetup(w http.ResponseWriter, r *http.Request, c caller) {
 			"  -d jighub_org=" + org.Slug + " -d jighub_project=" + p.Slug + " \\\n" +
 			"  --data-urlencode \"subject_token=$OIDC\" | jq -r .access_token)\n" +
 			"export JIGHUB_TOKEN=\"$TOKEN\"",
-		CINote: "$OIDC es el token del trabajo de tu CI, como en el ejemplo de la política de identidad de CI. Hace falta una política con «Publicar y retirar paquetes» para este proyecto (" +
-			base + "/orgs/" + org.Slug + "/identidad-ci). El token que sale dura minutos y solo sirve para paquetes.",
+		CINote: said(w, "$OIDC es el token del trabajo de tu CI, como en el ejemplo de la política de identidad de CI. Hace falta una política con «Publicar y retirar paquetes» para este proyecto ("+
+			base+"/orgs/"+org.Slug+"/identidad-ci). El token que sale dura minutos y solo sirve para paquetes."),
 		Limits: packages.Limits(),
 	}
 	out.Formats = []packageFormatJSON{}

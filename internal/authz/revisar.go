@@ -23,7 +23,7 @@ func (e *revoked) Error() string { return e.ver(idioma.Con(context.Background(),
 
 // Mensaje es el motivo en el idioma de ctx.
 func (e *revoked) Mensaje(ctx context.Context) string { return e.ver(ctx) }
-func (e *revoked) Unwrap() error { return ErrRevoked }
+func (e *revoked) Unwrap() error                      { return ErrRevoked }
 
 // Recheck devuelve nil si la cuenta userID puede hoy hacer act sobre res, un error ErrRevoked con el motivo si ya no, y cualquier
 // otro si no se pudo comprobar.
@@ -46,7 +46,9 @@ func (a *Authorizer) Recheck(ctx context.Context, userID *uuid.UUID, act Action,
 		return err
 	}
 	if !d.Allowed {
-		return &revoked{func(ctx context.Context) string { return textos.OrgECuentaSinPermiso.T(ctx, ReasonLabelIn(ctx, d.Reason)) }}
+		return &revoked{func(ctx context.Context) string {
+			return textos.OrgECuentaSinPermiso.T(ctx, ReasonLabelIn(ctx, d.Reason))
+		}}
 	}
 	return nil
 }

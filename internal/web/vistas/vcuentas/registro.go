@@ -1,6 +1,7 @@
 package vcuentas
 
 import (
+	"jighub/internal/aparatos"
 	"jighub/internal/web/vistas/vadmin"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -15,4 +16,6 @@ type SecurityLogVM struct {
 	Next   string
 	CSV    string
 	Window string
+	// Credential: el registro es solo el de ese token o sesión.
+	Credential *aparatos.Item
 }

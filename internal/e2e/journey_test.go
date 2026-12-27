@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"jighub/internal/arranque"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/config"
@@ -32,13 +33,17 @@ import (
 const (
 	org     = "equipo"
 	project = "e2e"
+	// inicio marca la página de Inicio. Quien no tiene sesión también recibe un 200 en `/` (la galería), así que el código no basta.
+	inicio = `class="pagina inicio"`
 )
 
 // stack es una instalación de jighub levantada en un puerto libre, apuntando al jigd de prueba.
 type stack struct {
 	base string // http://localhost:PUERTO
 	addr string // 127.0.0.1:PUERTO
-	auth *auth.Service
+	// codigo es el que sale en el registro del servidor y pide la primera cuenta.
+	codigo string
+	auth   *auth.Service
 }
 
 // startJighub cablea lo mismo que cmd/jighub (web.New, Bootstrap, vigilante, cola River) sobre la base de pruebas y el jigd dado.
@@ -97,7 +102,7 @@ func startJighub(t *testing.T, jd *jigdEnv) *stack {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &stack{base: base, addr: ln.Addr().String(), auth: a}
+	return &stack{base: base, addr: ln.Addr().String(), auth: a, codigo: arranque.CodigoRegistro(key)}
 }
 
 func has(t *testing.T, r resp, code int, subs ...string) {
@@ -169,7 +174,10 @@ func operacionPrevia(t *testing.T, c *client) {
 // registroYEntrada recorre la ceremonia de passkey de verdad (autenticador virtual): crea al dueño, cierra el registro, sale y vuelve a entrar.
 func registroYEntrada(t *testing.T, st *stack, c *client) (entrar func(*testing.T)) {
 	dev := newAuthenticator(t, st.base, "localhost")
-	r := c.postJSON("/registro/inicio", map[string]string{"handle": "paula", "display_name": "Dueña de Prueba"})
+	if r := c.postJSON("/registro/inicio", map[string]string{"handle": "paula"}); r.Code != 403 {
+		t.Fatalf("la primera cuenta pide el código: %d %s", r.Code, r.Body)
+	}
+	r := c.postJSON("/registro/inicio", map[string]string{"handle": "paula", "display_name": "Dueña de Prueba", "codigo": st.codigo})
 	has(t, r, 200)
 	challenge, userID := ceremony(t, r.Body)
 	r = c.postRaw("/registro/fin", dev.create(t, challenge))
@@ -181,9 +189,10 @@ func registroYEntrada(t *testing.T, st *stack, c *client) (entrar func(*testing.
 	if r := c.postJSON("/registro/inicio", map[string]string{"handle": "otro", "display_name": "Otro"}); r.Code != 409 {
 		t.Fatalf("el registro debe cerrarse tras crear al dueño: %d %s", r.Code, r.Body)
 	}
-	if r := c.get("/registro"); r.Code != 303 || r.location() != "/proyectos" {
-		t.Fatalf("con sesión, /registro lleva a lo suyo: %d %q", r.Code, r.location())
+	if r := c.get("/registro"); r.Code != 303 || r.location() != "/" {
+		t.Fatalf("con sesión, /registro lleva a Inicio: %d %q", r.Code, r.location())
 	}
+	has(t, c.get("/"), 200, inicio)
 
 	// Salir invalida la sesión.
 	if r := c.form("/salir", url.Values{}); r.Code != 303 {
@@ -204,8 +213,8 @@ func registroYEntrada(t *testing.T, st *stack, c *client) (entrar func(*testing.
 		t.Helper()
 		r := c.postJSON("/entrar/inicio", struct{}{})
 		challenge, _ := ceremony(t, r.Body)
-		has(t, c.postRaw("/entrar/fin", dev.get(t, challenge, userID, false)), 200, `"redirect":"/proyectos"`)
-		has(t, c.get("/proyectos"), 200)
+		has(t, c.postRaw("/entrar/fin", dev.get(t, challenge, userID, false)), 200, `"redirect":"/"`)
+		has(t, c.get("/"), 200, inicio)
 	}
 	entrar(t)
 	return entrar
@@ -221,10 +230,10 @@ func recuperacion(t *testing.T, st *stack, browser *client, entrar func(*testing
 	path, button := u.RequestURI(), url.Values{"t": {u.Query().Get("t")}}
 	fresh := newClient(t, st.base, st.addr)
 	has(t, fresh.get(path), 200, "Recuperar mi cuenta") // abrir el enlace no lo gasta
-	if r := fresh.form(u.Path, button); r.Code != 303 || r.location() != "/proyectos" {
+	if r := fresh.form(u.Path, button); r.Code != 303 || r.location() != "/" {
 		t.Fatalf("el enlace de recuperación debe abrir sesión: %d %q", r.Code, r.location())
 	}
-	has(t, fresh.get("/proyectos"), 200)
+	has(t, fresh.get("/"), 200, inicio)
 	other := newClient(t, st.base, st.addr)
 	if r := other.form(u.Path, button); r.Code != 401 {
 		t.Fatalf("el enlace vale una sola vez: %d", r.Code)

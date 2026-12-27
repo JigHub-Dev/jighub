@@ -67,7 +67,7 @@ func (p *peticion) ficha() error {
 		} `json:"protected_zones"`
 		ZonesUnknown bool `json:"zones_unknown"`
 	}) {
-		p.di("%s", partes(linea(x.Org)+"/"+linea(x.Project), enClaroVisibilidad(x.Visibility), "@"+n10(x.Tx), n10(uint64(x.Files))+" archivos"))
+		p.di("%s", partes(linea(x.Org)+"/"+linea(x.Project), p.enClaroVisibilidad(x.Visibility), "@"+n10(x.Tx), n10(uint64(x.Files))+" archivos"))
 		if x.License != nil {
 			p.di("Licencia: %s (%s)", linea(x.License.Label), linea(x.License.File))
 		}
@@ -90,9 +90,9 @@ func (p *peticion) ficha() error {
 		if len(x.Commands) > 0 {
 			p.di("\nProbar y construir:")
 			for _, c := range x.Commands {
-				como := "deducido de " + linea(c.From)
+				como := p.tr("deducido de ") + linea(c.From)
 				if c.Declared {
-					como = "declarado en jig.toml"
+					como = p.tr("declarado en jig.toml")
 				}
 				p.di("  %s: %s (%s)", linea(c.Kind), linea(c.Run), como)
 			}
@@ -107,13 +107,17 @@ func (p *peticion) ficha() error {
 				if d.External {
 					extra += ", dependencias o generado"
 				}
-				p.di("  %s/ (%d archivos%s)", linea(d.Path), d.Files, extra)
+				if d.Files == 1 {
+					p.di("  %s/ (1 archivo%s)", linea(d.Path), extra)
+				} else {
+					p.di("  %s/ (%d archivos%s)", linea(d.Path), d.Files, extra)
+				}
 			}
 		}
 		if len(x.Owners) > 0 {
 			p.di("\nResponsables (CODEOWNERS, gana la última regla que alcanza la ruta):")
 			for _, o := range x.Owners {
-				quien := "sin responsable"
+				quien := p.tr("sin responsable")
 				if len(o.Owners) > 0 {
 					quien = "@" + strings.Join(o.Owners, " @")
 				}

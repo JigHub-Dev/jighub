@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
@@ -145,6 +146,7 @@ type world struct {
 	visible []store.Project
 	queries *dbtest.Consultas
 	calls   *atomic.Int64
+	pool    *pgxpool.Pool
 }
 
 func newWorld(t *testing.T, projects int) world {
@@ -192,7 +194,7 @@ func newWorld(t *testing.T, projects int) world {
 		Props:     proposals.New(counted, cq, nil, conv.New(counted, cq), nil),
 		Limits:    &topesagente.Service{Q: cq},
 		Community: community.New(counted, cq)}}
-	return world{svc: svc, actor: authz.ActorOf(me), visible: visible, queries: queries, calls: calls}
+	return world{svc: svc, actor: authz.ActorOf(me), visible: visible, queries: queries, calls: calls, pool: pool}
 }
 
 // run pide una página nueve veces y dice cuántas consultas y llamadas a jig costó la última, y los tiempos ordenados.

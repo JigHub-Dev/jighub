@@ -78,7 +78,13 @@ templ variosStepBox(project string, st VariosStep, done bool) {
 		}
 		if !done && len(st.Later) > 0 && st.State == revert.StepRevert && st.Waits == 0 {
 			<div class="var-posteriores">
-				<p>{ textos.RevisionTroncoPosteriores.T(ctx) }</p>
+				<p>
+					if st.Request {
+						{ textos.PedidoPosteriores.T(ctx) }
+					} else {
+						{ textos.RevisionTroncoPosteriores.T(ctx) }
+					}
+				</p>
 				<ul role="list">
 					for _, l := range st.Later {
 						<li>
@@ -91,7 +97,15 @@ templ variosStepBox(project string, st VariosStep, done bool) {
 			</div>
 		}
 		if !done && st.Remove != "" {
-			<p class="var-quitar"><a href={ templ.SafeURL(st.Remove) }>{ textos.RevisionTroncoQuitarDeSeleccion.T(ctx, vbase.Txs(st.Tx)) }</a></p>
+			<p class="var-quitar">
+				<a href={ templ.SafeURL(st.Remove) }>
+					if st.Request {
+						{ textos.PedidoDejarComoEsta.T(ctx, vbase.Txs(st.Tx)) }
+					} else {
+						{ textos.RevisionTroncoQuitarDeSeleccion.T(ctx, vbase.Txs(st.Tx)) }
+					}
+				</a>
+			</p>
 		}
 	</li>
 }
@@ -113,6 +127,8 @@ templ variosConfirm(vm RevertManyVM) {
 			</p>
 		}
 		<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) } data-conserva>
+			// Con el primer botón de envío apagado, Intro en el motivo no revierte: se decide pulsando el botón.
+			<button type="submit" disabled hidden></button>
 			<input type="hidden" name="cambios" value={ vm.Selection }/>
 			<input type="hidden" name="envio" value={ vm.Key }/>
 			<input type="hidden" name="visto" value={ vm.Seen }/>

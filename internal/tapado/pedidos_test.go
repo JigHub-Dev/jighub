@@ -62,6 +62,9 @@ func TestPedidosSegunQuienLee(t *testing.T) {
 		"AutoRequestLands": func(ctx context.Context) (any, error) {
 			return q.AutoRequestLands(ctx, store.AutoRequestLandsParams{ProjectID: proyecto})
 		},
+		"AutoRequestLandsOf": func(ctx context.Context) (any, error) {
+			return q.AutoRequestLandsOf(ctx, store.AutoRequestLandsOfParams{ProjectIds: []uuid.UUID{proyecto}})
+		},
 		"CreateRequestUndo": func(ctx context.Context) (any, error) {
 			return q.CreateRequestUndo(ctx, store.CreateRequestUndoParams{ProjectID: proyecto})
 		},
@@ -101,6 +104,58 @@ func TestPedidosSegunQuienLee(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// La bandeja y las menciones, por cualquiera de sus lecturas, llegan tapadas a todos.
+func TestLosAvisosSiguenUnaSolaRegla(t *testing.T) {
+	deMentira(t)
+	proyecto := uuid.New()
+	q := Lecturas(store.New(&unaFila{project: proyecto}))
+	lecturas := map[string]func(context.Context) (any, error){
+		"GetNotice":       func(ctx context.Context) (any, error) { return q.GetNotice(ctx, store.GetNoticeParams{}) },
+		"GetNotification": func(ctx context.Context) (any, error) { return q.GetNotification(ctx, store.GetNotificationParams{}) },
+		"ListInbox":       func(ctx context.Context) (any, error) { return q.ListInbox(ctx, store.ListInboxParams{}) },
+		"ListNoticesForUser": func(ctx context.Context) (any, error) {
+			return q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{})
+		},
+		"ListNoticesSince": func(ctx context.Context) (any, error) { return q.ListNoticesSince(ctx, store.ListNoticesSinceParams{}) },
+		"ListNotificationsSince": func(ctx context.Context) (any, error) {
+			return q.ListNotificationsSince(ctx, store.ListNotificationsSinceParams{})
+		},
+		"ListSavedInbox":   func(ctx context.Context) (any, error) { return q.ListSavedInbox(ctx, proyecto) },
+		"ListSavedNotices": func(ctx context.Context) (any, error) { return q.ListSavedNotices(ctx, &proyecto) },
+	}
+	for nombre, leer := range lecturas {
+		v, err := leer(context.Background())
+		if err != nil {
+			t.Fatalf("%s: %v", nombre, err)
+		}
+		raw, _ := json.Marshal(v)
+		var filas any
+		if err := json.Unmarshal(raw, &filas); err != nil {
+			t.Fatal(err)
+		}
+		lista, ok := filas.([]any)
+		if !ok {
+			lista = []any{filas}
+		}
+		miradas := 0
+		for _, f := range lista {
+			fila, _ := f.(map[string]any)
+			for k, x := range fila {
+				switch strings.ToLower(strings.ReplaceAll(k, "_", "")) {
+				case "title", "body", "excerpt":
+					miradas++
+					if s, _ := x.(string); strings.Contains(s, "SECRETO") {
+						t.Errorf("%s: %s llega sin tapar", nombre, k)
+					}
+				}
+			}
+		}
+		if miradas == 0 {
+			t.Errorf("%s: la fila no tenía texto que mirar", nombre)
 		}
 	}
 }

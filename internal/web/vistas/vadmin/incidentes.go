@@ -87,11 +87,16 @@ type NoteVM struct {
 // IncidentPageVM es el dato de la página de un incidente.
 type IncidentPageVM struct {
 	vbase.Page
-	Row         IncidentRow
-	Gone        bool   // jig ya no guarda el incidente (solo quedan las notas de jighub)
-	Summary     string // salida del verificador, solo del abierto
-	Suspects    []vbase.Suspect
-	Culprit     *vbase.Suspect
+	Row      IncidentRow
+	Gone     bool   // jig ya no guarda el incidente (solo quedan las notas de jighub)
+	Summary  string // salida del verificador, solo del abierto
+	Suspects []vbase.Suspect
+	Culprit  *vbase.Suspect
+	UndoHref string // revertir al culpable; "" si quien mira no puede o ya está deshecho
+	// UndoneBy es el @N que ya deshizo al culpable con el incidente aún abierto; 0 si sigue en pie.
+	UndoneBy uint64
+	// SuspectUndo es, sin culpable señalado, la reversión de cada sospechoso que quien mira puede deshacer.
+	SuspectUndo map[uint64]string
 	Failures    []jigd.TestFailure
 	FailuresOf  uint64 // @N cuyos fallos se listan
 	FailedTests []string
@@ -104,6 +109,7 @@ type IncidentPageVM struct {
 	CanClaim    bool
 	CanRelease  bool
 	Stale       bool // quien lo tiene lleva el plazo sin señales y se puede relevar
+	OwnerUnread bool // no se pudo leer quién lo lleva
 	Anonymous   bool
 	NotesHidden bool // no es miembro: ve el incidente, no las notas
 	CanWrite    bool

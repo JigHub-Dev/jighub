@@ -25,15 +25,6 @@ var nombresSwatch = map[string]idioma.Texto{
 // NombreSwatch es el nombre del color en el idioma de ctx; vacío si no es uno de los ofrecidos.
 func NombreSwatch(ctx context.Context, color string) string { return nombresSwatch[color].T(ctx) }
 
-// NombresSwatch son los mismos nombres en español, por color.
-var NombresSwatch = func() map[string]string {
-	m := make(map[string]string, len(nombresSwatch))
-	for k, t := range nombresSwatch {
-		m[k] = t.En(idioma.ES)
-	}
-	return m
-}()
-
 // LabelsVM es el dato de la página de etiquetas del proyecto.
 type LabelsVM struct {
 	Page

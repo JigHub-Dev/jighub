@@ -72,5 +72,5 @@ func (s *session) removeOrgTokenAccess(ctx context.Context, in removeOrgTokenAcc
 	if err := s.call(ctx, http.MethodDelete, path+"/"+url.PathEscape(in.ID), nil, nil); err != nil {
 		return "", err
 	}
-	return "Quitado: ese acceso ya no entra en la organización.", nil
+	return s.dice("Quitado: ese acceso ya no entra en la organización."), nil
 }

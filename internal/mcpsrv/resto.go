@@ -47,7 +47,7 @@ func (t *text) part(s string, from, limit int, id string) {
 		return
 	}
 	end := min(from+limit, len(r))
-	for _, l := range strings.Split(string(r[from:end]), "\n") {
+	for _, l := range strings.Split(breaks.Replace(string(r[from:end])), "\n") {
 		t.line("  %s", l)
 	}
 	t.cutHint(len(r), end, id)
@@ -60,7 +60,7 @@ func (t *text) cutHint(total, shown int, id string) {
 	}
 	raw := ""
 	if t.raw {
-		raw = " y raw=true"
+		raw = t.dice(" y raw=true")
 	}
 	t.line("[faltan %d caracteres: repite con text_from=%q%s]", total-shown, id+"@"+strconv.Itoa(shown), raw)
 }
@@ -225,7 +225,7 @@ func (s *session) threadTextRest(ctx context.Context, sheet, textFrom string, in
 	if err := s.get(ctx, sheet+"?limit=100", &d); err != nil {
 		return "", err
 	}
-	t := newText(ctx, in)
+	t := s.sheet(ctx, in)
 	t.inProject(d.URL)
 	if id == "body" {
 		t.line("Descripción, desde el carácter %d:", from)

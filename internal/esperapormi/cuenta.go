@@ -26,7 +26,7 @@ func Kinds() []string {
 		porrevisar.KindVeto, porrevisar.KindSince, porrevisar.KindFree, porrevisar.KindChange, KindOutside, porrevisar.KindHeld,
 		porrevisar.KindScript, porrevisar.KindBrake, porrevisar.KindTries, porrevisar.KindNoAgent, porrevisar.KindCapped,
 		porrevisar.KindSaysStuck, porrevisar.KindIncident, porrevisar.KindHelpOffer, porrevisar.KindSuggestion, porrevisar.KindReport,
-		porrevisar.KindAppeal, KindInvite, KindPurge}
+		porrevisar.KindAppeal, KindInvite, KindPurge, KindFix, KindClash, KindFailed}
 }
 
 // Summary es cuánto espera, sin la lista.
@@ -86,6 +86,8 @@ func covers(it porrevisar.Item) []string {
 		return []string{k("pregunta", rel)}
 	case it.Kind == porrevisar.KindAsked:
 		return []string{k("propuesta", rel), k("review", rel), k("review_request", rel)}
+	case it.Kind == porrevisar.KindVeto, it.Kind == porrevisar.KindSince: // la versión nueva ya sale aquí
+		return []string{k("propuesta", rel), k("review", rel), k("follow_version", rel)}
 	case isProposal(it):
 		return []string{k("propuesta", rel), k("review", rel)}
 	}

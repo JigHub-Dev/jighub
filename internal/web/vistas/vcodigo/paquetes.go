@@ -11,11 +11,19 @@ type PkgRow struct {
 	Downloads                           int64
 }
 
+// PkgPublish es cómo publicar en un formato: lo que se pone en un archivo, si hace falta, y las órdenes.
+type PkgPublish struct {
+	Format, Label      string
+	ConfigName, Config string
+	Commands           string
+}
+
 // PkgListVM es la lista de paquetes de un proyecto.
 type PkgListVM struct {
 	vbase.Page
-	Org, Project, Help string // Help: cómo publicar en cada formato
-	Items              []PkgRow
+	Org, Project string
+	Publish      []PkgPublish
+	Items        []PkgRow
 	// OrgList: la lista de la organización le contesta a quien mira (orgPackages da 404 a quien no es de ella y no ve ninguno).
 	OrgList bool
 }

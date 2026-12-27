@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
 	"jighub/internal/db"
@@ -129,10 +130,12 @@ func (a *API) waitingProjects(ctx context.Context, c caller) ([]store.Project, m
 	reads := make([]func(context.Context) error, len(orgs))
 	for i, id := range orgs {
 		reads[i] = func(ctx context.Context) error {
-			if o, err := a.d.Q.GetOrg(ctx, id); err == nil {
-				found[i] = o.Slug
+			o, err := a.d.Q.GetOrg(ctx, id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil // una organización que no se ve no sale, como sus proyectos
 			}
-			return nil // una organización que no se puede leer no sale, como sus proyectos
+			found[i] = o.Slug
+			return err // con otro fallo no se contesta «nada te espera»
 		}
 	}
 	if err := db.Juntas(ctx, reads...); err != nil {

@@ -70,5 +70,5 @@ func (s *session) disableInstanceSite(ctx context.Context, in disableInstanceSit
 	if err := s.call(ctx, http.MethodPost, path, map[string]string{"reason": in.Reason}, nil); err != nil {
 		return "", err
 	}
-	return "Sitio de " + strings.TrimSpace(in.Project) + " apagado.", nil
+	return s.dice("Sitio de ") + strings.TrimSpace(in.Project) + s.dice(" apagado."), nil
 }

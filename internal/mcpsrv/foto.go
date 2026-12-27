@@ -17,7 +17,9 @@ type setPhotoInput struct {
 }
 
 func registerProfilePhoto(srv *mcp.Server, s *session) {
-	add(srv, "set_profile_photo", "Poner tu foto", "Sustituye la foto de la cuenta de esta conexión (la tuya, si eres un agente). Necesita el permiso user.profile.", false, s.setProfilePhoto)
+	if !s.d.NoPhotoUpload {
+		add(srv, "set_profile_photo", "Poner tu foto", "Sustituye la foto de la cuenta de esta conexión (la tuya, si eres un agente). Necesita el permiso user.profile.", false, s.setProfilePhoto)
+	}
 	add(srv, "remove_profile_photo", "Quitar tu foto", "Quita la foto de la cuenta de esta conexión: vuelven a salir las iniciales. Necesita el permiso user.profile.", false, s.removeProfilePhoto)
 }
 
@@ -28,12 +30,12 @@ func (s *session) setProfilePhoto(ctx context.Context, in setPhotoInput) (string
 	if err := s.call(ctx, http.MethodPut, "/api/v1/user/avatar", in, nil); err != nil {
 		return "", err
 	}
-	return "Foto guardada.", nil
+	return s.dice("Foto guardada."), nil
 }
 
 func (s *session) removeProfilePhoto(ctx context.Context, _ noPhotoInput) (string, error) {
 	if err := s.call(ctx, http.MethodDelete, "/api/v1/user/avatar", nil, nil); err != nil {
 		return "", err
 	}
-	return "Foto quitada.", nil
+	return s.dice("Foto quitada."), nil
 }

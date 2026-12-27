@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
-	"jighub/internal/authz"
 	"jighub/internal/aviso"
 	"jighub/internal/idioma"
 	"jighub/internal/store"
@@ -19,13 +18,10 @@ import (
 
 func init() { Reserved["aviso-instalacion"] = true }
 
-// mustAnnounce pasa a la persona que administra la instalación: con su sesión, o con un token suyo sin recortar a unos
-// proyectos u organizaciones que lleve instance.manage (lo mismo que el mantenimiento por /api/v1).
+// mustAnnounce pasa a la persona que administra la instalación, con su sesión o con su token (lo mismo que el mantenimiento
+// por /api/v1).
 func (s *Service) mustAnnounce(ctx context.Context, c Caller) error {
-	if t := c.Actor.Token; t != nil && c.Actor.IsHuman() && t.Permissions[authz.InstanceManage] && !t.ListsProjects() {
-		c.Actor.Token = nil // c es una copia: la auditoría sigue apuntando el token
-	}
-	return s.mustAdmin(ctx, c, "aviso de la instalación") // idioma: no, auditoría
+	return s.mustAdminWithToken(ctx, c, "aviso de la instalación") // idioma: no, auditoría
 }
 
 // Announcement es el aviso guardado, esté o no a la vista; ok en false si no hay ninguno. Quien no administra la instalación

@@ -16,10 +16,11 @@ type LineHistoryVM struct {
 	Now      []QuoteRow // el tramo tal como está en L.Tx
 	NowMore  int
 	Steps    []LineStepRow
-	Ran      bool   // hubo recorrido
-	Note     string // por qué se dejó de mirar
-	Next     string // dirección para seguir con lo anterior
-	Ask      string // por qué no hay recorrido
+	De       map[uint64]vbase.DeLaPropuesta // por @N
+	Ran      bool                           // hubo recorrido
+	Note     string                         // por qué se dejó de mirar
+	Next     string                         // dirección para seguir con lo anterior
+	Ask      string                         // por qué no hay recorrido
 }
 
 // LineStepRow es un cambio que tocó el tramo.

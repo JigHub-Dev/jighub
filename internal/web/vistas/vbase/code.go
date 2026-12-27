@@ -1,6 +1,7 @@
 package vbase
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"strconv"
@@ -105,6 +106,8 @@ type LastChange struct {
 	Motive string
 	At     time.Time
 	Aparte string // como en TrunkRow
+	// GitAuthor: como en TrunkRow; si está, se enseña en vez de Agent.
+	GitAuthor string
 }
 
 // isMarkdown dice si la ruta se enseña pintada como markdown.
@@ -132,6 +135,8 @@ type BlameLine struct {
 	At     time.Time
 	Href   string
 	Aparte string // como en TrunkRow
+	// GitAuthor: como en TrunkRow; en la columna y en el reparto va en vez de Agent, que es quien subió.
+	GitAuthor string
 	// Prior es la dirección del archivo en el @N anterior al cambio del bloque (con la línea del bloque); si no hay, NoPrior dice por qué.
 	Prior   string
 	NoPrior string
@@ -141,6 +146,8 @@ type BlameLine struct {
 	MovedBy   uint64
 	MovedFrom string
 	MovedLine int
+	// Restored es la reversión que devolvió la línea, y Undid el cambio que deshizo; 0 si no volvió por una reversión.
+	Restored, Undid uint64
 }
 
 // BlameState dice en qué punto está la autoría de la página.
@@ -268,7 +275,7 @@ func (vm *FileVM) PollURLV() string {
 
 // sameBlock dice si dos líneas van en el mismo bloque de la columna: mismo cambio y, si se saltó uno, el mismo.
 func sameBlock(a, b BlameLine) bool {
-	return a.Tx == b.Tx && a.Skipped == b.Skipped && a.MovedBy == b.MovedBy && a.MovedFrom == b.MovedFrom
+	return a.Tx == b.Tx && a.Skipped == b.Skipped && a.MovedBy == b.MovedBy && a.MovedFrom == b.MovedFrom && a.Restored == b.Restored
 }
 
 // setBlame agrupa líneas consecutivas del mismo cambio (Head y Count), deja la autoría lista en la página y avisa de lo que jig
@@ -288,7 +295,7 @@ func (vm *FileVM) SetBlame(lines []BlameLine, res blame.Result) {
 	vm.Blame, vm.BState = lines, BlameReady
 	byAgent := map[string]int{}
 	for _, l := range lines {
-		byAgent[l.Agent]++
+		byAgent[cmp.Or(l.GitAuthor, l.Agent)]++
 	}
 	vm.Shares = autoria.LineShares(byAgent)
 	if res.Truncated {

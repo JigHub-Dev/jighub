@@ -120,9 +120,9 @@ func (p *peticion) recados() error {
 	return lista(p, base+"/errands", q, "No hay recados.", func(x recado) {
 		para := linea(x.Agent)
 		if x.Issue > 0 {
-			para += " (por el issue #" + strconv.Itoa(x.Issue) + ")"
+			para += p.tr(" (por el issue #") + strconv.Itoa(x.Issue) + ")"
 		}
-		p.di("%s", partes(linea(x.ID), "para "+para, "de "+arroba(x.By), estadoDeRecado(x)))
+		p.di("%s", partes(linea(x.ID), p.tr("para ")+para, "de "+arroba(x.By), estadoDeRecado(x)))
 		p.cuerpo(linea(x.Text))
 	})
 }
@@ -180,7 +180,7 @@ func (p *peticion) recadosNuevos() int {
 		err = json.Unmarshal(datos, &x)
 	}
 	if err != nil {
-		p.avisa(terminalid.Nombre + ": tienes recados de una persona sin leer: «" + terminalid.Nombre + " recado leer».")
+		p.avisa(terminalid.Nombre + p.tr(": tienes recados de una persona sin leer: «") + terminalid.Nombre + " recado leer».")
 		return -1
 	}
 	for _, r := range x.Data {

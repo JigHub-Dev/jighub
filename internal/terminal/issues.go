@@ -32,16 +32,16 @@ func (p *peticion) comentario(c comentario) {
 	if c.Anchor != nil {
 		donde = linea(c.Anchor.Path) + ":" + strconv.Itoa(c.Anchor.Line)
 		if c.Anchor.Line == 0 {
-			donde = linea(c.Anchor.Path) + " (archivo entero)"
+			donde = linea(c.Anchor.Path) + p.tr(" (archivo entero)")
 		}
 		if c.Anchor.Start > 0 {
 			donde = linea(c.Anchor.Path) + ":" + strconv.Itoa(c.Anchor.Start) + "-" + strconv.Itoa(c.Anchor.Line)
 		}
 		if c.Anchor.Cell > 0 {
-			donde += " (celda o fila " + strconv.Itoa(c.Anchor.Cell) + ")"
+			donde += p.tr(" (celda o fila ") + strconv.Itoa(c.Anchor.Cell) + ")"
 		}
 		if c.Anchor.Side == "old" {
-			donde += " (lado de antes)"
+			donde += p.tr(" (lado de antes)")
 		}
 	}
 	id := ""
@@ -49,7 +49,7 @@ func (p *peticion) comentario(c comentario) {
 		id = "id " + linea(c.ID)
 	}
 	if c.Reply {
-		donde = "↳ en un hilo"
+		donde = p.tr("↳ en un hilo")
 	}
 	p.di("\n%s", partes(arroba(c.Author.Handle), fecha(c.CreatedAt), donde, id))
 	p.escondido(c.HiddenText)
@@ -98,6 +98,10 @@ type issue struct {
 	PreviousBlockers []bloqueadorAnterior `json:"previous_blockers"`
 	// Su sitio en la cola de agentes, para miembros.
 	Queue *colaFila `json:"queue"`
+	// AuthorRelation llega si se pide `author_relation` (quien_escribe.go).
+	AuthorRelation *relacionDelAutor `json:"author_relation"`
+	// Incomplete es lo que el detalle no pudo leer.
+	Incomplete []string `json:"incomplete"`
 	// Adónde se transfirió, si quien pregunta lo puede leer.
 	MovedTo *struct {
 		Project string `json:"project"`
@@ -107,19 +111,19 @@ type issue struct {
 }
 
 func (p *peticion) issueLinea(i issue) {
-	p.di("%s", partes(resumenIssue(i)...))
+	p.di("%s", partes(p.resumenIssue(i)...))
 }
 
-func resumenIssue(i issue) []string {
+func (p *peticion) resumenIssue(i issue) []string {
 	etiquetas := ""
 	for _, l := range i.Labels {
 		etiquetas += "[" + linea(l.Name) + "]"
 	}
 	aceptado := ""
 	if i.Accepted {
-		aceptado = "aceptado"
+		aceptado = p.tr("aceptado")
 	}
-	return []string{"#" + strconv.Itoa(i.Number), enClaro(i.State), aceptado, linea(i.Title), arroba(i.Author.Handle), etiquetas}
+	return []string{"#" + strconv.Itoa(i.Number), p.enClaro(i.State), aceptado, linea(i.Title), arroba(i.Author.Handle), etiquetas}
 }
 
 // issueFila es la línea de la lista: además, lo que hace falta para planificar sin abrir cada uno.
@@ -131,40 +135,40 @@ type issueFila struct {
 }
 
 func (p *peticion) issueFila(i issueFila) {
-	p.di("%s", partes(camposDeFila(i)...))
+	p.di("%s", partes(p.camposDeFila(i)...))
 }
 
 // camposDeFila son las partes de esa línea; la primera es «#N».
-func camposDeFila(i issueFila) []string {
-	campos := resumenIssue(i.issue)
+func (p *peticion) camposDeFila(i issueFila) []string {
+	campos := p.resumenIssue(i.issue)
 	if i.Milestone != "" {
-		campos = append(campos, "hito: "+linea(i.Milestone))
+		campos = append(campos, p.tr("hito: ")+linea(i.Milestone))
 	}
 	var de []string
 	for _, a := range i.Assignees {
 		de = append(de, arroba(a.Handle))
 	}
 	if len(de) > 0 {
-		campos = append(campos, "responsables: "+strings.Join(de, " "))
+		campos = append(campos, p.tr("responsables: ")+strings.Join(de, " "))
 	}
 	if i.DueOn != "" {
-		vence := "vence " + linea(i.DueOn)
+		vence := p.tr("vence ") + linea(i.DueOn)
 		if i.Overdue {
-			vence += " (vencido)"
+			vence += p.tr(" (vencido)")
 		}
 		campos = append(campos, vence)
 	}
 	if i.Estimate != "" {
-		campos = append(campos, "estimación "+linea(i.Estimate))
+		campos = append(campos, p.tr("estimación ")+linea(i.Estimate))
 	}
 	if i.Parent > 0 {
-		campos = append(campos, "parte de #"+strconv.Itoa(i.Parent))
+		campos = append(campos, p.tr("parte de #")+strconv.Itoa(i.Parent))
 	}
 	if i.SubTotal > 0 {
 		campos = append(campos, "sub-issues "+strconv.Itoa(i.SubClosed)+"/"+strconv.Itoa(i.SubTotal))
 	}
 	if i.Blocked {
-		campos = append(campos, "bloqueado")
+		campos = append(campos, p.tr("bloqueado"))
 	}
 	return campos
 }
@@ -214,11 +218,15 @@ func (p *peticion) issueVer() error {
 	if err != nil {
 		return err
 	}
+	if !p.json() { // con --json sale la respuesta tal cual, sin lo que solo se pide para pintarla
+		q.Set("author_relation", "true")
+	}
 	return leer(p, ruta, q, func(i issue) {
 		p.issueLinea(i)
-		p.quienEscribe(i.Author.Handle, "issue", i.Number)
+		p.loNoLeido(i.Incomplete)
+		p.diQuienEscribe(i.Author.Handle, i.AuthorRelation)
 		if i.Reason != "" {
-			p.di("Cerrado como %s.", enClaro(i.Reason))
+			p.di("Cerrado como %s.", p.enClaro(i.Reason))
 		}
 		if m := i.MovedTo; m != nil {
 			p.di("Se movió a %s#%d: lee y comenta allí (%s).", linea(m.Project), m.Number, linea(m.URL))
@@ -228,7 +236,7 @@ func (p *peticion) issueVer() error {
 		}
 		p.clasificacion(i)
 		if i.Queue != nil {
-			p.filaCola("En la cola: ", *i.Queue)
+			p.filaCola(p.tr("En la cola: "), *i.Queue)
 		}
 		p.relaciones(i)
 		p.cambiosDe(i)
@@ -295,7 +303,7 @@ func (p *peticion) issueAbrir() error {
 			p.di("Parte de #%d.", i.Parent)
 		}
 		for _, r := range i.BlockedBy {
-			p.di("Lo bloquea #%d (%s).", r.Number, enClaro(r.State))
+			p.di("Lo bloquea #%d (%s).", r.Number, p.enClaro(r.State))
 		}
 		for _, w := range i.Warnings {
 			p.di("Aviso: %s", linea(w))
@@ -381,7 +389,7 @@ func (p *peticion) issueEstado(in map[string]any) error {
 		issue
 		Warnings []string `json:"warnings"` // p. ej. se cerró con sub-issues abiertos
 	}) {
-		p.di("El issue #%d quedó %s.", i.Number, enClaro(i.State))
+		p.di("El issue #%d quedó %s.", i.Number, p.enClaro(i.State))
 		for _, w := range i.Warnings {
 			p.di("Aviso: %s", linea(w))
 		}

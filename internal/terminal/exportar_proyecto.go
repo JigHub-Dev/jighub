@@ -43,7 +43,7 @@ func (p *peticion) proyectoExportaciones() error {
 		return err
 	}
 	return lista(p, base+"/exports", q, "No has pedido ninguna exportación de este proyecto.", func(x exportacion) {
-		p.di("%s  %s  %s  %d bytes %s", linea(x.ID), enClaraF(x.State), fecha(x.CreatedAt), x.Bytes, linea(x.Error))
+		p.di("%s  %s  %s  %d bytes %s", linea(x.ID), p.enClaraF(x.State), fecha(x.CreatedAt), x.Bytes, linea(x.Error))
 		for _, n := range x.Notes {
 			p.di("  %s", linea(n))
 		}
@@ -69,7 +69,7 @@ func (p *peticion) proyectoExportacionBajar() error {
 	var bajada error
 	err = leer(p, base+"/exports/"+id, nil, func(x exportacion) {
 		if x.State != "ready" {
-			bajada = fallo(salidaNoExiste, "Esa exportación no está lista: "+enClaraF(x.State)+" "+linea(x.Error))
+			bajada = fallo(salidaNoExiste, "Esa exportación no está lista: "+p.enClaraF(x.State)+" "+linea(x.Error))
 			return
 		}
 		// El nombre lo arma jh: el del servidor no decide dónde se escribe.
@@ -81,7 +81,7 @@ func (p *peticion) proyectoExportacionBajar() error {
 		}
 		if bajada = p.bajarUno(base+"/exports/"+id+"/file", destino, archivoVersion{Name: nombre, Size: x.Bytes, sinHuella: true}); bajada == nil {
 			p.di("%s", linea(destino))
-			p.avisa("Abre su LEEME.md: dice qué se recortó y cómo llevarte lo que no va (los paquetes: jh paquete bajar " + linea(p.args[0]) + ").")
+			p.avisa(p.tr("Abre su LEEME.md: dice qué se recortó y cómo llevarte lo que no va (los paquetes: jh paquete bajar ") + linea(p.args[0]) + ").")
 		}
 	})
 	if err != nil {

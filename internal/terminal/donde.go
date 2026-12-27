@@ -45,14 +45,14 @@ func (p *peticion) cambioDonde() error {
 			p.di("Desde %s (preliminar); estable desde %s.", linea(x.First.Tag), linea(x.Stable.Tag))
 		}
 		for _, t := range x.Trunks {
-			como := "no lo tiene"
+			como := p.tr("no lo tiene")
 			switch {
 			case t.As > 0:
-				como = "lo tiene como @" + n10(t.As)
+				como = p.tr("lo tiene como @") + n10(t.As)
 			case t.CameFrom:
-				como = "de ahí llegó a principal"
+				como = p.tr("de ahí llegó a principal")
 			case t.BornFrom > 0:
-				como = "lo trae desde que nació"
+				como = p.tr("lo trae desde que nació")
 			}
 			p.di("Tronco %s: %s.", linea(t.Trunk), como)
 		}
@@ -60,9 +60,9 @@ func (p *peticion) cambioDonde() error {
 			como := "puesto"
 			switch {
 			case e.Reverted:
-				como = "ya con la reversión"
+				como = p.tr("ya con la reversión")
 			case e.StillOn:
-				como = "revertido en el tronco, pero allí sigue puesto"
+				como = p.tr("revertido en el tronco, pero allí sigue puesto")
 			}
 			p.di("Entorno %s: %s.", linea(e.Environment), como)
 		}

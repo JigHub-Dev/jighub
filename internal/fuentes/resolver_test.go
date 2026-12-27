@@ -2,6 +2,7 @@ package fuentes
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"jighub/internal/symbols"
@@ -32,5 +33,19 @@ func TestLineasDeUnSimbolo(t *testing.T) {
 	}
 	if _, _, err := symbolLines(symbols.LangOf("a.go"), src, syms, "Resta"); !errors.Is(err, ErrSimbolo) {
 		t.Errorf("un símbolo que no está: %v", err)
+	}
+}
+
+func TestEnQueFuncionCaenUnasLineas(t *testing.T) {
+	src := []byte("package a\n\ntype T struct{}\n\nfunc (t T) Suma() int {\n\treturn 1\n}\n\nfunc otra() {}\n")
+	lang := symbols.LangOf("a.go")
+	syms := symbols.Extract(lang, src)
+	for _, c := range []struct {
+		from, to int
+		want     []string
+	}{{6, 6, []string{"Suma"}}, {8, 8, nil}, {6, 9, []string{"otra", "Suma"}}} {
+		if got := enclosing(lang, src, syms, c.from, c.to); !slices.Equal(got, c.want) {
+			t.Errorf("%d-%d: %v, se esperaba %v", c.from, c.to, got, c.want)
+		}
 	}
 }

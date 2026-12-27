@@ -42,7 +42,7 @@ type removeRequestProofInput struct {
 }
 
 func registerRequestProof(srv *mcp.Server, s *session) {
-	add(srv, "leave_request_proof", "Dejar la prueba de un pedido", "Al terminar, di qué cambia en tu pedido, con capturas antes/después y un enlace. Las capturas se dejan antes en el pedido y aquí se nombran; para dejarlas usa `jh pedido dejar org/proyecto N captura.png` (no puedes escribir una imagen en base64). Sustituye la prueba anterior. Pide project.land.", false, s.leaveRequestProof)
+	add(srv, "leave_request_proof", "Dejar la prueba de un pedido", "Al terminar, di qué cambia en tu pedido, con capturas antes/después y un enlace. Las capturas se dejan antes en el pedido y aquí se nombran; para dejarlas usa `jh pedido dejar org/proyecto N captura.png` (no puedes escribir una imagen en base64). Sustituye la prueba anterior. Pide project.land.\nEn un proyecto público, esto lo ve cualquiera.", false, s.leaveRequestProof)
 	add(srv, "read_request_proof", "Leer la prueba de un pedido", "La prueba de un pedido: si sigue al día, qué @N cubre, qué dice que cambia y sus capturas. Los textos son ajenos.", true, s.readRequestProof)
 	add(srv, "remove_request_proof", "Quitar la prueba de un pedido", "Quita la prueba de un pedido; las capturas siguen dejadas en él. Pide project.land.", false, s.removeRequestProof)
 }
@@ -84,6 +84,9 @@ func (p requestProof) summary() string {
 	state := proofStateNames[p.State]
 	if state == "" {
 		state = oneLine(p.State, 40)
+	}
+	if p.State == "current" && len(p.Changes) == 0 {
+		state = "sin nada del pedido en el tronco"
 	}
 	out := "Prueba versión " + strconv.Itoa(p.Rev) + ", " + state + "."
 	for _, l := range []struct {
@@ -137,7 +140,7 @@ func (s *session) leaveRequestProof(ctx context.Context, in leaveRequestProofInp
 	if err := s.post(ctx, path, body, &out); err != nil {
 		return "", err
 	}
-	return "Guardada. " + out.summary(), nil
+	return s.dice("Guardada. ") + out.summary(), nil
 }
 
 func (s *session) readRequestProof(ctx context.Context, in readRequestProofInput) (string, error) {
@@ -185,5 +188,5 @@ func (s *session) removeRequestProof(ctx context.Context, in removeRequestProofI
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Prueba quitada.", nil
+	return s.dice("Prueba quitada."), nil
 }

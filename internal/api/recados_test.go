@@ -159,3 +159,42 @@ func TestRecadoLlegaYSeAcusa(t *testing.T) {
 		t.Errorf("tope: %d %v", code, obj)
 	}
 }
+
+// Un subagente («cuenta/sub») que se dice atascado recibe el recado pidiéndolo con su nombre y la cuenta del agente; sin ese
+// nombre son los de la cuenta, y el de otra cuenta no vale.
+func TestRecadoAUnSubagente(t *testing.T) {
+	f := setup(t)
+	f.withIssues()
+	f.projectRole(t, f.priv, f.bot, "contributor")
+	ana := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectComment, authz.AccountSessions)
+	bot := f.token(t, f.bot, f.ana, authz.ProjectRead, authz.ProjectComment)
+	const priv, inbox, sub = "/api/v1/projects/acme/cerrado", "/api/v1/user/errands", "claude-ana/revisor"
+	if code, obj, _ := f.send("POST", priv+"/swarm/progress", bot, `{"agent":"`+sub+`","doing":"no compila","stuck":true}`); code != 200 {
+		t.Fatalf("atascado: %d %v", code, obj)
+	}
+	code, obj, _ := f.send("POST", priv+"/errands", ana, `{"agent":"`+sub+`","text":"falta un import"}`)
+	if code != 201 || obj["account"] != "claude-ana" {
+		t.Fatalf("mandar: %d %v", code, obj)
+	}
+	id, _ := obj["id"].(string)
+	waiting := func(query string) int {
+		code, got, _ := f.send("GET", inbox+query, bot, "")
+		list, ok := got["data"].([]any)
+		if code != 200 || !ok {
+			t.Fatalf("lo suyo%s: %d %v", query, code, got)
+		}
+		return len(list)
+	}
+	if n := waiting(""); n != 0 {
+		t.Errorf("sin decir que es el subagente: %d", n)
+	}
+	if n := waiting("?agent=otro/revisor"); n != 0 {
+		t.Errorf("con el nombre de otra cuenta: %d", n)
+	}
+	if n := waiting("?agent=" + sub); n != 1 {
+		t.Fatalf("el recado no le llega al subagente: %d", n)
+	}
+	if code, obj, _ := f.send("POST", inbox+"/"+id+"/ack", bot, `{"agent":"`+sub+`"}`); code != 200 || obj["read_at"] == nil {
+		t.Fatalf("acuse: %d %v", code, obj)
+	}
+}

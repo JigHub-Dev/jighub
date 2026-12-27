@@ -15,7 +15,7 @@ func TestLosEventosDelHubTraenIdentificadorYEnlace(t *testing.T) {
 		webhooks.CompleteHubData(string(kind), subject, at, in, base)
 		return in
 	}
-	if d := data(notify.KindIncident, "4", nil, map[string]any{}); d["id"] != "4" || d["url"] != base+"/verificacion" {
+	if d := data(notify.KindIncident, "4", nil, map[string]any{}); d["id"] != "4" || d["url"] != base+"/incidentes/4" {
 		t.Fatalf("incidente: %v", d)
 	}
 	if d := data(notify.KindRevert, "@7", &tx, map[string]any{"revierte": float64(7)}); d["tx"] != float64(7) || d["revert_tx"] != tx || d["url"] != base+"/cambio/9" {

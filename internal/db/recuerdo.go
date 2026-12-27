@@ -119,7 +119,7 @@ func OnceList[T any](ctx context.Context, name string, arg any, ask func() ([]T,
 // migraciones).
 var funcionesQueEscriben = []string{
 	"jighub_asentar_traspasos", "jighub_cola_tope_heredar", "jighub_cortar_agentes_de", "jighub_cortar_cuenta", "jighub_enlaces_sin_autor",
-	"jighub_ficha_marcar",
+	"jighub_ficha_marcar", "jighub_galeria_contar",
 	"jighub_issue_search_llenar", "jighub_issue_search_poner",
 	"jighub_mover_filas", "jighub_retirada", "jighub_retirada_levantada", "jighub_revocar_emitidos_para_otros",
 	"jighub_rls_aplicar", "jighub_sso_avisar_credenciales",

@@ -77,7 +77,7 @@ func (p *peticion) paqueteBajar() error {
 					} else {
 						fallidos++
 						p.diSinJSON("%s: ya hay algo distinto ahí; no se pisa.", linea(destino))
-						archivos = append(archivos, archivoGuardado{Name: v.File, Path: destino, Error: "ya hay algo distinto ahí"})
+						archivos = append(archivos, archivoGuardado{Name: v.File, Path: destino, Error: p.tr("ya hay algo distinto ahí")})
 					}
 					continue
 				}

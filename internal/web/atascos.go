@@ -26,7 +26,7 @@ func init() {
 		p.HandleFunc("GET "+b, s.project(s.stallPage))
 		p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectSettings, s.stallSave)))
 	})
-	vbase.AuditLabels[audit.StallSettings] = "Cambió los umbrales de las alertas de atasco" // idioma: no (etiquetas de auditoría, en vbase)
+	vbase.AuditText(audit.StallSettings, textos.CuentasRegistroAudStallSettings)
 }
 
 // stallShown es cuántas alertas enseña la pantalla, las abiertas primero.

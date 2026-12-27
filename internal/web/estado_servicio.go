@@ -44,13 +44,13 @@ func init() {
 		g.HandleFunc("POST "+vbase.StatusAdminPath+"/incidentes", s.adminOnly(h.open))
 		g.HandleFunc("POST "+vbase.StatusAdminPath+"/incidentes/{id}", s.adminOnly(h.note))
 	})
-	for k, v := range map[string]string{
-		audit.StatusPageChanged:     textos.ComunidadPortalEstadoAuditPagina.En(idioma.ES),
-		audit.StatusIncidentOpened:  textos.ComunidadPortalEstadoAuditAbierto.En(idioma.ES),
-		audit.StatusIncidentUpdated: textos.ComunidadPortalEstadoAuditActualizado.En(idioma.ES),
-		audit.StatusIncidentClosed:  textos.ComunidadPortalEstadoAuditCerrado.En(idioma.ES),
+	for k, v := range map[string]idioma.Texto{
+		audit.StatusPageChanged:     textos.ComunidadPortalEstadoAuditPagina,
+		audit.StatusIncidentOpened:  textos.ComunidadPortalEstadoAuditAbierto,
+		audit.StatusIncidentUpdated: textos.ComunidadPortalEstadoAuditActualizado,
+		audit.StatusIncidentClosed:  textos.ComunidadPortalEstadoAuditCerrado,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 

@@ -5,7 +5,6 @@ package api
 
 import (
 	"context"
-	"log/slog"
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
@@ -13,25 +12,22 @@ import (
 	"jighub/internal/store"
 )
 
-// issueInQueue devuelve nil si el issue no está en la cola o quien pregunta no es del proyecto. Un fallo se apunta y no
-// impide leer el issue.
-func (a *API) issueInQueue(ctx context.Context, c caller, p store.Project, cp conv.Project, i issues.Issue) *queueItemJSON {
+// issueInQueue devuelve nil si el issue no está en la cola o quien pregunta no es del proyecto.
+func (a *API) issueInQueue(ctx context.Context, c caller, p store.Project, cp conv.Project, i issues.Issue) (*queueItemJSON, error) {
 	if i.State != "open" || c.actor.IsAnonymous() || !a.d.Authz.Member(ctx, c.actor, authz.ProjectRes(p)) {
-		return nil
+		return nil, nil
 	}
 	// Casi ningún issue está en la cola: se mira uno antes de leerla entera.
 	state, err := a.iss.Issues.Queued(ctx, i.ID)
 	if err != nil {
-		slog.ErrorContext(ctx, "issue: no se pudo leer su sitio en la cola", "issue", i.Number, "error", err)
-		return nil
+		return nil, err
 	}
 	if !state.In {
-		return nil
+		return nil, nil
 	}
 	items, err := a.iss.Issues.Queue(ctx, cp)
 	if err != nil {
-		slog.ErrorContext(ctx, "issue: no se pudo leer la cola", "issue", i.Number, "error", err)
-		return nil
+		return nil, err
 	}
 	for _, it := range items {
 		if it.Number == i.Number {
@@ -40,8 +36,8 @@ func (a *API) issueInQueue(ctx context.Context, c caller, p store.Project, cp co
 			if len(it.NoAccess) > 0 && a.can(ctx, c, authz.ProjectLand, p) {
 				j.NoAccess = it.NoAccess
 			}
-			return &j
+			return &j, nil
 		}
 	}
-	return nil
+	return nil, nil
 }

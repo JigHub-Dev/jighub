@@ -168,6 +168,8 @@ type GitLab struct {
 	awardsClosed bool
 	// projectID es el número del proyecto en el origen, que llevan algunos enlaces de sus archivos (imagenes.go).
 	projectID atomic.Int64
+	// visibility es quién lee el proyecto, para saber si sus archivos se pueden pedir sin credencial (adjuntos.go).
+	visibility atomic.Int32
 }
 
 // NewGitLab crea el cliente de una importación. El token puede ir vacío. Solo viaja al servidor del proyecto.
@@ -249,10 +251,12 @@ func (l *glLabel) UnmarshalJSON(b []byte) error {
 }
 
 type glMilestone struct {
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	State       string `json:"state"` // active | closed
-	DueDate     string `json:"due_date"`
+	Title       string    `json:"title"`
+	Description string    `json:"description"`
+	State       string    `json:"state"` // active | closed
+	DueDate     string    `json:"due_date"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type glIssue struct {
@@ -289,6 +293,8 @@ type glNote struct {
 	CreatedAt time.Time `json:"created_at"`
 	System    bool      `json:"system"`
 	Internal  bool      `json:"internal"`
+	// GitLab da los dos nombres.
+	Confidential bool `json:"confidential"`
 }
 
 func glLogin(u *glUser) string {
@@ -351,7 +357,11 @@ func (g *GitLab) neutral(i glIssue) Issue {
 		out.Labels = append(out.Labels, issues.ImportLabel{Name: l.Name, Color: glColor(l.Color), Description: l.Description})
 	}
 	if m := i.Milestone; m != nil && m.Title != "" {
-		im := &issues.ImportMilestone{Title: m.Title, Description: m.Description, Closed: m.State == "closed"}
+		im := &issues.ImportMilestone{Title: m.Title, Description: g.project.Links(m.Description), Closed: m.State == "closed", CreatedAt: m.CreatedAt}
+		// GitLab no dice cuándo se cerró un hito: su último cambio es lo más cercano, y no la hora de importarlo.
+		if im.Closed && !m.UpdatedAt.IsZero() {
+			im.ClosedAt = &m.UpdatedAt
+		}
 		if d, err := time.Parse("2006-01-02", m.DueDate); err == nil {
 			im.Due = &d
 		}
@@ -374,11 +384,13 @@ func (g *GitLab) projectPath(rest string, q url.Values) string {
 // Check lee el proyecto: comprueba que existe, que se puede leer y que tiene los issues activados.
 func (g *GitLab) Check(ctx context.Context) error {
 	var out struct {
-		IssuesEnabled *bool `json:"issues_enabled"`
+		IssuesEnabled *bool  `json:"issues_enabled"`
+		Visibility    string `json:"visibility"`
 	}
 	if _, err := g.get(ctx, g.projectPath("", nil), &out); err != nil {
 		return err
 	}
+	g.seeVisibility(out.Visibility)
 	if out.IssuesEnabled != nil && !*out.IssuesEnabled {
 		return errGitLabNoIssues
 	}
@@ -481,7 +493,7 @@ func (g *GitLab) Comments(ctx context.Context, i Issue) ([]Comment, error) {
 		if err := json.Unmarshal(raw, &n); err != nil {
 			return g.unreadable(err)
 		}
-		if n.System || n.Internal {
+		if n.System || n.Internal || n.Confidential {
 			return nil
 		}
 		link := ""

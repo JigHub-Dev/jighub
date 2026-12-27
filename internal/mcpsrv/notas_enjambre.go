@@ -240,7 +240,7 @@ func (s *session) saveSwarmNote(ctx context.Context, in swarmNoteSaveInput) (str
 	if got.URL != "" {
 		said += "\n" + oneLine(got.URL, 300)
 	}
-	return said + undoHint("retire_agent_note deja de entregarla y delete_agent_note la borra"), nil
+	return said + s.deshacer("retire_agent_note deja de entregarla y delete_agent_note la borra"), nil
 }
 
 func (s *session) retireSwarmNote(ctx context.Context, in swarmNoteRetireInput) (string, error) {
@@ -251,7 +251,7 @@ func (s *session) retireSwarmNote(ctx context.Context, in swarmNoteRetireInput) 
 	if err := s.post(ctx, path+"/retire", map[string]any{"why": in.Why, "agent": in.Agent}, nil); err != nil {
 		return "", err
 	}
-	return "Retirada: ya no se entrega.", nil
+	return s.dice("Retirada: ya no se entrega."), nil
 }
 
 func (s *session) deleteSwarmNote(ctx context.Context, in swarmNoteRemoveInput) (string, error) {
@@ -265,5 +265,5 @@ func (s *session) deleteSwarmNote(ctx context.Context, in swarmNoteRemoveInput) 
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Nota borrada.", nil
+	return s.dice("Nota borrada."), nil
 }

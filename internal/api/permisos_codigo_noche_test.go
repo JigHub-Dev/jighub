@@ -128,7 +128,7 @@ func TestPermisosDeCodigoEnTabla(t *testing.T) {
 		{"GET", "/changes?paths=true", "", ""},
 		{"GET", "/line-history?path=secreto.go&from=1&to=2", "", ""},
 		{"GET", "/text-history?path=secreto.go&text=Secreto", "", ""},
-		{"GET", "/blame?path=secreto.go&follow_moves=true", "", ""},
+		{"GET", "/blame?path=secreto.go", "", ""},
 		{"GET", "/compare?from=1&to=2&path=secreto.go", "", ""},
 		{"GET", "/compare/patch?from=1&to=2", "", ""},
 		{"GET", "/changes/2/patch?path=secreto.go", "", ""},

@@ -8,7 +8,10 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/audit"
 	"jighub/internal/averia"
+	"jighub/internal/config"
+	"jighub/internal/idioma"
 	"jighub/internal/mcpsrv"
+	"jighub/internal/tokens"
 )
 
 // mcpHandler arma /mcp: el servidor MCP, que usa jighub a través de la API (con el contexto de organización de cada ruta).
@@ -32,11 +35,17 @@ func (s *Server) mcpHandler() http.Handler {
 			}
 			return retry, ok
 		},
+		Language: func(ctx context.Context, pr tokens.Principal, accept string) idioma.Lengua {
+			return s.api.LanguageOf(ctx, pr.Actor.ID, accept)
+		},
 		MetadataURL: s.oauth.MCPMetadataURL(),
 		Origin:      s.origin,
 		Version:     Version,
 		IssueImages: s.cfg.IssueImages,
 		Sites:       s.sites != nil,
-		Stopping:    s.apagado.contexto(),
+
+		NoPhotoUpload: !s.cfg.PhotoUpload,
+		SingleCompany: s.cfg.Mode != config.ModeCloud,
+		Stopping:      s.apagado.contexto(),
 	})
 }

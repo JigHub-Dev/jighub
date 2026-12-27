@@ -8,7 +8,10 @@ const cierra = () => {
   return true
 }
 const estrecha = () => matchMedia('(max-width: 700px)').matches
+// En el teléfono, la hoja de quién escribió la línea (codigo.js) iría encima del panel, que ya lo dice.
+const sinHoja = () => $('[data-porque-panel]') && $('.autoria-linea')?.remove()
 const enfoca = () => {
+  sinHoja()
   $('#porque-t')?.focus({ preventScroll: true })
   // Después de codigo.js, que al asentar htmx vuelve a centrar las líneas: en pantalla estrecha quedarían bajo la hoja.
   if (estrecha()) setTimeout(() => $('.f.sel')?.scrollIntoView({ block: 'start' }), 80)
@@ -24,7 +27,8 @@ document.addEventListener('click', (e) => {
   // En pantallas estrechas el panel tapa la parte de abajo: la línea a la que se salta queda por encima.
   const salto = e.target.closest?.('[data-porque-linea]')
   if (!salto) return
-  const fila = document.getElementById((salto.hash || '').slice(1).split('-')[0])
+  const id = (salto.hash || '').slice(1).split('-')[0]
+  const fila = window.jighub?.filaDe?.(+id.slice(1)) || document.getElementById(id)
   const panel = $('[data-porque-panel]')
   if (fila && panel) fila.style.scrollMarginBottom = estrecha() ? `${panel.offsetHeight}px` : ''
 })
@@ -51,12 +55,24 @@ document.addEventListener('htmx:configRequest', (e) => {
   if (e.detail.elt?.matches?.('[data-porque-abrir]') && elegidas()) e.detail.parameters.lineas = elegidas()
 })
 // Con el panel abierto, el campo sigue a las líneas que se eligen en el código.
-document.addEventListener('click', (e) => e.target.closest?.('.vista-codigo') && pon(elegidas()))
+document.addEventListener('click', (e) => {
+  if (!e.target.closest?.('.vista-codigo')) return
+  pon(elegidas())
+  sinHoja()
+})
 
 // La primera vez el panel se pidió antes de que este guion existiera, sin las líneas: se piden ahora.
 let primero = true
 export const montar = () => {
-  if (primero && !$('[data-porque-simbolo]')?.value && !$('[data-porque-campo]')?.value) pon(elegidas())?.form.requestSubmit()
+  if (primero && !$('[data-porque-simbolo]')?.value && !$('[data-porque-campo]')?.value) {
+    const form = pon(elegidas())?.form
+    if (form) {
+      // La isla puede montarse antes de que htmx atienda el panel recién puesto: sin esto, el envío lo haría el navegador,
+      // cargando otra página sin el panel.
+      window.htmx?.process(form)
+      form.requestSubmit()
+    }
+  }
   primero = false
   enfoca()
 }

@@ -52,6 +52,8 @@ type OriginVM struct {
 	Tx    int64
 	// CompareHref es «comparar con el original», para quien entró y lo ve.
 	CompareHref string
+	// ProposeHref es «proponer al original», para quien escribe en el derivado.
+	ProposeHref string
 	// Ahead es cuántos cambios va el original por delante (0: ninguno, o no se dice); PullHref, «Traer lo nuevo» para quien escribe.
 	Ahead    int
 	PullHref string
@@ -68,16 +70,19 @@ type SocialVM struct {
 	Watchers    int
 	Watch       string // "" | todo | excepciones | silencio
 	Forks       int
-	Topics      []string
-	GreenText   string
-	GreenKind   string
-	Files       []CFileVM
-	Origin      *OriginVM
-	DiscOn      bool
-	Homepage    string
-	Back        string
-	CanLeave    bool // tiene un acceso a su nombre, que puede dejar
-	CanAsk      bool // puede pedir más acceso (accesos_peticiones.go)
+	// CountsUnread: no se pudieron leer las estrellas, los observadores o los derivados.
+	CountsUnread bool
+	Topics       []string
+	GreenText    string
+	GreenKind    string
+	Files        []CFileVM
+	Origin       *OriginVM
+	DiscOn       bool
+	Homepage     string
+	Back         string
+	CanLeave     bool // tiene un acceso a su nombre, que puede dejar
+	CanAsk       bool // puede pedir más acceso (accesos_peticiones.go)
+	NoDerive     bool // con cuenta, el servidor no le dejaría derivarlo: no tiene permiso en el original
 
 	Similar  []community.SimilarProject // proyectos públicos con temas en común
 	Citation bool                       // tiene CITATION.cff en la raíz
@@ -98,10 +103,6 @@ type PresentationVM struct {
 }
 
 // unstarConfirm es la pregunta antes de quitar una estrella que además saca el proyecto de listas.
-func unstarConfirm(lists []string) string {
-	return unstarConfirmIn(idioma.ConPeticion(context.Background(), idioma.ES), lists)
-}
-
 func unstarConfirmIn(ctx context.Context, lists []string) string {
 	t, sep := textos.ComunidadGenteDeTuLista, "”, “"
 	if len(lists) > 1 {

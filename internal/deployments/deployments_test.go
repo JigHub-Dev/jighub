@@ -3,6 +3,7 @@ package deployments_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -349,6 +350,19 @@ func TestUltimoIntentoFallido(t *testing.T) {
 		}
 		if c != current || f != failed {
 			t.Errorf("%s: puesto @%d y fallido @%d, se esperaba @%d y @%d", what, c, f, current, failed)
+		}
+		// El resumen de la portada dice lo mismo que la vista entera en lo que enseña.
+		short, err := e.svc.Summary(e.ctx, e.p, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(short) != len(list) {
+			t.Fatalf("%s: el resumen trae %d entornos y la vista %d", what, len(short), len(list))
+		}
+		for i, s := range short {
+			if o := list[i]; s.Name != o.Name || s.Behind != o.Behind || !reflect.DeepEqual(s.Current, o.Current) || !reflect.DeepEqual(s.Failed, o.Failed) {
+				t.Errorf("%s: el resumen de %s no coincide: %+v y %+v", what, o.Name, s, o)
+			}
 		}
 	}
 	deploy(1, deployments.StateFailed)

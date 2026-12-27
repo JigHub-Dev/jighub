@@ -41,6 +41,8 @@ templ RevertPage(vm RevertirVM) {
 					</p>
 				}
 				<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) } data-conserva>
+					// Con el primer botón de envío apagado, Intro en el motivo no revierte: se decide pulsando el botón.
+					<button type="submit" disabled hidden></button>
 					<input type="hidden" name="envio" value={ vm.Key }/>
 					@revertDeletes(vm.Deletes)
 					<div class="campo">

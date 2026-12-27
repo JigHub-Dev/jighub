@@ -69,8 +69,15 @@ func (s *Service) findChanges(ctx context.Context, c Consulta, _ []Fuente) ([]Fu
 	for _, tx := range recent {
 		add(tx)
 	}
+	passed := map[uint64]bool{} // los que pasaron por las líneas preguntadas
 	if o.From > 0 {
+		for _, h := range hits {
+			passed[h.tx] = h.relation == EscribioLineas
+		}
 		walked, cut := s.walk(ctx, c)
+		for _, tx := range walked {
+			passed[tx] = true
+		}
 		partial = partial || cut
 		n := 0
 		for _, tx := range walked {
@@ -113,6 +120,9 @@ func (s *Service) findChanges(ctx context.Context, c Consulta, _ []Fuente) ([]Fu
 			_ = autoria.Titular(ctx, s.Q, []autoria.Motivo{{ProjectV: c.Project.ID, Texto: &show.Motive}})
 		}
 		got, err := s.sourcesOf(ctx, c, h, show)
+		for i := range got {
+			got[i].Tramo = passed[h.tx]
+		}
 		out = append(out, got...)
 		if err != nil {
 			return out, err
@@ -157,7 +167,7 @@ func (s *Service) recent(ctx context.Context, c Consulta) ([]uint64, error) {
 // que quedó algo sin mirar.
 func (s *Service) writers(ctx context.Context, c Consulta) ([]hit, bool, error) {
 	o := c.Objetivo
-	br, err := s.JD.Blame(ctx, c.Project.JigdProject, o.Path, o.Tx)
+	br, _, err := s.JD.BlameVersion(ctx, c.Project.JigdProject, o.Path, o.Tx)
 	var refused *jigd.Error
 	if errors.As(err, &refused) { // sin autoría (binario, muy grande, lo que sea) el resto de fuentes sigue valiendo
 		return nil, true, nil
@@ -192,6 +202,9 @@ func (s *Service) writers(ctx context.Context, c Consulta) ([]hit, bool, error) 
 		default:
 			cut = true
 		}
+	}
+	if s.Seguir != nil && len(lines) == br.Lines {
+		lines = s.Seguir(ctx, c.Project, br, lines)
 	}
 	hits := lineWriters(lines, o.From, o.To)
 	if len(hits) > maxWriters {
@@ -336,7 +349,9 @@ func changeSources(h hit, show jigd.Show, posted []jigNote, link string) []Fuent
 		title = mensaje.Titulo(show.Task)
 	}
 	author := show.Agent
-	if show.Human != nil {
+	if git, _ := show.GitAuthor(); git != "" { // subido desde git: quien lo escribió, no quien lo subió
+		author = mensaje.SinCorreos(git)
+	} else if show.Human != nil {
 		switch human := mensaje.SinCorreos(*show.Human); {
 		case author == "":
 			author = human
@@ -349,18 +364,21 @@ func changeSources(h hit, show jigd.Show, posted []jigNote, link string) []Fuent
 	if show.TimeUnixMs > 0 {
 		f.Fecha = show.Time().UTC()
 	}
+	if show.Kind.Type == "revert" && show.Kind.Of != nil {
+		f.Deshace = "@" + strconv.FormatUint(*show.Kind.Of, 10)
+	}
 	var notes []string
 	if n := show.AgentSays.Notes; n != nil && strings.TrimSpace(n.Text) != "" {
-		notes = append(notes, n.Text)
+		notes = append(notes, strings.TrimSpace(n.Text))
 	}
 	for _, n := range posted {
 		if strings.TrimSpace(n.text) == "" {
 			continue
 		}
 		if n.by != "" {
-			n.text = n.by + ": " + n.text
+			n.text = n.by + ": " + strings.TrimSpace(n.text)
 		}
-		notes = append(notes, n.text)
+		notes = append(notes, strings.TrimSpace(n.text))
 	}
 	if len(notes) == 0 {
 		return []Fuente{f}

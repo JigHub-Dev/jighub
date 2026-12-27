@@ -128,12 +128,13 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		vm.Flash, vm.FlashKind = text, kind
 	}
 	tctx := jigd.WithTrunk(ctx, name)
+	broken := vm.T.Incident && vm.T.State != "closed"
 	if recs, err := s.jd.Log(tctx, ref.Project.JigdProject, 0, 0, trunkLogRows); err == nil {
 		vm.Changes = recs.Records
 		for i := range vm.Changes {
 			vm.Changes[i].Motive = vm.Changes[i].ListedMotive()
 		}
-		s.titleMotives(ctx, ref.Project.ID, motiveFields(vm.Changes, func(r *jigd.Record) *string { return &r.Motive })...)
+		vm.De = titleListed(ctx, s, ref.Project.ID, vm.Changes, recordTx, recordMotive)
 	} else {
 		vm.Notes = append(vm.Notes, ownFault(ctx, textos.RevisionTroncoNoLeerCambios.T(ctx), err))
 	}
@@ -141,6 +142,9 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		for _, m := range ms {
 			vm.Markers = append(vm.Markers, s.markerRow(ctx, ref, name, m))
 		}
+	}
+	if broken {
+		s.trunkBroken(tctx, ref.Project, &vm)
 	}
 	s.trunkMissing(ctx, ref.Project, ts, &vm, pg.Status.Tip)
 	if s.rels != nil {
@@ -151,4 +155,31 @@ func (s *Server) trunkView(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		vm.LastTag, vm.LastTx, vm.Unreleased = tag, tx, vm.T.Tip-min(vm.T.Tip, tx)
 	}
 	s.render(w, r, http.StatusOK, vcodigo.TrunkViewPage(vm))
+}
+
+// trunkBroken pone en vm qué rompió el tronco: el culpable que señala el verificador o, sin él, los sospechosos.
+func (s *Server) trunkBroken(tctx context.Context, p store.Project, vm *vcodigo.TrunkViewVM) {
+	v, err := s.jd.VerifyFull(tctx, p.JigdProject)
+	if err != nil {
+		vm.Notes = append(vm.Notes, ownFault(tctx, textos.RevisionTroncoNoLeerCambios.T(tctx), err))
+		return
+	}
+	in := v.Incident
+	if in == nil {
+		return
+	}
+	vm.BrokenID = in.ID
+	if rs := in.Responsible; rs != nil {
+		vm.Broken, vm.BrokenCulprit = []vbase.Suspect{{Tx: rs.Tx, Agent: rs.Agent, Motive: rs.Motive, Task: rs.Task, Known: true}}, true
+	} else {
+		for _, tx := range in.Suspects {
+			sp := vbase.Suspect{Tx: tx}
+			if i := slices.IndexFunc(vm.Changes, func(r jigd.Record) bool { return r.Tx == tx }); i >= 0 {
+				c := vm.Changes[i]
+				sp.Agent, sp.Motive, sp.Task, sp.Known = c.Agent, c.Motive, c.Task, true
+			}
+			vm.Broken = append(vm.Broken, sp)
+		}
+	}
+	s.titleMotives(tctx, p.ID, motiveFields(vm.Broken, func(sp *vbase.Suspect) *string { return &sp.Motive })...)
 }

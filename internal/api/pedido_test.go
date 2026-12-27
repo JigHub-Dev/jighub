@@ -16,8 +16,7 @@ import (
 	"jighub/internal/store"
 )
 
-// Un issue repartido se lee y se da por visto como pedido; darlo por visto es de una persona y aprueba solo lo que las revisiones
-// le dejan aprobar.
+// Un issue repartido se lee y se da por visto como pedido; darlo por visto es de una persona y no aprueba nada.
 func TestPedidoDeUnIssueDarPorVisto(t *testing.T) {
 	f := setup(t)
 	ana, bot, base := pedidoAPI(t, f)
@@ -28,7 +27,7 @@ func TestPedidoDeUnIssueDarPorVisto(t *testing.T) {
 		t.Fatalf("un agente reparte lo pedido: %d %v", code, obj)
 	}
 
-	// @1, de un agente ajeno; @2, del agente de ana: de ese no hay visto bueno suyo.
+	// @1, de un agente ajeno; @2, del agente de ana.
 	for tx, agent := range map[int64]string{1: "de-otra-persona", 2: "claude-ana"} {
 		if err := f.q.UpsertTrunkRecord(t.Context(), store.UpsertTrunkRecordParams{ProjectID: f.pub.ID, Tx: tx, Parent: tx - 1, Kind: "land", Agent: agent, Motive: "parte",
 			Files: 1, LandedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true}}); err != nil {
@@ -72,13 +71,8 @@ func TestPedidoDeUnIssueDarPorVisto(t *testing.T) {
 		t.Fatalf("un @N que no es del pedido: %d %v", code, obj)
 	}
 	code, obj, _ := f.send("POST", base+"/requests/1/seen", ana, "")
-	raw, _ := json.Marshal(obj["not_approved"])
-	if code != 200 || obj["seen"] != float64(2) || obj["approved"] != float64(1) || obj["changes_unseen"] != float64(0) || string(raw) != `[{"reason":"own","tx":2}]` {
+	if code != 200 || obj["seen"] != float64(2) || obj["changes_unseen"] != float64(0) {
 		t.Fatalf("dar por visto: %d %v", code, obj)
-	}
-	var approved []int64
-	if err := f.pool.QueryRow(t.Context(), "SELECT array_agg(tx ORDER BY tx) FROM land_reviews WHERE project_id = $1 AND state = 'ok'", f.pub.ID).Scan(&approved); err != nil || len(approved) != 1 || approved[0] != 1 {
-		t.Fatalf("vistos buenos: %v %v", approved, err)
 	}
 	if got := read(ana); got.Unseen != 0 || !got.Changes[0].Seen {
 		t.Fatalf("después: %+v", got)

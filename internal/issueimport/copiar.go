@@ -148,6 +148,8 @@ func textLinks(body string) []textLink {
 type wanted struct {
 	link, id, label  string
 	image, onlyImage bool // alguna aparición lo enseña como imagen; todas son <img>
+	asTag            bool // solo sale en <img>: si no cabe como imagen, la etiqueta se cambia por un enlace de descarga
+	inHTML           bool // alguna <img> está donde un enlace de markdown no se leería
 	path, name       string
 	picture          bool
 }
@@ -170,6 +172,7 @@ func CopyAssets(ctx context.Context, src AssetClient, t *Tally, s Sink, body str
 			byLink[l.url], order = w, append(order, w)
 		}
 		w.image = w.image || l.kind == linkImage || l.kind == linkHTMLImage
+		w.inHTML = w.inHTML || l.kind == linkHTMLImage && inHTMLBlock(body, l.start)
 		w.onlyImage = w.onlyImage && l.kind == linkHTMLImage
 		if w.label == "" && l.kind == linkDest {
 			w.label = l.label
@@ -177,9 +180,11 @@ func CopyAssets(ctx context.Context, src AssetClient, t *Tally, s Sink, body str
 	}
 	files := 0
 	for _, w := range order {
-		// Una <img> no se puede convertir en un enlace de descarga: si no entra como imagen, queda como está.
+		// Una <img> solo se cambia por un enlace de descarga cuando es una imagen demasiado grande para verse aquí: si no, o
+		// si va dentro de un bloque de HTML, queda como está.
 		canFile := s.File != nil && !w.onlyImage
 		canPicture := s.Picture != nil && w.image
+		w.asTag = s.File != nil && w.onlyImage && !w.inHTML && canPicture
 		if !canPicture && !canFile {
 			continue
 		}
@@ -203,6 +208,18 @@ func CopyAssets(ctx context.Context, src AssetClient, t *Tally, s Sink, body str
 		}
 	}
 	return rewriteLinks(body, links, byLink, s.File != nil), out
+}
+
+// inHTMLBlock dice si lo que hay en la posición at puede ir dentro de un bloque de HTML: en su párrafo ya se había abierto
+// otra etiqueta.
+func inHTMLBlock(body string, at int) bool {
+	before := body[:at]
+	before = before[max(0, strings.LastIndex(before, "<")):] // la de la propia <img>
+	paragraph := body[:at-len(before)]
+	if n := strings.LastIndex(paragraph, "\n\n"); n >= 0 {
+		paragraph = paragraph[n:]
+	}
+	return strings.Contains(paragraph, "<")
 }
 
 // bring pide w y lo guarda; why, si no vacío, es por qué no entró.
@@ -230,7 +247,7 @@ func (t *Tally) bring(ctx context.Context, src AssetClient, s Sink, w *wanted, c
 		}
 	}
 	limit := int64(maxPictureDownload)
-	if canFile {
+	if canFile || w.asTag && canPicture {
 		limit = maxFileDownload
 	}
 	var data []byte
@@ -259,8 +276,9 @@ func (t *Tally) bring(ctx context.Context, src AssetClient, s Sink, w *wanted, c
 			return t.failed(ctx, err, false)
 		}
 	}
+	big := w.asTag && len(data) > maxPictureDownload && strings.HasPrefix(http.DetectContentType(data), "image/")
 	switch {
-	case !canFile:
+	case !canFile && !big:
 		return "no es una imagen que se pueda guardar (tipo no admitido o más de 4 MB)"
 	case len(data) == 0:
 		return "llegó vacío"
@@ -361,8 +379,13 @@ func rewriteLinks(body string, links []textLink, byLink map[string]*wanted, file
 				done = l.bang + 1
 			}
 		case linkHTMLImage:
-			if !w.picture {
-				continue
+			if !w.picture { // no se puede ver en la página: en su sitio va el enlace para descargarla
+				open := strings.LastIndex(strings.ToLower(body[done:l.start]), "<img")
+				end := strings.IndexByte(body[l.end:], '>')
+				if !w.asTag || open < 0 || end < 0 || strings.IndexByte(body[l.end:l.end+end], '\n') >= 0 {
+					continue
+				}
+				from, to, with = done+open, l.end+end+1, "["+mdText(w.name)+"]("+w.path+")"
 			}
 		case linkDest:
 			if w.picture && !files {

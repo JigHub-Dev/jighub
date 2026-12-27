@@ -24,18 +24,27 @@ pub fn chunk_ends(content: &[u8]) -> Vec<u32> {
     }
     let mut ends = Vec::new();
     let (mut start, mut line) = (0, 0);
-    for next in content.iter().enumerate().filter(|(_, b)| **b == b'\n').map(|(i, _)| i + 1) {
+    loop {
+        // No line that ends before the minimum can cut: go to the last of them.
+        let skip = (start + MIN_CHUNK - 1).min(content.len());
+        if let Some(at) = content[line.min(skip)..skip].iter().rposition(|&b| b == b'\n') {
+            line += at + 1;
+        }
+        let Some(at) = content[line..].iter().position(|&b| b == b'\n') else { break };
+        let next = line + at + 1;
         if next - start > MAX_CHUNK && line > start {
             ends.push(line as u32);
             start = line;
         }
         // The chance of a cut grows with the length of the line, so the average does not depend on it.
-        let hash = content[line..next].iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        });
-        if next - start >= MIN_CHUNK && ((hash >> 16) % (AVG_CHUNK - MIN_CHUNK) as u64) < (next - line) as u64 {
-            ends.push(next as u32);
-            start = next;
+        if next - start >= MIN_CHUNK {
+            let hash = content[line..next].iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            });
+            if (hash >> 16) % ((AVG_CHUNK - MIN_CHUNK) as u64) < (next - line) as u64 {
+                ends.push(next as u32);
+                start = next;
+            }
         }
         line = next;
     }

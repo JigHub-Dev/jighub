@@ -90,6 +90,7 @@ var purgeLeaves = map[string]string{
 	"agent_questions":          "pregunta corta de un agente y la respuesta de una persona: no son conversación; quien tiene los ajustes del proyecto la borra con sus avisos (issues.EraseQuestion) y todas se borran con el proyecto",
 	"incident_notes":           "notas de un incidente: su autora borra la suya; eliminar para siempre no pasa por ellas",
 	"migration_notes":          "notas de una migración: sin vía de eliminar",
+	"project_upload_excluded":  "rutas y motivos, recortados, de los archivos que la subida del código dejó fuera; los manda el programa de quien puede ajustar el proyecto: no son conversación ni se copian de ella ni a otro sitio, y se van con el proyecto",
 	"pull_imports":             "título del pull request en su origen",
 	"reports":                  "lo que escribe quien reporta; target_label puede llevar el título de una discusión",
 	"appeals":                  "lo que escribe quien apela",
@@ -185,6 +186,7 @@ var noConversationText = strings.Fields(`
 	status_subscribers status_subscription_requests topic_follows agent_token_usage code_searches user_issue_views
 	agent_transfers installation_keys org_agent_ceiling project_deletions proposal_settings client_versions issue_filter_alerts
 	org_former_members token_sightings jigd_cortes jigd_emitidos
+	gallery_topics
 	land_diary_cursor trunk_index_state project_text release_notices_pending release_fixes_pending request_undos request_undo_steps
 	waiting_snoozes`)
 

@@ -28,7 +28,7 @@ import (
 const closeAccountPath = "/ajustes/borrar"
 
 func init() {
-	vbase.AuditLabels[audit.AccountDeleted] = textos.CuentasDatosAuditBorroCuenta.En(idioma.ES)
+	vbase.AuditText(audit.AccountDeleted, textos.CuentasDatosAuditBorroCuenta)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET "+closeAccountPath, s.acct(s.whenClosingOpen(s.closeAccountPage)))
 		g.HandleFunc("POST "+closeAccountPath, s.acct(s.whenClosingOpen(s.fresh(s.closeAccountPost))))

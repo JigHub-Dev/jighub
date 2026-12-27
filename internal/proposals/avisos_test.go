@@ -100,7 +100,7 @@ func TestProposalNoticesLinkAndComments(t *testing.T) {
 		t.Fatalf("aviso de comentario a la autora: %+v", in)
 	}
 	// Quien comenta no recibe nada de lo suyo y, como ya contestó, el aviso de propuesta abierta deja de estar pendiente.
-	if n, _ := e.q.CountOpenNotifications(e.ctx, e.owner.ID); n != 0 {
+	if n := dbtest.Avisos(t, e.q, e.owner.ID); n != 0 {
 		t.Fatalf("quien contesta no la tiene pendiente: %d", n)
 	}
 	for _, r := range e.inbox(t, e.owner) {

@@ -279,9 +279,10 @@ func (c *changes) newID(ref trunkRef) int64 {
 	return id
 }
 
-// declaredKind: lo subido con jig se guarda como `import`, pero en una versión es un cambio o una reversión.
+// declaredKind: lo subido con jig (desde otro jig o desde git) se guarda como `import`, pero en una versión es un cambio o una
+// reversión.
 func declaredKind(r store.TrunkIndex) store.TrunkIndex {
-	if r.DeclaredAt.Valid {
+	if r.DeclaredAt.Valid || r.Kind == "import" && r.Task == jigd.UploadTask {
 		r.Kind = "land"
 		if r.OfTx != nil {
 			r.Kind = "revert"

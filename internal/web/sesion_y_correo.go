@@ -22,10 +22,10 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/seguridad/sesion", s.acct(s.fresh(s.sessionLimitSave)))
 		g.HandleFunc("POST /orgs/{org}/seguridad/correo-dominio", s.acct(s.fresh(s.mailDomainSave)))
 	})
-	vbase.AuditLabels[audit.OrgSessionLimitSet] = "Limitó la duración de la sesión"
-	vbase.AuditLabels[audit.OrgSessionLimitOff] = "Quitó el límite de duración de la sesión"
-	vbase.AuditLabels[audit.OrgMailDomainOn] = "Limitó los avisos por correo a sus dominios verificados"
-	vbase.AuditLabels[audit.OrgMailDomainOff] = "Dejó de limitar los avisos por correo por dominio"
+	vbase.AuditText(audit.OrgSessionLimitSet, textos.CuentasRegistroAudOrgSessionLimitSet)
+	vbase.AuditText(audit.OrgSessionLimitOff, textos.CuentasRegistroAudOrgSessionLimitOff)
+	vbase.AuditText(audit.OrgMailDomainOn, textos.CuentasRegistroAudOrgMailDomainOn)
+	vbase.AuditText(audit.OrgMailDomainOff, textos.CuentasRegistroAudOrgMailDomainOff)
 }
 
 func (s *Server) sessionLimitSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

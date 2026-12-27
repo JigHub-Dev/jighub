@@ -26,6 +26,17 @@ func init() {
 	})
 }
 
+// expiredLast ordena las sesiones caducadas al final, sin tocar el orden de las demás.
+func expiredLast(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case b:
+		return -1
+	}
+	return 1
+}
+
 func (s *Server) devicesViewer(r *http.Request, c accounts.Caller) aparatos.Viewer {
 	v := aparatos.Viewer{Actor: c.Actor, IP: c.IP}
 	if tok := sessionToken(r); tok != "" {
@@ -50,7 +61,7 @@ func (s *Server) deviceGroups(ctx context.Context, v aparatos.Viewer) ([]vcuenta
 			continue
 		}
 		if len(out) == 0 || out[len(out)-1].Handle != x.Handle {
-			out = append(out, vcuentas.DeviceGroup{Handle: x.Handle, Own: own})
+			out = append(out, vcuentas.DeviceGroup{Handle: x.Handle, Own: own, Managed: x.Managed && x.Agent})
 		}
 		out[len(out)-1].Items = append(out[len(out)-1].Items, x)
 	}

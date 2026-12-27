@@ -36,6 +36,7 @@ var (
 	CuentasConectarNoRegistraSola           = t("This installation doesn’t register applications by itself. Register one in", "Esta instalación no registra aplicaciones sola. Registra una en")
 	CuentasConectarDesarrollador            = t("Developer", "Desarrollador")
 	CuentasConectarPublicaConRetorno        = t("public, with the redirect address", "pública, con la dirección de retorno")
+	CuentasConectarConEstosPermisos         = t("and these permissions checked (Claude Code asks for all of them):", "y estos permisos marcados (Claude Code los pide todos):")
 	CuentasConectarDespuesEjecuta           = t("Then run", "Después ejecuta")
 	CuentasConectarDentroDeClaude           = t("inside Claude Code.", "dentro de Claude Code.")
 	CuentasConectarHerramientasQueRecibe    = t("Tools it receives", "Herramientas que recibe")

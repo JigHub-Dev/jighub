@@ -25,6 +25,13 @@ Después de cambiar una variable hay que reiniciar jighub.
 
 En la nube no salen la dirección con TLS, el primer proyecto ni las invitaciones.
 
+Para unir una propuesta de otra persona, jig tiene que dejar que jighub anote quién la escribió (`act_as`). Con `JIGHUB_JIGD_URL` (compose, Helm, Coolify) ya va en cada token y no hay que configurar nada. Con `JIGHUB_JIGD_SOCKET` hay que añadir al `jigd.toml` de jigd el usuario del sistema con el que corre jighub y reiniciar jigd:
+
+```toml
+[delegates]
+allow = ["usuario-de-jighub"]
+```
+
 ## Lo borrado de verdad
 
 De fábrica (`JIGHUB_PURGA=contar`) no se elimina nada de forma definitiva: se cuenta lo que se eliminaría. Si al arrancar tras restaurar un respaldo vuelve algo que se había eliminado, no se borra: queda apartado (la cuenta no entra, la imagen no se sirve, un proyecto con textos eliminados queda cerrado) y se avisa a la administración, que decide en «Borrados restaurados». Con `JIGHUB_PURGA=borrar` se eliminan los comentarios que borró quien los escribió, pasados 30 días.

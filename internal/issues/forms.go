@@ -475,7 +475,7 @@ func (t Template) Compose(a Answers) (string, map[string]string) {
 	return t.ComposeIn(textos.IssuesEEspanol(), a)
 }
 
-// ComposeIn es Compose con los errores en el idioma de ctx. El cuerpo es el mismo en los dos.
+// ComposeIn es Compose en el idioma de ctx: los errores y lo que se escribe de un campo sin respuesta.
 func (t Template) ComposeIn(ctx context.Context, a Answers) (string, map[string]string) {
 	body, errs := t.DraftIn(ctx, a)
 	if len(errs) > 0 {
@@ -503,6 +503,9 @@ func (t Template) DraftIn(ctx context.Context, a Answers) (string, map[string]st
 		if msg != nil {
 			errs[f.ID] = msg(ctx)
 			answer = f.blank(vals)
+		}
+		if answer == EmptyAnswer {
+			answer = textos.IssuesERespVacia.T(ctx)
 		}
 		sections = append(sections, "### "+f.Label+"\n\n"+answer)
 	}

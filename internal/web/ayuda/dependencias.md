@@ -40,6 +40,8 @@ Para arreglar uno, sube la versión y entra el cambio: el aviso se cierra solo. 
 
 Si la página dice que un ecosistema aún no se ha revisado, que no salgan avisos de sus paquetes no significa nada. Pasa los primeros minutos después de que un proyecto lo estrene, mientras llega su base, y cuando la instalación tiene `JIGHUB_OSV=off`. La base de un ecosistema que ningún proyecto usa se quita a los siete días.
 
+Un proyecto archivado no se recalcula: la página enseña lo último que se calculó y la fecha de la base de fallos con la que se comparó. Lo publicado después no se revisa.
+
 ## Al revisar un cambio
 
 Si una propuesta toca un archivo de bloqueo, su página trae el panel **Dependencias**: al pulsar, dice qué paquetes añade, quita o cambia de versión y, si puedes entrar cambios, qué fallos conocidos trae y cuáles arregla. En un `@N`, el botón **Dependencias que cambia** hace lo mismo, y al comparar dos `@N`, **Dependencias que cambian** da todo lo que cambió entre ellos (útil para las notas de una versión). Desde la [terminal](/ayuda/terminal), `{{terminal}} dependencias revisar org/proyecto --propuesta N` (o `--cambio @N`, con `--desde @N` para un tramo). Es información para revisar: no impide unir.

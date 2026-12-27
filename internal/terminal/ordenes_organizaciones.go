@@ -49,9 +49,9 @@ func sinVerOrganizaciones(u cuenta) bool {
 	return len(u.Orgs) == 0 && u.Token != nil && !slices.Contains(u.Token.Permissions, "org.read")
 }
 
-func sinOrgRead(base string) string {
-	return "No se puede decir en qué organizaciones estás: esta sesión no lleva el permiso «org.read». Entra de nuevo («" +
-		terminalid.Nombre + " entrar " + base + "») y, en la página que aprueba, marca «Ver tus organizaciones y quiénes son sus miembros»."
+func (p *peticion) sinOrgRead(base string) string {
+	return p.tr("No se puede decir en qué organizaciones estás: esta sesión no lleva el permiso «org.read». Entra de nuevo («") +
+		terminalid.Nombre + " entrar " + base + p.tr("») y, en la página que aprueba, marca «Ver tus organizaciones y quiénes son sus miembros».")
 }
 
 func (p *peticion) organizaciones() error {
@@ -59,23 +59,34 @@ func (p *peticion) organizaciones() error {
 	if err != nil {
 		return err
 	}
-	vacio := "No eres miembro de ninguna organización."
+	vacio := p.tr("No aparece ninguna organización: o no eres miembro de ninguna, o la tuya exige inicio de sesión único (SSO) y falta autorizar este token en la web, en /orgs/<identificador>/autorizaciones.")
 	// Sin «org.read» la lista llega vacía seas de las que seas: no se dice que no estás en ninguna.
 	if datos, err := p.api(http.MethodGet, "/api/v1/user", nil, nil); err == nil {
 		var u cuenta
 		if json.Unmarshal(datos, &u) == nil && sinVerOrganizaciones(u) {
 			if s, err := p.sesionVigente(""); err == nil {
-				vacio = sinOrgRead(s.Servidor)
+				vacio = p.sinOrgRead(s.Servidor)
 			}
 		}
 	}
-	return lista(p, "/api/v1/orgs", q, vacio, func(o struct {
+	return listaDeLoMio(p, "/api/v1/orgs", q, vacio, func(o struct {
 		Slug string `json:"slug"`
 		Name string `json:"name"`
 		Role string `json:"role"`
 	}) {
-		p.di("%s", partes(linea(o.Slug), enClaroRol(o.Role), linea(o.Name)))
+		p.di("%s", partes(linea(o.Slug), p.enClaroRol(o.Role), linea(o.Name)))
 	})
+}
+
+// recursosDelPlan dice con palabras cada recurso de «usage»; uno que no esté aquí sale con su clave.
+var recursosDelPlan = map[string]string{
+	"members":         "miembros e invitaciones pendientes",
+	"projects":        "proyectos",
+	"agents":          "agentes",
+	"tokens_per_user": "tokens vigentes por cuenta",
+	"storage_mb":      "espacio en MB",
+	"audit_days":      "días de auditoría guardados",
+	"runs_month":      "ejecuciones de este mes",
 }
 
 func (p *peticion) organizacionVer() error {
@@ -99,27 +110,35 @@ func (p *peticion) organizacionVer() error {
 		} `json:"usage"`
 		Discussions string `json:"discussions_project"`
 	}) {
-		p.di("%s", partes(linea(o.Slug), linea(o.Name), enClaroRol(o.Role)))
+		p.di("%s", partes(linea(o.Slug), linea(o.Name), p.enClaroRol(o.Role)))
 		if o.Plan != nil {
-			topes := "sin topes aplicados"
+			topes := p.tr("sin topes aplicados")
 			if o.Plan.Enforced {
-				topes = "con topes"
+				topes = p.tr("con topes")
 			}
-			p.di("Plan: %s (%s, %s)", linea(o.Plan.Name), enClaraF(o.Plan.Status), topes)
+			p.di("Plan: %s (%s, %s)", p.tr(linea(o.Plan.Name)), p.enClaraF(o.Plan.Status), topes)
 		}
 		for _, k := range slices.Sorted(maps.Keys(o.Usage)) {
 			u := o.Usage[k]
-			usado, tope, sobra := "sin dato", "sin límite", ""
+			usado, tope, sobra := p.tr("sin dato"), p.tr("sin límite"), ""
 			if u.Used != nil {
 				usado = n10(uint64(max(*u.Used, 0)))
 			}
 			if u.Limit != nil {
-				tope = "límite " + n10(uint64(max(*u.Limit, 0)))
+				palabra := "límite "
+				if k == "audit_days" { // el tope es de consulta: lo guardado no se borra
+					palabra = "se pueden consultar "
+				}
+				tope = p.tr(palabra) + n10(uint64(max(*u.Limit, 0)))
 			}
 			if u.Over {
-				sobra = "pasado del límite"
+				sobra = p.tr("pasado del límite")
 			}
-			p.di("  %s", partes(linea(k)+": "+usado, tope, sobra))
+			nombre := p.tr(recursosDelPlan[k])
+			if nombre == "" {
+				nombre = linea(k)
+			}
+			p.di("  %s", partes(nombre+": "+usado, tope, sobra))
 		}
 		if o.Discussions != "" {
 			p.di("Sus discusiones están en %s/%s.", linea(o.Slug), linea(o.Discussions))
@@ -157,7 +176,7 @@ func (p *peticion) organizacionMiembros() error {
 		Kind   string `json:"kind"`
 		Role   string `json:"role"`
 	}) {
-		p.di("%s", partes("@"+linea(m.Handle), linea(m.Kind), enClaroRol(m.Role), linea(m.Name)))
+		p.di("%s", partes("@"+linea(m.Handle), linea(m.Kind), p.enClaroRol(m.Role), linea(m.Name)))
 	})
 }
 
@@ -184,7 +203,7 @@ func (p *peticion) organizacionInvitaciones() error {
 			p.di("No hay invitaciones sin contestar.")
 		}
 		for _, i := range rows {
-			p.di("%s", partes(linea(i.ID), "@"+linea(i.Handle), enClaroRol(i.Role), "vence "+i.Expires.Format("2006-01-02")))
+			p.di("%s", partes(linea(i.ID), "@"+linea(i.Handle), p.enClaroRol(i.Role), "vence "+i.Expires.Format("2006-01-02")))
 		}
 	})
 }
@@ -230,7 +249,7 @@ func (p *peticion) organizacionExternos() error {
 		}
 		var accesos []string
 		for _, a := range x.Access {
-			t := linea(a.Project) + " (" + enClaroRol(a.Role)
+			t := linea(a.Project) + " (" + p.enClaroRol(a.Role)
 			if a.ExpiresAt != nil {
 				t += ", hasta " + fecha(*a.ExpiresAt)
 			}
@@ -249,10 +268,10 @@ func (p *peticion) organizacionProyectos() error {
 	if err != nil {
 		return err
 	}
-	vacio := "No ves ningún proyecto de esa organización."
+	vacio := p.tr("No ves ningún proyecto de esa organización.")
 	if v := p.valores["buscar"]; v != "" {
 		q.Set("q", v)
-		vacio = "Ningún proyecto que veas coincide."
+		vacio = p.tr("Ningún proyecto que veas coincide.")
 	}
 	return lista(p, ruta, q, vacio, func(x struct {
 		Org         string `json:"org"`
@@ -261,7 +280,7 @@ func (p *peticion) organizacionProyectos() error {
 		Visibility  string `json:"visibility"`
 		Role        string `json:"role"`
 	}) {
-		p.di("%s", partes(linea(x.Org)+"/"+linea(x.Slug), enClaroVisibilidad(x.Visibility), enClaroRol(x.Role), linea(x.Description)))
+		p.di("%s", partes(linea(x.Org)+"/"+linea(x.Slug), p.enClaroVisibilidad(x.Visibility), p.enClaroRol(x.Role), linea(x.Description)))
 	})
 }
 
@@ -305,10 +324,10 @@ func (p *peticion) organizacionReglas() error {
 		}
 		p.di("El visto bueno cae con una versión nueva: %s", siNo(x.Dismiss))
 		p.di("Conversaciones resueltas para unir: %s", siNo(x.Resolved))
-		p.di("Vida máxima de un token: %s", diasDeToken(x.MaxTokenDays))
+		p.di("Vida máxima de un token: %s", p.enUnidad(diasDeToken(x.MaxTokenDays)))
 		p.di("Segundo paso o passkey obligatorio: %s", siNo(x.StrongAuth))
 		p.di("Miembros solo de sus dominios verificados: %s", siNo(x.OwnDomain))
-		p.di("Duración máxima de la sesión web: %s", horasDeSesion(x.SessionHours))
+		p.di("Duración máxima de la sesión web: %s", p.enUnidad(horasDeSesion(x.SessionHours)))
 		p.di("Avisos por correo solo a sus dominios verificados: %s", siNo(x.MailOwnDomain))
 	})
 }

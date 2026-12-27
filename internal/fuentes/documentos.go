@@ -66,10 +66,20 @@ func names(o Objetivo) []string {
 	return out
 }
 
-func nameMatcher(names []string) (*codesearch.Matcher, error) {
-	alts := make([]string, len(names))
-	for i, n := range names {
-		alts[i] = whole(n)
+// written es un nombre escrito como código: `Total`, `precios.Total()` o Total(. Suelto sería cualquier palabra.
+func written(name string) string {
+	q := regexp.QuoteMeta(name)
+	return "`(?:[\\w.]+\\.)?" + q + "(?:\\(\\))?`|\\b" + q + "\\("
+}
+
+// nameMatcher reconoce los nombres como palabra entera y los de inside solo escritos como código.
+func nameMatcher(names, inside []string) (*codesearch.Matcher, error) {
+	alts := make([]string, 0, len(names)+len(inside))
+	for _, n := range names {
+		alts = append(alts, whole(n))
+	}
+	for _, n := range inside {
+		alts = append(alts, written(n))
 	}
 	return codesearch.Compile(codesearch.Options{Pattern: strings.Join(alts, "|"), Regex: true, CaseSensitive: true})
 }
@@ -99,7 +109,7 @@ func (s *Service) documents() Proveedor {
 		if c.Objetivo.Path == "" {
 			return nil, nil
 		}
-		m, err := nameMatcher(names(c.Objetivo))
+		m, err := nameMatcher(names(c.Objetivo), c.Dentro)
 		if err != nil { // una ruta que no cabe en una búsqueda
 			return nil, ErrParcial
 		}
@@ -150,7 +160,8 @@ func (s *Service) repoDocs(ctx context.Context, c Consulta, m *codesearch.Matche
 	slices.SortStableFunc(files, func(a, b codesearch.File) int { return int(int64(b.LastTx) - int64(a.LastTx)) })
 	partial := len(files) > maxDocFiles
 	files = files[:min(len(files), maxDocFiles)]
-	res, err := codesearch.Search(ctx, s.DB, codesearch.Request{Project: p.ID, Files: files, Matcher: m, Limit: docsWall})
+	res, err := codesearch.Search(ctx, s.DB, codesearch.Request{Project: p.ID, Files: files, Matcher: m, Limit: docsWall,
+		Second: codesearch.SecondFor(s.JD, p.JigdProject, tx, o.Trunk, codesearch.Filters{}, len(snap.Files))})
 	if errors.Is(err, codesearch.ErrBusy) || errors.Is(err, codesearch.ErrQuota) {
 		return nil, ErrParcial
 	}
@@ -186,6 +197,10 @@ func (s *Service) repoDocs(ctx context.Context, c Consulta, m *codesearch.Matche
 			e.Lineas = strconv.Itoa(n)
 		}
 		f.URL, _ = enlaceweb.Direccion("", e)
+		// Un Markdown se enseña pintado, sin líneas: a la línea que lo nombra se llega en su código.
+		if ext := strings.ToLower(path.Ext(h.Path)); n > 0 && (ext == ".md" || ext == ".markdown") {
+			f.URL = strings.Replace(f.URL, "#", "?fuente=1#", 1)
+		}
 		out = append(out, f)
 	}
 	return out, partialIf(partial)
@@ -230,7 +245,7 @@ func (s *Service) wikiPages(ctx context.Context, c Consulta, m *codesearch.Match
 	partial := false
 	var hits []store.SearchWikiPagesRow
 	var slugs []string
-	for _, name := range names(c.Objetivo) {
+	for _, name := range append(names(c.Objetivo), c.Dentro...) {
 		patterns, first := wiki.Terms(`"` + name + `"`)
 		if len(name) < 2 || len(patterns) == 0 {
 			continue

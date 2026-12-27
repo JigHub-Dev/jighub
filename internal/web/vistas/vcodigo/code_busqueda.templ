@@ -224,7 +224,8 @@ templ textFacets(facets []Facet) {
 			<span class="mut">{ facetLabel(ctx, g.Label) }:</span>
 			for _, it := range g.Items {
 				<a href={ templ.SafeURL(it.Href) }>{ it.Text }</a>
-				<span class="mut">{ it.Files } </span>
+				<span class="mut">{ it.Files }</span>
+				{ " " }
 			}
 		</p>
 	}
@@ -460,7 +461,7 @@ func hitLabel(ctx context.Context, n int, hit bool) string {
 // textSave guarda la búsqueda, ceñida a este proyecto, para que avise de lo nuevo (busquedas_guardadas.go).
 templ textSave(vm TextVM) {
 	<form method="post" action="/ajustes/busquedas">
-		<input type="hidden" name="q" value={ vm.savedQuery() }/>
+		<input type="hidden" name="q" value={ vm.savedQuery(ctx) }/>
 		if vm.Regex {
 			<input type="hidden" name="re" value="1"/>
 		}

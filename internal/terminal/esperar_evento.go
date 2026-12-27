@@ -64,9 +64,9 @@ func (p *peticion) esperarEvento() error {
 	if err != nil {
 		return err
 	}
-	falta := "un evento nuevo"
+	falta := p.tr("un evento nuevo")
 	if len(tipos) > 0 {
-		falta = "un evento " + strings.Join(tipos, " o ")
+		falta = p.tr("un evento ") + strings.Join(tipos, " o ")
 	}
 	cursor := p.valores["desde"]
 	seguir := func() { p.di("Para seguir: esperar evento %s --desde %s", linea(p.args[0]), linea(cursor)) }
@@ -143,7 +143,7 @@ func (p *peticion) pintaEventoEsperado(e eventoEsperado) {
 		sobre = append(sobre, linea(d.Subject.Kind)+" "+linea(d.Subject.Key))
 	}
 	if d.Page > 0 {
-		sobre = append(sobre, "página "+strconv.FormatInt(d.Page, 10))
+		sobre = append(sobre, p.tr("página ")+strconv.FormatInt(d.Page, 10))
 	}
 	if d.Name != "" {
 		sobre = append(sobre, linea(d.Name))

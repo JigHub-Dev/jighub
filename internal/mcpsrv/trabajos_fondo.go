@@ -68,7 +68,7 @@ func (s *session) instanceJobsRetry(ctx context.Context, in instanceJobsIn) (str
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("Puestos otra vez en la cola: %d. No se pudieron: %d.", out.Retried, out.Failed)
+	t.line(s.dice("Puestos otra vez en la cola: %d. No se pudieron: %d."), out.Retried, out.Failed)
 	if out.Failed > 0 && out.Retried == 0 {
 		return "", errors.New(t.finish())
 	}

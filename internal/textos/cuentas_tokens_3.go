@@ -72,6 +72,7 @@ var (
 	CuentasTokensNoRetieneQue    = t("what lands directly with jig (agents or your terminal) or from git (mirror, import or push): that lands and is only flagged afterwards.", "lo que entra directo con jig (agentes o tu terminal) ni desde git (espejo, importación o push): eso entra y solo se avisa después.")
 	CuentasTokensTampocoMira     = t("It also doesn’t look at binaries, files over 1 MiB,", "Tampoco mira binarios, archivos de más de 1 MiB,")
 	CuentasTokensNiDependencias  = t("or dependency files: a key there gets in without notice.", "ni archivos de dependencias: una clave ahí entra sin aviso.")
+	CuentasTokensAlcance         = t("Holding and the [scan] rules in jig.toml check the code that comes in; proposals are only checked by the [scan] rules. Neither one checks issues, comments, the wiki, attachments or packages.", "La retención y las reglas [scan] de jig.toml miran el código que entra; las propuestas solo las miran las reglas [scan]. Ninguna de las dos mira issues, comentarios, la wiki, adjuntos ni paquetes.")
 	CuentasTokensGuardarAjustes  = t("Save settings", "Guardar ajustes")
 	CuentasTokensHistoriaMirada  = t("History checked", "Historia mirada")
 	CuentasTokensClavesSinResolv = t("Unresolved keys", "Claves sin resolver")

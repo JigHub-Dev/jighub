@@ -17,7 +17,7 @@ import (
 )
 
 // NextStep es lo que se le pide a quien propone cuando su propuesta choca.
-const NextStep = "Sube una versión nueva («Subir una versión») que repita el cambio en esos archivos sobre principal como está ahora." // idioma: no (API; la web usa RevisionPropuestasSiguientePaso)
+const NextStep = "Sube una versión nueva con tu cambio hecho sobre principal como está ahora («Subir una versión»; con jh, «jh propuesta version»)." // idioma: no (API; la web usa RevisionPropuestasSiguientePaso)
 
 // Clash es un archivo que no entra limpio.
 type Clash struct {
@@ -94,7 +94,9 @@ func clashesOf(conflicts []jigd.Conflict) []Clash {
 	out := make([]Clash, 0, len(conflicts))
 	for _, c := range conflicts {
 		why := textos.RevisionAgentesChoqueAmbos.En(idioma.ES)
-		switch {
+		switch said := c.Reason(); {
+		case said != "":
+			why = said
 		case c.TheirsHash == "":
 			why = textos.RevisionAgentesChoqueBorradoTronco.En(idioma.ES)
 		case c.MineHash == "":

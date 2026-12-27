@@ -13,6 +13,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/db"
 	"jighub/internal/espacio"
 	"jighub/internal/jigd"
 	"jighub/internal/quota"
@@ -54,39 +55,63 @@ func (s *Server) spaceAccount(ctx context.Context, u store.User, o espacio.Owner
 	projects := map[uuid.UUID]store.Project{}
 	slugs := map[uuid.UUID]string{}
 	var orgSlugs []string
-	for _, id := range ov.Orgs {
-		if only != nil && !slices.Contains(only, id) {
+	// Las organizaciones, y lo que quien mira puede en cada proyecto, se leen a la vez (db.Juntas): las idas a la base no
+	// crecen con los proyectos.
+	ids := ov.Orgs
+	if only != nil {
+		ids = slices.DeleteFunc(slices.Clone(ids), func(id uuid.UUID) bool { return !slices.Contains(only, id) })
+	}
+	orgRows := make([]store.Organization, len(ids))
+	var reads []func(context.Context) error
+	for i, id := range ids {
+		reads = append(reads, func(ctx context.Context) (err error) { orgRows[i], err = s.q.GetOrg(ctx, id); return err })
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
+		return vadmin.EspacioCuenta{}, nil, err
+	}
+	for i, id := range ids {
+		slugs[id] = orgRows[i].Slug
+		orgSlugs = append(orgSlugs, orgRows[i].Slug)
+	}
+	type permitted struct {
+		full        store.Project
+		read, erase bool
+	}
+	seen := make([]permitted, len(ov.Projects))
+	reads = nil
+	for i, p := range ov.Projects {
+		if slugs[p.OrgID] == "" {
 			continue
 		}
-		org, err := s.q.GetOrg(ctx, id)
-		if err != nil {
-			return vadmin.EspacioCuenta{}, nil, err
-		}
-		slugs[id] = org.Slug
-		orgSlugs = append(orgSlugs, org.Slug)
+		reads = append(reads, func(ctx context.Context) error {
+			full, err := s.q.GetProjectByID(ctx, p.ID)
+			if err != nil {
+				return err
+			}
+			seen[i].full = full
+			seen[i].read = s.authz.Can(ctx, actor, authz.ProjectRead, authz.ProjectRes(full))
+			seen[i].erase = seen[i].read && !ov.WithoutRepos && s.authz.Can(ctx, actor, authz.ProjectDelete, authz.ProjectRes(full))
+			return nil
+		})
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
+		return vadmin.EspacioCuenta{}, nil, err
 	}
 	var shown int64
 	repo := quota.Code
 	if ov.Stale { // sin jig, la copia para `git clone` va junta con el código
 		repo = quota.Repos
 	}
-	for _, p := range ov.Projects {
-		if slugs[p.OrgID] == "" {
+	for i, p := range ov.Projects {
+		if !seen[i].read {
 			continue
 		}
-		full, err := s.q.GetProjectByID(ctx, p.ID)
-		if err != nil {
-			return vadmin.EspacioCuenta{}, nil, err
-		}
-		if !s.authz.Can(ctx, actor, authz.ProjectRead, authz.ProjectRes(full)) {
-			continue
-		}
-		projects[p.ID] = full
+		projects[p.ID] = seen[i].full
 		if ov.WithoutRepos {
 			continue
 		}
 		f := vadmin.EspacioFila{Name: p.OrgSlug + "/" + p.Slug, Href: "/" + p.OrgSlug + "/" + p.Slug, Detail: textos.OrgCCodigoHistorial.T(ctx), Bytes: p.Bytes - p.Mirror, Class: repo}
-		if s.authz.Can(ctx, actor, authz.ProjectDelete, authz.ProjectRes(full)) {
+		if seen[i].erase {
 			f.Action, f.ActionHref = textos.OrgCBorrarProyecto.T(ctx), f.Href+"/ajustes/avanzado#bor-t"
 		}
 		shown += f.Bytes
@@ -203,14 +228,17 @@ func (s *Server) spaceAccounts(ctx context.Context, u store.User) ([]vadmin.Espa
 	}
 	var owners []espacio.Owner
 	owned := map[espacio.Owner][]store.ListOrgsForUserRow{}
-	for _, org := range orgs {
-		if org.Role != string(authz.RoleOwner) {
-			continue
-		}
-		o, err := s.space.OwnerOf(ctx, org.ID)
-		if err != nil {
-			return nil, err
-		}
+	orgs = slices.DeleteFunc(orgs, func(o store.ListOrgsForUserRow) bool { return o.Role != string(authz.RoleOwner) })
+	ids := make([]uuid.UUID, len(orgs))
+	for i, org := range orgs {
+		ids[i] = org.ID
+	}
+	of, err := s.space.OwnersOf(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, org := range orgs {
+		o := of[i]
 		if o == mine {
 			continue
 		}

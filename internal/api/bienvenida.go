@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 )
 
@@ -65,7 +66,9 @@ func (a *API) accountFirstSteps(w http.ResponseWriter, r *http.Request, c caller
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer tu cuenta.")
 		return
 	}
-	steps, err := a.accountSteps(r.Context(), u)
+	// Los títulos salen en el idioma que se pide, como los errores (idioma_errores.go).
+	lang := a.LanguageOf(r.Context(), c.actor.ID, r.Header.Get("Accept-Language"))
+	steps, err := a.accountSteps(idioma.Con(r.Context(), string(lang)), u)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los datos de tu cuenta.")
 		return

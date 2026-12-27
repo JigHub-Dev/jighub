@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"jighub/internal/proposals"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -12,7 +13,7 @@ import (
 // quedar a la vista.
 func TestConChoqueSeVeElContenidoQueElAvisoAnuncia(t *testing.T) {
 	vm := vbase.PropFormVM{Mode: "derivado"}
-	if msg := avisoChoque(context.Background(), &vm, []string{"a.go"}); vm.Mode != "archivo" || !strings.Contains(msg, "a.go") {
+	if msg := avisoChoque(context.Background(), &vm, []proposals.FileContent{{Path: "a.go"}}); vm.Mode != "archivo" || !strings.Contains(msg, "a.go") {
 		t.Errorf("modo %q, aviso %q", vm.Mode, msg)
 	}
 }

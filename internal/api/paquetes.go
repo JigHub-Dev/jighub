@@ -215,7 +215,7 @@ func (a *API) pkgOrgList(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 func (a *API) writePackage(w http.ResponseWriter, r *http.Request, org store.Organization, p store.Project, pkg packages.Package) {
-	vs, err := a.pkg.Pkgs.Versions(r.Context(), pkg.ID)
+	vs, err := a.pkg.Pkgs.VersionsToShow(r.Context(), pkg)
 	if err != nil {
 		pkgFail(w, err)
 		return

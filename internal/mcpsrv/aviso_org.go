@@ -57,7 +57,7 @@ func (s *session) setOrgAnnouncement(ctx context.Context, in setOrgAnnouncementI
 			return "", err
 		}
 		t := newText(ctx, textInput{})
-		t.line("Aviso quitado.")
+		t.line("%s", s.dice("Aviso quitado."))
 		return t.finish(), nil
 	}
 	var out struct {
@@ -67,6 +67,6 @@ func (s *session) setOrgAnnouncement(ctx context.Context, in setOrgAnnouncementI
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("Aviso publicado, hasta %s.", t.inline(out.Ends, 40))
+	t.line(s.dice("Aviso publicado, hasta %s."), t.inline(out.Ends, 40))
 	return t.finish(), nil
 }

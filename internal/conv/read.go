@@ -171,7 +171,8 @@ type Backlink struct {
 	Title       string
 	KindLabel   string // «cambio», «issue»
 	OtherProj   string // nombre del proyecto si no es el mismo
-	FromComment bool
+	FromComment bool // escrita en un comentario o en una descripción, no en el motivo de un cambio
+	InDescription bool
 }
 
 // Entry es una entrada de la línea de tiempo: un hilo, un evento, una referencia entrante o un tramo sin cargar.
@@ -349,6 +350,7 @@ func (s *Service) assemble(ctx context.Context, sub Subject, v Viewer, d convDat
 		}
 		conv.Entries = append(conv.Entries, Entry{At: t.Root.CreatedAt, Thread: t})
 	}
+	var mergedAs []string // los @N con que se unió esta propuesta
 	for _, e := range events {
 		ev := Event{ID: e.ID, Kind: e.Kind, Actor: Author{Kind: e.ActorKind, Name: e.ActorName}, At: e.CreatedAt.Time, Data: map[string]any{}}
 		_ = json.Unmarshal(e.Data, &ev.Data)
@@ -364,12 +366,19 @@ func (s *Service) assemble(ctx context.Context, sub Subject, v Viewer, d convDat
 				ForgetTitles(ev.Data)
 			}
 		}
+		if tx, ok := ev.Data["tx"].(float64); ok && ev.Kind == "proposal_merged" {
+			mergedAs = append(mergedAs, strconv.FormatFloat(tx, 'f', 0, 64))
+		}
 		conv.Entries = append(conv.Entries, Entry{At: ev.At, Event: &ev})
 	}
 	var readable []store.ListRefsToRow
 	for _, b := range backs {
 		if !CanRead(seeing(ctx, b.SourceOrgID), sub.Project.ID, b.ProjectID) {
 			continue // la referencia viene de un proyecto que quien mira no puede leer
+		}
+		// El cambio con que se unió la nombra en su motivo: ya lo dice «unió la propuesta como @N».
+		if b.SourceKind == "land" && b.CommentID == nil && b.ProjectID == sub.Project.ID && slices.Contains(mergedAs, b.SourceKey) {
+			continue
 		}
 		readable = append(readable, b)
 	}
@@ -437,7 +446,7 @@ func (s *Service) backlink(sub Subject, b store.ListRefsToRow) *Backlink {
 	if !ok {
 		return &Backlink{At: b.CreatedAt.Time, Label: b.SourceKind + " " + b.SourceKey}
 	}
-	bl := &Backlink{At: b.CreatedAt.Time, Label: k.Ref(b.SourceKey), KindLabel: k.Label, FromComment: b.CommentID != nil}
+	bl := &Backlink{At: b.CreatedAt.Time, Label: k.Ref(b.SourceKey), KindLabel: k.Label, FromComment: b.CommentID != nil, InDescription: b.InDescription}
 	bl.Href = "/" + sub.Project.OrgSlug + "/" + b.SourceSlug + k.Path(b.SourceKey)
 	if b.ProjectID != sub.Project.ID {
 		bl.Label = b.SourceSlug + bl.Label
@@ -451,6 +460,7 @@ func (s *Service) backlink(sub Subject, b store.ListRefsToRow) *Backlink {
 }
 
 func (s *Service) comment(ctx context.Context, c store.ConvComment, res *Resolver, reacts []store.ListReactionsRow, v Viewer) Comment {
+	c.Body = s.descripcionVista(ctx, c, c.Body)
 	out := Comment{ID: c.ID, Author: Author{Kind: c.AuthorKind, Name: c.AuthorName, ID: c.AuthorID}, CreatedAt: c.CreatedAt.Time, Rev: int(c.Rev), Deleted: c.DeletedAt.Valid, Pending: c.PendingBy != nil, Purged: c.PurgedAt.Valid}
 	if c.EditedAt.Valid {
 		t := c.EditedAt.Time
@@ -505,6 +515,11 @@ func (s *Service) comment(ctx context.Context, c store.ConvComment, res *Resolve
 		}
 		// Sin hueco para pintar llega el texto plano (md.ErrBusy): se enseña igual.
 		if html, _ := md.RenderRichWith([]byte(c.Body), res, o); html != "" {
+			// La conversación de un cambio se ve en varias páginas, a distinta altura: la ruta relativa no vale en ellas.
+			if c.SubjectKind == landSubject {
+				base := `="` + res.proj.Base() + `/cambio/-/`
+				html = strings.ReplaceAll(strings.ReplaceAll(html, `="-/imagen/`, base+`imagen/`), `="-/archivo/`, base+`archivo/`)
+			}
 			out.HTML = html
 		}
 	}
@@ -648,6 +663,7 @@ func (s *Service) History(ctx context.Context, commentID uuid.UUID, proj Project
 		if r.PurgedAt.Valid {
 			rv.PurgedAt, rv.PurgedBy = &r.PurgedAt.Time, deref(r.PurgedBy)
 		} else {
+			r.Body = s.descripcionVista(ctx, c, r.Body)
 			rv.HTML, _ = md.RenderRichWith([]byte(r.Body), res, md.RichOptions{Ctx: ctx, IDPrefix: "h" + strconv.Itoa(int(r.Rev)) + "-"})
 			rv.Raw = r.Body
 		}

@@ -425,6 +425,7 @@ var (
 	IssuesIImpTope                = idioma.Nuevo1[string]("A limit was reached: %s. What’s imported so far is already in the project; the rest was left out.", "Se llegó a un tope: %s. Lo importado hasta aquí ya está en el proyecto; lo demás quedó fuera.")
 	IssuesIImpSeQueda             = idioma.Nuevo1[string]("%s What was imported so far stays in the project.", "%s Lo importado hasta aquí se queda en el proyecto.")
 	IssuesIImpOmReacciones        = idioma.Nuevo2[int, string]("the reactions of %d issues from %s, which couldn’t be read: they came in with only the ones the list gives", "las reacciones de %d issues de %s, que no se pudieron leer: entraron solo con las que da la lista")
+	IssuesIImpOmSinNotas          = idioma.Nuevo2[int, string]("the comments of %d issues from %s, which doesn’t give them without a token: import again with a token to bring them", "los comentarios de %d issues de %s, que no los da sin token: vuelve a importar con un token para traerlos")
 	IssuesIImpOmAsignados         = idioma.Nuevo2[int, string]("the assignees of %d issues, which stayed only as text because they aren’t a member who can read the project: “%s”", "los asignados de %d issues, que quedaron solo como texto porque no son un miembro que pueda leer el proyecto: «%s»")
 	IssuesIImpOmTipo              = idioma.Nuevo2[int, string]("the type of %d issues, which came in without a type because there’s none here with that name: “%s”", "el tipo de %d issues, que entraron sin tipo porque aquí no hay uno con ese nombre: «%s»")
 	IssuesIImpOmRecortados        = idioma.Nuevo3[string, int, string]("the end of the texts from %s that didn’t fit in %d KiB with their origin note, which came in trimmed: %s", "el final de los textos de %s que no cabían en %d KiB con su nota de procedencia, que entraron recortados: %s")
@@ -693,7 +694,7 @@ var (
 
 // Issues que se repiten.
 var (
-	IssuesIRepTitulo            = t("Repeating issues", "Issues que se repiten")
+	IssuesIRepTitulo            = t("Recurring issues", "Issues que se repiten")
 	IssuesIRepIntro             = t("jighub creates the issue every day, week or month, in the name of whoever asked for it. Times are UTC.", "jighub crea el issue cada día, cada semana o cada mes, a nombre de quien lo pidió. Las horas son UTC.")
 	IssuesIRepComoFunciona      = t("How it works", "Cómo funciona")
 	IssuesIRepUltima            = t("Last and next run, and run now", "Última y próxima vez, y lanzar ahora")

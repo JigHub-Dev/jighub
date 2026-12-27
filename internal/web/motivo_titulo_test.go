@@ -36,7 +36,8 @@ func TestTitleMotives(t *testing.T) {
 
 	const merged = "Unir [jh-0123456789ab] (propuesta #2 de @ana, unida por @beto)"
 	cases := []struct{ in, want string }{
-		{merged, "Saludo · " + merged},
+		{merged, "Saludo · de la propuesta #2"},
+		{merged + " (injerto de propuesta/2-r1@4)", "Saludo · de la propuesta #2"},
 		{"reparado tras la reversión @7: " + merged, "Saludo · reparado tras la reversión @7: " + merged},
 		{"Copia de prueba [jh-0123456789ab] (propuesta #2, versión 1)", "Saludo · Copia de prueba [jh-0123456789ab] (propuesta #2, versión 1)"},
 		{"Propuesta #2", "Propuesta #2: Saludo"},

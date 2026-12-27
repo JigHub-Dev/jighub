@@ -33,7 +33,7 @@ func AgentReachText(ctx context.Context, x *aparatos.AgentSummary) string {
 	}
 	var names []string
 	for _, a := range all[:min(len(all), agentReachShown)] {
-		names = append(names, a.Name+" ("+strings.ToLower(a.Role.Label())+")")
+		names = append(names, a.Name+" ("+strings.ToLower(a.Role.LabelIn(ctx))+")")
 	}
 	text := textos.RevisionAgentesResumenLlega.T(ctx, strings.Join(names, ", "))
 	if n := len(all) - agentReachShown; n > 0 {

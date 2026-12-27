@@ -26,7 +26,8 @@ Code identifiers and comments are mostly Spanish, mixed with English.
 
 The interface is in English and Spanish. What decides, in order: the choice saved in the account, the one made in this browser
 (a cookie), the browser's `Accept-Language`, and otherwise English. The selector posts to `/idioma`, and `<html lang>` carries
-the result.
+the result. A new account is saved with the language its sign-up was shown in, so that its e-mail and notifications use
+it; accounts made from the server terminal or by SCIM start with no choice.
 
 - Texts are Go values in `internal/textos`, one file per area, each declared with both languages. A missing one does not
   compile.
@@ -92,6 +93,10 @@ The build has a size budget per kind of page, in gzip KB, set in `PRESUPUESTO`:
 | work pages (diff, editor, board) | 150 | 60 |
 
 The build fails when a page goes over. `PAGINAS` says which islands each page can load; `ALUSARLA` lists what loads only on use. An island in neither is measured as its own normal page.
+
+## CSS before the first paint
+
+`app.css` is one file, but a first visit does not wait for it. On a full page load without it in cache, `render` puts inside the HTML only the rules of `app.css` that can match that document (`internal/web/estilos`: a rule is left out when it needs a class or an id the document does not have), in the same order. The whole sheet follows as `<link media="print">`, which does not block painting; `web/src/js/estilos.js` switches it on when it arrives and sets the `jighub_css` cookie with its file name. From then on pages link it as usual, from cache. htmx responses and island mounting wait for the sheet, so nothing that arrives later is painted without it. Pages declare nothing: a new class only needs its rule. `TestCadaPaginaLlevaDentroElCSSQueUsa` caps the inline size per page and fails if a class in use is missing its rule. Script that adds elements at load time should wait for `estilosListos`, and the classes it puts on server content go in `deGuiones`, so their rules are inline and they stay styled when the sheet is slow or fails. In that case (failed, or more than 10 s) a boosted navigation is a full page load instead of a swap, so the new page brings its own rules.
 
 ## Rules a screen must follow
 

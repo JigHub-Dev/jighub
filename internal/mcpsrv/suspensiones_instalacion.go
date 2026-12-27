@@ -32,5 +32,5 @@ func (s *session) suspendInstanceAccount(ctx context.Context, in suspendInstance
 	if err := s.call(ctx, http.MethodPost, "/api/v1/instance/accounts/"+url.PathEscape(handle)+"/suspend", map[string]string{"reason": in.Reason}, nil); err != nil {
 		return "", err
 	}
-	return "Cuenta @" + handle + " suspendida.", nil
+	return s.dice("Cuenta @") + handle + s.dice(" suspendida."), nil
 }

@@ -10,7 +10,7 @@ import (
 
 templ areaOwner(o community.AreaOwner) {
 	if o.Profile {
-		<a href={ templ.SafeURL("/" + o.User) }>{ "@" + o.User }</a>
+		<a href={ templ.SafeURL("/u/" + o.User) }>{ "@" + o.User }</a>
 	} else {
 		<span>{ "@" + o.User }</span>
 	}

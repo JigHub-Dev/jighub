@@ -26,6 +26,7 @@ func TestGuardia(t *testing.T) {
 		{"por IP", publica, "", "GET", "10.0.0.7:8080", "/", false},
 		{"sonda por IP: listo", publica, "", "GET", "10.0.0.7:8080", "/listo", true},
 		{"sonda por IP: salud", publica, "", "HEAD", "10.0.0.7:8080", "/salud", true},
+		{"sonda por IP: vida", publica, "", "GET", "10.0.0.7:8080", "/salud/vivo", true},
 		{"claves que pide jigd por el nombre del servicio", publica, "", "GET", "jighub:8080", "/.well-known/jwks.json", true},
 		{"métricas por el nombre del servicio", publica, "", "GET", "jighub:8080", "/metrics", true},
 		{"escribir en una ruta de sonda no es sondear", publica, "", "POST", "paginas-ejemplo.net", "/salud", false},

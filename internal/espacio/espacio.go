@@ -23,6 +23,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -242,8 +243,22 @@ func cross(ctx context.Context) context.Context {
 
 // OwnerOf dice de quién es el espacio que gasta una organización.
 func (s *Service) OwnerOf(ctx context.Context, org uuid.UUID) (Owner, error) {
+	return s.ownerOf(cross(ctx), store.New(s.pool), org)
+}
+
+// OwnersOf es OwnerOf de varias organizaciones, preguntando a la vez (db.Juntas). Llamar sin transacción abierta.
+func (s *Service) OwnersOf(ctx context.Context, orgs []uuid.UUID) ([]Owner, error) {
 	ctx = cross(ctx)
-	q := store.New(s.pool)
+	q := store.New(db.Joined{Pool: s.pool})
+	out := make([]Owner, len(orgs))
+	reads := make([]func(context.Context) error, len(orgs))
+	for i, org := range orgs {
+		reads[i] = func(ctx context.Context) (err error) { out[i], err = s.ownerOf(ctx, q, org); return err }
+	}
+	return out, db.Juntas(ctx, reads...)
+}
+
+func (s *Service) ownerOf(ctx context.Context, q *store.Queries, org uuid.UUID) (Owner, error) {
 	l, err := s.quota.Limits(ctx, q, org)
 	if err != nil {
 		return Owner{}, err
@@ -593,7 +608,7 @@ func (s *Service) settle(ctx context.Context, o Owner, add int64, then func(cont
 		} else {
 			full = s.installationExceeded(ctx, q, st, add)
 		}
-		if err := save(ctx, q, st); err != nil {
+		if err := save(ctx, tx, st); err != nil {
 			return st, err
 		}
 		if err := s.commitPledged(ctx, tx, o); err != nil {
@@ -613,7 +628,7 @@ func (s *Service) settle(ctx context.Context, o Owner, add int64, then func(cont
 		st.Attachments += add
 	}
 	if !w.idle {
-		if err := save(ctx, q, st); err != nil {
+		if err := save(ctx, tx, st); err != nil {
 			return st, err
 		}
 	}
@@ -645,11 +660,24 @@ func (st *State) adopt(measured State) {
 	}
 }
 
-// save anota lo medido y los topes puestos.
-func save(ctx context.Context, q *store.Queries, st State) error {
+// enCola apunta en un lote lo que se escribe con él, en vez de mandarlo.
+type enCola struct {
+	store.DBTX
+	lote *pgx.Batch
+}
+
+func (c enCola) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.lote.Queue(sql, args...)
+	return pgconn.CommandTag{}, nil
+}
+
+// save anota lo medido y los topes puestos, todos en una ida.
+func save(ctx context.Context, tx pgx.Tx, st State) error {
 	if st.WithoutRepos {
 		return nil
 	}
+	lote := &pgx.Batch{}
+	q := store.New(enCola{tx, lote})
 	for _, p := range st.Projects {
 		if !p.measured {
 			continue
@@ -659,7 +687,10 @@ func save(ctx context.Context, q *store.Queries, st State) error {
 			return err
 		}
 	}
-	return nil
+	if lote.Len() == 0 {
+		return nil
+	}
+	return tx.SendBatch(ctx, lote).Close()
 }
 
 // activeFor es cuánto se sigue considerando «en marcha» un proyecto que cambió, y activeWeight cuántas partes del hueco recibe
@@ -1159,23 +1190,22 @@ func (s *Service) Overview(ctx context.Context, o Owner) (Overview, error) {
 		return Overview{}, err
 	}
 	out := Overview{State: st}
-	rows, err := q.ListReleaseStorage(ctx, st.Orgs)
-	if err != nil {
+	var rows []store.ListReleaseStorageRow
+	var packages []store.ListPackageStorageRow
+	var runs []store.ListRunStorageRow
+	qj := store.New(db.Joined{Pool: s.pool})
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { rows, err = qj.ListReleaseStorage(ctx, st.Orgs); return err },
+		func(ctx context.Context) (err error) { packages, err = qj.ListPackageStorage(ctx, st.Orgs); return err },
+		func(ctx context.Context) (err error) { runs, err = qj.ListRunStorage(ctx, st.Orgs); return err },
+	); err != nil {
 		return Overview{}, err
 	}
 	for _, r := range rows {
 		out.Releases = append(out.Releases, ReleaseSize{ProjectID: r.ProjectID, Tag: r.Tag, Files: int(r.Files), Bytes: r.Bytes})
 	}
-	packages, err := q.ListPackageStorage(ctx, st.Orgs)
-	if err != nil {
-		return Overview{}, err
-	}
 	for _, r := range packages {
 		out.Packages = append(out.Packages, PackageSize{ProjectID: r.ProjectID, Format: r.Format, Name: r.Name, Versions: int(r.Files), Bytes: r.Bytes})
-	}
-	runs, err := q.ListRunStorage(ctx, st.Orgs)
-	if err != nil {
-		return Overview{}, err
 	}
 	for _, r := range runs {
 		out.Runs = append(out.Runs, RunSize{ProjectID: r.ProjectID, Runs: int(r.Runs), Bytes: r.Bytes})

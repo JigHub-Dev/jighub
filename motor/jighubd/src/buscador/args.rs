@@ -5,6 +5,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 const CONSULTA: usize = 500;
+const EXPRESION: usize = 64 << 10;
+const RUTAS: usize = 5000;
+const RUTAS_BYTES: usize = 1 << 20;
+const TEXTOS: usize = 10;
+const TEXTO: usize = 200;
 const GLOBS: usize = 10;
 const GLOB: usize = 200;
 /// Una ruta no pasa de esto.
@@ -39,11 +44,19 @@ struct Crudo {
     #[serde(default)]
     exclude: Vec<String>,
     #[serde(default)]
+    paths: Vec<String>,
+    #[serde(default)]
+    all: Vec<String>,
+    #[serde(default)]
+    none: Vec<String>,
+    #[serde(default)]
     kind: Clase,
     max_files: Option<u64>,
     max_lines: Option<u64>,
     per_file: Option<u64>,
     context: Option<u64>,
+    #[serde(default)]
+    totals: bool,
     after: Option<String>,
     deadline_ms: Option<u64>,
 }
@@ -56,11 +69,15 @@ pub(super) struct Pedido {
     pub word: bool,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
+    pub paths: Vec<String>,
+    pub all: Vec<String>,
+    pub none: Vec<String>,
     pub kind: Clase,
     pub max_files: u64,
     pub max_lines: u64,
     pub per_file: u64,
     pub context: u64,
+    pub totals: bool,
     pub after: Option<String>,
     pub deadline_ms: u64,
 }
@@ -80,7 +97,12 @@ pub(super) fn leer(args: &Value) -> Result<Pedido, JigError> {
     let c = Crudo::deserialize(args).map_err(|_| mal())?;
     let globs = c.include.iter().chain(&c.exclude);
     if c.query.is_empty()
-        || c.query.len() > CONSULTA
+        || c.query.len() > if c.regex { EXPRESION } else { CONSULTA }
+        || c.paths.len() > RUTAS
+        || c.paths.iter().map(String::len).sum::<usize>() > RUTAS_BYTES
+        || c.all.len() > TEXTOS
+        || c.none.len() > TEXTOS
+        || c.all.iter().chain(&c.none).any(|t| t.is_empty() || t.len() > TEXTO)
         || c.include.len() > GLOBS
         || c.exclude.len() > GLOBS
         || globs.into_iter().any(|g| g.is_empty() || g.len() > GLOB)
@@ -106,7 +128,11 @@ pub(super) fn leer(args: &Value) -> Result<Pedido, JigError> {
         word: c.word,
         include: c.include,
         exclude: c.exclude,
+        paths: c.paths,
+        all: c.all,
+        none: c.none,
         kind: c.kind,
+        totals: c.totals,
         after: c.after,
     })
 }

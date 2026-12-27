@@ -1,61 +1,62 @@
 package api
 
 import (
-	"bytes"
-	"net/http"
-	"strings"
+	"context"
+	"errors"
+	"log/slog"
 
 	"jighub/internal/histlineas"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/tope"
 )
 
-// GET …/blame?follow_moves=true: las líneas que un cambio movió tal cual pasan a quien las escribió (internal/histlineas/movidas.go),
-// como enseña la web. Se puede combinar con skip_formatting, que va primero.
+// GET …/blame da el mismo autor que la web: las líneas que un cambio movió tal cual pasan a quien las escribió, y las que
+// devolvió una reversión, a quien las había escrito antes de lo revertido (internal/histlineas). Va después de skip_formatting.
 
-// followMovedLines reescribe los tramos de out. Si nada se movió, lo deja como está. false: ya respondió.
-func (a *API) followMovedLines(w http.ResponseWriter, r *http.Request, p store.Project, br jigd.BlameResult, out *blameJSON) bool {
-	release, free := histlineas.MoveGate.Acquire(r.Context())
-	if !free {
-		w.Header().Set("Retry-After", "5")
-		fail(w, http.StatusServiceUnavailable, "server_busy", "Hay demasiados cálculos de autoría a la vez; reintenta en unos segundos.")
-		return false
-	}
-	defer release()
-	data, _, err := a.t.JD.ReadFile(r.Context(), p.JigdProject, br.Tx, br.Path, histlineas.MaxFile)
-	if err != nil {
-		a.failJD(w, err)
-		return false
-	}
-	if bytes.IndexByte(data, 0) >= 0 {
-		return true
-	}
-	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	lineTx := make([]uint64, len(lines))
-	was := make([]blameRangeJSON, len(lines))
+// maxFollowed es lo que puede ocupar en memoria lo seguido que se guarda, para la API y para la web.
+const maxFollowed = 32 << 20
+
+// Followed es donde se guarda lo seguido: la web usa el mismo, así cada versión se calcula una vez.
+func (a *API) Followed() *histlineas.Results { return a.followed }
+
+// followLines reescribe los tramos de out; si nada se movió ni volvió, los deja como están. Quien llama ya comprobó que se puede
+// leer el proyecto, en esta petición. Como en la web, lo que no se pueda seguir queda como lo dio jig y out.Partial lo dice.
+func (a *API) followLines(ctx context.Context, p store.Project, br jigd.BlameResult, out *blameJSON) {
+	lineTx := make([]uint64, br.Lines)
+	was := make([]blameRangeJSON, br.Lines)
 	for _, rg := range out.Ranges {
-		for l := max(rg.From, 1); l <= rg.To && l <= len(lines); l++ {
+		for l := max(rg.From, 1); l <= rg.To && l <= br.Lines; l++ {
 			was[l-1] = rg
 			if rg.Tx != nil {
 				lineTx[l-1] = *rg.Tx
 			}
 		}
 	}
-	res, err := histlineas.FollowMoves(r.Context(), histlineas.Saved(r.Context(), a.d.Q, a.t.JD, p), p.JigdProject, histlineas.MoveInput{Path: br.Path, Renamed: br.RenamedFrom, Lines: lines, LineTx: lineTx})
-	if err != nil {
-		a.failJD(w, err)
-		return false
+	res, err := a.follow(ctx, p, br, lineTx, readMemory)
+	if err != nil || len(res.LineTx) != len(lineTx) {
+		if err != nil && !errors.Is(err, histlineas.ErrBusy) {
+			slog.WarnContext(ctx, "api: no se pudo seguir la autoría", "proyecto", p.Slug, "error", err)
+		}
+		out.Partial = true
+		return
 	}
+	out.Partial = res.Cut
 	if !res.Any() {
-		return true
+		return
 	}
 	out.Ranges = out.Ranges[:0]
-	for i := range lines {
+	for i := range lineTx {
 		j := was[i]
 		if o := res.From[i]; o.By > 0 {
 			j = blameRange(res.Info[res.LineTx[i]])
-			by := o.By
-			j.Skipped, j.MovedIn, j.MovedFrom = was[i].Skipped, &by, o.Path
+			by, undid := o.By, o.Undid
+			j.Skipped = was[i].Skipped
+			if undid > 0 {
+				j.RestoredIn, j.RevertedChange = &by, &undid
+			} else {
+				j.MovedIn, j.MovedFrom = &by, o.Path
+			}
 		}
 		if n := len(out.Ranges); n > 0 && sameRange(out.Ranges[n-1], j) {
 			out.Ranges[n-1].To = i + 1
@@ -64,11 +65,32 @@ func (a *API) followMovedLines(w http.ResponseWriter, r *http.Request, p store.P
 		j.From, j.To = i+1, i+1
 		out.Ranges = append(out.Ranges, j)
 	}
-	return true
+}
+
+// follow sigue lo movido y lo devuelto de una autoría; lineTx es el cambio que jig da a cada línea y held, la memoria que la
+// petición ya apartó.
+func (a *API) follow(ctx context.Context, p store.Project, br jigd.BlameResult, lineTx []uint64, held int64) (histlineas.MoveResult, error) {
+	v := histlineas.Version{Path: br.Path, Tx: br.Tx, Renamed: br.RenamedFrom, LineTx: lineTx}
+	if jigd.TrunkOf(ctx) != "" {
+		v.Times = make([]int64, len(br.Ranges))
+		for i, rg := range br.Ranges {
+			v.Times[i] = rg.TimeUnixMs
+		}
+	}
+	return a.followed.Follow(ctx, a.d.Q, a.t.JD, p, v, func(cctx context.Context) ([]byte, func(), error) {
+		// La petición ya apartó lo suyo; lo que falta para seguir, sin esperar con eso en la mano.
+		free, ok := tope.Heavy.TryLend(histlineas.MoveMemory - held)
+		if !ok {
+			return nil, nil, histlineas.ErrBusy
+		}
+		data, _, err := a.t.JD.ReadFile(cctx, p.JigdProject, br.Tx, br.Path, histlineas.MaxFile)
+		return data, free, err
+	}, nil)
 }
 
 // sameRange dice si dos líneas seguidas van en el mismo tramo.
 func sameRange(a, b blameRangeJSON) bool {
 	same := func(x, y *uint64) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return same(a.Tx, b.Tx) && same(a.Skipped, b.Skipped) && same(a.MovedIn, b.MovedIn) && a.MovedFrom == b.MovedFrom
+	return same(a.Tx, b.Tx) && same(a.Skipped, b.Skipped) && same(a.MovedIn, b.MovedIn) && a.MovedFrom == b.MovedFrom &&
+		same(a.RestoredIn, b.RestoredIn)
 }

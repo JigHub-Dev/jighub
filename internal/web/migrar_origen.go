@@ -25,7 +25,7 @@ func termsFor(ctx context.Context, origin, label string) vcodigo.MigrateTerms {
 	case "gitea":
 		return vcodigo.MigrateTerms{
 			Pulls:       "pull requests",
-			RepoExample: "https://codeberg.org/organizacion/proyecto",
+			RepoExample: textos.ProyectoAjustesCodebergEj.T(ctx),
 			RepoHint:    textos.EntregaDMigGiteaRepo.T(ctx),
 			TokenHint:   textos.EntregaDMigGiteaToken.T(ctx) + tokenKept,
 			ServerHint:  textos.EntregaDMigGiteaServer.T(ctx),
@@ -56,5 +56,5 @@ func (s *Server) onboardingPolicy() onboarding.Policy {
 
 // pullHint es lo que se explica de la pieza de pull requests en el formulario de cada origen.
 func pullHint(ctx context.Context, origin string) string {
-	return textos.EntregaDMigHintPulls.T(ctx, migrate.PullWord(origin))
+	return textos.EntregaDMigHintPulls.T(ctx, migrate.PullWord(origin)) + " " + textos.EntregaDMigHintOpenPulls.T(ctx)
 }

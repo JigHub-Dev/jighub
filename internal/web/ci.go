@@ -40,16 +40,16 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/identidad-ci/{id}/borrar", s.acct(s.ciOrgDelete))
 		g.HandleFunc("POST /orgs/{org}/identidad-ci/{id}/confirmar", s.acct(s.ciOrgConfirm))
 	})
-	for k, v := range map[string]string{
-		audit.CITrustCreated:   textos.ProyectoAjustesAuditCiCreada.En(idioma.ES),
-		audit.CITrustConfirmed: textos.ProyectoAjustesAuditCiConfirmada.En(idioma.ES),
-		audit.CITrustExpired:   textos.ProyectoAjustesAuditCiCaducada.En(idioma.ES),
-		audit.CITrustUpdated:   textos.ProyectoAjustesAuditCiCambiada.En(idioma.ES),
-		audit.CITrustDeleted:   textos.ProyectoAjustesAuditCiBorrada.En(idioma.ES),
-		audit.CITrustTested:    textos.ProyectoAjustesAuditCiProbada.En(idioma.ES),
-		audit.CIExchange:       textos.ProyectoAjustesAuditCiCanje.En(idioma.ES),
+	for k, v := range map[string]idioma.Texto{
+		audit.CITrustCreated:   textos.ProyectoAjustesAuditCiCreada,
+		audit.CITrustConfirmed: textos.ProyectoAjustesAuditCiConfirmada,
+		audit.CITrustExpired:   textos.ProyectoAjustesAuditCiCaducada,
+		audit.CITrustUpdated:   textos.ProyectoAjustesAuditCiCambiada,
+		audit.CITrustDeleted:   textos.ProyectoAjustesAuditCiBorrada,
+		audit.CITrustTested:    textos.ProyectoAjustesAuditCiProbada,
+		audit.CIExchange:       textos.ProyectoAjustesAuditCiCanje,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 
@@ -112,14 +112,14 @@ func (s *Server) ciVM(r *http.Request, c accounts.Caller, t accounts.CITarget, b
 		names[p.ID.String()] = p.Name
 	}
 	for _, e := range evs {
-		row := vcodigo.CIEventRow{At: e.At, Label: vbase.AuditLabel(e.Action), Policy: e.Policy, Subject: e.Subject, Denied: e.Result == audit.Denied}
+		row := vcodigo.CIEventRow{At: e.At, Label: vbase.AuditLabelIn(ctx, e.Action), Policy: e.Policy, Subject: e.Subject, Denied: e.Result == audit.Denied}
 		if row.Policy == "" {
 			row.Policy = names[e.Resource]
 		}
 		vm.Events = append(vm.Events, row)
 	}
 	for _, a := range citrust.Offered {
-		vm.Perms = append(vm.Perms, vcodigo.CIPermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: a == authz.ProjectRead})
+		vm.Perms = append(vm.Perms, vcodigo.CIPermOpt{Action: string(a), Label: authz.ActionLabelIn(ctx, a), Checked: a == authz.ProjectRead})
 	}
 	project := ""
 	if t.Project != nil {

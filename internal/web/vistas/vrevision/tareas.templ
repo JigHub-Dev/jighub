@@ -56,7 +56,7 @@ templ tareaFicha(vm TareasVM, row TareaRow) {
 			@ui.Flash("aviso", textos.RevisionTroncoNoSePuedeEjecutar.T(ctx, row.Def.Problem))
 		}
 		if row.Def.DeployWarning() != "" {
-			@ui.Flash("aviso", row.Def.DeployWarning())
+			@ui.Flash("aviso", row.Def.DeployWarningIn(ctx))
 		}
 		if row.Def.Run != "" {
 			<pre tabindex="0" role="region" aria-label={ textos.RevisionTroncoOrdenDe.T(ctx, row.Def.Name) }><code>{ row.Def.Run }</code></pre>
@@ -173,6 +173,7 @@ templ tareaAceptacion(vm TareasVM, row TareaRow) {
 // El formulario de ejecutar lo atiende ejecuciones.go.
 templ tareaEjecutar(vm TareasVM, row TareaRow) {
 	<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/tareas/ejecutar") }>
+		<button type="submit" disabled hidden></button>
 		<input type="hidden" name="task" value={ row.Def.Name }/>
 		<input type="hidden" name="tx" value={ strconv.FormatUint(vm.Tx, 10) }/>
 		for _, p := range row.Def.Params {

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/tope"
 )
@@ -41,6 +42,7 @@ type bufWriter struct {
 
 	// Dónde mirar si un proyecto o una organización no está, según quién llama (errores_accionables.go).
 	noProjectHint, noOrgHint string
+	lang                     func() idioma.Lengua            // el de quien lee los errores (idioma_errores.go); nil: español
 	policy                   func() (string, *policyDetails) // la política que dejó fuera (politicas_noes.go)
 	agent                    bool                            // quien llama es un agente: un cupo lleno se le pide a su responsable
 	ask                      func() *askHow                  // cómo dejarle la petición a quien responde, si aquí puede
@@ -173,7 +175,7 @@ func (b *bufWriter) flush(w http.ResponseWriter, r *http.Request) {
 	}
 	// El mux contesta 405 en texto plano: se dice igual que los demás errores.
 	if status == http.StatusMethodNotAllowed && !strings.HasPrefix(h.Get("Content-Type"), "application/json") {
-		body, _ = json.Marshal(errorBody(h.Get("X-Request-Id"), "method_not_allowed", "Ese método no existe en esta ruta."))
+		body, _ = json.Marshal(errorBody(h.Get("X-Request-Id"), "method_not_allowed", said(b, "Ese método no existe en esta ruta.")))
 		h.Set("Content-Type", "application/json; charset=utf-8")
 	}
 	cacheable := (r.Method == http.MethodGet || r.Method == http.MethodHead) && status == http.StatusOK && len(body) > 0

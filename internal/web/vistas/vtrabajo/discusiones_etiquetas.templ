@@ -17,7 +17,7 @@ templ discussionLabels(vm vbase.DiscussionVM) {
 			if len(vm.Labels) > 0 {
 				<ul class="etqs" role="list" aria-label={ textos.ComunEtiquetas.T(ctx) }>
 					for _, l := range vm.Labels {
-						<li><a class="etq-enlace" href={ templ.SafeURL(discLabelHref(vm.Ref, l.Name)) } title={ textos.IssuesDDiscVerConEtiqueta.T(ctx, l.Name) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
+						<li><a class="etq-enlace" href={ templ.SafeURL(discLabelHref(vm.Ref, l.Name)) } title={ textos.IssuesDDiscVerConEtiqueta.T(ctx, textos.NombreEtiqueta(ctx, l.Name)) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
 					}
 				</ul>
 			}
@@ -33,7 +33,7 @@ templ discussionLabels(vm vbase.DiscussionVM) {
 										<form method="post" action={ templ.SafeURL(vm.Base + "/etiquetas") }>
 											<input type="hidden" name="accion" value="quitar"/>
 											<input type="hidden" name="etiqueta" value={ l.ID.String() }/>
-											<button class="boton-icono" type="submit" aria-label={ textos.IssuesDDiscQuitarEtiqueta.T(ctx, l.Name) }>@ui.Icon("x")</button>
+											<button class="boton-icono" type="submit" aria-label={ textos.IssuesDDiscQuitarEtiqueta.T(ctx, textos.NombreEtiqueta(ctx, l.Name)) }>@ui.Icon("x")</button>
 										</form>
 									</li>
 								}
@@ -44,7 +44,7 @@ templ discussionLabels(vm vbase.DiscussionVM) {
 								<label class="sr" for="disc-etq">{ textos.IssuesDDiscEtiquetaPoner.T(ctx) }</label>
 								<select class="entrada" id="disc-etq" name="etiqueta">
 									for _, l := range vm.Available {
-										<option value={ l.ID.String() }>{ l.Name }</option>
+										<option value={ l.ID.String() }>{ textos.NombreEtiqueta(ctx, l.Name) }</option>
 									}
 								</select>
 								<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.IssuesDDiscPoner.T(ctx) }</button>
@@ -65,7 +65,7 @@ templ discussionRowLabels(vm DiscussionsVM, d DiscRow) {
 	if len(d.Labels) > 0 {
 		<ul class="etqs disc-etqs-fila" role="list" aria-label={ textos.ComunEtiquetas.T(ctx) }>
 			for _, l := range d.Labels {
-				<li><a class="etq-enlace" href={ templ.SafeURL(discHref(vm.withLabel(l.Name), vm.Active, vm.State, vm.Sort)) } title={ textos.IssuesDDiscVerConEtiqueta.T(ctx, l.Name) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
+				<li><a class="etq-enlace" href={ templ.SafeURL(discHref(vm.withLabel(l.Name), vm.Active, vm.State, vm.Sort)) } title={ textos.IssuesDDiscVerConEtiqueta.T(ctx, textos.NombreEtiqueta(ctx, l.Name)) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
 			}
 		</ul>
 	}
@@ -74,8 +74,8 @@ templ discussionRowLabels(vm DiscussionsVM, d DiscRow) {
 // discussionLabelFilter es el menú «Etiqueta» de la lista y, con una elegida, cómo quitarla.
 templ discussionLabelFilter(vm DiscussionsVM) {
 	if vm.Label != "" {
-		<a class="disc-cat disc-etq-activa" aria-current="true" href={ templ.SafeURL(discHref(vm.withLabel(""), vm.Active, vm.State, vm.Sort)) } aria-label={ textos.IssuesDDiscQuitarFiltroEtq.T(ctx, vm.Label) }>
-			<span>{ textos.IssuesDDiscEtiquetaCon.T(ctx, vm.Label) }</span>
+		<a class="disc-cat disc-etq-activa" aria-current="true" href={ templ.SafeURL(discHref(vm.withLabel(""), vm.Active, vm.State, vm.Sort)) } aria-label={ textos.IssuesDDiscQuitarFiltroEtq.T(ctx, textos.NombreEtiqueta(ctx, vm.Label)) }>
+			<span>{ textos.IssuesDDiscEtiquetaCon.T(ctx, textos.NombreEtiqueta(ctx, vm.Label)) }</span>
 			@ui.Icon("x")
 		</a>
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -66,13 +67,14 @@ func (s *session) inviteLinks(ctx context.Context, in inviteLinkInput) (string, 
 		t.line("%s (%d usos; id %s). La dirección solo se enseña ahora.", out.URL, out.Uses, out.ID)
 	case "list":
 		var out []struct {
-			ID     string   `json:"id"`
-			Role   string   `json:"role"`
-			State  string   `json:"state"`
-			Uses   int      `json:"uses"`
-			Used   int      `json:"used"`
-			Joined []string `json:"joined"`
-			Until  string   `json:"access_expires_at"`
+			ID      string    `json:"id"`
+			Role    string    `json:"role"`
+			State   string    `json:"state"`
+			Uses    int       `json:"uses"`
+			Used    int       `json:"used"`
+			Joined  []string  `json:"joined"`
+			Expires time.Time `json:"expires_at"`
+			Until   string    `json:"access_expires_at"`
 		}
 		if err := s.call(ctx, http.MethodGet, path, nil, &out); err != nil {
 			return "", err
@@ -81,7 +83,14 @@ func (s *session) inviteLinks(ctx context.Context, in inviteLinkInput) (string, 
 			t.line("No hay enlaces.")
 		}
 		for _, l := range out {
-			t.line("%s %s %s %d/%d %s", l.ID, enclaro.Rol(l.Role), enClaro(l.State), l.Used, l.Uses, strings.Join(l.Joined, ", "))
+			state := enClaro(l.State)
+			switch l.State {
+			case "active":
+				state += " (vence " + l.Expires.UTC().Format("2006-01-02") + ")"
+			case "expired":
+				state += " (el " + l.Expires.UTC().Format("2006-01-02") + ")"
+			}
+			t.line("%s %s %s %d/%d %s", l.ID, enclaro.Rol(l.Role), state, l.Used, l.Uses, strings.Join(l.Joined, ", "))
 			if l.Until != "" {
 				t.line("  su acceso caduca: %s", l.Until)
 			}

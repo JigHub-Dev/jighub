@@ -1,18 +1,21 @@
 package vrevision
 
 import (
+	"context"
+
 	"jighub/internal/presupuesto"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
-	"strconv"
 )
 
-func AgentDayLine(d *vbase.AgentDay) string {
-	out := strconv.Itoa(d.Changes) + " en 24 h"
+// AgentDayLine resume el día de un agente en la lista: cambios, revertidos y tokens declarados.
+func AgentDayLine(ctx context.Context, d *vbase.AgentDay) string {
+	out := textos.CuentasEntrarAgenteCambios.T(ctx, d.Changes)
 	if d.Reverted > 0 {
-		out += " · " + vbase.Plural(d.Reverted, "revertido", "revertidos")
+		out += " · " + textos.CuentasEntrarAgenteRevertidos.T(ctx, d.Reverted)
 	}
 	if d.Tokens > 0 {
-		out += " · " + presupuesto.Count(d.Tokens) + " tokens hoy"
+		out += " · " + textos.CuentasEntrarAgenteTokensHoy.T(ctx, presupuesto.Count(d.Tokens))
 	}
 	return out
 }

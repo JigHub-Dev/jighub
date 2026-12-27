@@ -133,8 +133,9 @@ type run struct {
 	done     chan struct{}
 	// pending son los issues guardados a los que les falta algo por traer (completar.go).
 	pending []pendingIssue
-	// lostReactions y lo de los asignados de un CSV solo los toca la goroutine que importa.
+	// lostReactions, noNotes y lo de los asignados de un CSV solo los toca la goroutine que importa.
 	lostReactions int
+	noNotes       int      // issues de GitLab que entraron sin sus comentarios por no haber token
 	textOnly      []string // asignados del archivo que no se asignaron (unos cuantos nombres)
 	textOnlyOn    int      // y en cuántos issues
 	// placed son las filas de un CSV que ya están en el proyecto, por número de fila (csv_relaciones.go).
@@ -606,6 +607,10 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 		if x.lostReactions > 0 {
 			x.omitSaid(say2(textos.IssuesIImpOmReacciones, x.lostReactions, o.Name))
 		}
+		if x.noNotes > 0 {
+			// Como el tipo: va aunque la lista esté llena.
+			x.omitAlways(say2(textos.IssuesIImpOmSinNotas, x.noNotes, o.Name))
+		}
 		if x.textOnlyOn > 0 {
 			// Como el tipo: va aunque la lista esté llena.
 			n, names := x.textOnlyOn, slices.Clone(x.textOnly)
@@ -807,6 +812,17 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 				known = nil // sin saberlo, todos van uno a uno
 			}
 		}
+		if e, ok := prov.(interface {
+			expect(context.Context, []Issue)
+		}); ok && known != nil {
+			var fresh []Issue // lo que van a pedir los nuevos se adelanta
+			for _, i := range list {
+				if i.csv == nil && !i.Skipped && !known[i.Number] {
+					fresh = append(fresh, i)
+				}
+			}
+			e.expect(ctx, fresh)
+		}
 		for _, i := range list {
 			if err := one(i, known); err != nil {
 				stopped = true
@@ -818,6 +834,9 @@ func (m *Manager) importAll(ctx context.Context, x *run, prov Provider, p conv.P
 			return err
 		}
 		return nil
+	}
+	if a, ok := prov.(interface{ stopAhead() }); ok {
+		defer a.stopAhead()
 	}
 	// Lo de una página se guarda antes de pedir la siguiente.
 	listing := context.WithValue(ctx, pageEndKey{}, func() error { return drain() })
@@ -1003,6 +1022,10 @@ func (m *Manager) prepare(ctx context.Context, x *run, prov Provider, p conv.Pro
 		case err != nil:
 			return nil, res, err
 		}
+		// GitLab contesta que no sin decir nada más: hay que decirlo aquí (con un token se recogen al volver a importar).
+		if err == nil && len(cs) == 0 && o.Kind == KindGitLab && !prov.Authenticated() {
+			x.noNotes++
+		}
 	}
 	if stale && len(cs) == 0 { // sin nada que recoger no se vuelven a poner etiquetas ni asignados
 		res = issues.ImportResult{Number: st.Number}
@@ -1051,6 +1074,9 @@ func (m *Manager) prepare(ctx context.Context, x *run, prov Provider, p conv.Pro
 		in.Estimate = board.Estimate
 	}
 	escaped := strings.Contains(in.Body, `\#`) || slices.ContainsFunc(in.Comments, func(c issues.ImportComment) bool { return strings.Contains(c.Body, `\#`) })
+	if own := ownURLRE(o); own != nil && !escaped { // o direcciones de otros issues del origen
+		escaped = own.MatchString(i.Body) || slices.ContainsFunc(cs, func(c Comment) bool { return own.MatchString(c.Body) })
+	}
 	in.Pending = escaped || links.lost || links.retry || len(links.list) > 0
 	over := i.over || slices.ContainsFunc(cs, func(c Comment) bool { return c.over })
 	return &prepared{i: i, in: in, links: links, cuts: cuts, escaped: escaped, over: over, pending: st.Pending}, res, nil

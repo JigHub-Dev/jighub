@@ -60,6 +60,10 @@ type answered struct {
 	err error
 }
 
+// Recuerda: lo leído por adelantado (juntar.go) queda en la tanda, así que lo de la organización se pregunta en una ida
+// también al decidir sobre una tanda.
+func (*tanda) Recuerda() {}
+
 type tanda struct {
 	store.Querier
 	member uuid.UUID

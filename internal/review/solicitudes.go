@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/mensaje"
 	"jighub/internal/store"
@@ -43,16 +44,37 @@ type Person struct {
 	ResponsibleID *uuid.UUID
 }
 
-// Candidates lista a quien se puede pedir una revisión: miembros de la organización, agentes con responsable de la
-// organización y agentes que ya entraron cambios en el proyecto.
-func (s *Service) Candidates(ctx context.Context, p conv.Project) ([]Person, error) {
-	rows, err := s.q.ReviewCandidates(ctx, p.ID)
-	if err != nil {
-		return nil, err
+// Roster son las cuentas y los nombres de agente de los que salen los candidatos, todavía sin cruzar.
+type Roster struct {
+	rows  []store.ReviewCandidatesRow
+	names []string
+}
+
+// Roster lee, en una ida, las cuentas y los nombres de agente del proyecto.
+func (s *Service) Roster(ctx context.Context, p conv.Project) (Roster, error) {
+	var r Roster
+	err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { r.rows, err = s.q.ReviewCandidates(ctx, p.ID); return err },
+		func(ctx context.Context) (err error) { r.names, err = s.q.KnownAgentNames(ctx, p.ID); return err },
+	)
+	return r, err
+}
+
+func (r Roster) agents() []uuid.UUID {
+	var out []uuid.UUID
+	for _, row := range r.rows {
+		if row.Kind == "agent" {
+			out = append(out, row.ID)
+		}
 	}
+	return out
+}
+
+// people cruza las dos listas; former son quienes se llamaban como alguno de esos nombres de agente.
+func (r Roster) people(former []store.UsersByFormerHandlesRow) []Person {
 	seen := map[string]bool{}
 	var out []Person
-	for _, r := range rows {
+	for _, r := range r.rows {
 		id := r.ID
 		who := Person{Name: r.Handle, DisplayName: r.DisplayName, Kind: "user", UserID: &id, Account: true}
 		if r.Kind == "agent" {
@@ -62,30 +84,42 @@ func (s *Service) Candidates(ctx context.Context, p conv.Project) ([]Person, err
 		out = append(out, who)
 		seen[strings.ToLower(r.Handle)] = true
 	}
-	names, err := s.q.KnownAgentNames(ctx, p.ID)
+	// El nombre de antes de alguien que ya está en la lista no es un agente más.
+	for _, f := range former {
+		if seen[strings.ToLower(f.User.Handle)] {
+			seen[f.Written] = true
+		}
+	}
+	for _, n := range r.names {
+		if n != "" && n != "jighub" && n != "jig" && n != "jigd" && !seen[strings.ToLower(n)] { // así firma el sistema: no revisa
+			out = append(out, Person{Name: n, Kind: "agent"})
+		}
+	}
+	return out
+}
+
+// Candidates lista a quien se puede pedir una revisión: miembros de la organización, agentes con responsable de la
+// organización y agentes que ya entraron cambios en el proyecto.
+func (s *Service) Candidates(ctx context.Context, p conv.Project) ([]Person, error) {
+	roster, err := s.Roster(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	// El nombre de antes de alguien que ya está en la lista no es un agente más.
-	old := make([]string, len(names))
-	for i, n := range names {
+	old := make([]string, len(roster.names))
+	for i, n := range roster.names {
 		old[i] = strings.ToLower(n)
 	}
 	former, err := s.q.UsersByFormerHandles(ctx, old)
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range former {
-		if seen[strings.ToLower(f.User.Handle)] {
-			seen[f.Written] = true
-		}
-	}
-	for _, n := range names {
-		if n != "" && n != "jighub" && !seen[strings.ToLower(n)] { // «jighub» firma lo que hace el sistema: no revisa
-			out = append(out, Person{Name: n, Kind: "agent"})
-		}
-	}
-	return out, nil
+	return roster.people(former), nil
+}
+
+// Landed dice si @tx ya está en el índice del tronco (ErrNoLand si no); lo leído se recuerda con Memo.
+func (s *Service) Landed(ctx context.Context, p conv.Project, tx uint64) error {
+	_, err := landedOf(ctx, s.q, p, tx)
+	return err
 }
 
 // Reviewer busca a quien se nombra (con o sin @) entre quienes pueden revisar el proyecto.

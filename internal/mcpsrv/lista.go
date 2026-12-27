@@ -12,7 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// maxLists es cuántos filtros distintos se guardan (cada lista ocupa lo que la respuesta, medio mega); pasado el tope, los
+// maxLists es cuántos filtros distintos se guardan (cada lista ocupa lo que la respuesta, cientos de KB); pasado el tope, los
 // demás se preparan en cada petición, como antes.
 const maxLists = 16
 
@@ -38,29 +38,8 @@ func (l *toolLists) keep(key string, tools []*mcp.Tool) {
 	}
 }
 
-// frozen copia las herramientas con los esquemas ya escritos, para no volver a serializarlos.
-func frozen(tools []*mcp.Tool) ([]*mcp.Tool, error) {
-	out := make([]*mcp.Tool, len(tools))
-	for i, t := range tools {
-		c := *t
-		in, err := json.Marshal(t.InputSchema)
-		if err != nil {
-			return nil, err
-		}
-		c.InputSchema = json.RawMessage(in)
-		if t.OutputSchema != nil {
-			o, err := json.Marshal(t.OutputSchema)
-			if err != nil {
-				return nil, err
-			}
-			c.OutputSchema = json.RawMessage(o)
-		}
-		out[i] = &c
-	}
-	return out, nil
-}
-
-// serve pone en la respuesta de tools/list la lista guardada; sin ella (ready nil), guarda la que acaba de salir.
+// serve pone en la respuesta de tools/list la lista guardada; sin ella (ready nil), recorta la que acaba de salir
+// (compacto.go) y la guarda.
 func (l *toolLists) serve(key string, ready []*mcp.Tool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -71,8 +50,9 @@ func (l *toolLists) serve(key string, ready []*mcp.Tool) mcp.Middleware {
 			}
 			if ready != nil {
 				list.Tools = ready
-			} else if list.NextCursor == "" { // en varias páginas no se guarda
-				if f, ferr := frozen(list.Tools); ferr == nil {
+			} else if f, ferr := compactTools(list.Tools); ferr == nil {
+				list.Tools = f
+				if list.NextCursor == "" { // en varias páginas no se guarda
 					l.keep(key, f)
 				}
 			}

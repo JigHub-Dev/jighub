@@ -32,12 +32,12 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/peticiones-de-traspaso/{id}", s.acct(s.transferIncomingPage))
 		g.HandleFunc("POST /orgs/{org}/peticiones-de-traspaso/{id}", s.acct(s.transferIncomingPost))
 	})
-	for k, v := range map[string]string{
-		audit.ProjectTransferRequested: textos.CuentasEmpresaPeticionAuditPidio.En(idioma.ES),
-		audit.ProjectTransferCancelled: textos.CuentasEmpresaPeticionAuditAnulo.En(idioma.ES),
-		audit.ProjectTransferRejected:  textos.CuentasEmpresaPeticionAuditRechazo.En(idioma.ES),
+	for k, v := range map[string]idioma.Texto{
+		audit.ProjectTransferRequested: textos.CuentasEmpresaPeticionAuditPidio,
+		audit.ProjectTransferCancelled: textos.CuentasEmpresaPeticionAuditAnulo,
+		audit.ProjectTransferRejected:  textos.CuentasEmpresaPeticionAuditRechazo,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 

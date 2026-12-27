@@ -90,6 +90,9 @@ func (a *API) impact(w http.ResponseWriter, r *http.Request, c caller) {
 	if err == nil {
 		in.Project, err = a.d.Q.GetProject(r.Context(), store.GetProjectParams{OrgID: org.ID, Slug: slug})
 	}
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil || !a.d.Authz.Can(r.Context(), c.actor, authz.ProjectRead, authz.ProjectRes(in.Project)) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto o no tienes acceso.")
 		return

@@ -1,8 +1,11 @@
 package vcodigo
 
 import (
+	"context"
 	"strconv"
 	"time"
+
+	"jighub/internal/textos"
 )
 
 // Los datos de «¿Por qué esto es así?»: lo que reúne internal/fuentes, ya tapado y en el orden en que se lee.
@@ -18,6 +21,9 @@ type PorqueFuente struct {
 	From, To int    // líneas del archivo que explica; 0 si no aplica
 	URL      string // ruta del sitio; vacía si no hay página
 	Tramos   string // «L3-L5, L9»
+	Buscaba  string // de un intento, para qué era el cambio que no quedó
+	Notas    string // las notas puestas en el cambio
+	Entero   bool   // el texto va a la vista, sin plegar
 }
 
 // PorqueGrupo son las fuentes que salen por la misma relación, en el orden en que se leen.
@@ -44,6 +50,14 @@ type PorqueVM struct {
 	Grupos   []PorqueGrupo
 	Parcial  []string
 	Copia    string // el texto para el agente
+}
+
+// PorqueTramos dice qué líneas explica una fuente.
+func PorqueTramos(ctx context.Context, f PorqueFuente) string {
+	if f.To > f.From {
+		return textos.PorqueLineasEn.T(ctx, f.Tramos)
+	}
+	return textos.PorqueLineaEn.T(ctx, f.Tramos)
 }
 
 // porqueAncla es el ancla del primer tramo seguido que explica la fuente.

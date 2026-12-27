@@ -47,12 +47,12 @@ func (p *peticion) pintaExplorado(x explorado) {
 	if x.Week != nil {
 		switch n := x.Week.People; {
 		case n == 1:
-			datos = append(datos, "1 persona esta semana")
+			datos = append(datos, p.tr("1 persona esta semana"))
 		case n > 1:
-			datos = append(datos, strconv.Itoa(n)+" personas esta semana")
+			datos = append(datos, strconv.Itoa(n)+p.tr(" personas esta semana"))
 		}
 		if x.Week.Reviewed {
-			datos = append(datos, "revisado por alguien más")
+			datos = append(datos, p.tr("revisado por alguien más"))
 		}
 	}
 	if len(x.Topics) > 0 {
@@ -134,7 +134,7 @@ func (p *peticion) explorarAgentes() error {
 		for _, a := range l.Data {
 			who := linea(a.Responsible)
 			if who == "" {
-				who = "una persona que oculta su perfil"
+				who = p.tr("una persona que oculta su perfil")
 			}
 			p.di("@%s  responde %s; aceptado por %d personas ajenas; en %s", linea(a.Handle), who, a.AcceptedBy, linea(strings.Join(a.In, ", ")))
 		}

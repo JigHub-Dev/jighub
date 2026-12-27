@@ -59,13 +59,13 @@ func (p *peticion) diCuotas(x cuotasDeOrg) {
 	for _, r := range x.Resources {
 		extra := ""
 		if r.Override != nil {
-			extra = " (excepción; el plan da " + cifraDeLimite(r.PlanLimit) + ")"
+			extra = p.tr(" (excepción; el plan da ") + cifraDeLimite(r.PlanLimit) + ")"
 			if r.Override.Note != "" {
 				extra += ": " + linea(r.Override.Note)
 			}
 		}
 		if r.OverQuota {
-			extra += " SOBRE LA CUOTA"
+			extra += p.tr(" SOBRE LA CUOTA")
 		}
 		p.di("%s: %d de %s%s", linea(r.Resource), r.Used, cifraDeLimite(r.Limit), extra)
 	}

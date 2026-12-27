@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
+	"jighub/internal/db"
 	"jighub/internal/store"
 )
 
@@ -18,6 +19,41 @@ type Landed struct {
 
 // noApproval no es el id de ninguna aprobación: con él ListProposalContributors busca solo por número de propuesta.
 const noApproval = "-"
+
+// ReadAhead pregunta en una sola ida lo que OwnLanded lee del @N sea quien sea actor. Solo sirve con un Q que recuerde lo
+// leído: lo que falle aquí lo vuelve a preguntar, y lo dice, OwnLanded.
+func (s *Service) ReadAhead(ctx context.Context, p store.Project, c Landed) {
+	reads := []func(context.Context) error{
+		func(ctx context.Context) error { _, _ = autoria.DeCambio(ctx, s.Q, p.ID, c.Tx); return nil },
+		func(ctx context.Context) error {
+			_, _ = s.Q.ListMergedProposalContributors(ctx, mergedAt(p, c))
+			return nil
+		},
+		func(ctx context.Context) error {
+			_, _ = s.Q.ListUpstreamContributorsByTx(ctx, pulledAt(p, c))
+			return nil
+		},
+	}
+	if numbers := proposalNumbers(c.Motive); len(numbers) > 0 {
+		reads = append(reads, func(ctx context.Context) error {
+			_, _ = s.Q.ListProposalContributors(ctx, namedBy(p, numbers))
+			return nil
+		})
+	}
+	_ = db.Juntas(ctx, reads...)
+}
+
+func mergedAt(p store.Project, c Landed) store.ListMergedProposalContributorsParams {
+	return store.ListMergedProposalContributorsParams{ProjectID: p.ID, After: int64(c.Tx) - 1, Upto: int64(c.Tx)}
+}
+
+func namedBy(p store.Project, numbers []int32) store.ListProposalContributorsParams {
+	return store.ListProposalContributorsParams{ProjectID: p.ID, Approval: noApproval, Numbers: numbers}
+}
+
+func pulledAt(p store.Project, c Landed) store.ListUpstreamContributorsByTxParams {
+	return store.ListUpstreamContributorsByTxParams{ProjectID: p.ID, Tx: int64(c.Tx), Motive: c.Motive}
+}
 
 // OwnLanded es Standing.Own para un @N ya entrado: actor lo escribió, por sí o por un agente suyo (del que responde o que lanzó), o
 // puso algo en él (sugerencias, ediciones, versiones de su propuesta o lo traído de otro proyecto). Quien solo lo unió no cuenta.
@@ -56,7 +92,7 @@ func (s *Service) OwnLanded(ctx context.Context, p store.Project, actor authz.Ac
 	if who.Autor != nil {
 		names["user:"+who.Autor.String()] = true // tenga hoy el nombre que tenga
 	}
-	merged, err := s.Q.ListMergedProposalContributors(ctx, store.ListMergedProposalContributorsParams{ProjectID: p.ID, After: int64(c.Tx) - 1, Upto: int64(c.Tx)})
+	merged, err := s.Q.ListMergedProposalContributors(ctx, mergedAt(p, c))
 	if err != nil {
 		return false, err
 	}
@@ -65,7 +101,7 @@ func (s *Service) OwnLanded(ctx context.Context, p store.Project, actor authz.Ac
 	}
 	// Sin `merged_tx` todavía (la retuvo una zona, o no se pudo marcar), la propuesta se reconoce por el motivo que pone jighub.
 	if numbers := proposalNumbers(c.Motive); len(numbers) > 0 {
-		named, err := s.Q.ListProposalContributors(ctx, store.ListProposalContributorsParams{ProjectID: p.ID, Approval: noApproval, Numbers: numbers})
+		named, err := s.Q.ListProposalContributors(ctx, namedBy(p, numbers))
 		if err != nil {
 			return false, err
 		}
@@ -73,7 +109,7 @@ func (s *Service) OwnLanded(ctx context.Context, p store.Project, actor authz.Ac
 			addProposal(names, r.ByName, r.Note, r.Contributors)
 		}
 	}
-	pulled, err := s.Q.ListUpstreamContributorsByTx(ctx, store.ListUpstreamContributorsByTxParams{ProjectID: p.ID, Tx: int64(c.Tx), Motive: c.Motive})
+	pulled, err := s.Q.ListUpstreamContributorsByTx(ctx, pulledAt(p, c))
 	if err != nil {
 		return false, err
 	}

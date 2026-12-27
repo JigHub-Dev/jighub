@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -36,6 +38,10 @@ func abrirRepo(ctx context.Context, carpeta, rama string, destino ...string) (re
 	r := repoLocal{repetir: strings.Join(destino, "")}
 	abs, err := filepath.Abs(carpeta)
 	if st, errSt := os.Stat(abs); err != nil || errSt != nil || !st.IsDir() {
+		if direccion, nombre, ok := direccionDeGit(carpeta); ok && errSt != nil {
+			return r, uso("Eso es una dirección, no una carpeta de tu máquina: se sube desde un clon. Clónalo y sube la carpeta:\n  git clone " +
+				citar(direccion) + " " + citar(nombre) + "\n  jh subir " + citar(nombre) + r.repetir)
+		}
 		return r, uso("«" + linea(carpeta) + "» no es una carpeta.")
 	}
 	if strings.HasPrefix(rama, "-") {
@@ -114,6 +120,34 @@ func abrirRepo(ctx context.Context, carpeta, rama string, destino ...string) (re
 	return r, nil
 }
 
+// direccionDeGit reconoce la dirección de un repositorio donde va una carpeta, y la devuelve sin contraseña ni token junto
+// al nombre de la carpeta que dejaría «git clone». El usuario de ssh sí se queda: sin él no se entra.
+func direccionDeGit(v string) (direccion, nombre string, ok bool) {
+	ruta := ""
+	if m := reRemotoURL.FindStringSubmatch(v); m != nil {
+		u, err := url.Parse(v)
+		if err != nil {
+			return "", "", false
+		}
+		if u.User != nil && u.Scheme == "ssh" {
+			u.User = url.User(u.User.Username())
+		} else {
+			u.User = nil
+		}
+		u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = "", false, "", ""
+		direccion, ruta = u.String(), u.Path
+	} else if m := reRemotoSCP.FindStringSubmatch(v); m != nil && !strings.Contains(v, "://") && (strings.Contains(v, "@") || strings.Contains(m[1], ".")) {
+		direccion, ruta = v, m[2]
+	} else {
+		return "", "", false
+	}
+	nombre = strings.TrimSuffix(path.Base(strings.Trim(ruta, "/")), ".git")
+	if nombre == "" || nombre == "." || nombre == ".." || nombre == "/" || strings.HasPrefix(nombre, "-") {
+		nombre = "repositorio"
+	}
+	return linea(direccion), linea(nombre), true
+}
+
 func noEsRepo(abs, x, repetir string, err error) error {
 	if errors.Is(err, exec.ErrNotFound) {
 		return fallo(salidaOtro, "Falta git en esta máquina: instálalo y repite.")
@@ -173,6 +207,7 @@ func algunas(v []string, n int) string {
 type arbolPunta struct {
 	archivos        int64
 	submodulos, lfs []string
+	lfsPesos        []int64 // el tamaño que declara cada puntero de lfs; 0 si no lo dice
 }
 
 const (
@@ -239,11 +274,89 @@ func mirarArbol(ctx context.Context, r repoLocal) (arbolPunta, error) {
 			break
 		}
 		if bytes.HasPrefix(cuerpo, []byte(cabeceraLFS)) {
-			a.lfs = append(a.lfs, ruta)
+			var peso int64
+			if _, resto, hay := bytes.Cut(cuerpo[:n], []byte("\nsize ")); hay {
+				digitos, _, _ := bytes.Cut(resto, []byte("\n"))
+				peso, _ = strconv.ParseInt(string(digitos), 10, 64)
+			}
+			a.lfs, a.lfsPesos = append(a.lfs, ruta), append(a.lfsPesos, peso)
 		}
 	}
 	_, _ = io.Copy(io.Discard, br)
 	return a, ver.Wait()
+}
+
+// enlaceQueSale es uno que jig no guarda: apunta fuera del proyecto, o hace de archivo de ignorar.
+type enlaceQueSale struct{ ruta, destino string }
+
+func noAdmiteEnlace(ruta, destino string) bool {
+	switch path.Base(ruta) {
+	case ".gitignore", ".ignore", ".jigignore":
+		return true
+	}
+	if path.IsAbs(destino) {
+		return true
+	}
+	llega := path.Join(path.Dir(ruta), destino)
+	return llega == ".." || strings.HasPrefix(llega, "../")
+}
+
+const cabezaDeEnlaces = "Enlaces simbólicos que salen del proyecto"
+
+// avisoDeEnlaces los nombra antes de subir. No impide: un jig reciente los deja fuera; uno anterior rechaza la subida, y
+// para ese caso va la orden que los quita todos de una vez.
+func avisoDeEnlaces(r repoLocal, enlaces []enlaceQueSale) string {
+	var nombres, rutas []string
+	for _, e := range enlaces[:min(len(enlaces), maxEnReceta)] {
+		nombres = append(nombres, linea(citarExacto(e.ruta))+" → "+linea(citarExacto(e.destino)))
+		rutas = append(rutas, "--path "+citarExacto(e.ruta))
+	}
+	if resto := len(enlaces) - len(nombres); resto > 0 {
+		nombres = append(nombres, fmt.Sprintf("y %d más", resto))
+	}
+	return cabezaDeEnlaces + " (no llegan a jighub): " + strings.Join(nombres, "; ") +
+		". Si jig rechaza la subida por ellos, quítalos de toda la historia y repite: git -C " + citar(r.raiz) +
+		" filter-repo --force --invert-paths " + strings.Join(rutas, " ")
+}
+
+// enlacesQueSalen lee a dónde apunta cada enlace (su contenido en git) y da los que jig rechaza, cada ruta una vez.
+func enlacesQueSalen(ctx context.Context, r repoLocal, enlaces [][2]string) ([]enlaceQueSale, error) {
+	if len(enlaces) == 0 {
+		return nil, nil
+	}
+	var pedidos bytes.Buffer
+	for _, e := range enlaces {
+		pedidos.WriteString(e[0] + "\n")
+	}
+	ver := exec.CommandContext(ctx, "git", "-C", r.raiz, "cat-file", "--batch")
+	ver.Stdin = &pedidos
+	out, err := ver.Output()
+	if err != nil {
+		return nil, err
+	}
+	br := bufio.NewReader(bytes.NewReader(out))
+	var salen []enlaceQueSale
+	dichas := map[string]bool{}
+	for _, e := range enlaces {
+		cab, err := br.ReadString('\n')
+		f := strings.Fields(cab)
+		if err != nil || len(f) != 3 {
+			return nil, errors.New("git cat-file no se entiende")
+		}
+		n, err := strconv.Atoi(f[2])
+		if err != nil || n < 0 || n > len(out) {
+			return nil, errors.New("git cat-file no se entiende")
+		}
+		cuerpo := make([]byte, n+1)
+		if _, err := io.ReadFull(br, cuerpo); err != nil {
+			return nil, err
+		}
+		if destino := string(cuerpo[:n]); !dichas[e[1]] && noAdmiteEnlace(e[1], destino) {
+			dichas[e[1]] = true
+			salen = append(salen, enlaceQueSale{e[1], destino})
+		}
+	}
+	return salen, nil
 }
 
 // porNulos lee las salidas «-z» de git, con las rutas tal cual son.
@@ -263,7 +376,7 @@ func porNulos(r io.Reader) *bufio.Scanner {
 }
 
 // avisosDelRepo es lo que conviene saber de lo que se sube y de lo que se queda: nada de esto impide subir.
-func avisosDelRepo(ctx context.Context, r repoLocal, a arbolPunta) []string {
+func avisosDelRepo(ctx context.Context, r repoLocal, a arbolPunta, maxArchivo int64) []string {
 	var avisos []string
 	x := citar(r.raiz)
 	if fuera, err := salidaGit(ctx, r.raiz, "for-each-ref", "--no-merged="+r.sha, "--format=%(refname:short)", "refs/heads/"); err == nil && fuera != "" {
@@ -272,8 +385,8 @@ func avisosDelRepo(ctx context.Context, r repoLocal, a arbolPunta) []string {
 			r.rama, algunas(ramas, 6), x, citar(ramas[0]), x, citar(ramas[0]), citar(nombreDeRepo(r)+"-rama"), r.dueno))
 	}
 	if etiquetas, err := salidaGit(ctx, r.raiz, "for-each-ref", "--count=1", "--format=%(refname:short)", "refs/tags/"); err == nil && etiquetas != "" {
-		avisos = append(avisos, "Las etiquetas de git no se suben. Las que tienen versión publicada en la otra forja llegan con «jh migrar … --piezas releases»; "+
-			"las demás se ponen con «jh marcador crear <org/proyecto> <nombre> --cambio @N --motivo T».")
+		avisos = append(avisos, "Las etiquetas de git quedan como marcadores en su @N tras subir; las que no puedan, se nombran al terminar. "+
+			"Sus versiones, con notas y adjuntos, se traen con «jh migrar … --piezas releases».")
 	}
 	if actual, err := salidaGit(ctx, r.raiz, "symbolic-ref", "-q", "HEAD"); !r.desnudo && err == nil && actual == r.ref {
 		if cambiados, nuevos := sinConfirmar(ctx, r.raiz); cambiados+nuevos > 0 {
@@ -286,23 +399,68 @@ func avisosDelRepo(ctx context.Context, r repoLocal, a arbolPunta) []string {
 		avisos = append(avisos, fmt.Sprintf("Submódulos (%d): jighub no tiene su contenido, siguen solo en tu git (%s). Para tener el código de uno, súbelo como proyecto aparte: git -C %s submodule update --init && git -C %s switch -c jighub && jh subir %s --rama jighub%s",
 			n, algunas(a.submodulos, 6), x, sub, sub, r.dueno))
 	}
-	if n := len(a.lfs); n > 0 {
-		var patrones []string
-		if atributos, err := salidaGit(ctx, r.raiz, "cat-file", "blob", r.sha+":.gitattributes"); err == nil {
-			for l := range strings.Lines(atributos) {
-				if f := strings.Fields(l); len(f) > 1 && slices.Contains(f[1:], "filter=lfs") {
-					patrones = append(patrones, citar(f[0]))
-				}
-			}
-		}
-		que := strings.Join(patrones, " ")
-		if que == "" {
-			que = "PATRÓN (los de .gitattributes)"
-		}
-		avisos = append(avisos, fmt.Sprintf("Archivos de Git LFS (%d): se sube el puntero, no el contenido (%s). Para que jighub tenga el contenido, sin reescribir historia:\n    git -C %s lfs pull\n    git -C %s lfs untrack %s\n    git -C %s add --renormalize .\n    git -C %s commit -am 'Contenido fuera de LFS'\n    jh subir %s%s",
-			n, algunas(a.lfs, 6), x, x, que, x, x, x, r.repetir))
+	if len(a.lfs) > 0 {
+		avisos = append(avisos, avisoDeLFS(ctx, r, a, maxArchivo))
 	}
 	return avisos
+}
+
+// avisoDeLFS nombra los punteros y da las órdenes para que entre el contenido de los que caben; los que pasan del tope
+// (0: no se sabe) siguen como punteros, porque sobre un proyecto con historia uno solo rechazaría la subida entera.
+func avisoDeLFS(ctx context.Context, r repoLocal, a arbolPunta, maxArchivo int64) string {
+	x := citar(r.raiz)
+	var grandes, nombres []string
+	for i, ruta := range a.lfs {
+		if maxArchivo > 0 && a.lfsPesos[i] > maxArchivo {
+			grandes = append(grandes, citarExacto(ruta))
+			nombres = append(nombres, fmt.Sprintf("%s (%d MiB)", ruta, (a.lfsPesos[i]+1<<20-1)>>20))
+		}
+	}
+	msg := fmt.Sprintf("Archivos de Git LFS (%d): se sube el puntero, no el contenido (%s).", len(a.lfs), algunas(a.lfs, 6))
+	if len(grandes) > 0 {
+		msg += fmt.Sprintf(" No caben en jighub (máximo %d MiB por archivo) y se quedan como puntero: %s. Si hacen falta, van como adjuntos de una versión («jh version subir», hasta 256 MiB cada uno).", maxArchivo>>20, algunas(nombres, 6))
+		if len(grandes) == len(a.lfs) {
+			return msg
+		}
+	}
+	var patrones []string
+	if atributos, err := salidaGit(ctx, r.raiz, "cat-file", "blob", r.sha+":.gitattributes"); err == nil {
+		for l := range strings.Lines(atributos) {
+			if f := strings.Fields(l); len(f) > 1 && slices.Contains(f[1:], "filter=lfs") {
+				patrones = append(patrones, citar(f[0]))
+			}
+		}
+	}
+	que := strings.Join(patrones, " ")
+	if que == "" {
+		que = "PATRÓN (los de .gitattributes)"
+	}
+	// Sin «lfs install», «lfs pull» no escribe nada en un clon recién hecho y la receta confirmaría los mismos punteros.
+	ordenes := []string{"lfs install --local", "lfs pull", "lfs untrack " + que}
+	cual := "el contenido"
+	if len(grandes) > 0 {
+		cual = "el de los demás"
+		ordenes = append(ordenes, "lfs track --filename "+strings.Join(grandes, " "), "add .gitattributes")
+	}
+	ordenes = append(ordenes, "add --renormalize .", "commit -am 'Contenido fuera de LFS'")
+	msg += " Para que jighub tenga " + cual + ", sin reescribir historia (hace falta git-lfs, https://git-lfs.com):"
+	for _, o := range ordenes {
+		msg += "\n    git -C " + x + " " + o
+	}
+	return msg + "\n    jh subir " + x + r.repetir
+}
+
+// yaDicho son los principios de los avisos que «jig git upload» escribe de lo que jh ya avisó antes de subir, con los
+// nombres y cómo arreglarlo: no se repiten. Los que jh no ve (LFS declarado sin ningún puntero) pasan.
+func (a arbolPunta) yaDicho() []string {
+	var v []string
+	if len(a.submodulos) > 0 {
+		v = append(v, "AVISO: los submódulos no se suben", "WARNING: submodules are not uploaded")
+	}
+	if len(a.lfs) > 0 {
+		v = append(v, "AVISO: de los archivos de Git LFS", "WARNING: of Git LFS files")
+	}
+	return v
 }
 
 // sinConfirmar cuenta los archivos cambiados y los nuevos de la copia de trabajo.

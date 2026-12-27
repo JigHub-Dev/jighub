@@ -33,6 +33,7 @@ templ SiteSettingsPage(vm SiteSettingsVM) {
 					<p class="mut">{ textos.CuentasConectarLoEnciendeUnaPersona.T(ctx) }</p>
 				} else {
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/sitio") } novalidate>
+						<button type="submit" disabled hidden></button>
 						@ui.TextInput(ui.FieldProps{ID: "sitio-carpeta", Name: "carpeta", Label: textos.CuentasConectarCarpetaDelTronco.T(ctx), Value: vm.Folder, Optional: true, Error: vm.FolderError, Hint: textos.CuentasConectarCarpetaEjemplo.T(ctx)})
 						<fieldset class="opciones">
 							<legend>{ textos.CuentasConectarCuandoSePublica.T(ctx) }</legend>
@@ -96,7 +97,7 @@ func siteRole(ctx context.Context, role authz.Role) string {
 	case authz.RoleOwner:
 		return textos.CuentasConectarRolDueno.T(ctx)
 	}
-	return role.Label()
+	return role.LabelIn(ctx)
 }
 
 // siteState dice en qué está el sitio: su dirección, qué @N sirve y lo que impide verlo.
@@ -169,6 +170,7 @@ templ AdminSitesPage(vm AdminSitesVM) {
 									</form>
 								} else {
 									<form class="form" method="post" action={ templ.SafeURL("/admin/sitios/" + row.ProjectID.String() + "/apagar") }>
+										<button type="submit" disabled hidden></button>
 										@ui.TextInput(ui.FieldProps{ID: "motivo-" + row.ProjectID.String(), Name: "motivo", Label: textos.ComunMotivo.T(ctx), Required: true})
 										@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasConectarApagarSitio.T(ctx), Small: true, Type: "submit"})
 									</form>

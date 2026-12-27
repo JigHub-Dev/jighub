@@ -14,6 +14,8 @@ import (
 	"jighub/internal/approvals"
 	"jighub/internal/authz"
 	"jighub/internal/claves"
+	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/porrevisar"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -46,12 +48,20 @@ func (s Service) outside(ctx context.Context, actor authz.Actor, byID map[uuid.U
 	if err != nil {
 		return nil, false, err
 	}
-	for _, id := range busy {
-		list, err := s.Community.OutsideProposals(ctx, actor, byID[id])
-		if err != nil {
-			return nil, false, err
+	// Los proyectos no dependen entre sí: sus consultas van juntas.
+	lists := make([][]community.Awaiting, len(busy))
+	reads := make([]func(context.Context) error, len(busy))
+	for i, id := range busy {
+		reads[i] = func(ctx context.Context) (err error) {
+			lists[i], err = s.Community.OutsideProposals(ctx, actor, byID[id])
+			return
 		}
-		for _, a := range list {
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
+		return nil, false, err
+	}
+	for i, id := range busy {
+		for _, a := range lists[i] {
 			out = append(out, porrevisar.Item{Kind: KindOutside, Project: id, Number: int(a.Number), Title: claves.Redact(a.Title),
 				Author: a.Author, Since: a.Since, Rev: int(a.Rev)})
 		}

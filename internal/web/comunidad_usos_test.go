@@ -58,8 +58,9 @@ func TestGaleriaConSesionCambiaDeOrden(t *testing.T) {
 	seedGaleria(t, e)
 	e.login(t)
 	b := expect(t, e.get(t, "/?orden=nuevos"), 200)
-	if orden := trozo(b, `class="gal-orden"`, "</nav>"); !strings.Contains(orden, `href="/"`) {
-		t.Errorf("desde «Nuevos», «En movimiento» vuelve a «/»: %s", orden)
+	// «/» con sesión es Inicio: el enlace tiene que quedarse en la galería.
+	if orden := trozo(b, `class="gal-orden"`, "</nav>"); !strings.Contains(orden, `href="/?orden=movimiento"`) {
+		t.Errorf("desde «Nuevos», «En movimiento» saca de la galería: %s", orden)
 	}
 }
 

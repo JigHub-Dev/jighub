@@ -28,7 +28,7 @@ templ billingPage(vm BillingVM) {
 				<div class="plan-actual">
 					<div>
 						<p class="plan-nombre">
-							<b>{ vm.Ov.Summary.Plan.Name }</b>
+							<b>{ vm.PlanName }</b>
 							if vm.Ov.SelfService {
 								@ui.Pill(vm.StatusKind, vm.StatusText)
 							}
@@ -312,7 +312,8 @@ templ LimitsPage(vm LimitsVM) {
 								</small>
 							</div>
 						</div>
-						<form class="en-linea limite-form" method="post" action={ templ.SafeURL(billingPath(vm.Org.Slug, "limites")) } hx-boost="false">
+						<form class="en-linea limite-form" method="post" action={ templ.SafeURL(billingPath(vm.Org.Slug, "limites")) } hx-boost="false" data-conserva={ r.Key }>
+							<button type="submit" disabled hidden></button>
 							<input type="hidden" name="recurso" value={ r.Key }/>
 							@ui.Field(ui.FieldProps{ID: "v-" + r.Key, Label: textos.CuentasDatosLimite.T(ctx) + unitSuffix(unitText(ctx, r.Unit))}) {
 								<input class="entrada entrada-corta" id={ "v-" + r.Key } name="valor" type="number" min="0" step="1" inputmode="numeric" value={ r.Value }/>

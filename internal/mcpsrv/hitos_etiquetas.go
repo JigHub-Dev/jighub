@@ -130,10 +130,10 @@ func (s *session) deleteMilestone(ctx context.Context, in milestoneDeleteInput) 
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Borrado el hito de " + in.Project + "." + trashedByAgent, nil
+	return s.dice("Borrado el hito de ") + in.Project + "." + s.dice(trashedByAgent), nil
 }
 
-// trashedByAgent dice dónde queda lo que borra un agente; lo que borra una persona no pasa por la papelera.
+// s.dice(trashedByAgent) dice dónde queda lo que borra un agente; lo que borra una persona no pasa por la papelera.
 const trashedByAgent = " Si la cuenta es de un agente, se devuelve con project_trash."
 
 // labelRoute es la ruta de la etiqueta del proyecto que se nombra.
@@ -153,7 +153,7 @@ func (s *session) deleteLabel(ctx context.Context, in labelDeleteInput) (string,
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Borrada la etiqueta de " + in.Project + "." + trashedByAgent, nil
+	return s.dice("Borrada la etiqueta de ") + in.Project + "." + s.dice(trashedByAgent), nil
 }
 
 func (s *session) mergeLabel(ctx context.Context, in labelMergeInput) (string, error) {
@@ -522,12 +522,12 @@ func (s *session) addOrgLabels(ctx context.Context, in labelDefaultsInput) (stri
 		return "", err
 	}
 	if len(out.Added) == 0 {
-		return "No faltaba ninguna.", nil
+		return s.dice("No faltaba ninguna."), nil
 	}
 	t := newText(ctx, textInput{})
 	t.open()
 	for _, n := range out.Added {
-		t.line("Añadida: %s", t.inline(n, 50))
+		t.line(s.dice("Añadida: %s"), t.inline(n, 50))
 	}
 	t.close()
 	return t.finish(), nil

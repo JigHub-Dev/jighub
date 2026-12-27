@@ -270,5 +270,5 @@ func (s *session) deleteAutomation(ctx context.Context, in automationIDIn) (stri
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Borrada la regla." + trashedByAgent, nil
+	return s.dice("Borrada la regla.") + s.dice(trashedByAgent), nil
 }

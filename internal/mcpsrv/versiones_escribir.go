@@ -83,7 +83,7 @@ func (s *session) createRelease(ctx context.Context, in releaseCreateInput) (str
 	if v.State != "draft" {
 		how = "update_release con tag=" + oneLine(v.Tag, 100) + " y withdraw=<motivo> la retira"
 	}
-	return "Creada la " + v.String() + undoHint(how), nil
+	return "Creada la " + v.String() + s.deshacer(how), nil
 }
 
 func (s *session) rebuildRelease(ctx context.Context, in releaseTalkInput) (string, error) {
@@ -134,7 +134,7 @@ func (s *session) uploadReleaseFile(ctx context.Context, in releaseFileInput) (s
 	}
 	// El nombre que guardó el servidor lo eligió quien llama: en una línea.
 	t := &text{}
-	t.line("Subido %s a la versión %s de %s: %d B, sha256:%s.", t.inline(a.Name, 200), in.Tag, in.Project, a.Size, t.inline(a.SHA256, 64))
-	t.line("Para deshacerlo: update_release con tag=%s y remove_asset=%s lo quita.", t.inline(in.Tag, 100), t.inline(a.Name, 200))
+	t.line(s.dice("Subido %s a la versión %s de %s: %d B, sha256:%s."), t.inline(a.Name, 200), in.Tag, in.Project, a.Size, t.inline(a.SHA256, 64))
+	t.line(s.dice("Para deshacerlo: update_release con tag=%s y remove_asset=%s lo quita."), t.inline(in.Tag, 100), t.inline(a.Name, 200))
 	return t.finish(), nil
 }

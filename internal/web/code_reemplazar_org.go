@@ -268,7 +268,7 @@ func (s *Server) replaceOrgOne(ctx context.Context, u store.User, ref vbase.Proj
 		return it
 	}
 	res, err := s.saveRequest(ctx, ref, u, escritura.Request{Base: plan.Tx, Motive: motive, Changes: plan.Changes(),
-		Task: "Buscar y reemplazar en varios proyectos", Origin: "Reemplazo en varios proyectos desde la web de jighub."}, lim, false) // idioma: no
+		Task: textos.CodigoEditarTareaReemplazoOrg.T(ctx), Origin: textos.CodigoEditarNotaReemplazoOrg.T(ctx)}, lim, false)
 	var no *escritura.Refusal
 	switch {
 	case errors.As(err, &no):

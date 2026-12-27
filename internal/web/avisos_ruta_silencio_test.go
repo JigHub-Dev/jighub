@@ -11,7 +11,7 @@ import (
 	"jighub/internal/store"
 )
 
-// Una ruta se sigue a mano: con el proyecto en silencio el aviso llega a la bandeja y no sale por correo.
+// Una ruta se sigue a mano: con el proyecto en silencio el aviso se guarda y no sale por correo ni por la bandeja (internal/callado).
 func TestAvisosDeRutaConElProyectoEnSilencio(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
@@ -45,7 +45,7 @@ func TestAvisosDeRutaConElProyectoEnSilencio(t *testing.T) {
 	}
 
 	if n := e.cuenta(t, `SELECT count(*) FROM notifications WHERE kind = 'ruta-cambiada' AND user_id = $1`, luis.ID); n != 2 {
-		t.Fatalf("bandeja en silencio: %d avisos, se esperaban 2", n)
+		t.Fatalf("guardados en silencio: %d avisos, se esperaban 2", n)
 	}
 	mail := func() (n int) {
 		t.Helper()

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,10 @@ import (
 func (p *peticion) bajarRepo() error {
 	if real, err := filepath.EvalSymlinks(p.args[0]); err == nil && esRaizDeJig(real) && !esRepoDeGit(real) {
 		return uso("«" + linea(p.args[0]) + "» es una carpeta de jig, no un repositorio de git. Para ponerla al día:\n  jh bajar " + citar(p.args[0]) + p.banderasDeDestino())
+	}
+	if _, err := os.Stat(p.args[0]); errors.Is(err, fs.ErrNotExist) {
+		return uso("«" + linea(p.args[0]) + "» no existe. Con --git se pone lo nuevo encima de un repositorio de git que ya tienes. Para bajar el proyecto la primera vez:\n  jh bajar " +
+			citar(p.args[0]) + p.banderasDeDestino())
 	}
 	repo, err := abrirRepo(p.ctx, p.args[0], "")
 	if err != nil {

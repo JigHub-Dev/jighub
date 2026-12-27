@@ -55,27 +55,27 @@ func (p *peticion) seguridadResumen() error {
 		}
 		p.di("Personas: %d. Exige dos pasos o passkey: %s. Sin ninguno: %d.", r.People, exige, len(r.Without))
 		for _, x := range r.Without {
-			p.di("%s", partes("sin segundo paso", linea("@"+x.Account), enClaroRol(x.Role)))
+			p.di("%s", partes(p.tr("sin segundo paso"), linea("@"+x.Account), p.enClaroRol(x.Role)))
 		}
 		if r.OwnDomain || len(r.OffDomain) > 0 {
 			limita := "no"
 			if r.OwnDomain {
 				limita = "sí"
 			}
-			p.di("%s", partes("Miembros solo de sus dominios: "+limita, "sin correo de esos dominios: "+linea(strings.Join(r.OffDomain, ", "))))
+			p.di("%s", partes(p.tr("Miembros solo de sus dominios: ")+limita, p.tr("sin correo de esos dominios: ")+linea(strings.Join(r.OffDomain, ", "))))
 		}
 		if len(r.Unconfirmed) > 0 {
 			p.di("Sin confirmar (sumadas sin invitación): %s", linea(strings.Join(r.Unconfirmed, ", ")))
 		}
 		for _, x := range r.Agents {
-			motivo := motivoDeAgente[x.Reason]
+			motivo := p.tr(motivoDeAgente[x.Reason])
 			if motivo == "" {
 				motivo = x.Reason
 			}
 			p.di("%s", partes("agente", linea("@"+x.Account), linea(motivo), linea(x.Responsible)))
 		}
 		for _, x := range r.Broad {
-			quien := "aplicación instalada"
+			quien := p.tr("aplicación instalada")
 			if x.Account != "" {
 				quien = "@" + x.Account
 			}

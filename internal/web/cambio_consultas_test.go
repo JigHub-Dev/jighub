@@ -41,8 +41,8 @@ func volcar(t *testing.T, nombre string, codigo int, cuerpo string) {
 // Lo que pide hoy la página a quien más ve: consultas y viajes a la base (lo que va junto en un lote es un viaje). Al entrar,
 // sesión y permisos se leen juntos; por eso va un permiso que a la dueña no le haría falta, sin viaje de más.
 const (
-	topeConsultasDuena = 79
-	topeIdasDuena      = 34
+	topeConsultasDuena = 80
+	topeIdasDuena      = 13
 )
 
 // La página de un cambio pide lo justo, y lo que enseña a cada quien no depende de cuánto pide.
@@ -133,7 +133,7 @@ func TestPaginaDeUnCambioPideLoJusto(t *testing.T) {
 		for _, n := range slices.Sorted(maps.Keys(by)) {
 			detalle = append(detalle, fmt.Sprintf("%2d %s", by[n], n))
 		}
-		t.Logf("%s: %d, %d consultas en %d idas\n%s", quien, codigo, pedidas, idas, strings.Join(detalle, "\n"))
+		t.Logf("%s: %d, %d consultas en %d idas\n%s\nviajes:\n%s", quien, codigo, pedidas, idas, strings.Join(detalle, "\n"), strings.Join(contador.viajes, "\n"))
 		volcar(t, quien, codigo, pagina)
 		return pagina
 	}

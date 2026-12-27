@@ -15,8 +15,10 @@ import (
 
 	"jighub/internal/aparatos"
 	"jighub/internal/horario"
+	"jighub/internal/idioma"
 	"jighub/internal/presupuesto"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -39,7 +41,17 @@ func (s *Server) agentsDay(r *http.Request, u store.User, rows []vbase.AgentRow)
 	if len(ids) == 0 {
 		return 0
 	}
-	projects, _ := s.visibleProjects(ctx, &u)
+	unread := func(msg string, err error, of ...uuid.UUID) { // sin lo de hoy no es «sin novedades»
+		slog.WarnContext(ctx, msg, "error", err)
+		for _, id := range of {
+			rows[at[id]].DayUnread = true
+		}
+	}
+	projects, _, err := s.readableProjects(ctx, &u)
+	if err != nil {
+		unread("agentes: no se pudieron leer los proyectos", err, ids...)
+		return 0
+	}
 	seen, member := make([]uuid.UUID, 0, len(projects)), []store.Project{}
 	byID := make(map[uuid.UUID]store.Project, len(projects))
 	for _, p := range projects {
@@ -54,7 +66,7 @@ func (s *Server) agentsDay(r *http.Request, u store.User, rows []vbase.AgentRow)
 	}
 	recent, err := aparatos.New(s.pool, s.authz).Recent(ctx, ids, seen, memberIDs, now)
 	if err != nil { // la lista sale igual, sin lo de hoy
-		slog.WarnContext(ctx, "agentes: no se pudo leer lo de hoy", "error", err)
+		unread("agentes: no se pudo leer lo de hoy", err, ids...)
 		return 0
 	}
 	days := make(map[uuid.UUID]*vbase.AgentDay, len(ids))
@@ -66,19 +78,23 @@ func (s *Server) agentsDay(r *http.Request, u store.User, rows []vbase.AgentRow)
 		if p, ok := byID[x.LastProject]; ok {
 			d.LastProject = s.projectFullName(ctx, p, orgs)
 		}
-		if st, err := s.agentLimits.State(ctx, id, row.User.Handle, s.agentLimits.Clock()); err == nil && st.Stopped() {
+		if st, err := s.agentLimits.State(ctx, id, row.User.Handle, s.agentLimits.Clock()); err != nil {
+			unread("agentes: no se pudieron leer sus topes", err, id)
+		} else if st.Stopped() {
 			d.Stops = append(d.Stops, st.MotivoPara(ctx))
 		}
-		if closed, err := horario.Check(ctx, s.q, id, now); err == nil && closed != nil {
+		if closed, err := horario.Check(ctx, s.q, id, now); err != nil {
+			unread("agentes: no se pudo leer su horario", err, id)
+		} else if closed != nil {
 			d.OffHours = true
 		}
 		if sum := row.Summary; sum != nil {
 			d.Questions = sum.Pending.Questions
 			switch {
 			case sum.Credentials == 0:
-				d.TokenWarn = "No le queda ninguna credencial vigente."
+				d.TokenWarn = textos.CuentasEntrarAgenteSinCredencial.T(ctx)
 			case !sum.ExpiresNext.IsZero() && sum.ExpiresNext.Sub(now) < agentTokenSoon:
-				d.TokenWarn = "Un token vence el " + vbase.Fecha(sum.ExpiresNext) + "."
+				d.TokenWarn = textos.CuentasEntrarAgenteTokenVence.T(ctx, idioma.Dia(ctx, sum.ExpiresNext.Local()))
 			}
 		}
 		days[id] = d
@@ -86,15 +102,15 @@ func (s *Server) agentsDay(r *http.Request, u store.User, rows []vbase.AgentRow)
 	for _, p := range member[:min(len(member), agentBudgetsAt)] {
 		states, err := s.budgets.List(ctx, p)
 		if err != nil {
-			slog.WarnContext(ctx, "agentes: no se pudo leer un presupuesto", "proyecto", p.ID, "error", err)
+			unread("agentes: no se pudo leer un presupuesto", err, ids...)
 			continue
 		}
 		for _, st := range states {
 			if !st.Stopped() || st.Agent == nil || days[*st.Agent] == nil {
 				continue
 			}
-			days[*st.Agent].Stops = append(days[*st.Agent].Stops, "Frenado en "+s.projectFullName(ctx, p, orgs)+
-				": llegó a su presupuesto de "+presupuesto.Count(st.Tokens)+" tokens "+presupuesto.PeriodName(st.Period)+".")
+			days[*st.Agent].Stops = append(days[*st.Agent].Stops, textos.CuentasEntrarAgenteFrenado.T(ctx, s.projectFullName(ctx, p, orgs),
+				presupuesto.Count(st.Tokens), presupuesto.PeriodNameIn(ctx, st.Period)))
 		}
 	}
 	n := 0

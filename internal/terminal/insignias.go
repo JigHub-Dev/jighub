@@ -18,7 +18,7 @@ type publicacionInsignias struct {
 
 func (p *peticion) pintarPublicacion(x publicacionInsignias) {
 	for _, b := range x.Badges {
-		estado := "sin publicar"
+		estado := p.tr("sin publicar")
 		if b.Published {
 			estado = "publicada"
 		}

@@ -8,10 +8,12 @@ package web
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
@@ -58,7 +60,7 @@ func (s *Server) orgDiscussions(ctx context.Context, org store.Organization, vie
 	}
 	for _, d := range rows {
 		vm.Rows = append(vm.Rows, vbase.OrgDiscussionRow{Title: d.Title, Href: ref.Base() + "/discusiones/" + vbase.ItoaC(int(d.Number)),
-			Category: d.CategoryName, Pinned: d.Pinned, At: d.CreatedAt.Time})
+			Category: categoryText(ctx, d.CategoryName), Pinned: d.Pinned, At: d.CreatedAt.Time})
 	}
 	return vm
 }
@@ -101,8 +103,12 @@ func (s *Server) orgDiscussionsChoice(r *http.Request, org store.Organization) *
 		return nil
 	}
 	vm := &vbase.OrgDiscChoiceVM{Action: "/orgs/" + org.Slug + "/presentacion/discusiones"}
-	if row, err := s.q.GetOrgDiscussions(ctx, org.ID); err == nil {
+	row, err := s.q.GetOrgDiscussions(ctx, org.ID)
+	if err == nil {
 		vm.Current = row.ProjectID.String()
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		slog.ErrorContext(ctx, "discusiones de la organización: no se pudo leer la elección", "error", err)
+		return nil // sin saberla, guardar el formulario la quitaría
 	}
 	projects, err := s.q.ListProjects(ctx, org.ID)
 	if err != nil {

@@ -36,9 +36,9 @@ func (s *session) queuePause(ctx context.Context, in queuePauseInput) (string, e
 			return "", err
 		}
 		if in.Plan > 0 {
-			return "El plan #" + strconv.Itoa(in.Plan) + " vuelve a repartirse.", nil
+			return s.dice("El plan #") + strconv.Itoa(in.Plan) + s.dice(" vuelve a repartirse."), nil
 		}
-		return "La cola vuelve a repartir.", nil
+		return s.dice("La cola vuelve a repartir."), nil
 	}
 	body := map[string]any{"reason": in.Reason}
 	if in.Plan > 0 {
@@ -48,7 +48,7 @@ func (s *session) queuePause(ctx context.Context, in queuePauseInput) (string, e
 		return "", err
 	}
 	if in.Plan > 0 {
-		return "Plan #" + strconv.Itoa(in.Plan) + " en pausa: nadie toma más tareas suyas y el resto de la cola sigue. Lo ya tomado sigue su curso (plan_progress dice quién tiene qué); resume=true con el mismo plan lo reanuda.", nil
+		return s.dice("Plan #") + strconv.Itoa(in.Plan) + s.dice(" en pausa: nadie toma más tareas suyas y el resto de la cola sigue. Lo ya tomado sigue su curso (plan_progress dice quién tiene qué); resume=true con el mismo plan lo reanuda."), nil
 	}
-	return "Reparto pausado: nadie toma más de esta cola. Lo ya tomado sigue su curso (list_queue dice quién tiene qué); resume=true vuelve a repartir.", nil
+	return s.dice("Reparto pausado: nadie toma más de esta cola. Lo ya tomado sigue su curso (list_queue dice quién tiene qué); resume=true vuelve a repartir."), nil
 }

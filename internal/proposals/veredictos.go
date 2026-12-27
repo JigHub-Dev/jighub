@@ -600,7 +600,7 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 	// Con el cerrojo de versión: ni otra versión entra mientras se guarda ni una unión pasa por al lado.
 	ver := s.versionLock(pr.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return Verdict{}, reviewBusy()
+		return Verdict{}, ver.ocupada(reviewBusy())
 	}
 	defer ver.Unlock()
 	if pr, err = s.Get(ctx, p, number); err != nil {
@@ -746,7 +746,7 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 		v.sayWhy(why)
 	}
 	if v.Counts && v.Verdict == VerdictChanges { // quien puede unir pide cambios: no se une sola
-		s.autoOff(ctx, p, pr.ID, "@"+u.Handle+" pide cambios", &u.ID) // idioma: no (queda anotado en la historia de la propuesta)
+		s.autoOff(ctx, p, pr.ID, says1(textos.UnionAutoMotivoPideCambios, u.Handle), &u.ID)
 	}
 	s.tellVerdict(ctx, p, pr, u, v, summary)
 	s.closeAsk(ctx, p, int32(number), u.ID)
@@ -796,7 +796,7 @@ func (s *Service) closeVerdict(ctx context.Context, p store.Project, number int,
 	}
 	ver := s.versionLock(pr.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return pr, none, reviewBusy()
+		return pr, none, ver.ocupada(reviewBusy())
 	}
 	defer ver.Unlock()
 	if pr, err = s.Get(ctx, p, number); err != nil {
@@ -929,7 +929,8 @@ func (s *Service) tellVerdictAuthor(ctx context.Context, p store.Project, pr Pro
 	ev := notify.Event{
 		Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: by.Handle, Subject: subjectOf(row.Number),
 		Title: title.T(s.languageOf(ctx, t), by.Handle, row.Number, row.Title), Href: s.Href(ctx, p, int(row.Number)),
-		Key: fmt.Sprintf("propuesta:%s:%d:veredicto:%s", p.ID, row.Number, v.ID), Data: map[string]any{"number": row.Number},
+		// «veredicto»: un comentario posterior no se suma a este aviso, que lo taparía.
+		Key: fmt.Sprintf("propuesta:%s:%d:veredicto:%s", p.ID, row.Number, v.ID), Data: map[string]any{"number": row.Number, "veredicto": v.Verdict},
 		Except: []uuid.UUID{by.ID}, Mail: notify.CatReview,
 	}
 	if v.CommentID != nil {

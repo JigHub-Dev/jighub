@@ -105,6 +105,8 @@ type whyRedJSON struct {
 	// MembersOnlyHidden: quien llama no es miembro y no lee las notas ni el registro.
 	MembersOnlyHidden bool   `json:"members_only_hidden"`
 	UntrustedText     string `json:"untrusted_text"`
+	// NoGreenYet solo viene cuando las pruebas fallan y nunca hubo verde: lo dice en el idioma de Accept-Language.
+	NoGreenYet string `json:"no_green_yet,omitempty"`
 }
 
 func (a *API) registerWhyRed() {
@@ -147,6 +149,9 @@ func (a *API) whyRed(w http.ResponseWriter, r *http.Request, c caller) {
 		Held: heldRevertsOf(v.Held[:min(len(v.Held), whyRevertsMax)])}
 	if v.Green != nil {
 		out.LastGreen = v.Green.Tx
+	}
+	if v.NeverGreen() {
+		out.NoGreenYet = a.noGreenYet(r, c)
 	}
 	in := v.Incident
 	switch {

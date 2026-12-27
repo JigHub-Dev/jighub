@@ -23,9 +23,9 @@ var (
 )
 
 // marcasDePropuesta dice en palabras la revisión y la comprobación de una propuesta de una lista; vacío si no hay nada.
-func marcasDePropuesta(revision, comprobacion string) string {
+func (p *peticion) marcasDePropuesta(revision, comprobacion string) string {
 	var out []string
-	for _, x := range []string{revisionEnLista[revision], comprobacionEnLista[comprobacion]} {
+	for _, x := range []string{p.tr(revisionEnLista[revision]), p.tr(comprobacionEnLista[comprobacion])} {
 		if x != "" {
 			out = append(out, x)
 		}
@@ -53,6 +53,6 @@ func (p *peticion) versionesDePropuesta(list []versionDePropuesta) {
 		if v.Note != "" {
 			nota = linea(v.Note)
 		}
-		p.di("  %s", partes("v"+strconv.Itoa(v.Version), arroba(v.By), "sobre @"+strconv.FormatUint(v.BaseTx, 10), "+"+strconv.Itoa(v.Added)+" -"+strconv.Itoa(v.Removed), nota))
+		p.di("  %s", partes("v"+strconv.Itoa(v.Version), arroba(v.By), p.tr("sobre @")+strconv.FormatUint(v.BaseTx, 10), "+"+strconv.Itoa(v.Added)+" -"+strconv.Itoa(v.Removed), nota))
 	}
 }

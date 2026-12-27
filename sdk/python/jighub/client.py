@@ -14,6 +14,7 @@ from urllib.parse import urlencode, urlsplit
 from . import types_gen as T
 from .errors import JighubError, NotModifiedError
 from .idempotency import is_creation, new_key
+from .outage import DOWN_TEXT, UNKNOWN_TEXT, Outage, explain, is_certificate, like_restart, not_sent, outage
 from .page import expand_path, follow
 from .services_gen import ChangesService, CodeService, GeneratedClient, IssuesService
 from .transport import RequestOptions, ResponseInfo
@@ -22,7 +23,6 @@ VERSION = "0.1.0"
 
 _MAX_RESPONSE_BYTES = 64 << 20
 _MAX_CACHE_ENTRIES = 256
-_NETWORK_RETRY_WAIT = 1.0  # antes de la única repetición de una creación tras un corte
 
 
 def _origin(url: str) -> Tuple[str, str, int]:
@@ -98,8 +98,9 @@ class Client(GeneratedClient):
     ``jh_agt_…`` de un agente (sin token el cliente es anónimo y solo lee proyectos públicos). Un 429 se reintenta
     ``max_retries`` veces respetando Retry-After, si no pide esperar más de ``max_retry_wait`` segundos. ``etag_cache``
     guarda en memoria las lecturas con su ETag y las revalida. Las creaciones llevan una Idempotency-Key nueva por llamada
-    (o la que pongas en ``RequestOptions.headers``) y se repiten además una vez tras un corte de red y ante un 409
-    ``request_in_progress``.
+    (o la que pongas en ``RequestOptions.headers``) y se repiten además ante un 409 ``request_in_progress``. Con la
+    instalación reiniciándose (502, 503 o conexión cortada) se repite hasta 30 s en total: las lecturas, las creaciones y, de
+    lo demás que escribe, solo lo que consta que no llegó o no se hizo. ``max_retries=0`` no repite nunca.
     """
 
     code: CodeServiceWithRaw
@@ -160,17 +161,42 @@ class Client(GeneratedClient):
         if creation and not any(key.lower() == "idempotency-key" for key in extra or {}):
             extra = {**(extra or {}), "Idempotency-Key": new_key()}
 
+        read = method in ("GET", "HEAD")
+        down = Outage(creation)
         attempt = 0
-        cut = False
+        odd = 0  # repeticiones por un nombre o un plazo
+        throttled = 0  # 429 y 409 ``request_in_progress``, que van por max_retries
+        doubt: Optional[BaseException] = None  # el primer envío que pudo aplicarse sin decirlo
+
+        def final(status: int, error: BaseException) -> BaseException:
+            # Tras un envío que pudo aplicarse, ese es el error, salvo que lo último lo aclare (0: no aclara nada).
+            if doubt is not None and creation and (status in (0, 401, 429) or status >= 500):
+                return doubt
+            return error
+
         while True:
             attempt += 1
             try:
                 status, headers, content = self._send(method, url, data, if_none_match, extra)
-            except (OSError, HTTPException):
-                if not creation or cut or attempt > self._max_retries:
+            except (OSError, HTTPException) as error:
+                if self._max_retries == 0 or is_certificate(error):
                     raise
-                cut = True
-                self._sleep(_NETWORK_RETRY_WAIT)
+                sent = not not_sent(error)
+                repeatable = read or creation
+                said: BaseException = error
+                if sent and not read:
+                    said = explain(UNKNOWN_TEXT, error)
+                    doubt = doubt or said
+                if sent and not repeatable:
+                    raise said
+                if not like_restart(error):
+                    if not repeatable or odd > 0:
+                        raise final(0, said)
+                    odd += 1
+                wait = down.wait(0.0, self._max_retry_wait)
+                if wait is None:
+                    raise final(0, said if sent else explain(DOWN_TEXT, error))
+                self._sleep(wait)
                 continue
             if options.on_response:
                 options.on_response(_response_info(status, headers, attempt))
@@ -178,17 +204,32 @@ class Client(GeneratedClient):
             if status == 429 or (
                 creation and status == 409 and _error_from(status, headers, content).code == "request_in_progress"
             ):
-                wait = _retry_after(headers, attempt)
-                if attempt <= self._max_retries and wait is not None and wait <= self._max_retry_wait:
+                wait = _retry_after(headers, throttled + 1)
+                if throttled < self._max_retries and wait is not None and wait <= self._max_retry_wait:
+                    throttled += 1
                     self._sleep(wait)
                     continue
-                raise _error_from(status, headers, content, wait)
+                raise final(0 if status == 409 else status, _error_from(status, headers, content, wait))
+            if status in (502, 503):
+                not_done, stop = outage(content)
+                asked = _retry_after(headers, 1) if headers.get("Retry-After") else None
+                unsure = not read and not not_done
+                failed = _error_from(status, headers, content, asked, UNKNOWN_TEXT if unsure else "" if stop else DOWN_TEXT)
+                if unsure:
+                    doubt = doubt or failed
+                if stop or self._max_retries == 0 or not (read or creation or not_done):
+                    raise final(status, failed)
+                wait = down.wait(asked or 0.0, self._max_retry_wait)
+                if wait is None:
+                    raise final(status, failed)
+                self._sleep(wait)
+                continue
             if status == 304:
                 if hit:
                     return _decode(hit[1])
                 raise NotModifiedError(headers.get("X-Request-Id") or "")
             if not 200 <= status <= 299:
-                raise _error_from(status, headers, content)
+                raise final(status, _error_from(status, headers, content))
             if raw:
                 return content
             result = _decode(content)
@@ -292,7 +333,10 @@ def _retry_after(headers: Any, attempt: int) -> Optional[float]:
         return None
 
 
-def _error_from(status: int, headers: Any, content: bytes, retry_after: Optional[float] = None) -> JighubError:
+def _error_from(
+    status: int, headers: Any, content: bytes, retry_after: Optional[float] = None, note: str = ""
+) -> JighubError:
+    """``note`` se añade al mensaje; en una respuesta que no es de la API (la página de un proxy) es el mensaje."""
     text = content.decode("utf-8", "replace").strip()
     error: Dict[str, Any] = {}
     try:
@@ -303,5 +347,7 @@ def _error_from(status: int, headers: Any, content: bytes, retry_after: Optional
         pass  # no era de la API (un proxy, por ejemplo)
     code = error.get("code") or ""
     message = error.get("message") or ("" if code else text[:200])
+    if note:
+        message = f"{error['message']} {note}" if error.get("message") else note
     request_id = error.get("request_id") or headers.get("X-Request-Id") or ""
     return JighubError(status, code, message, request_id, error.get("details"), retry_after)

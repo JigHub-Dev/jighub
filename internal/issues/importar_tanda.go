@@ -427,6 +427,28 @@ func (s *Service) ImportedHere(ctx context.Context, p conv.Project, source strin
 	return out, nil
 }
 
+// ImportedComment es un comentario importado: su id aquí y el número de su issue en el origen.
+type ImportedComment struct {
+	ID           uuid.UUID
+	SourceNumber int
+}
+
+// ImportedComments da, por su id en el origen, los comentarios importados que se piden.
+func (s *Service) ImportedComments(ctx context.Context, p conv.Project, source string, ids []int64) (map[int64]ImportedComment, error) {
+	out := map[int64]ImportedComment{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	got, err := s.q.ListImportedCommentRefs(ctx, store.ListImportedCommentRefsParams{ProjectID: p.ID, Source: source, Ids: ids})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range got {
+		out[r.SourceCommentID] = ImportedComment{ID: r.CommentID, SourceNumber: int(r.SourceNumber)}
+	}
+	return out, nil
+}
+
 // SettleImports es SettleImport para varios de un origen.
 func (s *Service) SettleImports(ctx context.Context, p conv.Project, source string, numbers []int) error {
 	if len(numbers) == 0 {

@@ -47,6 +47,15 @@ WHERE p.author_id IN (SELECT u.id FROM users u WHERE u.id = sqlc.arg(user_id)::u
 ORDER BY p.updated_at DESC
 LIMIT sqlc.arg(max_rows)::int;
 
+-- name: MergedProposalsOf :many
+-- Las propuestas unidas tuyas y de tus agentes, las últimas primero: lo que Inicio enseña a quien no tiene cambios propios.
+SELECT p.project_id, p.number, p.title, p.author_name, p.merged_at
+FROM proposals p
+WHERE p.author_id IN (SELECT u.id FROM users u WHERE u.id = sqlc.arg(user_id)::uuid OR u.responsible_user_id = sqlc.arg(user_id)::uuid)
+  AND p.state = 'merged' AND p.project_id = ANY(sqlc.arg(projects)::uuid[])
+ORDER BY p.merged_at DESC, p.number DESC
+LIMIT sqlc.arg(max_rows)::int;
+
 -- name: TodayAnnouncements :many
 -- Los anuncios de las organizaciones que sigues y de las que pediste aviso, publicados en la ventana: a quien le llega el aviso
 -- (conv/anuncios.go). Sin los tuyos, los ocultos, los de un proyecto que silenciaste, los de un agente o una persona que

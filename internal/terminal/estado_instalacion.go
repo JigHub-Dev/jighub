@@ -59,7 +59,7 @@ type estadoDeServicio struct {
 }
 
 func (p *peticion) diEstadoServicio(x estadoDeServicio) {
-	publicada := "no publicada"
+	publicada := p.tr("no publicada")
 	if x.Public {
 		publicada = "publicada"
 	}
@@ -67,7 +67,7 @@ func (p *peticion) diEstadoServicio(x estadoDeServicio) {
 	for _, part := range x.Parts {
 		como := "responde"
 		if !part.OK {
-			como = "NO RESPONDE"
+			como = p.tr("NO RESPONDE")
 		}
 		p.di("%s: %s", linea(part.Name), como)
 	}

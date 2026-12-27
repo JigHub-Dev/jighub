@@ -64,6 +64,35 @@ func (a *Authorizer) SSOShutsToken(ctx context.Context, actor Actor, org uuid.UU
 	return shut, nil
 }
 
+// Cortadas son las organizaciones cuyas cosas una lista pedida con un token dejó fuera por algo que la persona puede resolver:
+// en SSO falta autorizarlo y en DosPasos la cuenta no tiene segundo factor. Sirve para decirlo: no decide nada.
+type Cortadas struct{ SSO, DosPasos []uuid.UUID }
+
+// seNombra dice si a ese token se le puede decir que de esa organización falta algo: lee la lista (need) y llegaría a ella una
+// vez resuelto. A un token limitado solo las que tiene enteras: de las demás no tiene por qué saber.
+func seNombra(actor Actor, need Action, org uuid.UUID) bool {
+	t := actor.Token
+	if actor.IsAnonymous() || t == nil || t.Pending || !t.Permissions[need] || t.PerProject != nil || t.Only != nil || t.DenyOrgs[org] {
+		return false
+	}
+	return len(t.ProjectIDs) == 0 && len(t.OrgIDs) == 0 || t.OrgIDs[org]
+}
+
+// LeFalta dice por qué no salió en una lista una organización de la cuenta. Solo lee: se pregunta por las que no salieron.
+func (a *Authorizer) LeFalta(ctx context.Context, actor Actor, org uuid.UUID, need Action) (sso, dosPasos bool, err error) {
+	if !seNombra(actor, need, org) {
+		return false, false, nil
+	}
+	if sso, err = a.readTokenShut(ctx, actor, org); err != nil {
+		return false, false, err
+	}
+	err = seeingOrg(ctx, org, "authz: qué falta para ver una organización propia", func(ctx context.Context) error { // idioma: no
+		dosPasos, err = a.StrongAuthBlocked(ctx, actor, org)
+		return err
+	})
+	return sso, dosPasos, err
+}
+
 // SSORejections son los recortes por token sin autorizar que ha habido en la petición, uno por cuenta y organización.
 func SSORejections(ctx context.Context) []Rejection {
 	o := originOf(ctx)

@@ -100,12 +100,12 @@ type discusionJSON struct {
 }
 
 func (p *peticion) discusionLinea(d discusionJSON) {
-	estado := enClaraF(d.State)
+	estado := p.enClaraF(d.State)
 	switch {
 	case d.Original > 0:
-		estado += " (" + enClaraF(d.Reason) + " de " + strconv.Itoa(d.Original) + ")"
+		estado += " (" + p.enClaraF(d.Reason) + " de " + strconv.Itoa(d.Original) + ")"
 	case d.Reason != "":
-		estado += " (" + enClaraF(d.Reason) + ")"
+		estado += " (" + p.enClaraF(d.Reason) + ")"
 	}
 	respuesta := ""
 	switch {
@@ -113,7 +113,7 @@ func (p *peticion) discusionLinea(d discusionJSON) {
 	case *d.Answered:
 		respuesta = "respondida"
 	default:
-		respuesta = "sin responder"
+		respuesta = p.tr("sin responder")
 	}
 	fijada := ""
 	if d.Pinned {
@@ -454,7 +454,7 @@ func (p *peticion) discusionEtiquetas() error {
 		for _, l := range d.Labels {
 			nombres = append(nombres, l.Name)
 		}
-		p.di("Discusión #%d, etiquetas: %s", d.Number, enumera(nombres, ""))
+		p.di("Discusión #%d, etiquetas: %s", d.Number, p.enumera(nombres, ""))
 	})
 }
 
@@ -467,11 +467,11 @@ func (p *peticion) discusionAvisos(estado, dicho string) error {
 }
 
 func (p *peticion) discusionSeguir() error {
-	return p.discusionAvisos("subscribed", "Sigues la discusión.")
+	return p.discusionAvisos("subscribed", p.tr("Sigues la discusión."))
 }
 
 func (p *peticion) discusionSilenciar() error {
-	return p.discusionAvisos("muted", "Discusión silenciada.")
+	return p.discusionAvisos("muted", p.tr("Discusión silenciada."))
 }
 
 func (p *peticion) discusionConvertir() error {

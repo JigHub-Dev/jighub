@@ -1,6 +1,6 @@
 //! Trigrams of a document and of a literal.
 
-use crate::shapes::{WIDTH, WINDOW, line_shapes};
+use crate::shapes::{WIDTH, WINDOW, line_shapes, vowel_runs};
 use crate::{Gram, fold};
 
 /// Buffers reused from one document to the next.
@@ -25,6 +25,12 @@ fn line_grams(line: &[u8], mut emit: impl FnMut(Gram)) {
 
 /// Replaces `out` with the trigrams and the shapes of the document: unique and sorted. None contains `\n`.
 pub fn doc_grams(content: &[u8], scratch: &mut Scratch, out: &mut Vec<Gram>) {
+    gram_set(content, scratch, out);
+    out.sort_unstable();
+}
+
+/// What `doc_grams` gives, in no order. The grams of a text are those of its lines, cut at `\n`, put together.
+pub fn gram_set(content: &[u8], scratch: &mut Scratch, out: &mut Vec<Gram>) {
     out.clear();
     let Scratch { folded, seen, shapes, runs } = scratch;
     fold(content, folded);
@@ -43,8 +49,10 @@ pub fn doc_grams(content: &[u8], scratch: &mut Scratch, out: &mut Vec<Gram>) {
         seen[(gram >> 6) as usize] = 0;
     }
     let trigrams = out.len();
+    vowel_runs(folded, out, runs);
     shapes.resize(1 << (3 * WIDTH - 6), 0);
-    for line in content.split(|&b| b == b'\n') {
+    // A lone `\r` ends a line too.
+    for line in content.split(|&b| b == b'\n' || b == b'\r') {
         line_shapes(line, |gram| {
             if gram & WINDOW == 0 {
                 if !runs.contains(&gram) {
@@ -65,7 +73,6 @@ pub fn doc_grams(content: &[u8], scratch: &mut Scratch, out: &mut Vec<Gram>) {
         shapes[((gram ^ WINDOW) >> 6) as usize] = 0;
     }
     out.append(runs);
-    out.sort_unstable();
 }
 
 /// All the trigrams of an already folded literal, unique and sorted. Empty if it is too short.

@@ -11,7 +11,7 @@ ORDER BY l.project_id, l.tx, l.issue_project_id, l.issue_number;
 
 -- name: RequestRoots :many
 -- El issue de arriba del árbol de cada uno, subiendo también a otro proyecto si está entre los `readable`. Un issue sin padre
--- ni partes a la vista no sale. Devuelve el producto de proyectos por números.
+-- ni partes a la vista, ni prueba ni archivos dejados en él, no sale. Devuelve el producto de proyectos por números.
 WITH RECURSIVE up AS (
     SELECT i.project_id, i.number, i.id AS node, 0 AS depth FROM issues i
     WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND i.number = ANY(sqlc.arg(numbers)::int[])
@@ -27,6 +27,8 @@ FROM up u JOIN issues r ON r.id = u.node
 WHERE u.depth > 0 OR EXISTS (SELECT 1 FROM issue_parents c WHERE c.parent_id = u.node)
     OR EXISTS (SELECT 1 FROM issue_cross_links k JOIN issues ki ON ki.id = k.to_id
         WHERE k.kind = 'parent' AND k.from_id = u.node AND ki.project_id = ANY(sqlc.arg(readable)::uuid[]))
+    OR EXISTS (SELECT 1 FROM request_proofs rp WHERE rp.project_id = u.project_id AND rp.issue_number = u.number AND rp.removed_at IS NULL)
+    OR EXISTS (SELECT 1 FROM request_files rf WHERE rf.project_id = u.project_id AND rf.issue_number = u.number AND rf.removed_at IS NULL)
 ORDER BY u.project_id, u.number, u.depth DESC;
 
 -- name: LandsOfAuthorsIn :many

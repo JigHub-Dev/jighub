@@ -25,5 +25,5 @@ func (s *session) leaveProject(ctx context.Context, in projectLeaveInput) (strin
 	if err := s.call(ctx, http.MethodDelete, base+"/membership", nil, nil); err != nil {
 		return "", err
 	}
-	return "Saliste de " + in.Project + ".", nil
+	return s.dice("Saliste de ") + in.Project + ".", nil
 }

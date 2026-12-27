@@ -5,6 +5,7 @@
 .inc-pie { margin-top: var(--e3); max-width: var(--medida-lectura); font-size: var(--t-pequeno); color: var(--texto-2) }
 
 .inc-grid { display: grid; gap: var(--e5); grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); align-items: start }
+.pagina > .caja + .inc-grid { margin-top: var(--e5) }
 .inc-col { display: grid; gap: var(--e5); min-width: 0 }
 .inc-col > * { min-width: 0 }
 @media (max-width: 860px) {

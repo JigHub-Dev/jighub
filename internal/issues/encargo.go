@@ -6,7 +6,9 @@ import (
 	"regexp"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 var shellPlain = regexp.MustCompile(`^[\p{L}0-9._/-]+$`)
@@ -17,6 +19,15 @@ func shellWord(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// briefLanguage es ctx si dice en qué idioma lee quien va a recibir el encargo; si no, español, como el resto de lo que va a la
+// API.
+func briefLanguage(ctx context.Context) context.Context {
+	if _, ok := idioma.DeLaPeticion(ctx); ok {
+		return ctx
+	}
+	return textos.IssuesEEspanol()
 }
 
 // Encargo es el texto que se pega a un agente y lo que hay que avisar a quien lo copia.
@@ -30,8 +41,9 @@ type Encargo struct {
 // pide token ni acceso a jighub). Las instrucciones no llevan nada escrito por otra persona: el título, el autor y la
 // descripción van al final, entre marcas con un sello, como datos y solo con lo que la ficha enseña (Envelope y VisibleText).
 // raw es el markdown de la descripción. Si no se puede pintar, va solo el enlace al issue y se dice.
-// `pruebas` (jigd.QuienPrueba) decide qué se le dice sobre cuándo se cierra.
+// `pruebas` (jigd.QuienPrueba) decide qué se le dice sobre cuándo se cierra. Va en el idioma de ctx (briefLanguage).
 func Brief(ctx context.Context, agent, jigProject, url string, i Issue, raw string, pruebas jigd.Pruebas) Encargo {
+	ctx = briefLanguage(ctx)
 	title, hiddenTitle := VisibleLine(i.Title)
 	author, hiddenAuthor := VisibleLine(i.Author.Name)
 	agent, hiddenAgent := VisibleLine(agent) // va en las instrucciones: ni letras de relleno invisibles ni saltos
@@ -41,34 +53,34 @@ func Brief(ctx context.Context, agent, jigProject, url string, i Issue, raw stri
 	}
 	body, hiddenBody, ok := VisibleText(ctx, raw, project)
 	if !ok {
-		body = "(La descripción no va aquí porque no se pudo pintar. Léela en " + url + ")"
+		body = textos.EncargoSinDescripcion.T(ctx, url)
 	}
-	data := "Autor: " + author + "\nTítulo: " + title
+	data := textos.EncargoDatos.T(ctx, author, title)
 	hiddenType := false
 	if i.Type != "" {
 		var kind string
 		kind, hiddenType = VisibleLine(i.Type)
-		data += "\nTipo: " + kind
+		data += "\n" + textos.EncargoTipo.T(ctx, kind)
 	}
 	if body != "" {
 		data += "\n\n" + body
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Eres el agente %s y tienes asignado el issue #%d del proyecto %s. El proyecto usa jig, no git.\n\n", agent, i.Number, jigProject)
+	b.WriteString(textos.EncargoEres.T(ctx, agent, i.Number, jigProject) + "\n\n")
 	fmt.Fprintf(&b, "export JIG_AGENT=%s\n", shellWord(agent))
 	fmt.Fprintf(&b, "jig start %s --project %s\n\n", shellWord(fmt.Sprintf("issue #%d", i.Number)), shellWord(jigProject))
-	b.WriteString("La primera línea de la salida es tu carpeta: trabaja solo ahí. Cuando esté hecho:\n\n")
-	fmt.Fprintf(&b, "jig land \"qué hiciste, fixes #%d\"\njig release\n\n", i.Number)
-	cuando := "Ese fixes enlaza tu cambio con el issue"
+	b.WriteString(textos.EncargoCarpeta.T(ctx) + "\n\n")
+	fmt.Fprintf(&b, "jig land \"%s\"\njig release\n\n", textos.EncargoMotivo.T(ctx, i.Number))
+	cuando := textos.EncargoEnlaza.T(ctx)
 	switch pruebas {
 	case jigd.PruebasSolas:
-		cuando = "El issue se cierra solo cuando ese cambio entra en @verde"
+		cuando = textos.EncargoCierraVerde.T(ctx)
 	case jigd.PruebasAlConectar:
-		cuando = "El issue se cierra solo cuando ese cambio entra en @verde. " + strings.TrimSuffix(jigd.ProbaraAlConectar, ".")
+		cuando = textos.EncargoCierraVerde.T(ctx) + ". " + strings.TrimSuffix(textos.EntregaEProbaraAlConectar.T(ctx), ".")
 	case jigd.PruebasAMano, jigd.PruebasNadie:
-		cuando = "El issue se cierra solo cuando ese cambio entra en el tronco"
+		cuando = textos.EncargoCierraTronco.T(ctx)
 	}
-	fmt.Fprintf(&b, "%s. Ficha: %s\n\n", cuando, url)
-	b.WriteString(Envelope(data))
+	b.WriteString(textos.EncargoFicha.T(ctx, cuando, url) + "\n\n")
+	b.WriteString(EnvelopeIn(ctx, data))
 	return Encargo{Text: b.String(), HiddenBody: hiddenBody, HiddenOther: hiddenTitle || hiddenAuthor || hiddenAgent || hiddenType}
 }

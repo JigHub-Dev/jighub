@@ -28,7 +28,7 @@ func (p *peticion) issueExportaciones() error {
 		return err
 	}
 	return lista(p, base+"/issue-exports", q, "No has pedido exportaciones de issues en este proyecto.", func(x exportacionIssues) {
-		p.di("%s", partes(linea(x.ID), enClaraF(x.State), fecha(x.CreatedAt), n10(uint64(x.Issues))+" issues", linea(x.Error)))
+		p.di("%s", partes(linea(x.ID), p.enClaraF(x.State), fecha(x.CreatedAt), n10(uint64(x.Issues))+" issues", linea(x.Error)))
 	})
 }
 

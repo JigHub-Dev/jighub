@@ -19,6 +19,13 @@ LEFT JOIN notification_prefs p ON p.user_id = u.id
 WHERE u.is_instance_admin AND u.disabled_at IS NULL AND COALESCE(NULLIF(u.email, ''), p.email, '') <> ''
 ORDER BY u.handle LIMIT 3;
 
+-- name: ListInstanceAdminMailLanguages :many
+-- Los mismos de ListInstanceAdminMails, con el idioma que eligió cada uno (vacío si no ha elegido).
+SELECT COALESCE(NULLIF(u.email, ''), p.email, '')::text AS email, u.language FROM users u
+LEFT JOIN notification_prefs p ON p.user_id = u.id
+WHERE u.is_instance_admin AND u.disabled_at IS NULL AND COALESCE(NULLIF(u.email, ''), p.email, '') <> ''
+ORDER BY u.handle LIMIT 3;
+
 -- name: GetMailRetry :one
 SELECT attempts, next_try FROM mail_retries WHERE address = $1;
 

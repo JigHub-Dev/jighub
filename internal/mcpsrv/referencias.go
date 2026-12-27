@@ -136,5 +136,5 @@ func (s *session) deleteAutolink(ctx context.Context, in deleteAutolinkIn) (stri
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Referencia quitada.", nil
+	return s.dice("Referencia quitada."), nil
 }

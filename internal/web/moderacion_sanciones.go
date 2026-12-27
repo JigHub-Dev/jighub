@@ -349,7 +349,7 @@ func (s *Server) loadSanctions(ctx context.Context, ref vbase.ProjectRef, u *sto
 	}
 	for _, a := range aps {
 		row := vbase.AppealRowVM{ID: a.ID.String(), Handle: a.UserHandle, Name: a.UserName, Body: a.Body, State: a.State, Note: a.ResolutionNote, ResolvedBy: a.ResolvedByHandle, At: a.CreatedAt.Time,
-			Level: a.SanctionLevel, LevelLabel: community.StepLabel(a.SanctionLevel), SanctionNote: a.SanctionNote, SanctionBy: a.SanctionByHandle, SanctionAt: a.SanctionAt.Time}
+			Level: a.SanctionLevel, LevelLabel: community.StepLabelIn(ctx, a.SanctionLevel), SanctionNote: a.SanctionNote, SanctionBy: a.SanctionByHandle, SanctionAt: a.SanctionAt.Time}
 		if a.State == "abierta" && u != nil {
 			sn := store.Sanction{ID: a.SanctionID, ProjectID: a.ProjectID, CreatedBy: a.SanctionBy}
 			ids, alone, err := s.com.AppealReviewers(ctx, ref.Project, sn)

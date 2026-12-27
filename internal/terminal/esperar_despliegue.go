@@ -35,14 +35,14 @@ func (p *peticion) esperarDespliegue() error {
 		rechazo := func(motivo, por string) { v.acabo, v.err, v.motivo = true, fallo(salidaRechazo, por), motivo }
 		switch x.State {
 		case "pedido":
-			v.falta = "el visto bueno de una persona, en la web"
+			v.falta = p.tr("el visto bueno de una persona, en la web")
 			if x.Required > 1 {
-				v.falta = fmt.Sprintf("los vistos buenos (%d de %d), en la web", x.Approvals, x.Required)
+				v.falta = fmt.Sprintf(p.tr("los vistos buenos (%d de %d), en la web"), x.Approvals, x.Required)
 			}
 		case "autorizado":
 			switch {
 			case p.marcas["fin"]:
-				v.falta = "que alguien lo aplique"
+				v.falta = p.tr("que alguien lo aplique")
 			case x.Waiting != "":
 				v.falta = strings.TrimSuffix(linea(x.Waiting), ".")
 			default:
@@ -50,18 +50,18 @@ func (p *peticion) esperarDespliegue() error {
 			}
 		case "en_curso":
 			if p.marcas["fin"] {
-				v.falta = "que termine"
+				v.falta = p.tr("que termine")
 			} else {
-				rechazo(espera.MotivoDespliegueEnCurso, "Ya está en curso: no lo apliques otra vez.")
+				rechazo(espera.MotivoDespliegueEnCurso, p.tr("Ya está en curso: no lo apliques otra vez."))
 			}
 		case "correcto":
 			if p.marcas["fin"] {
 				v.acabo, v.motivo = true, espera.MotivoDesplegado
 			} else {
-				rechazo(espera.MotivoDespliegueHecho, "Ya terminó bien: no lo apliques otra vez.")
+				rechazo(espera.MotivoDespliegueHecho, p.tr("Ya terminó bien: no lo apliques otra vez."))
 			}
 		default: // fallido, rechazado, cancelado
-			rechazo(espera.MotivoDespliegueMal, "El despliegue quedó "+enClaro(x.State)+".")
+			rechazo(espera.MotivoDespliegueMal, p.tr("El despliegue quedó ")+p.enClaro(x.State)+".")
 		}
 		return v, nil
 	})

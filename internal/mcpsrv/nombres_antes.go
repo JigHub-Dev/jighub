@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,24 @@ type formerNamesInput struct {
 
 func registerFormerNames(srv *mcp.Server, s *session) {
 	add(srv, "former_names", "Cómo se llamaba antes un archivo", "Los renombres que llevaron a una ruta, con el @N de cada uno. Úsalo cuando la historia de un archivo empieza antes de lo que esperabas.", true, s.formerNames)
+}
+
+// formerName avisa en la historia por ruta de que empieza en un renombre. Es una pista: si no se puede saber, no dice nada.
+// Solo para lo que parece un archivo (tiene extensión).
+func (s *session) formerName(ctx context.Context, t *text, base, ruta string) {
+	if path.Ext(ruta) == "" {
+		return
+	}
+	var d struct {
+		Names []struct {
+			Tx   uint64 `json:"tx"`
+			From string `json:"from"`
+		} `json:"names"`
+	}
+	if s.get(ctx, base+"/former-names?"+url.Values{"path": {ruta}}.Encode(), &d) != nil || len(d.Names) == 0 {
+		return
+	}
+	t.line("Antes de @%d se llamaba %s: su historia de entonces, con ese path.", d.Names[0].Tx, t.path(d.Names[0].From))
 }
 
 func (s *session) formerNames(ctx context.Context, in formerNamesInput) (string, error) {

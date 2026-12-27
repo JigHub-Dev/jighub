@@ -31,6 +31,8 @@ type VariosStep struct {
 	revert.Step
 	Href, NewHref string
 	Remove        string // la vista previa sin este
+	// Request dice que es del deshacer de un pedido, donde no hay selección ni lote; Queued, que aún le toca su turno.
+	Request, Queued bool
 }
 
 // RevertManyVM es la página de elegir, ver y confirmar.
@@ -73,6 +75,9 @@ func variosFileOp(ctx context.Context, op string) string {
 
 // variosState es la marca de un @N en la vista previa y en el resultado.
 func variosState(ctx context.Context, st VariosStep, done bool) (label, tone string) {
+	if st.Queued {
+		return textos.PedidoEnTurno.T(ctx), "neutro"
+	}
 	switch st.State {
 	case revert.StepRevert:
 		switch {
@@ -116,7 +121,11 @@ func variosNote(ctx context.Context, st VariosStep, done bool) string {
 			out = append(out, textos.RevisionPropuestasComparteAntes.T(ctx, variosList(st.Shared)))
 		}
 		if len(st.Unknown) > 0 {
-			out = append(out, textos.RevisionPropuestasSobreNoSeSabe.T(ctx, strings.Join(st.Unknown, ", ")))
+			said := textos.RevisionPropuestasSobreNoSeSabe
+			if st.Request {
+				said = textos.PedidoSobreNoSeSabe
+			}
+			out = append(out, said.T(ctx, strings.Join(st.Unknown, ", ")))
 		}
 		if st.Waits != 0 {
 			out = append(out, textos.RevisionPropuestasNoSeIntentara.T(ctx, vbase.Txs(st.Waits)))
@@ -137,7 +146,7 @@ func variosNote(ctx context.Context, st VariosStep, done bool) string {
 	case revert.StepWaiting:
 		return textos.RevisionPropuestasComparteConEspera.T(ctx, vbase.Txs(st.By))
 	case revert.StepNotTried:
-		if st.Note != "" {
+		if st.Note != "" || st.Request {
 			return st.Note
 		}
 		return textos.RevisionPropuestasLoteSeParo.T(ctx, vbase.Txs(st.By))

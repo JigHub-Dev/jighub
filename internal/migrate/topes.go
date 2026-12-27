@@ -14,7 +14,14 @@ const (
 	maxReleaseBytes = 8 << 20 // notas de todas las versiones juntas
 	maxTags         = 10000
 	maxPulls        = 20000 // nuevos o puestos al día; volver a migrar sigue donde se quedó
-	maxBodyText     = 100000
+	// La historia de git para situar lo de las ramas fusionadas: sin token caben 60 peticiones por hora.
+	maxHistory          = 200000
+	maxHistoryAnonymous = 4000
+	// Desde feedAfter conversaciones de pull requests, los comentarios salen de las listas del repositorio, mientras quepan.
+	feedAfter    = 5
+	maxFeedItems = 5000
+	maxFeedBytes = 16 << 20
+	maxBodyText  = 100000
 )
 
 func overLimit(format string, a ...any) error {

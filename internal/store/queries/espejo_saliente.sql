@@ -45,14 +45,21 @@ UPDATE project_push_mirrors SET status = 'activo', pause_reason = '', error = ''
     token_sealed = COALESCE(sqlc.narg(token_sealed)::bytea, token_sealed), created_by = sqlc.arg(created_by)
 WHERE id = sqlc.arg(id) RETURNING *;
 
--- La organización prohibió enviar fuera: sus envíos se paran.
+-- La organización prohibió enviar fuera: sus envíos se paran. `failures = -1` en uno parado: falta avisar (lo hace el reloj).
 -- name: PauseOrgPushMirrors :exec
-UPDATE project_push_mirrors SET status = 'pausado', pause_reason = 'regla', running_since = NULL, updated_at = now(),
+UPDATE project_push_mirrors SET status = 'pausado', pause_reason = 'regla', failures = -1, running_since = NULL, updated_at = now(),
     error = 'Las reglas de la organización no permiten enviar el código a repositorios externos.'
 WHERE org_id = $1 AND status = 'activo';
 
 -- name: SetOrgForbidPushMirror :exec
 UPDATE organizations SET forbid_push_mirror = sqlc.arg(forbid_push_mirror) WHERE id = sqlc.arg(id);
+
+-- Los parados por fuera del envío (una regla, una cuenta borrada) de los que aún no se avisó.
+-- name: ListUntoldPushMirrors :many
+SELECT * FROM project_push_mirrors WHERE status = 'pausado' AND failures < 0 ORDER BY updated_at LIMIT 100;
+
+-- name: PushMirrorTold :execrows
+UPDATE project_push_mirrors SET failures = 0 WHERE id = $1 AND status = 'pausado' AND failures < 0;
 
 -- name: DeletePushMirror :exec
 DELETE FROM project_push_mirrors WHERE id = $1;
@@ -62,3 +69,33 @@ DELETE FROM project_push_mirrors WHERE id = $1;
 SELECT * FROM project_push_mirrors
 WHERE status = 'activo' AND next_run_at <= now() AND (running_since IS NULL OR running_since < now() - interval '1 hour')
 ORDER BY next_run_at LIMIT 500;
+
+-- Versiones publicadas desde `since` cuya etiqueta toca mirar: las de principal que ya llegaron al destino y las de otros
+-- troncos (no se envían, pero se dice), sin atender todavía o en `again`. Los borradores y las retiradas no salen nunca.
+-- name: ListPushTagReleases :many
+SELECT tag, trunk, tx FROM releases
+WHERE project_id = sqlc.arg(project_id) AND state = 'published' AND withdrawn_at IS NULL
+  AND published_at >= sqlc.arg(since)::timestamptz
+  AND (trunk <> 'principal' OR tx <= sqlc.arg(sent_tx)::bigint)
+  AND (NOT (tag = ANY(sqlc.arg(seen)::text[])) OR tag = ANY(sqlc.arg(again)::text[]))
+ORDER BY (tag = ANY(sqlc.arg(seen)::text[])), tx, tag
+LIMIT 100;
+
+-- Las publicadas antes de `since`, que no se etiquetan solas.
+-- name: CountEarlierPushTags :one
+SELECT count(*)::int FROM releases
+WHERE project_id = sqlc.arg(project_id) AND state = 'published' AND withdrawn_at IS NULL AND trunk = 'principal'
+  AND published_at < sqlc.arg(since)::timestamptz;
+
+-- Alguien pidió etiquetar también las anteriores.
+-- name: PushMirrorTagEarlier :exec
+UPDATE project_push_mirrors SET tags_since = to_timestamp(0), updated_at = now() WHERE id = $1;
+
+-- name: PushMirrorTags :exec
+UPDATE project_push_mirrors SET tags_seen = sqlc.arg(tags_seen)::text[], tags_skipped = sqlc.arg(tags_skipped)::jsonb
+WHERE id = sqlc.arg(id);
+
+-- El código llegó pero las etiquetas no: se anota lo enviado sin poner a cero la cuenta de fallos.
+-- name: PushMirrorAdvanced :exec
+UPDATE project_push_mirrors SET last_tx = sqlc.arg(last_tx), last_head = sqlc.arg(last_head), last_sent_at = now()
+WHERE id = sqlc.arg(id);

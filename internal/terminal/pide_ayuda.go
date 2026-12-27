@@ -42,7 +42,7 @@ func (p *peticion) pidenAyuda() error {
 		for _, x := range l.Data {
 			mine := ""
 			if x.Offered {
-				mine = " (ya te ofreciste)"
+				mine = p.tr(" (ya te ofreciste)")
 			}
 			p.di("%s/%s  tareas libres: %d%s", linea(x.Org), linea(x.Project), x.Tasks, mine)
 			if x.Description != "" {

@@ -24,6 +24,6 @@ func (p *peticion) paginaCambios() error {
 		At   time.Time `json:"at"`
 	}
 	return lista(p, base+"/changes", q, "La wiki no tiene cambios.", func(c cambio) {
-		p.di("%s", partes(linea(c.Slug), "versión "+strconv.Itoa(c.Rev), fecha(c.At), arroba(c.By), linea(c.Note)))
+		p.di("%s", partes(linea(c.Slug), "versión "+strconv.Itoa(c.Rev), fecha(c.At), arroba(c.By), p.notaDeWiki(c.Note)))
 	})
 }

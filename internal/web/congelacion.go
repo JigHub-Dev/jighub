@@ -294,7 +294,7 @@ func (s *Server) withFreeze(r *http.Request, ref vbase.ProjectRef) *http.Request
 		return r
 	}
 	read := func(ctx context.Context) *ui.Banner {
-		windows, err := s.freeze.List(ctx, ref.Project.ID)
+		windows, err := s.ventanas(ctx, ref.Project.ID)
 		if err != nil {
 			return nil // el aviso no rompe la página; la puerta frena igual
 		}

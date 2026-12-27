@@ -421,7 +421,7 @@ func (s Sources) tlProject(ctx context.Context, t *tlBuild, actor authz.Actor, a
 				text += textos.EnjambreParteLaTuvo.T(ctx, tlDur(ctx, x.EndedAt.Time.Sub(x.TakenAt.Time)))
 			}
 			if x.Why != "" {
-				text += ": " + Line(x.Why)
+				text += ": " + Line(textos.AvisoGuardado(ctx, "cola-agentes", x.Why))
 			}
 			t.add(Moment{At: x.EndedAt.Time, Kind: MomentQueueEnd, Project: name, Text: text, Path: issuePath(n)})
 			if x.How == "terminada" || x.How == "soltado" {

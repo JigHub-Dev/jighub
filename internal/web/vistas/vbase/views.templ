@@ -87,12 +87,19 @@ func StatusProps(ref ProjectRef, st Status) ui.StatusProps {
 	sp := ui.StatusProps{
 		Tip: int(st.Tip), Green: int(st.Green), Declared: st.Declared, Unverified: st.Unverified, Verifying: st.Verifying, Working: st.Busy,
 		SinRunner: st.SinRunner() && !st.SinConexion, SinMaquinas: st.SinConexion && st.PendienteSinRunner(),
-		PollURL: ref.Base() + "/estado", Events: ref.Base() + "/eventos",
+		PollURL: ref.Base() + "/estado", Events: ref.Base() + "/eventos", SinVerde: st.SinVerde,
 	}
 	if st.Held > 0 || st.Back > 0 {
 		sp.Held, sp.Back, sp.HeldHref = st.Held, st.Back, ref.Base()+"/verificacion"
 	}
 	sp.Broken = st.Incident
+	if st.Incident && st.IncidentID > 0 {
+		id := strconv.FormatInt(st.IncidentID, 10)
+		sp.IncidentHref = ref.Base() + "/incidentes/" + id
+		if st.IncidentTrunk != "" {
+			sp.IncidentHref = ref.Base() + "/troncos/ver?tronco=" + Qs(st.IncidentTrunk) + "#incidente-" + id
+		}
+	}
 	return sp
 }
 
@@ -155,14 +162,32 @@ func ToUICrumbs(cs []Crumb) []ui.Crumb {
 	return out
 }
 
-func HumanSize(n int64) string {
+func HumanSize(ctx context.Context, n int64) string {
+	var s string
 	switch {
 	case n < 1024:
 		return strconv.FormatInt(n, 10) + " B"
 	case n < 1<<20:
-		return strings.Replace(fmt.Sprintf("%.1f KB", float64(n)/1024), ".", ",", 1)
+		s = fmt.Sprintf("%.1f KB", float64(n)/1024)
 	default:
-		return strings.Replace(fmt.Sprintf("%.1f MB", float64(n)/(1<<20)), ".", ",", 1)
+		s = fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	}
+	if idioma.Actual(ctx) == idioma.ES {
+		s = strings.Replace(s, ".", ",", 1)
+	}
+	return s
+}
+
+// ProcedenciaDe pinta aparte de qué propuesta viene un cambio unido, con su enlace si se puede; nada si no vino de una.
+templ ProcedenciaDe(base string, d DeLaPropuesta) {
+	if d.Texto != "" {
+		<span class="mut">
+			if href := d.Href(base); href != "" {
+				<a href={ templ.SafeURL(href) }>{ d.Texto }</a>
+			} else {
+				{ d.Texto }
+			}
+		</span>
 	}
 }
 
@@ -170,13 +195,14 @@ func TrunkRows(base string, rows []TrunkRow, x TrunkExtra) []ui.TrunkRowProps {
 	out := make([]ui.TrunkRowProps, 0, len(rows))
 	for _, r := range rows {
 		p := ui.TrunkRowProps{
-			Tx: int(r.Tx), Agent: r.Agent, Aparte: r.Aparte, Motive: r.Motive, Href: base + "/cambio/" + strconv.FormatUint(r.Tx, 10),
+			Tx: int(r.Tx), Agent: r.Agent, GitAuthor: mensaje.SinCorreos(r.GitAuthor), Aparte: r.Aparte, Motive: r.Motive, Href: base + "/cambio/" + strconv.FormatUint(r.Tx, 10),
 			When: r.At, Files: r.Files, Declared: r.State.Declared, State: r.State.Kind, RevertOf: int(r.RevertOf), Green: r.IsGreen,
 			Labels: labelPropsList(x.Labels[r.Tx]), Comments: x.Comments[r.Tx], Task: mensaje.SinCorreos(r.Task), Chain: r.Chain, Markers: x.Markers[r.Tx], Request: x.Requests[r.Tx],
 		}
 		if len(x.Refs) > 0 {
 			p.MotiveRich = Autolinked(r.Motive, x.Refs)
 		}
+		p.Propuesta, p.PropuestaHref = r.De.Texto, r.De.Href(base)
 		if s := x.Review[r.Tx].State(); s == "revisado" || s == "con-reparos" {
 			p.Review = s
 		}

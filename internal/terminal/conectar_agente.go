@@ -31,6 +31,7 @@ func (p *peticion) agenteConectar() error {
 	add := "claude mcp add --transport http jighub " + url
 	p.di("Servidor MCP de este jighub: %s", url)
 	p.di("Con un token (créalo en %s/ajustes/tokens, o en %s/ajustes/agentes si el agente tiene cuenta propia, y guárdalo en JIGHUB_TOKEN):", base, base)
+	p.di("Un agente con cuenta propia se da de alta con su proyecto en %s/ajustes/agentes: la cuenta y el acceso van en un envío, y su página trae las órdenes rellenas y dice si ya se conectó.", base)
 	p.di("Al crearlo marca lo que vaya a hacer (solo viene marcado project.read): user.read (saber quién es), project.comment (tomar tareas y preguntar), project.propose y, para entrar al tronco, project.land. Además necesita un rol en el proyecto.")
 	p.di("  Claude Code:  %s --header \"Authorization: Bearer $JIGHUB_TOKEN\"", add)
 	p.di("  Codex, en ~/.codex/config.toml:")
@@ -40,6 +41,7 @@ func (p *peticion) agenteConectar() error {
 	p.di("  Cursor, en ~/.cursor/mcp.json:")
 	p.di("    {\"mcpServers\":{\"jighub\":{\"url\":\"%s\",\"headers\":{\"Authorization\":\"Bearer ${env:JIGHUB_TOKEN}\"}}}}", url)
 	p.di("Sin token: %s y después /mcp dentro de Claude Code, para autorizarlo en el navegador.", add)
+	p.di("Si esta instalación no registra aplicaciones sola, esa orden lleva además --client-id y --callback-port: %s/ajustes/conectar la da entera y dice cómo registrar la aplicación.", base)
 	p.di("Para que además cambie el código en esta máquina con jig: antes de abrirlo, export JIG_AGENT=<su-nombre>; después que pida su carpeta con «jig start \"la tarea\"» (con --server y --project: «%s proyecto primeros-pasos <org/proyecto>»).", terminalid.Nombre)
 	p.di("Con jigd en otra máquina, antes hace falta «jig login <dirección de jig>» (la dice «%s proyecto primeros-pasos»): da un código que quien responde por el agente aprueba en %s/dispositivo eligiendo el agente en «En nombre de». El token de la API no vale para jig; sin ese paso se entra igual con «%s escribir» o write_files.", terminalid.Nombre, base, terminalid.Nombre)
 	p.di("Más, y la lista de herramientas: %s/ajustes/conectar. Para gastar menos contexto, ?toolsets=codigo,issues o ?readonly=1 en la dirección.", base)

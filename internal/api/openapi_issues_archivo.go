@@ -23,6 +23,8 @@ func init() {
 		"GET " + i: {Tag: tIssues, Summary: "Archivos de issues subidos", Perm: authz.IssuesImport, List: true, Resp: issueImportJSON{}, Query: paged(),
 			Desc: "Los diez últimos del proyecto." + who},
 		"GET " + i + "/{id}": {Tag: tIssues, Summary: "Un archivo de issues subido", Perm: authz.IssuesImport, Resp: issueImportJSON{}, Desc: "Con `state` `checked` ya se puede confirmar." + who},
+		"POST " + i + "/{id}/assignees": {Tag: tIssues, Summary: "Enlazar con cuentas los asignados de un archivo ya importado", Perm: authz.IssuesImport, Body: issueAssignIn{}, Resp: issueAssignJSON{},
+			Desc: "Lo hace la persona que subió el archivo. Solo cuentas que el proyecto ya admite como responsables; no avisa a nadie."},
 		"POST " + i + "/{id}/confirm": {Tag: tIssues, Summary: "Confirmar la importación", Perm: authz.IssuesImport, Resp: issueImportJSON{},
 			Desc: "Solo quien subió el archivo (404 a los demás). 409 `not_ready` si no está comprobado." + who},
 		"DELETE " + i + "/{id}": {Tag: tIssues, Summary: "Descartar un archivo subido", Perm: authz.IssuesImport, NoContent: true,

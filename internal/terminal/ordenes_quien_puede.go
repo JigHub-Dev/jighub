@@ -94,7 +94,7 @@ func (p *peticion) accesosMios() error {
 func (p *peticion) informeDeAccesos(ruta string, q url.Values) error {
 	if p.marcas["csv"] {
 		q.Set("format", "csv")
-		return p.bajarCortable(ruta, q, "Acótalo: un proyecto con «accesos proyecto <org/proyecto>», o una cuenta con «accesos organizacion <org> --cuenta C».")
+		return p.bajarCortable(ruta, q, p.tr("Acótalo: un proyecto con «accesos proyecto <org/proyecto>», o una cuenta con «accesos organizacion <org> --cuenta C»."))
 	}
 	return leer(p, ruta, q, func(r informeAccesosJSON) {
 		if r.Public {
@@ -108,17 +108,17 @@ func (p *peticion) informeDeAccesos(ruta string, q url.Values) error {
 			if x.Project != "" {
 				donde += "/" + x.Project
 			}
-			rol := enClaroRol(x.Role)
+			rol := p.enClaroRol(x.Role)
 			if rol == "" {
 				rol = "hoy nada"
 			}
 			de := []string{}
 			for _, s := range x.Sources {
-				t := s.Kind + " " + enClaroRol(s.Role)
+				t := s.Kind + " " + p.enClaroRol(s.Role)
 				if s.Team != "" {
-					t = "equipo " + s.Team + " " + enClaroRol(s.Role)
+					t = "equipo " + s.Team + " " + p.enClaroRol(s.Role)
 					if s.ViaTeam != "" {
-						t += " (por " + s.ViaTeam + ")"
+						t += p.tr(" (por ") + s.ViaTeam + ")"
 					}
 				}
 				if s.Directory {
@@ -135,20 +135,20 @@ func (p *peticion) informeDeAccesos(ruta string, q url.Values) error {
 			p.di("%s", partes(linea("@"+x.Account), linea(x.Kind), linea(x.Responsible), linea(donde), linea(rol), linea(strings.Join(de, "; ")), linea(strings.Join(x.Notes, " "))))
 		}
 		for _, x := range r.Pending {
-			quien := "enlace sin usar"
+			quien := p.tr("enlace sin usar")
 			if x.Account != "" {
-				quien = "@" + x.Account + " sin contestar"
+				quien = "@" + x.Account + p.tr(" sin contestar")
 			}
-			p.di("%s", partes("pendiente", linea(quien), linea(x.Project), enClaroRol(x.Role), "vence "+dia(x.ExpiresAt)))
+			p.di("%s", partes("pendiente", linea(quien), linea(x.Project), p.enClaroRol(x.Role), "vence "+dia(x.ExpiresAt)))
 		}
 		for _, x := range r.Credentials {
-			uso := "sin uso anotado"
+			uso := p.tr("sin uso anotado")
 			if x.LastUsed != "" {
 				uso = "usado " + dia(x.LastUsed)
 			}
 			espera := ""
 			if x.Pending {
-				espera = "espera aprobación: todavía no entra"
+				espera = p.tr("espera aprobación: todavía no entra")
 			}
 			p.di("%s", partes("credencial", linea(x.Kind), linea(x.Name), linea(x.Account), uso, espera))
 		}

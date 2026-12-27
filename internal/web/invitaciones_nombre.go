@@ -102,6 +102,31 @@ func invitedMessageIn(ctx context.Context, handle string) string {
 	return textos.CuentasEmpresaInvitaHecha.T(ctx, handle)
 }
 
+// acceptAt es dónde contesta sus invitaciones quien las recibe: sin secreto, se puede pasar a mano.
+func (s *Server) acceptAt() string {
+	return strings.TrimRight(s.cfg.BaseURL, "/") + "/orgs#invitaciones"
+}
+
+// acceptHint va sobre las invitaciones sin contestar. Sin correo saliente avisa de que nadie se entera solo.
+func (s *Server) acceptHint(ctx context.Context) string {
+	if !s.vivo.Mail {
+		return textos.CuentasInvitarPasaSinCorreo.T(ctx, s.acceptAt())
+	}
+	return textos.CuentasInvitarSeAcepta.T(ctx, s.acceptAt())
+}
+
+// invitedNoticeMessage es el aviso tras invitar: quién tiene que aceptar y, sin correo saliente, qué pasarle.
+func (s *Server) invitedNoticeMessage(ctx context.Context, n inviteNotice) string {
+	msg := invitedMessageIn(ctx, n.Invitee)
+	if n.To != "" && n.To != n.Invitee {
+		msg = textos.CuentasInvitarAgente.T(ctx, n.Invitee, n.To)
+	}
+	if !s.vivo.Mail {
+		msg += " " + textos.CuentasInvitarPasaSinCorreo.T(ctx, s.acceptAt())
+	}
+	return msg
+}
+
 // inviteNotice es la invitación que quedó por contestar al sumar a alguien, con su aviso.
 type inviteNotice struct {
 	Invitee string // a quién se invitó

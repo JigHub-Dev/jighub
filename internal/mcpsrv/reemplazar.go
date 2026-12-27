@@ -88,9 +88,9 @@ func (s *session) replaceText(ctx context.Context, in replaceTextInput) (string,
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
-	t.line("No se escribió nada. En %s @%d cambiarían %d coincidencias en %d archivos.", in.Project, out.BaseTx, out.Matches, len(out.Files))
+	t.line(s.dice("No se escribió nada. En %s @%d cambiarían %d coincidencias en %d archivos."), in.Project, out.BaseTx, out.Matches, len(out.Files))
 	if out.Incomplete != "" {
-		t.line("INCOMPLETO, así no se puede aplicar: %s", oneLine(out.Incomplete, 400))
+		t.line(s.dice("INCOMPLETO, así no se puede aplicar: %s"), oneLine(out.Incomplete, 400))
 	}
 	// Las rutas y el diff son contenido del repositorio: texto ajeno.
 	if len(out.Files)+len(out.Skipped) > 0 {
@@ -103,7 +103,7 @@ func (s *session) replaceText(ctx context.Context, in replaceTextInput) (string,
 				t.line("%s", l)
 			}
 			for _, x := range out.Skipped {
-				t.line("no cambia %s: %s", t.path(x.Path), t.inline(x.Why, 300))
+				t.line(s.dice("no cambia %s: %s"), t.path(x.Path), t.inline(x.Why, 300))
 			}
 			shown := 0
 			for _, f := range out.Files {
@@ -111,7 +111,7 @@ func (s *session) replaceText(ctx context.Context, in replaceTextInput) (string,
 					continue
 				}
 				if shown+len(f.Diff) > replaceShown {
-					t.line("\n(Hay más diffs: pide la vista previa con files o paths.)")
+					t.line("%s", s.dice("\n(Hay más diffs: pide la vista previa con files o paths.)"))
 					break
 				}
 				shown += len(f.Diff)
@@ -121,7 +121,7 @@ func (s *session) replaceText(ctx context.Context, in replaceTextInput) (string,
 		})
 	}
 	if out.MoreSkipped > 0 {
-		t.line("y %d más que tampoco se cambian", out.MoreSkipped)
+		t.line(s.dice("y %d más que tampoco se cambian"), out.MoreSkipped)
 	}
 	if len(out.Files) > 0 && out.Incomplete == "" {
 		next := fmt.Sprintf("\nPara escribirlo: apply=true y base=%d.", out.BaseTx)

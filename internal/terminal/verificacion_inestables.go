@@ -18,10 +18,10 @@ func (p *peticion) verificacionInestables() error {
 	if err != nil {
 		return err
 	}
-	vacio := "El verificador no da ninguna prueba inestable (entrega 20 como mucho, en orden alfabético)."
+	vacio := p.tr("El verificador no da ninguna prueba inestable (entrega 20 como mucho, en orden alfabético).")
 	if p.marcas["todas"] {
 		q.Set("all", "true")
-		vacio = "El verificador no da ninguna prueba: solo guarda las que fallan seguidas o han pasado al reintentar."
+		vacio = p.tr("El verificador no da ninguna prueba: solo guarda las que fallan seguidas o han pasado al reintentar.")
 	}
 	return lista(p, base+"/verification/flaky-tests", q, vacio, func(x struct {
 		Test        string     `json:"test"`
@@ -35,8 +35,8 @@ func (p *peticion) verificacionInestables() error {
 			marca = "(inestable)"
 		}
 		if x.Last != nil {
-			ultima = "última " + fecha(*x.Last)
+			ultima = p.tr("última ") + fecha(*x.Last)
 		}
-		p.di("%s", partes(linea(x.Test), marca, "fallos "+n10(uint64(x.Fails)), "pasó al reintentar "+n10(uint64(x.FlakyPasses)), ultima))
+		p.di("%s", partes(linea(x.Test), marca, "fallos "+n10(uint64(x.Fails)), p.tr("pasó al reintentar ")+n10(uint64(x.FlakyPasses)), ultima))
 	})
 }

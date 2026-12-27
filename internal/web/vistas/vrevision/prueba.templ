@@ -1,0 +1,183 @@
+package vrevision
+
+import (
+	"strconv"
+
+	"jighub/internal/checks"
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vcodigo"
+)
+
+// La prueba de un cambio junta, arriba en su página, lo que ya está guardado: lo que escribió quien lo hizo, cómo se comprobó,
+// sus capturas y lo que dejó. Cada parte sale solo si hay dato, y sin ninguna no sale el bloque.
+
+// PruebaCambio es el bloque.
+type PruebaCambio struct {
+	Escrita    *PedidoPrueba  // la última prueba que cubre el @N; nil si no dejaron
+	Dejado     []PedidoDejado // lo dejado en este @N que no sale ya como captura
+	Comprobado PruebaComprobado
+}
+
+// PruebaComprobado es cómo se comprobó, y con qué resultado. Quien llama ya quitó lo que quien mira no puede ver.
+type PruebaComprobado struct {
+	Estado        vbase.TxState // solo «probado» y «en-rojo»: lo demás no es el resultado de una comprobación
+	Orden         string        // la compilación al entrar
+	OrdenMs       int64
+	Pruebas       *vbase.TestsVM
+	Checks        []checks.Check
+	PruebasNuevas int
+}
+
+// ComprobadoDe saca de la página de un cambio cómo se comprobó.
+func ComprobadoDe(vm vbase.ChangeVM) PruebaComprobado {
+	c := PruebaComprobado{Pruebas: vm.Tests, Checks: vm.Checks}
+	if vm.State.Kind == "probado" || vm.State.Kind == "en-rojo" {
+		c.Estado = vm.State
+	}
+	if x := vm.Show.ServerSaw.Check; x != nil {
+		c.Orden, c.OrdenMs = x.Command, x.DurationMs
+	}
+	if len(vm.Debiles) == 0 { // con pruebas debilitadas, su panel ya las cuenta
+		c.PruebasNuevas = vm.PruebasNuevas
+	}
+	return c
+}
+
+func (c PruebaComprobado) hay() bool {
+	return c.Estado.Kind != "" || c.Orden != "" || c.Pruebas != nil || len(c.Checks) > 0 || c.PruebasNuevas > 0
+}
+
+// Vacia dice que no hay nada que enseñar.
+func (p *PruebaCambio) Vacia() bool {
+	return p == nil || p.Escrita == nil && len(p.Dejado) == 0 && !p.Comprobado.hay()
+}
+
+templ PruebaDelCambio(p *PruebaCambio) {
+	if !p.Vacia() {
+		<section class="caja prueba prueba-cambio" aria-labelledby="prueba-cambio">
+			<header class="caja-cab">
+				<h2 id="prueba-cambio">{ textos.PruebaCambioTitulo.T(ctx) }</h2>
+			</header>
+			<div class="caja-cuerpo prueba-cuerpo">
+				if e := p.Escrita; e != nil {
+					if len(e.Deshechos) > 0 {
+						<p class="prueba-aviso" role="note">
+							@ui.Icon("undo-2")
+							<span>
+								{ textos.PedidoPruebaYaNo.T(ctx) }
+								@pruebaTxs(e.Deshechos)
+							</span>
+						</p>
+					}
+					if e.Que != nil {
+						<div>
+							<h3 class="prueba-sub">{ textos.PedidoPruebaTitulo.T(ctx) }</h3>
+							<div class="prosa" hx-disable>
+								@e.Que
+							</div>
+						</div>
+					}
+				}
+				if p.Comprobado.hay() {
+					@pruebaComprobado(p.Comprobado)
+				}
+				if e := p.Escrita; e != nil {
+					for _, c := range e.Capturas {
+						@pruebaPar(c)
+					}
+				}
+				if len(p.Dejado) > 0 {
+					@pruebaAdjuntos(p.Dejado)
+				}
+				if e := p.Escrita; e != nil {
+					if e.Enlace != "" {
+						<p class="prueba-probar">
+							<a class="btn btn-secundario" href={ templ.SafeURL(e.Enlace) } target="_blank" rel="noopener noreferrer nofollow">
+								<span>{ textos.PedidoPruebaProbar.T(ctx) }</span>
+								@ui.Icon("arrow-right")
+							</a>
+							<span class="mut mono">{ e.Dominio }</span>
+						</p>
+					}
+					<p class="prueba-firma">
+						<span>{ textos.PedidoPruebaPor.T(ctx) }</span>
+						if e.Agente {
+							@ui.Agent(e.Por)
+						} else {
+							<span>{ ui.NombreVisible(e.Por) }</span>
+						}
+						@ui.TimeEl(e.Cuando)
+						if len(e.Cubre) > 1 {
+							<span>
+								{ textos.PedidoPruebaCubre.T(ctx) }
+								@pruebaTxs(e.Cubre)
+							</span>
+						}
+					</p>
+				}
+			</div>
+		</section>
+	}
+}
+
+templ pruebaComprobado(c PruebaComprobado) {
+	<div class="prueba-comprobado">
+		<h3 class="prueba-sub">{ textos.PruebaCambioComprobado.T(ctx) }</h3>
+		if c.Estado.Kind != "" {
+			<p class="prueba-linea">
+				@ui.PillIcon(vbase.PillKind(c.Estado.Kind), vbase.StateIcon(c.Estado.Kind), c.Estado.Label)
+				<span>{ c.Estado.Detail }</span>
+			</p>
+		}
+		if c.Orden != "" {
+			<p class="prueba-linea">
+				<span class="mut">{ textos.IssuesNCompilacionAlEntrar.T(ctx) }</span>
+				<code>{ c.Orden }</code>
+				<span>{ textos.IssuesNEnMs.T(ctx, strconv.FormatInt(c.OrdenMs, 10)) }</span>
+			</p>
+		}
+		if c.Pruebas != nil {
+			<div class="prueba-pruebas">
+				@vbase.TestsCuerpo(c.Pruebas)
+			</div>
+		}
+		if len(c.Checks) > 0 {
+			<div id="comprobaciones-ci">
+				<h4 class="prueba-sub">{ textos.ProyectoAjustesCheckTitulo.T(ctx) }</h4>
+				@vcodigo.ChecksLista(c.Checks)
+			</div>
+		}
+		if c.PruebasNuevas > 0 {
+			<p class="prueba-linea">{ textos.PruebaCambioNuevas.T(ctx, c.PruebasNuevas) }</p>
+		}
+	</div>
+}
+
+templ pruebaAdjuntos(list []PedidoDejado) {
+	<div>
+		<h3 class="prueba-sub">{ textos.PruebaCambioAdjuntos.T(ctx) }</h3>
+		<ul class="prueba-adjuntos" role="list">
+			for _, d := range list {
+				<li>
+					<p class="prueba-linea">
+						<a class="mono" href={ templ.SafeURL(d.Bajar) } download hx-boost="false">{ d.Nombre }</a>
+						<span class="mut">{ d.Dato }</span>
+					</p>
+					if d.Imagen != "" {
+						<a href={ templ.SafeURL(d.Imagen) } hx-boost="false"><img src={ templ.SafeURL(d.Imagen) } alt={ d.Nombre } loading="lazy"/></a>
+					}
+					if d.Texto != nil {
+						<details>
+							<summary>{ textos.ProyectoAjustesDetalle.T(ctx) }<span class="sr">{ " " + d.Nombre }</span></summary>
+							<div class="prosa" hx-disable>
+								@d.Texto
+							</div>
+						</details>
+					}
+				</li>
+			}
+		</ul>
+	</div>
+}

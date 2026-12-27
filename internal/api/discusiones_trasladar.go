@@ -74,6 +74,9 @@ func (a *API) discussionTransfer(w http.ResponseWriter, r *http.Request, c calle
 		return
 	}
 	dest, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: in.Project})
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil || !a.can(ctx, c, authz.ProjectRead, dest) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto en la organización o no tienes acceso.")
 		return

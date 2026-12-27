@@ -109,7 +109,8 @@ func NewSyncer(pool *pgxpool.Pool, cfg Config) *Syncer {
 }
 
 // SyncStale pone al día los ecosistemas que usa algún proyecto, más los de want, cuya última descarga buena falta o tiene
-// más de maxAge; y quita los que nadie usa desde hace unusedMargin. Devuelve los que no estaban y ahora sí. El que falla no
+// más de maxAge; y quita los que nadie usa desde hace unusedMargin. Devuelve los que no estaban, o ya no valían (Current), y
+// ahora sí. El que falla no
 // frena a los demás y conserva lo que tenía. ctx tiene que ver todas las organizaciones.
 func (s *Syncer) SyncStale(ctx context.Context, maxAge time.Duration, want []string) (added []string, err error) {
 	done, err := New(store.New(s.pool)).Synced(ctx)
@@ -152,7 +153,7 @@ func (s *Syncer) SyncStale(ctx context.Context, maxAge time.Duration, want []str
 			slog.Warn("osv: no se pudo poner al día; queda lo anterior", "ecosistema", eco, "error", err)
 			s.fail(ctx, eco, err)
 			errs = append(errs, fmt.Errorf("%s: %w", eco, err))
-		} else if !have {
+		} else if !have || !Current(at) {
 			added = append(added, eco)
 		}
 	}

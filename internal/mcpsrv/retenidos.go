@@ -169,5 +169,5 @@ func (s *session) withdrawHeld(ctx context.Context, in withdrawHeldInput) (strin
 	if in.Trunk != "" {
 		path += "?trunk=" + url.QueryEscape(in.Trunk)
 	}
-	return "Retirado: ese cambio ya no va a entrar.", s.post(ctx, path, nil, nil)
+	return s.dice("Retirado: ese cambio ya no va a entrar."), s.post(ctx, path, nil, nil)
 }

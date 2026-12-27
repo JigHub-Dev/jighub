@@ -72,8 +72,8 @@ Notas de diseño:
   refresca cada minuto (así una rotación llega sola). Sirve igual con `localhost` en HTTP que con un dominio. Con `JIGD_JWKS_MODE=url` jigd baja el JWKS él
   mismo por HTTPS (`jwks = "https://<jighub>/.well-known/jwks.json"`, la vía directa de jig) y no arranca si jighub aún no responde.
 - **Agentes y CLI `jig`.** Dentro del servidor, `docker compose exec jigd jig …` (socket Unix del volumen `jigd-data`). Desde
-  otras máquinas, por red con `jig login` y `jig clone https://…`, si el proxy publica las rutas de la sección 3. El cliente por red
-  existe en jig (`docs/PROTOCOLO.md` de jig, «El cliente `jig` por red»); con esta instalación de Docker **no se ha ensayado**.
+  otras máquinas, por red con `jig login` y `jig clone https://…`, si el proxy publica las rutas de la sección 3 (`docs/PROTOCOLO.md`
+  de jig, «El cliente `jig` por red»).
 - **Clonar sin cuenta** no está disponible con estas formas de instalar: su contenedor de jigd (`deploy/jigd/entrypoint.sh`)
   escribe siempre `public_reads = false` y no hay variable que lo cambie.
 
@@ -94,10 +94,16 @@ Hace, en orden: crea `.env` con secretos nuevos (`POSTGRES_PASSWORD`, `S3_SECRET
 si `.env` ya existe no lo toca), construye la imagen de jigd si no existe (la primera vez compila jig en release: unos 3 a 5 minutos), construye jighub,
 arranca todo y espera a `/listo`. Termina diciendo qué falta:
 
-> Falta crear al dueño: abre `http://localhost:8080/registro` y registra tu passkey.
+Los guiones de `deploy/` miran antes lo que necesitan (Docker y Compose, `.env`, puertos, sitio en disco, imágenes) y, si algo
+no está, dicen qué hacer sin haber cambiado nada. Con un `.env` que ya existe, `instalar.sh` no acepta opciones que digan otra
+cosa que él: se cambia el `.env`. Si no hay `.env` pero quedan datos de una instalación anterior, tampoco crea uno nuevo.
+
+> Falta crear al dueño: abre `http://localhost:8080/registro?codigo=…` y registra tu passkey.
 
 **El primer dueño** se registra en el navegador, con passkey (Touch ID, llave o gestor de contraseñas); con eso el registro se cierra
-y se entra por `/entrar`. En un servidor al que lleguen otras personas, créalo antes desde la terminal (sección 3, paso 4). Si pierdes
+y se entra por `/entrar`. Mientras no haya ninguna cuenta, `/registro` pide un **código de instalación** que solo ve quien tiene el
+servidor: sale en el registro de jighub al arrancar (la línea «todavía no hay ninguna cuenta», campo `código`), y
+`docker compose exec jighub /usr/local/bin/jighub admin codigo-registro` da la dirección que ya lo lleva. En un servidor al que lleguen otras personas, créalo antes desde la terminal (sección 3, paso 4). Si pierdes
 la passkey:
 
 ```bash
@@ -177,8 +183,9 @@ añade el registro con un token de solo lectura.
 3. **Domains**: solo el servicio `jighub` → `https://jighub.empresa.com:8080` (el puerto después del dominio es el del contenedor; los
    visitantes siguen entrando por 443). Coolify rellena `SERVICE_URL_JIGHUB`, que la plantilla usa como `JIGHUB_BASE_URL`. A
    `jigd` no le pongas dominio.
-4. **Deploy**. Cuando `jighub` salga sano, abre `https://jighub.empresa.com/registro` y crea al dueño, o sin dejar `/registro` abierto: en la
-   terminal del contenedor, `jighub admin crear-dueno <usuario>`.
+4. **Deploy**. Cuando `jighub` salga sano, corre en la terminal del contenedor `jighub admin codigo-registro`, abre la
+   dirección que da y crea al dueño. O sin pasar por la web:
+   `jighub admin crear-dueno <usuario>`.
 
 Sin dominio todavía, Coolify genera uno `sslip.io` para probar. **Las passkeys quedan ligadas a ese host**: al cambiar de dominio
 hay que registrarlas de nuevo (con `jighub admin enlace`, que se corre desde la terminal del contenedor en Coolify).
@@ -193,22 +200,30 @@ actualizar, fuerza un respaldo: terminal del contenedor `backup` → `backup.sh 
 
 ## 3. Instalar en el servidor de tu empresa (docker compose)
 
-Un servidor, una empresa. **Probado:** `deploy/instalar.sh` en local (VM, arm64). **Sin ensayar entero:** el recorrido con dominio y
-proxy, el dueño creado por terminal, las imágenes ya hechas, la copia externa y amd64.
+Un servidor, una empresa. **Probado** (VM limpia, arm64): `.env` propio, `deploy/instalar.sh`, Caddy con el certificado de una
+autoridad propia, dueño creado por terminal, `jig login`, `push`, `clone` y `land` por red, actualizar, restaurar en un servidor
+vacío y lo de «Si algo se rompe» (salvo TOTP y SSO). **Sin ensayar:** un nombre público con Let's Encrypt, las imágenes ya hechas,
+la copia externa y amd64.
 
 ### Paso 1. Lo que necesitas
 
 - Un servidor Linux. Recomendado 4 CPU, 8 GB y 80 GB de disco; **mínimo 2 CPU** (hay servicios con límite de 2 y Docker no arranca
   uno que pida más de las que hay).
-- Docker Engine 23 o posterior con los complementos `compose` (v2) y `buildx`, más `bash`, `curl` y `openssl`. Tu usuario, en el grupo
-  `docker` (equivale a ser root).
+- Docker Engine 23 o posterior con los complementos `compose` (2.1.1 o posterior) y `buildx`
+  ([cómo instalarlo](https://docs.docker.com/engine/install/)), más `git`, `bash`, `curl`, `openssl` y,
+  para que `instalar.sh` cree el `.env`, `python3`. Tu usuario, en el grupo `docker` (equivale a ser root).
 - Un nombre DNS (aquí `jighub.empresa.com`) y un certificado que los navegadores acepten. **No `http://`** fuera de `localhost`. Las
   passkeys quedan ligadas a ese nombre. **Usa un nombre**, aunque sea interno: con solo una IP no hay passkeys (ver «Con una IP en
   vez de un nombre»).
 - Puertos 80 y 443 para el proxy; 8080, 7080 y 9001 libres en `127.0.0.1`.
 - Salida a internet para construir (Docker Hub, `proxy.golang.org`, `registry.npmjs.org`, `crates.io`, `static.rust-lang.org`,
   `deb.debian.org`) y para bajar las de PostgreSQL 17, RustFS y rclone que fija `docker-compose.yml`.
-- El código de jighub y, para `jigd`, o las imágenes ya hechas o el código de jig.
+- El código de jighub y, para `jigd`, o las imágenes ya hechas o el código de jig:
+
+  ```bash
+  git clone https://github.com/jighub-dev/jighub.git   # la carpeta de la instalación: aquí corren las órdenes de esta guía
+  git clone https://github.com/jighub-dev/jig.git      # solo para construir jigd
+  ```
 
 Las imágenes que se construyen aquí se llaman `localhost/jighub/…`: ningún registro público sirve ese nombre, así que Docker no
 puede bajar otra cosa en su lugar. No uses nombres `jighub/…`: los buscaría en Docker Hub, donde ese espacio no es nuestro.
@@ -279,8 +294,9 @@ construye encima de ellas. Solo construye las que se llamen `localhost/…`.
 docker compose exec jighub /usr/local/bin/jighub admin crear-dueno ana "Ana Pérez"
 ```
 
-Esto cierra `/registro` (si no, se queda con la instalación quien llegue primero). Imprime un enlace de un solo uso que vence en 15
-minutos y solo abre con el proxy ya puesto. Para sacar otro: `… jighub admin enlace ana`. Ábrelo y registra tu passkey en
+Esto cierra `/registro` (que mientras no haya cuentas pide el código de `jighub admin codigo-registro`). Imprime un enlace de un solo uso que vence en 15
+minutos y solo abre con el proxy ya puesto (paso 5). Para sacar otro: `… jighub admin enlace ana`. La página que abre se titula
+«Recuperar tu cuenta», también la primera vez: pulsa **Recuperar mi cuenta** y después registra tu passkey en
 **Ajustes → Entrar y seguridad → Seguridad**. El dueño queda como `owner` de la organización de la instalación (`JIGHUB_ORG_SLUG`).
 
 Antes, `crear-dueno` no lo dejaba en la organización: mandaba como administrador de la instalación pero no salía en la lista de
@@ -296,9 +312,23 @@ es miembro no le cambia el rol.
 ### Paso 5. El proxy con TLS
 
 `jighub` (8080) y `jigd` (7080) solo escuchan en `127.0.0.1`. `jigd` sale por **el mismo nombre que jighub** (`jig clone` solo sigue a
-un servidor del mismo origen). Con Caddy en el mismo servidor:
+un servidor del mismo origen). Con Caddy en el mismo servidor ([cómo instalarlo](https://caddyserver.com/docs/install)), copia
+`deploy/Caddyfile.ejemplo` a `/etc/caddy/Caddyfile`, cambia el nombre y recarga con `sudo systemctl reload caddy`. Es este:
 
 ```
+{
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(?i)((?:/|%(?:25)*2f)invitacion(?:/|%(?:25)*2f)+|(?:[?&]|%(?:25)*(?:3f|26))(?:t|token|access_token|clave|invitacion|code|state|codigo|user_code|secret|pase|k)(?:=|%(?:25)*3d)|jh_(?:pat|agt|oat|ort|oac|ocs|scim|inv|dvc)_)[^?#&]+" "${1}***"
+				request>headers>Referer delete
+				request>headers>Hx-Current-Url delete
+			}
+		}
+	}
+}
+
 jighub.empresa.com {
 	@abierto {
 		method GET
@@ -451,8 +481,11 @@ jighub.empresa.com {
   entrar por el proxy el registro avisa de cabeceras desde una dirección sin declarar, es la que falta ahí.
 - **El proxy pasa el `Host` tal cual llega** (Caddy y Traefik ya lo hacen; en nginx, `proxy_set_header Host $http_host`).
   jighub contesta `421` a cualquier nombre que no sea el de `JIGHUB_BASE_URL`, con su puerto, o el de los sitios encendidos.
-  Pasan las sondas (`/salud`, `/listo`, `/metrics`, `/.well-known/jwks.json`) y lo pedido a `localhost` o `127.0.0.1`.
+  Pasan las sondas (`/salud`, `/salud/vivo`, `/listo`, `/metrics`, `/.well-known/jwks.json`) y lo pedido a `localhost` o `127.0.0.1`.
 - Con otro proxy (nginx, sin probar) hace falta lo mismo, que añada `X-Forwarded-For`, sin un tope de cuerpo menor que el de jighub y sin búfer en las respuestas.
+- Las direcciones de jighub pueden llevar enlaces personales. El bloque `log default` del principio los tapa en lo que anota
+  Caddy; el Ingress de Helm apaga el registro de accesos de ingress-nginx para jighub, que ya anota cada petición. Con otro
+  proxy o controlador, si anota las direcciones, que tape lo mismo o no las anote.
 - Si el proxy está en otra máquina, `JIGHUB_BIND` y `JIGD_BIND` a la IP interna de este servidor (o `0.0.0.0`) y cierra los puertos
   en el cortafuegos de la red: `ufw` no filtra los puertos que publica Docker.
 
@@ -466,8 +499,14 @@ curl -fsS https://jighub.empresa.com/v1/auth-info
 ### Paso 6. Tu equipo
 
 - **Personas:** en **Organización → Quién puede → Miembros → Invitar por enlace**.
-- **Máquinas con agentes:** necesitan la CLI `jig` instalada. Después `jig login https://jighub.empresa.com` y
-  `jig clone https://jighub.empresa.com/<organización>/<proyecto>` (sin ensayar con esta instalación).
+- **Máquinas con agentes:** necesitan la CLI `jig` instalada (`curl -fsSL https://jighub.empresa.com/install.sh | sh`; para Linux
+  arm64 no hay paquete y el propio instalador dice cómo compilarlo). Después `jig login https://jighub.empresa.com` y
+  `jig clone https://jighub.empresa.com/<organización>/<proyecto>`.
+- **Traer un proyecto que ya tienes:** en **Nuevo proyecto** deja marcada «Voy a subir un repositorio que ya tengo»; la página que
+  sale trae las órdenes (`jig push … --dry-run` y `--confirm`). Así subido queda **enlazado**: solo recibe `jig push`, y un
+  `jig land` desde un `jig clone` se rechaza. Si de ahora en adelante se trabaja ahí, quien es dueño lo desenlaza en
+  **Ajustes → Espacio y borrado → Archivar, traspasar o borrar** (sin vuelta atrás).
+- **Acceso:** en un proyecto privado, estar en la organización no basta: **Ajustes → Quién puede → Acceso**, en cada proyecto.
 - `jigd` solo aloja: las pruebas de los proyectos corren en tus propios runners.
 
 ### Paso 7. Antes de darlo por hecho
@@ -484,7 +523,8 @@ certificado válido. No cambia nada. Cada línea sale como `BIEN`, `AVISO` o `MA
 con lo que hay que hacer, y la orden termina con error si algo está `MAL`. Sirve igual cuando algo deja de funcionar.
 
 `deploy/respaldar.sh`, `deploy/respaldar.sh list`, y guarda **fuera del servidor** `.env` y `docker-compose.override.yml`. Restaurar:
-sección 4. Actualizar y volver atrás: `docs/ACTUALIZAR.md`, «Con Docker Compose».
+sección 4; si algo se rompe (disco lleno, base perdida, `.env` o clave perdidos): «Si algo se rompe», en la misma sección.
+Actualizar y volver atrás: `docs/ACTUALIZAR.md`, «Con Docker Compose».
 
 ### Si algo falla
 
@@ -496,10 +536,34 @@ Primero, `jighub admin comprobar` (paso 7).
 | `jighub no quedó listo en 300s` | `curl http://127.0.0.1:8080/listo` dice qué falta; `docker compose logs jighub jigd`. |
 | jigd: `no pude bajar las claves` | jighub no arrancó: mira su registro. |
 | `password authentication failed` | `POSTGRES_PASSWORD` cambió tras el primer arranque; PostgreSQL solo la toma al crear la base. Repón la anterior. |
-| `port is already allocated` | Cambia `JIGHUB_PORT`, `JIGD_PORT` o `S3_CONSOLE_PORT` en `.env`. |
+| `El puerto … ya está ocupado` o `port is already allocated` | Cambia `JIGHUB_PORT`, `JIGD_PORT` o `S3_CONSOLE_PORT` en `.env`; antes de la primera instalación, repite como dice el mensaje. |
+| `Poco sitio en …` | `docker builder prune` y `docker image prune`, o un disco mayor. Se piden unos 8 GB libres para construir jigd, 5 para lo demás (4 al actualizar) y 2 con imágenes ya hechas; `JIGHUB_MIN_LIBRE_GB=0` salta la comprobación. |
+| `No hay .env, pero sí datos de una instalación anterior` | Copia el `.env` de esa instalación. Con secretos nuevos la base no se abre. |
+| `no sigo: la base de datos no tiene ninguna cuenta` | La base no es la de esta instalación. «jighub no sigue al arrancar», abajo. |
+| `no sigo: … la clave … no abre nada` o `no hay clave` | La clave de cifrado no es la de esta instalación. «jighub no sigue al arrancar», abajo. |
 | `range of CPUs is from …` | El servidor tiene menos de 2 CPU. |
+| `no space left on device`, también al hacer `docker compose exec` | Disco lleno. «Si algo se rompe», en la sección 4. |
+| La web da 503 y `docker compose ps -a` enseña `db` en `Exited` | Si el disco se llenó, libera sitio. Después `docker compose up -d`. |
 | El navegador no deja crear la passkey | Entras por `http://`, con un certificado no aceptado o por una dirección distinta de `JIGHUB_BASE_URL`. Con una IP no hay passkeys (abajo). |
 | `la dirección pública … es una IP y no hay ningún proveedor` | Pon un nombre en `JIGHUB_BASE_URL` o configura GitHub (abajo). |
+
+### jighub no sigue al arrancar
+
+Antes de escribir nada, jighub mira que la base y la clave de cifrado sean las de la instalación. Si no lo son, se detiene sin
+cambiar nada y su registro (`docker compose logs jighub`) dice qué ha visto:
+
+- **La base no tiene ninguna cuenta y la carpeta de datos es de una instalación que ya las tenía.** Revisa `JIGHUB_DATABASE_URL`
+  y el volumen de PostgreSQL; si la base se perdió, restaura («La base de datos», sección 4). Para empezar una instalación nueva
+  a propósito: `docker compose run --rm jighub admin empezar-de-cero --confirmar` y `docker compose up -d`.
+- **Hay cosas cifradas y la clave no abre ninguna, o no hay clave.** Repón la `JIGHUB_SECRET_KEY` (o el `secret.key`) de antes.
+  Si la estabas cambiando, o restauraste un respaldo anterior a un cambio, pon la de antes en `JIGHUB_SECRET_KEY_ANTERIOR`
+  (`docs/ROTAR-CLAVES.md`). Si se perdió para siempre, «Se perdió la clave de cifrado», sección 4.
+
+Las órdenes `jighub admin` que escriben con la clave (`migrar`, `rotar-claves`, `claves renovar`, `crear-dueno`) miran lo mismo.
+Con Helm o Coolify, donde no se puede abrir una terminal en un contenedor que no arranca, la orden se corre en una copia del pod o
+del servicio con los mismos volúmenes y variables *(sin probar)*; en Kubernetes:
+`kubectl debug jighub-0 --copy-to=jighub-orden --same-node --container=jighub -- /usr/local/bin/jighub admin <orden>`,
+`kubectl logs jighub-orden -c jighub` y `kubectl delete pod jighub-orden`.
 
 ## Con una IP en vez de un nombre
 
@@ -666,7 +730,7 @@ Compose, las que `docker-compose.yml` no nombra se añaden con el override de la
 | `JIGHUB_DISK_FULL_FILE` | archivo cuya existencia frena toda escritura menos entrar, borrar y administrar (lo pone y lo quita quien vigile el disco). Vacío: sin freno. |
 | `JIGHUB_DIFF_COLOR` | `1` colorea la sintaxis en la vista de cambios (apagado por defecto). |
 | `JIGHUB_REGEX` | `1` admite expresiones regulares en la búsqueda de código y en «quién puso o quitó» (apagado por defecto). Encenderlo después de medir la memoria con los límites de la instalación. |
-| `JIGHUB_CODE_SEARCH` | Quién contesta las búsquedas de código. `postgres` (por defecto). `compare`: contesta PostgreSQL y aparte se pregunta al buscador del motor; solo se cuentan las diferencias (`jighub_code_search_compare_total` y `jighub_code_search_compare_duration_seconds` en `/metrics`), sin guardar lo buscado, rutas ni proyectos. `engine`: contesta el motor y, si no puede, PostgreSQL. Con un motor sin buscador se sigue como con `postgres`. |
+| `JIGHUB_CODE_SEARCH` | Quién contesta las búsquedas de código. `postgres` (por defecto). `compare`: contesta PostgreSQL y aparte se pregunta al buscador del motor; solo se cuentan las diferencias (`jighub_code_search_compare_total` y `jighub_code_search_compare_duration_seconds` en `/metrics`), sin guardar lo buscado, rutas ni proyectos. `engine`: contesta el motor y, si no puede, PostgreSQL. Si el motor no lo atiende, se sigue como con `postgres`, y lo dicen el registro al arrancar y la salud de la instalación. Lo atiende jighubd con `JIGHUBD_CODE_SEARCH=true` y solo por red (`JIGHUB_JIGD_URL`), no por `JIGHUB_JIGD_SOCKET`. |
 | `JIGHUB_TRAFFIC` | `on` (por defecto) u `off`. Cuenta las visitas a las páginas de cada proyecto (14 días, «Tráfico»): solo cifras, sin IP, navegador, cookies ni cuenta. `off`: no se anota nada. |
 | `JIGHUB_PUSH` | `on` activa los avisos en el teléfono (Ajustes → Avisos → Teléfono; apagado por defecto). Salen cifrados por el servicio de avisos del navegador (Google, Mozilla, Apple o Microsoft), así que el servidor necesita salida https a ellos. La clave VAPID sale de `JIGHUB_SECRET_KEY` la primera vez y queda guardada cifrada: cambiar esa clave no obliga a activar otra vez los dispositivos (`docs/ROTAR-CLAVES.md`). No lo enciendas en la misma subida que lo trae: mientras se sustituye, la versión anterior atiende la cola y no conoce el envío. |
 | `JIGHUB_FOTO_SUBIDA` | `1` deja subir foto de perfil (apagado por defecto: salen las iniciales). |
@@ -714,6 +778,10 @@ Se conservan `BACKUP_KEEP` (14) en el servidor; las copias externas no se podan,
 S3 externo (**recomendado: un bucket en otro proveedor**, como Cloudflare R2 o Backblaze B2; un respaldo en el mismo disco no protege del disco). Con `BACKUP_HEARTBEAT_URL`
 (healthchecks.io o similar) te enteras si dejan de hacerse.
 
+Un proyecto que jig no puede copiar (un contenido dañado, un archivo que falta) no deja sin respaldo a los demás: el respaldo se hace, ese
+proyecto va como estaba en la copia anterior y `INFO.txt` lo nombra. No se anota como bueno, así que jighub avisa hasta que se arregle, y
+la poda no se lleva lo último bueno de ese proyecto. `jighubd --check` dice qué tiene.
+
 **Fuera de los respaldos, y debes guardarlo tú:** `.env` (sobre todo `JIGHUB_SECRET_KEY`, `POSTGRES_PASSWORD`, `S3_SECRET_KEY`). Sin esa
 `JIGHUB_SECRET_KEY` los webhooks de un respaldo no se recuperan (su dirección va cifrada con ella). Los respaldos
 contienen datos sensibles (la base y el almacén de código): trátalos como secretos.
@@ -739,7 +807,12 @@ deploy/restaurar.sh jighub-20261221T031700Z      # --solo db|jigd|datos|s3 para 
 ve) hasta que quien administra decide en **Administración → Borrados restaurados**: borrarlos o salvar uno. Para recuperar uno ya
 al restaurar: `--salvar <identificador> --por <tu usuario>` (igual con `restore.sh` en Coolify y Helm).
 
-Con un nombre mal escrito, un respaldo que no pasa su verificación o sin confirmar, no para nada. Si algo falla después, `jighub` y `jigd` se quedan parados: si fue la verificación del
+**La clave va con el respaldo.** jighub no arranca sobre una base restaurada que su clave no abre. Para un respaldo de antes de
+cambiar la clave de cifrado, pon además la de entonces en `JIGHUB_SECRET_KEY_ANTERIOR` y después corre
+`jighub admin rotar-secreto` (`docs/ROTAR-CLAVES.md`).
+
+Con un nombre mal escrito, un respaldo que no pasa su verificación, sin las imágenes, sin sitio para otra copia del almacén de
+jigd o sin confirmar, no para nada. Si algo falla después, `jighub` y `jigd` se quedan parados: si fue la verificación del
 respaldo (no se tocó nada), `docker compose up -d`; si ya había empezado a restaurar, corrige la causa y repite la orden antes de
 arrancar nada.
 
@@ -748,10 +821,10 @@ Para jighub y jigd y el programador, verifica `MANIFEST.sha256` (si algo no cuad
 (que vuelve a verificar cada blob y exige la misma punta que anotó el respaldo), repone los datos y el S3, y arranca todo de nuevo.
 El hogar anterior de jigd queda con el sufijo `.previo-…` hasta que lo quites tú.
 
-**En un servidor nuevo** *(sin ensayar con estos pasos)*: copia la carpeta de jighub, `.env` y `docker-compose.override.yml`; consigue
+**En un servidor nuevo:** copia la carpeta de jighub, `.env` y `docker-compose.override.yml`; consigue
 las imágenes (`JIG_SRC=… deploy/construir-jigd.sh` y `docker compose build jighub backup`, o las ya hechas); **no corras `instalar.sh`**
 (no hace falta: `restaurar.sh` levanta lo que necesita); deja la carpeta del respaldo en `BACKUP_PATH` y corre `deploy/restaurar.sh` con su
-nombre. Para traerla del S3 externo:
+nombre. El proxy y su certificado no van en el respaldo: ponlos como en la sección 3, paso 5. Para traer la copia del S3 externo:
 
 ```bash
 docker compose run --rm --no-deps -e R=jighub-20261221T031700Z --entrypoint sh backup -c '
@@ -767,6 +840,85 @@ proyecto `demo` servido por jigd; archivo de prueba en S3; `respaldar.sh`; `dock
 volúmenes salvo `BACKUP_PATH` en el anfitrión); `restaurar.sh latest` sobre un servidor vacío. Resultado: la misma clave de firma
 en `/.well-known/jwks.json`, el mismo usuario, el proyecto `demo` en `@1` con su README servido por la web, el archivo S3
 recuperado y `/listo` en 200.
+
+### Si algo se rompe
+
+Primero `df -h`, `docker compose ps -a` y `jighub admin comprobar` (sección 3, paso 7). Las órdenes, en la carpeta de la
+instalación.
+
+#### Disco lleno
+
+Con el disco lleno, `docker compose exec` contesta `no space left on device` (así que `admin comprobar` no sirve todavía),
+PostgreSQL puede pararse (`/salud` dice `"db":"caída"` y la web da 503) y, si Docker intenta levantarlo sin sitio, **no vuelve a
+intentarlo**. Reiniciar no libera sitio.
+
+Dónde se ve antes de eso: `/salud` y `/listo` traen `"disco"` (`ok`, `casi lleno` desde el 80 %, `lleno` desde el 95 %) con
+`que_hacer`, sin cambiar de código, y lo mismo sale en `/admin` y en los avisos. Mide el disco de `JIGHUB_DATA`. El de PostgreSQL
+o el de jigd, si son otros, no se ven desde jighub: solo se dice `lleno` cuando PostgreSQL contesta que no le queda disco, así que
+vigílalos aparte.
+
+1. Libera sitio: `docker builder prune`, `docker image prune`, respaldos viejos de `BACKUP_PATH` (deja al menos uno bueno fuera
+   del servidor) o amplía el disco.
+2. `docker compose up -d`. Liberar sitio no basta: esto levanta lo que quedó parado.
+3. Comprueba con `curl -fsS http://127.0.0.1:8080/salud` y `admin comprobar`.
+
+No hace falta restaurar nada si la base arranca.
+
+#### La base de datos
+
+- **Parada:** `docker compose up -d db` y, si no se queda en pie, `docker compose logs db`. jighub vuelve solo.
+- **Perdida o dañada** (no arranca, o el volumen se borró): con una base vacía y la carpeta de datos de antes, jighub no arranca
+  («jighub no sigue al arrancar», sección 3). Elige el respaldo
+  con `deploy/respaldar.sh list` y restaura con `deploy/restaurar.sh <nombre>`. Si el volumen está dañado y PostgreSQL no
+  arranca, quítalo antes, **solo con un respaldo comprobado**: `docker compose down && docker volume rm jighub_pgdata`.
+
+Lo escrito después del respaldo se pierde, también los `jig login` hechos desde entonces: en esas máquinas se repite.
+
+#### Se perdió el `.env`
+
+- **Tienes copia:** ponla en la carpeta y `docker compose up -d`.
+- **No hay copia, pero los contenedores siguen** (`docker compose down` no se ha corrido; vale aunque estén parados): los valores
+  están en ellos. Esto rehace el `.env` sin sacarlos por pantalla; después añade a mano lo demás que habías cambiado (correo,
+  `OFFSITE_*`, puertos) y corre `docker compose up -d`:
+
+  ```bash
+  cp deploy/.env.example .env && chmod 600 .env
+  sacar() { docker inspect "jighub-$1-1" --format '{{range .Config.Env}}{{println .}}{{end}}' | grep "^$2="; }
+  {
+    sacar db POSTGRES_PASSWORD
+    sacar s3 RUSTFS_SECRET_KEY | sed 's/^RUSTFS_/S3_/'
+    for v in SECRET_KEY METRICS_TOKEN BASE_URL ORG_SLUG ORG_NAME ORG_VISIBILITY; do sacar jighub "JIGHUB_$v"; done
+    sacar jighub JIGHUB_JIGD_PUBLIC_URL | sed 's/^JIGHUB_//'
+    echo "BACKUP_PATH=$(docker inspect jighub-backup-1 --format '{{range .Mounts}}{{if eq .Destination "/backups"}}{{if eq .Type "bind"}}{{.Source}}{{else}}backups{{end}}{{end}}{{end}}')"
+  } >> .env
+  ```
+
+  (`jighub-` es el `COMPOSE_PROJECT_NAME`.)
+- **No hay copia ni contenedores, pero sí los volúmenes:** se pueden poner secretos nuevos, y se pierde lo que dice el apartado
+  siguiente. Crea el `.env` como en la sección 3, paso 2, con los mismos `JIGHUB_BASE_URL`, organización y `BACKUP_PATH` (no
+  corras `instalar.sh`), y dale a la base la contraseña nueva:
+
+  ```bash
+  docker compose up -d --wait db
+  printf "ALTER ROLE jighub PASSWORD '%s';\n" "$(grep '^POSTGRES_PASSWORD=' .env | tail -1 | cut -d= -f2-)" |
+    docker compose exec -T db psql -U jighub -d jighub
+  docker compose up -d
+  ```
+
+  Sigue con «Se perdió la clave de cifrado».
+
+#### Se perdió la clave de cifrado
+
+La `JIGHUB_SECRET_KEY` no va en los respaldos: restaurar uno no la devuelve. Con otra clave jighub no arranca; si solo se
+escribió mal, vuelve a poner la buena. Si se perdió para siempre se puede seguir con una nueva (cuentas, passkeys, proyectos,
+código e issues siguen), pero lo que estaba cifrado con la anterior no se recupera: direcciones y secretos de webhooks, segundo
+paso con códigos (TOTP), secretos de SSO, tokens de espejos e importaciones, secretos de tareas y envío de la auditoría.
+
+1. Con la clave nueva ya en `.env`: `docker compose run --rm jighub admin clave-perdida --confirmar`. Cambia las claves de firma
+   (las de antes dejan de publicarse) y renueva las derivadas guardadas; con una clave que sí abre lo guardado no hace nada.
+2. `docker compose up -d`.
+3. Borra y vuelve a crear los webhooks y lo demás que estuviera configurado; a quien usaba códigos,
+   `docker compose exec jighub /usr/local/bin/jighub admin dos-pasos-quitar <usuario>`.
 
 ### Espacio de los respaldos *(sin ensayar)*
 
@@ -890,14 +1042,14 @@ S3 externo, en ese mismo pod valen las órdenes `export` y `rclone` de «En un s
 
 La instalación se administra en `/admin`, con `jighub admin` en el servidor, con `jh instalacion`, por la API y por MCP.
 
-- **Sondas.** `GET /salud`: estado con detalle (`{"db":"ok","jigd":"ok",…}`; 503 si algo cae); es lo que usa el `HEALTHCHECK` de la imagen
-  (`jighub healthcheck`, sin curl ni shell dentro). `GET /listo`: preparación para un balanceador (`{"listo":true}` o 503 con qué falla).
+- **Sondas.** `GET /salud`: estado con detalle (`{"db":"ok","jigd":"ok","disco":"ok",…}`; 503 si caen la base o jigd, nunca solo por el disco); es lo que usa el `HEALTHCHECK` de la imagen
+  (`jighub healthcheck`, sin curl ni shell dentro). `GET /listo`: preparación para un balanceador (`{"listo":true}` o 503 con qué falla). `GET /salud/vivo`: 200 mientras el proceso atiende, sin mirar nada más; para una sonda que reinicie.
   jigd tiene `jig health` (código 0 sano, 1 atención, 2 crítico) y su propio `HEALTHCHECK`.
 - **Migraciones.** Al arrancar, jighub aplica las migraciones pendientes de goose (permitiendo fuera de orden, porque varias sesiones
   añaden migraciones a la vez) y después las de River, un proceso a la vez. Solo avanzan. Qué pide actualizar sin cortes y cómo se
   comprueba antes: `docs/ACTUALIZAR.md` «Actualizar sin cortes».
 - **Métricas.** `GET /metrics` (texto de Prometheus, sin dependencias): `jighub_build_info`, `jighub_uptime_seconds`, `jighub_http_requests_total{method,code}`,
-  `jighub_http_request_duration_seconds` (histograma), `jighub_http_in_flight`, `jighub_db_pool_*` y `jighub_jigd_up`. Con `JIGHUB_METRICS_TOKEN`
+  `jighub_http_request_duration_seconds` (histograma), `jighub_http_in_flight`, `jighub_db_pool_*`, `jighub_db_queue_connections` (las de la cola, aparte) y `jighub_jigd_up`. Con `JIGHUB_METRICS_TOKEN`
   exige `Authorization: Bearer`; sin él solo responde a redes privadas y sin cabeceras de proxy (nunca se publica por accidente detrás de Traefik).
   ```yaml
   scrape_configs:
@@ -960,6 +1112,9 @@ La instalación se administra en `/admin`, con `jighub admin` en el servidor, co
   jig que jighub no conoce. Solo lee, y termina con error si falta algo (lo que sobra no es un error). Sin nombres, también en `/admin`, `jh instalacion integridad`, la herramienta MCP
   `instance_integrity` y `GET /api/v1/instance/integrity` (ahí sin sumas y con 40 s de plazo). En una instalación grande,
   `jh instalacion integridad --fondo` la arranca sin esperar (hasta dos horas) y `--ultima` enseña el resultado.
+  Que lo guardado en los repositorios siga sano lo dice `jighubd --home <hogar> --check [proyecto…]`: relee cada contenido,
+  paquete, manifiesto y registro contra su huella y mira que no falte nada de lo que la historia nombra, sin cambiar nada y
+  con el servidor en marcha; sale con 1 si hay daño o falta algo y con 2 si algo no se pudo comprobar.
 - **Trabajos de fondo que se rindieron.** `jighub admin colas` cuenta lo pendiente y lo descartado por cola y enseña los últimos
   errores (sin direcciones de correo). `jighub admin colas reintentar <número>…` o `colas reintentar --tipo <tipo>` los vuelve a
   poner en la cola.
@@ -973,7 +1128,8 @@ La instalación se administra en `/admin`, con `jighub admin` en el servidor, co
   `JIGHUB_DISK_FULL_FILE`. Pon en `.env` (en Coolify, en sus variables; en Helm, en `jighubEnv`) una ruta que jighub vea
   dentro de su contenedor, por ejemplo `/data/disco-lleno` (volumen `jighub-data`), y haz que tu monitorización del disco
   (`deploy/observabilidad`) cree y borre ese archivo. jigd sí frena las subidas directas (con jig 309 o más): su arranque
-  marca su volumen desde el 80 % (`JIGD_DISK_FULL_FILE`; `off` lo apaga; en Helm, `jigdDiskFullFile`).
+  marca su volumen desde el 80 % (`JIGD_DISK_FULL_FILE`; `off` lo apaga; en Helm, `jigdDiskFullFile`). Si ya se llenó: «Si algo
+  se rompe», en la sección 4.
 - **Topes de lo que se sube directo a jig** (con jig 309 o más). `JIGD_HISTORY_PENDING_MB` (2048): lo que una cuenta puede tener
   a medio subir entre todos sus proyectos. `JIGD_STAGING_SLACK_MB` (512).
 - **Índice de código en el motor** (solo jighubd; apagado). `JIGHUBD_CODE_SEARCH=true` (en Helm, `jigdCodeSearch: true`):
@@ -1006,7 +1162,7 @@ no arranca. Necesitan un jigd con `git_bundle`.
 ## Límites conocidos
 
 - La plantilla de Coolify no se ha probado contra un Coolify real, y la imagen amd64 no se ha probado.
-- `jig login` y `jig clone` por red no se han ensayado contra la instalación de Docker ni la de Helm.
+- `jig login` y `jig clone` por red no se han ensayado contra la instalación de Helm.
 - jighub aún no escribe archivos de usuarios en S3; `s3` está listo para cuando lo haga.
 - Respaldos de jigd con `jig backup` clonan archivos en el mismo volumen cuando el sistema de archivos lo permite; en discos sin clonado ocupan lo mismo que el almacén.
 - Chart de Helm: sin instalar en un clúster (falta `helm test`, un respaldo y una restauración). Comprobado con Docker, no en Kubernetes: el respaldo corre con raíz de solo lectura, uid 10001 y el hogar de jigd de solo lectura, y jigd arranca sin capacidades. Los respaldos exigen el mismo nodo que jighub (PVC `ReadWriteOnce`): sin RWX ni VolumeSnapshot queda `Pending` si jighub no corre; NetworkPolicy y PodDisruptionBudget vienen apagados por omisión.

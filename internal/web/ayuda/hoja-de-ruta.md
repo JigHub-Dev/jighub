@@ -23,7 +23,7 @@ Al cerrar un hito desde su página puedes pasar lo que quede abierto a otro hito
 
 Si un hito se llama como una versión publicada (su etiqueta o su título), se dice «publicado como» y enlaza con ella.
 
-Los hitos se crean en la pestaña [Hitos](issues.md) y las versiones en [Versiones](versiones.md).
+Los hitos se crean en la pestaña [Hitos](issues) y las versiones en [Versiones](versiones).
 
 Con los issues apagados en un proyecto, su hoja de ruta lleva solo las versiones.
 

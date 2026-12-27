@@ -153,6 +153,27 @@ jighub guarda el token cifrado y no lo vuelve a enseñar; al editar, déjalo vac
 
 Con la dirección de un canal cualquiera puede escribir en él. Por eso jighub no la vuelve a enseñar: en la lista y en la API se ve solo la máquina (`https://host/…`). Para cambiarla, escribe la nueva; si dejas el campo vacío se conserva la que había. Tampoco queda en el historial de entregas.
 
+## Si tu receptor falla
+
+Cada entrega del historial dice qué pasó, qué puedes hacer y, si sigue pendiente, no antes de cuándo sale el siguiente intento y cuántos quedan. Lo mismo dicen `{{terminal}} webhook entrega`, `webhook_deliveries` por MCP y la API (`error`, `hint`, `next_attempt_at`, `attempts_left`).
+
+| Lo que pasa | Qué hace jighub |
+|---|---|
+| Contestas `2xx` en menos de 10 segundos | La da por entregada |
+| Otro código (también `3xx`: no sigue redirecciones), tardas más, el nombre no resuelve, falla el certificado o no puede conectar | Hasta 6 intentos: a los 30 s, 2 min, 8 min, 32 min y 2 h del anterior |
+| Contestas `429` o `503` con `Retry-After` (segundos o fecha HTTP) | Espera lo que pides si es más que lo que tocaba, hasta 2 h 8 min, sin alargar la vida total de la entrega (las esperas siguientes se acortan otro tanto) |
+| Contestas `410` | No reintenta y pausa el webhook en el acto |
+| 5 entregas seguidas agotan sus intentos | Pausa el webhook; el motivo dice la causa de la última |
+
+Para volver a encenderlo, arregla el destino y pulsa **Reanudar** en la página del webhook, usa `{{terminal}} webhook editar <org/proyecto> <id> --encender` o manda `active: true` con `PATCH`. Lo que pasa mientras está pausado o apagado **no se guarda** como entrega y no se puede reenviar; los eventos de un proyecto se pueden recoger con `GET …/events`. Las que fallaron sí se reenvían, con **Reenviar las fallidas**, `{{terminal}} webhook reenviar-fallidas` o `redeliver-failed`. La entrega es «al menos una vez»: descarta las repetidas por `Jighub-Event-Id`.
+
+**Si la firma no cuadra** (formato JSON):
+
+- Usa el secreto entero, con `whsec_`, y comprueba que termine como dice la página del webhook.
+- Calcula el HMAC de `<t>.<cuerpo>` con los bytes tal como llegan, sin leerlos como JSON y volver a escribirlos. Su tamaño es el `Content-Length` de las cabeceras enviadas. El cuerpo que enseña el historial lleva los mismos datos, pero no byte a byte.
+- Acepta cualquiera de los `v1`: durante 24 horas tras rotar el secreto van dos.
+- Si rechazas por antigüedad, revisa el reloj de tu servidor. Cada intento se firma con su hora.
+
 ## Historial
 
 Cada webhook guarda 30 días de entregas (quien administra la instalación puede cambiar el plazo), con la respuesta del destino y las cabeceras del último intento (las enviadas, con la firma; las de tu respuesta, con lo que parezca una credencial tapado), y permite reenviar, una a una o, por la API (`redeliver-failed`), la terminal (`jh webhook reenviar-fallidas`) y MCP (`redeliver_webhook` con `failed`), las que no llegaron desde una fecha: 10 por vez, con las mismas comprobaciones que una suelta y con el webhook encendido. Tras 5 entregas seguidas que agotan sus reintentos se pausa solo y te avisa. La firma de las entregas JSON está en la [referencia de la API](/api/#webhooks).

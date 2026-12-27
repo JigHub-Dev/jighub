@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -308,6 +309,13 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 	}
 	in, end := db.WithTx(ctx, tx) // permisos y firma consultan por la conexión que ya tiene tomada la fila
 	defer end()
+	if grant.RunnerID == nil { // antes de firmar; si no se llega a dar la sesión nueva, la transacción lo deshace
+		since, e := s.replaceMachineGrants(in, tx, q, grant)
+		if e != nil {
+			return zero, e
+		}
+		in = since
+	}
 	resp, e := s.issueMachine(in, q, app, grant, ip, false, asked)
 	if e != nil {
 		if e.commit && tx.Commit(ctx) != nil {
@@ -315,13 +323,49 @@ func (s *Service) redeemDevice(ctx context.Context, app store.OauthApp, f url.Va
 		}
 		return zero, e
 	}
-	if grant.RunnerID == nil && q.RevokeReplacedMachineGrants(ctx, store.RevokeReplacedMachineGrantsParams{Jkt: grant.Jkt, Keep: grant.ID}) != nil {
-		return zero, serverErr()
-	}
 	if q.RedeemDeviceCode(ctx, code.ID) != nil || tx.Commit(ctx) != nil {
 		return zero, serverErr()
 	}
 	return resp, nil
+}
+
+// replaceMachineGrants cierra las otras sesiones hechas con la clave de esta máquina. Si una era de la misma cuenta y cerrarla
+// apunta un corte, el corte lleva la hora de ahora y la sesión nueva se firma desde ella: deja sin valor lo de antes y no lo
+// que se entrega aquí.
+func (s *Service) replaceMachineGrants(ctx context.Context, tx pgx.Tx, q *store.Queries, grant store.OauthGrant) (context.Context, *Error) {
+	// Todas a la vez y por id: dos entradas de la misma máquina van una detrás de otra.
+	rows, err := tx.Query(ctx, `SELECT id FROM oauth_grants WHERE jkt = $1 AND runner_id IS NULL AND revoked_at IS NULL
+		ORDER BY id FOR NO KEY UPDATE`, grant.Jkt)
+	if err != nil {
+		return ctx, serverErr()
+	}
+	live, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return ctx, serverErr()
+	}
+	if !slices.Contains(live, grant.ID) {
+		return ctx, oerr(http.StatusBadRequest, "access_denied", "la sesión se revocó antes de recogerla") // idioma: no
+	}
+	if len(live) == 1 {
+		return ctx, nil
+	}
+	if q.RevokeReplacedMachineGrants(ctx, store.RevokeReplacedMachineGrantsParams{Jkt: grant.Jkt, Keep: grant.ID}) != nil {
+		return ctx, serverErr()
+	}
+	// Lo firmado desde las sesiones cerradas es anterior a este momento: se firmaba con su fila tomada.
+	since, from := s.Devices.NextSecond(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE jigd_cortes SET antes = $1
+		WHERE xid = pg_current_xact_id() AND sub = (SELECT handle FROM users WHERE id = $2)`, from, grant.UserID)
+	if err != nil {
+		return ctx, serverErr()
+	}
+	if tag.RowsAffected() == 0 { // no se apuntó ningún corte de esta cuenta: no hay que esperar
+		return ctx, nil
+	}
+	if s.Devices.Reach(ctx, from) != nil {
+		return ctx, serverErr()
+	}
+	return since, nil
 }
 
 // refreshMachine es la parte del refresco propia de una máquina: demostrar la clave y emitir para jigd. La rotación y la detección

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -36,17 +37,22 @@ func ociBodyLimit(path string) int64 {
 const ociNeedLogin = "Para esto hace falta identificarse: `docker login` con cualquier usuario y, de contraseña, un token con package.publish." // idioma: no (va al cliente de paquetes)
 
 func ociError(w http.ResponseWriter, status int, code, msg string) {
-	regJSON(w, status, map[string]any{"error": msg, "code": code, "errors": []map[string]string{{"code": code, "message": msg, "detail": msg}}})
+	regJSON(w, status, map[string]any{"error": msg, "code": code, "errors": []map[string]string{{"code": code, "message": msg}}})
 }
 
-// ociFail contesta un fallo: los que ya traen un código del protocolo, con él; el resto, como en los demás registros.
+// ociFail contesta un fallo: los que ya traen un código del protocolo, con él; el resto, con el que toca a su estado. Sin
+// `detail`: los clientes de contenedores lo pegan detrás del mensaje y salía dos veces.
 func ociFail(w http.ResponseWriter, err error) {
 	var own *packages.Error
 	if errors.As(err, &own) && own.Code != "" && own.Code == strings.ToUpper(own.Code) {
 		ociError(w, own.Status, own.Code, own.Msg)
 		return
 	}
-	regError(w, err)
+	status, code, msg := packages.Classify(err)
+	if status == http.StatusInternalServerError {
+		slog.Error("paquetes: fallo en el registro", "error", err)
+	}
+	ociError(w, status, ociCode(status, code), msg)
 }
 
 func (s *Server) ociUnauthorized(w http.ResponseWriter, r *http.Request) {

@@ -154,7 +154,7 @@ func (s *Server) orgModeration(w http.ResponseWriter, r *http.Request, u store.U
 	}
 	vm.LimitKinds, vm.LimitDurations, vm.DefaultNewDays = community.LimitKinds, community.LimitDurations, community.DefaultNewDays
 	for _, l := range hist {
-		row := limitRow(l)
+		row := limitRow(r.Context(), l)
 		if l.Active(time.Now()) && vm.Limit == nil {
 			vm.Limit = &row
 			continue

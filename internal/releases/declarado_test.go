@@ -11,6 +11,7 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/conv"
 	"jighub/internal/dbtest"
+	"jighub/internal/jigd"
 	"jighub/internal/releases"
 	"jighub/internal/store"
 	"jighub/internal/trunks"
@@ -40,6 +41,11 @@ func TestDeclaredInReleaseAndSearch(t *testing.T) {
 	add(2, "lucia", "motivo no publicado", nil)
 	add(3, "lucia", "exportar csv", nil)
 	add(4, "lucia", "reversión de @3", &three)
+	// La historia subida desde git (sin fecha declarada) también cuenta en una versión.
+	if err := q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{ProjectID: p.ID, Tx: 5, Parent: 4, Kind: "import", Agent: "ana", Motive: "desde git",
+		Task: jigd.UploadTask, Folder: "f", LandedAt: pgtype.Timestamptz{Time: day, Valid: true}}); err != nil {
+		t.Fatal(err)
+	}
 
 	svc := releases.New(q, fakeJig{}, trunks.New(q, &markJig{}), nil, t.TempDir())
 	sum, err := svc.Summarize(ctx, p, conv.Project{ID: p.ID, OrgID: org.ID, OrgSlug: "equipo", Slug: "app"}, 0, 4)
@@ -48,6 +54,9 @@ func TestDeclaredInReleaseAndSearch(t *testing.T) {
 	}
 	if sum.Total != 1 || len(sum.Tasks) != 1 || len(sum.Undone) != 1 {
 		t.Fatalf("resumen: %+v", sum)
+	}
+	if fromGit, err := svc.Summarize(ctx, p, conv.Project{ID: p.ID, OrgID: org.ID, OrgSlug: "equipo", Slug: "app"}, 4, 5); err != nil || fromGit.Total != 1 {
+		t.Errorf("subido desde git: %+v, %v", fromGit, err)
 	}
 	it := sum.Tasks[0].Items[0]
 	if it.Tx != 2 || it.Agent != "lucia" || !it.Declared || it.At == nil || !it.At.Equal(day) {

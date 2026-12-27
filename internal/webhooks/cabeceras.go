@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -37,6 +38,14 @@ func sentHeaders(h http.Header) map[string]string {
 	for name := range h {
 		out[name] = h.Get(name)
 	}
+	return out
+}
+
+// sentWith añade el tamaño del cuerpo, que la biblioteca pone al escribir: quien no consigue cuadrar la firma compara con
+// lo que leyó.
+func sentWith(h http.Header, size int) map[string]string {
+	out := sentHeaders(h)
+	out["Content-Length"] = strconv.Itoa(size)
 	return out
 }
 

@@ -49,6 +49,7 @@ const (
 	ReasonFixed           = "fixed"
 	ReasonProtected       = "protected"
 	ReasonInvalidConfig   = "invalid_config"
+	ReasonShuttingDown    = "shutting_down"
 )
 
 type errorDetails struct {

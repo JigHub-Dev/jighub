@@ -80,12 +80,12 @@ func (s *session) disableInactiveAccounts(ctx context.Context, in disableInactiv
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("Desactivadas (%d): %s", len(out.Disabled), strings.Join(out.Disabled, ", "))
+	t.line(s.dice("Desactivadas (%d): %s"), len(out.Disabled), strings.Join(out.Disabled, ", "))
 	for _, c := range out.Kept {
-		t.line("Se queda %s: %s", c.Handle, c.Kept)
+		t.line(s.dice("Se queda %s: %s"), c.Handle, c.Kept)
 	}
 	for _, f := range out.Failed {
-		t.line("Sin desactivar %s", f)
+		t.line(s.dice("Sin desactivar %s"), f)
 	}
 	if len(out.Failed) > 0 && len(out.Disabled) == 0 {
 		return "", errors.New(t.finish())
@@ -101,6 +101,6 @@ func (s *session) setInactiveAccountsPolicy(ctx context.Context, in inactivePoli
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("Desactivación automática (días; 0 apagada): %d", out.AutoDays)
+	t.line(s.dice("Desactivación automática (días; 0 apagada): %d"), out.AutoDays)
 	return t.finish(), nil
 }

@@ -33,9 +33,12 @@ templ ForksPageView(vm ForksVM) {
 						} else {
 							<b>{ textos.RevisionUnionNoALaVista.T(ctx) }</b>
 						}
-						<span>{ vbase.OriginTail(vm.Origin) }</span>
+						<span>{ vbase.OriginTailIn(ctx, vm.Origin) }</span>
 						if vm.Origin.CompareHref != "" {
 							<a href={ templ.SafeURL(vm.Origin.CompareHref) }>{ textos.RevisionUnionCompararOriginal.T(ctx) }</a>
+						}
+						if vm.Origin.ProposeHref != "" {
+							<a href={ templ.SafeURL(vm.Origin.ProposeHref) }>{ textos.ComunidadGenteContribProponerA.T(ctx, vm.Origin.Title) }</a>
 						}
 					</p>
 					@vbase.OriginAheadLine(vm.Origin)

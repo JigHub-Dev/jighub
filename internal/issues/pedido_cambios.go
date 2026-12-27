@@ -6,12 +6,10 @@ package issues
 import (
 	"cmp"
 	"context"
-	"errors"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
 	"jighub/internal/mensaje"
@@ -42,6 +40,7 @@ type PedidoChange struct {
 	Issues      []PedidoRef // las tareas del pedido de las que es
 	Shared      bool        // además es de un issue de fuera del pedido: actuar sobre el cambio le alcanza
 	Seen        bool        // quien mira lo dio por visto, con su reversión si la tiene. Solo lo pone Pedido
+	Concern     bool        // sigue puesto y tiene un reparo abierto. Solo lo pone Pedido
 
 	// fixing dice, de cada tarea que este cambio dice arreglar, si aún no la cerró (fixPending) o no pudo (fixRefused).
 	fixing map[issueKey]string
@@ -172,17 +171,27 @@ func (s *Service) PedidoChanges(ctx context.Context, p conv.Project, number int)
 		if err != nil {
 			return out, err
 		}
+		var by []int64
 		for tx, st := range states {
 			if st.by == 0 { // la reversión se revirtió: el cambio vuelve a estar puesto
 				continue
 			}
-			c := byLand[costChange{id, tx}]
-			c.RevertedBy = uint64(st.by)
-			switch r, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: id, Tx: st.by}); {
-			case err == nil:
-				c.RevertedAt = r.LandedAt.Time
-			case !errors.Is(err, pgx.ErrNoRows): // una propuesta «Deshacer» aún sin indexar no tiene hora
-				return out, err
+			byLand[costChange{id, tx}].RevertedBy = uint64(st.by)
+			by = append(by, st.by)
+		}
+		if len(by) == 0 {
+			continue
+		}
+		// La hora de todas las reversiones, de una vez. Una propuesta «Deshacer» aún sin indexar no tiene.
+		records, err := s.q.GetTrunkRecords(ctx, store.GetTrunkRecordsParams{ProjectID: id, Txs: by})
+		if err != nil {
+			return out, err
+		}
+		for _, r := range records {
+			for tx, st := range states {
+				if st.by == r.Tx {
+					byLand[costChange{id, tx}].RevertedAt = r.LandedAt.Time
+				}
 			}
 		}
 	}

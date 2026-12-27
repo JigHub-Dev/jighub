@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 )
 
 // El error de una entrega es un texto fijo por tipo de fallo: sin direcciones internas ni el resolutor, y un nombre que no
@@ -52,7 +55,7 @@ func TestCleanErrSonTextosFijos(t *testing.T) {
 		{false, "http://localhost:9/", errAddress},
 		{false, "http://no-existe.invalid/", errAddress},
 		{true, cut.URL, errCut},
-		{true, secure.URL, errTLS},
+		{true, secure.URL, textos.WebhookCausaCertEmisor.En(idioma.ES)},
 		{true, slow.URL, errTimeout},
 		{true, closed.URL, errConnect},
 	} {

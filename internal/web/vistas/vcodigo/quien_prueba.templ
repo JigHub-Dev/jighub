@@ -46,6 +46,9 @@ func PorQueSinProbar(st vbase.Status) string { return PorQueSinProbarIn(textos.E
 
 // PorQueSinProbarIn es PorQueSinProbar en el idioma de ctx.
 func PorQueSinProbarIn(ctx context.Context, st vbase.Status) string {
+	if st.SinVerde { // ya lo dice la franja de arriba: aquí solo la cuenta
+		return ""
+	}
 	if st.SinRunner() {
 		if st.SinConexion {
 			return textos.EntregaEPqSinMaquinas.T(ctx)

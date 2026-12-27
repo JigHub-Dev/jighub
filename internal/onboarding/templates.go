@@ -284,19 +284,28 @@ func Readme(n Names, description string, t Template, hasJigToml bool) string {
 	if d := strings.TrimSpace(description); d != "" {
 		fmt.Fprintf(&b, "\n%s\n", d)
 	}
-	b.WriteString("\n## Trabajar en este proyecto\n\nEste proyecto vive en jig, no en git. ") // idioma: no (va a un archivo del proyecto)
+	say := func(en, es string) {
+		if n.En {
+			es = en
+		}
+		b.WriteString(es)
+	}
+	say("\n## Working on this project\n\nThis project lives in jig, not in git. ", "\n## Trabajar en este proyecto\n\nEste proyecto vive en jig, no en git. ") // idioma: no (va a un archivo del proyecto)
 	if n.Cloud {
-		b.WriteString("Cada cambio entra al tronco como @N, con su motivo: abre un archivo en la web y pulsa Editar.\n") // idioma: no (va a un archivo del proyecto)
+		say("Each change lands on the trunk as @N, with its reason: open a file on the web and click Edit.\n", "Cada cambio entra al tronco como @N, con su motivo: abre un archivo en la web y pulsa Editar.\n") // idioma: no (va a un archivo del proyecto)
 	} else {
-		b.WriteString("El ciclo es:\n\n```sh\njig start \"qué vas a hacer\" --project " + n.Jigd + "   # te da una carpeta propia\n# edita ahí\njig land \"por qué\"                                       # entra como @N\n```\n") // idioma: no (va a un archivo del proyecto)
+		say("The cycle is:\n\n```sh\njig start \"what you are going to do\" --project "+n.Jigd+"   # gives you your own folder\n# edit there\njig land \"why\"                                             # lands as @N\n```\n",
+			"El ciclo es:\n\n```sh\njig start \"qué vas a hacer\" --project "+n.Jigd+"   # te da una carpeta propia\n# edita ahí\njig land \"por qué\"                                       # entra como @N\n```\n") // idioma: no (va a un archivo del proyecto)
 		if n.Net {
-			b.WriteString("\nDesde otra computadora las órdenes llevan la dirección de esta instalación y antes hay que entrar y traer el proyecto: cópialas de «Primeros pasos», en la web.\n") // idioma: no (va a un archivo del proyecto)
+			say("\nFrom another computer the commands carry this installation’s address, and you sign in and get the project first: copy them from “First steps” on the web.\n",
+				"\nDesde otra computadora las órdenes llevan la dirección de esta instalación y antes hay que entrar y traer el proyecto: cópialas de «Primeros pasos», en la web.\n") // idioma: no (va a un archivo del proyecto)
 		}
 	}
 	if t.files != nil {
-		b.WriteString("\n## Desarrollo\n\nLenguaje: " + LangLabel(t.Lang) + ". Para correrlo y probarlo:\n\n```sh\n" + strings.Join(t.dev(n), "\n") + "\n```\n") // idioma: no (va a un archivo del proyecto)
-		if hasJigToml && !n.Cloud {                                                                                                                              // en la nube nada promete que se vaya a probar
-			b.WriteString("\nLo que jig corre en cada `jig land` (`check`) y la verificación posterior (`[verify]`) está en `jig.toml`.\n") // idioma: no (va a un archivo del proyecto)
+		say("\n## Development\n\nLanguage: "+LangLabel(t.Lang)+". To run and test it:\n\n", "\n## Desarrollo\n\nLenguaje: "+LangLabel(t.Lang)+". Para correrlo y probarlo:\n\n") // idioma: no (va a un archivo del proyecto)
+		b.WriteString("```sh\n" + strings.Join(t.dev(n), "\n") + "\n```\n")
+		if hasJigToml && !n.Cloud { // en la nube nada promete que se vaya a probar
+			say("\nWhat jig runs on each `jig land` (`check`) and the verification afterwards (`[verify]`) are in `jig.toml`.\n", "\nLo que jig corre en cada `jig land` (`check`) y la verificación posterior (`[verify]`) está en `jig.toml`.\n") // idioma: no (va a un archivo del proyecto)
 		}
 	}
 	return b.String()

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strings"
 
+	"jighub/internal/authz"
 	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/quota"
@@ -56,6 +57,9 @@ func RefusalIn(ctx context.Context, err error) (string, bool) {
 	var je *jigd.Error
 	if !errors.As(err, &je) {
 		return "", false
+	}
+	if errors.Is(je, authz.ErrDiskFull) { // el disco del servidor, no el tope del proyecto
+		return textos.OrgCDiscoLleno.T(ctx), true
 	}
 	if jigd.TooManyProjects(err) {
 		return textos.IssuesEProyectosTope.T(ctx), true

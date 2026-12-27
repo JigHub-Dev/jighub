@@ -13,10 +13,15 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"time"
 
 	"jighub/internal/idioma"
 	"jighub/internal/textos"
 )
+
+// PlazoBloqueo es lo que migrar espera un candado antes de rendirse y reintentar: mientras espera, todo lo que llega a esa
+// tabla hace cola detrás, también las peticiones de la versión anterior. Ninguna migración nueva lo alarga.
+const PlazoBloqueo = 1500 * time.Millisecond
 
 // Hallazgo es algo de una sentencia que la versión anterior puede no soportar.
 type Hallazgo struct {

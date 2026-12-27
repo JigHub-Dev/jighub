@@ -83,6 +83,9 @@ templ errorExits(vm vbase.ErrVM) {
 	}
 	if vm.User != nil {
 		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesNVolverProyectos.T(ctx), Href: "/proyectos", Icon: "folders"})
+		if vm.Code == 404 {
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.BarraBuscarBoton.T(ctx), Icon: "search", Type: "button", Attrs: templ.Attributes{"data-paleta": true, "aria-keyshortcuts": "Meta+K Control+K"}})
+		}
 	} else {
 		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesNBuscarProyectos.T(ctx), Href: "/", Icon: "search"})
 		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunEntrar.T(ctx), Href: vbase.LoginHref(vm.Back)})
@@ -100,6 +103,12 @@ templ LoginPage(vm vbase.AuthPage) {
 		@ui.SignInNotice()
 		if vm.Notice != "" {
 			@ui.Flash(vm.NoticeKind, vm.Notice)
+		}
+		if vm.Gated {
+			<div class="flash info" role="status">
+				@ui.Icon("info")
+				<p>{ textos.VisitaPidePagina.T(ctx) } <a href="/">{ textos.VisitaProyectosPublicos.T(ctx) }</a></p>
+			</div>
 		}
 		if !vm.NoPasskeys {
 			@ui.Form(ui.FormProps{Action: "/entrar/inicio", Attrs: templ.Attributes{"data-passkey": "entrada", "hx-boost": "false"}}) {
@@ -164,6 +173,7 @@ templ SetupPage(vm vbase.AuthPage) {
 			@ui.Form(ui.FormProps{Action: "/registro/inicio", Attrs: templ.Attributes{"data-passkey": "registro", "hx-boost": "false"}}) {
 				@ui.TextInput(ui.FieldProps{ID: "handle", Name: "handle", Label: textos.IssuesNUsuario.T(ctx), Hint: textos.IssuesNUsuarioAyuda.T(ctx), Autocomplete: "username", Required: true, AutoFocus: true})
 				@ui.TextInput(ui.FieldProps{ID: "display_name", Name: "display_name", Label: textos.ComunNombre.T(ctx), Autocomplete: "name", Optional: true})
+				@ui.TextInput(ui.FieldProps{ID: "codigo", Name: "codigo", Label: textos.RegistroCodigo.T(ctx), Hint: textos.RegistroCodigoAyuda.T(ctx), Value: vm.Codigo, Autocomplete: "off", Required: true})
 				<p class="acceso-estado" data-passkey-estado role="status" aria-live="polite"></p>
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.IssuesNCrearPasskey.T(ctx), Icon: "key-round", Type: "submit"})
@@ -200,12 +210,12 @@ templ ProjectsPage(vm vcuentas.ProjectsVM) {
 			@vbase.NoProjectAccess(vm.NoAccess)
 			@vbase.StrongAuthNotice(vm.StrongAuth)
 			if vm.NoOrg && len(vm.Items) > 0 {
-				@ui.Flash("info", vbase.NoOrgTitle(vm.User.Handle) + textos.IssuesNSoloPublicos.T(ctx) + " " + vbase.NoOrgHint)
+				@ui.Flash("info", vbase.NoOrgTitleIn(ctx, vm.User.Handle) + textos.IssuesNSoloPublicos.T(ctx) + " " + vbase.NoOrgHintIn(ctx))
 			}
 			if len(vm.Items) == 0 && vm.NoOrg {
-				@ui.EmptyState(vbase.NoOrgTitle(vm.User.Handle), vbase.NoOrgHint, nil)
+				@ui.EmptyState(vbase.NoOrgTitleIn(ctx, vm.User.Handle), vbase.NoOrgHintIn(ctx), nil)
 			} else if len(vm.Items) == 0 && vm.CantCreate && !vbase.CodeClosed(ctx) {
-				@ui.EmptyState(textos.IssuesNNingunProyecto.T(ctx), textos.IssuesNPrivadosPide.T(ctx, vbase.SignedInAs(vm.User.Handle)), nil)
+				@ui.EmptyState(textos.IssuesNNingunProyecto.T(ctx), textos.IssuesNPrivadosPide.T(ctx, vbase.SignedInAsIn(ctx, vm.User.Handle)), nil)
 			} else if len(vm.Items) == 0 && vbase.CodeClosed(ctx) {
 				@ui.EmptyState(textos.IssuesNSinProyectos.T(ctx), textos.ProyectoVariosProyectosPronto.T(ctx), nil)
 			} else if len(vm.Items) == 0 && vm.NeedsOrg {
@@ -224,9 +234,9 @@ templ ProjectsPage(vm vcuentas.ProjectsVM) {
 									<a href={ templ.SafeURL(it.Ref.Base()) }>{ it.Ref.Project.Name }</a>
 								}
 								if it.Ref.Project.Visibility == "public" {
-									@ui.Pill(vbase.VisPill(it.Ref.Project.Visibility), authz.VisibilityLabel(it.Ref.Project.Visibility))
+									@ui.Pill(vbase.VisPill(it.Ref.Project.Visibility), authz.VisibilityLabelIn(ctx, it.Ref.Project.Visibility))
 								} else if vbase.ClosingOr(ctx, it.Ref.Project.Visibility, it.Ref.Project.JigdProject, "") != "" {
-									@ui.Pill("aviso", vbase.ClosingLabel)
+									@ui.Pill("aviso", textos.RevisionAgentesCierrePendiente.T(ctx))
 								}
 								if !it.DeletesAt.IsZero() {
 									@ui.Pill("peligro", textos.IssuesNSeBorraEl.T(ctx, idioma.DiaHora(ctx, it.DeletesAt.Local())))
@@ -415,7 +425,7 @@ templ trunkFilter(vm vbase.TrunkVM) {
 			<select name="tarea" aria-label={ textos.ComunTarea.T(ctx) }>
 				<option value="">{ textos.IssuesNTareasTodas.T(ctx) }</option>
 				for _, t := range vm.Tasks {
-					<option value={ t.Name } selected?={ t.Name == vm.Task }>{ t.Name } ({ strconv.FormatInt(t.Lands, 10) })</option>
+					<option value={ t.Name } selected?={ t.Name == vm.Task }>{ textos.TareaGuardada(ctx, t.Name) } ({ strconv.FormatInt(t.Lands, 10) })</option>
 				}
 			</select>
 		</label>
@@ -428,9 +438,9 @@ templ trunkFilter(vm vbase.TrunkVM) {
 			<summary class="btn btn-fantasma">@ui.Icon("eye")<span>{ textos.IssuesNRevision.T(ctx) }</span></summary>
 			<div class="iss-menu-panel iss-menu-chico">
 				<ul role="list">
-					<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs("revisión:sin-revisar")) }>{ textos.IssuesNSinRevisar.T(ctx) }</a></li>
-					<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs("revisión:con-reparos")) }>{ textos.IssuesNConReparos.T(ctx) }</a></li>
-					<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs("revisión:revisado")) }>{ textos.IssuesNRevisados.T(ctx) }</a></li>
+					<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs(textos.CodigoBuscaQUnreviewed.T(ctx))) }>{ textos.IssuesNSinRevisar.T(ctx) }</a></li>
+					<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs(textos.CodigoBuscaQConcerns.T(ctx))) }>{ textos.IssuesNConReparos.T(ctx) }</a></li>
+					<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs(textos.CodigoBuscaQReviewed.T(ctx))) }>{ textos.IssuesNRevisados.T(ctx) }</a></li>
 				</ul>
 			</div>
 		</details>
@@ -440,7 +450,7 @@ templ trunkFilter(vm vbase.TrunkVM) {
 				<div class="iss-menu-panel iss-menu-chico">
 					<ul role="list">
 						for _, l := range vm.X.All {
-							<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs("etiqueta:"+vbase.QuoteIf(l.Name))) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
+							<li><a href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs(textos.CodigoBuscaKeyLabel.T(ctx)+vbase.QuoteIf(l.Name))) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
 						}
 					</ul>
 				</div>
@@ -498,6 +508,11 @@ templ ChangePageView(vm vbase.ChangeVM) {
 					}
 					<p class="cambio-meta">
 						@vcodigo.AutorDeCambio(vm.Show.Record, vm.Autoria)
+						if href := vm.De.Href(vm.Proj.Base()); href != "" {
+							<span><a href={ templ.SafeURL(href) }>{ vm.De.Texto }</a></span>
+						} else if vm.De.Texto != "" {
+							<span>{ vm.De.Texto }</span>
+						}
 						if vm.Show.Model != nil && *vm.Show.Model != "" {
 							<span title={ textos.IssuesNModeloTitulo.T(ctx) }>{ textos.IssuesNModelo.T(ctx, *vm.Show.Model) }</span>
 						}
@@ -507,7 +522,7 @@ templ ChangePageView(vm vbase.ChangeVM) {
 						}
 						@ui.TimeEl(vm.Show.Time())
 						if vm.Show.Task != "" {
-							<span>{ textos.IssuesNTareaDos.T(ctx, vm.Show.Task) }</span>
+							<span>{ textos.IssuesNTareaDos.T(ctx, textos.TareaGuardada(ctx, vm.Show.Task)) }</span>
 						} else if vm.Show.Omits(jigd.OmittedTask) {
 							<span class="mut">{ textos.IssuesNTareaNoPublicada.T(ctx) }</span>
 						}
@@ -540,6 +555,9 @@ templ ChangePageView(vm vbase.ChangeVM) {
 					}
 					if vm.User != nil && vm.Proj.Trunk == "" && vcodigo.DepsChangeTouches(vm.Files) {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesNDependenciasCambia.T(ctx), Href: vcodigo.DepsReviewURL(vm.Proj.Base(), "cambio", vm.Show.Tx), Icon: "package", Small: true})
+					}
+					if vm.ProposeHref != "" {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteContribProponerA.T(ctx, vm.ProposeTo), Href: vm.ProposeHref, Icon: "git-fork", Small: true})
 					}
 					if vm.RevertHref != "" {
 						@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.IssuesNRevertir.T(ctx), Href: vm.RevertHref, Icon: "undo-2", Small: true})
@@ -590,6 +608,9 @@ func siblingHref(vm vbase.ChangeVM, tx uint64) string {
 }
 
 templ changeSummaryView(vm vbase.ChangeVM) {
+	if vm.Prueba != nil {
+		@vm.Prueba
+	}
 	<div class="cambio-cols">
 		<div class="cambio-col">
 			@vrevision.DescriptionPanel(vm)
@@ -635,82 +656,83 @@ templ changeSummaryView(vm vbase.ChangeVM) {
 			@landIssuesPanel(vm)
 			@vbase.MissingPanel(vm)
 			@vcodigo.ChecksPanel(vm)
-			@vbase.TestsPanel(vm.Tests)
 			@vcodigo.AnalysisPanel(vm)
-			@ui.Panel(ui.PanelProps{Title: textos.IssuesNLoQueComprobo.T(ctx)}) {
-				<dl class="comprobado">
-					if vm.State.Detail != "" {
-						<div>
-							<dt>{ textos.ComunEstado.T(ctx) }</dt>
-							<dd>
-								{ vm.State.Detail }
-								if vm.State.Kind == "sin-probar" && vm.Status != nil && vm.Status.SinRunner() {
-									@vcodigo.ConectarMaquina(vm.CanSettings)
+			if quedaPorContar(vm) {
+				@ui.Panel(ui.PanelProps{Title: textos.IssuesNLoQueComprobo.T(ctx)}) {
+					<dl class="comprobado">
+						if vm.State.Detail != "" && !veredictoArriba(vm) {
+							<div>
+								<dt>{ textos.ComunEstado.T(ctx) }</dt>
+								<dd>
+									{ vm.State.Detail }
+									if vm.State.Kind == "sin-probar" && vm.Status != nil && vm.Status.SinRunner() {
+										@vcodigo.ConectarMaquina(vm.CanSettings)
+									}
+								</dd>
+							</div>
+						}
+						if vm.SinCheck != "" {
+							<div>
+								<dt>{ textos.IssuesNAlEntrar.T(ctx) }</dt>
+								<dd>{ vm.SinCheck }</dd>
+							</div>
+						}
+						if vm.Show.Kind.Type == "revert" && vm.Show.Kind.Of != nil {
+							<div>
+								<dt>{ textos.IssuesNDeshace.T(ctx) }</dt>
+								<dd>{ textos.IssuesNEsReversion.T(ctx) } <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(*vm.Show.Kind.Of, 10)) }>{ vbase.Txs(*vm.Show.Kind.Of) }</a>.
+									if vm.Show.Declared() {
+										{ textos.IssuesNDeclaraOrigen.T(ctx) }
+									} else if vbase.JigFolders(ctx) {
+										{ textos.IssuesNParaTraerlo.T(ctx) } <code>jig reapply { vbase.Txs(*vm.Show.Kind.Of) }</code>
+									}
+								</dd>
+							</div>
+						}
+						if vm.RevertedBy > 0 {
+							<div>
+								<dt>{ textos.IssuesNReversion.T(ctx) }</dt>
+								<dd><a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.RevertedBy, 10)) }>{ vbase.Txs(vm.RevertedBy) }</a> { textos.IssuesNLoRevirtio.T(ctx) }
+									if vbase.JigFolders(ctx) {
+										{ textos.IssuesNParaRecuperarlo.T(ctx) } <code>jig reapply { vbase.Txs(vm.Show.Tx) }</code>
+									}
+								</dd>
+							</div>
+						}
+						if vm.Show.ServerSaw.Check != nil && vm.Prueba == nil {
+							<div>
+								<dt>{ textos.IssuesNCompilacionAlEntrar.T(ctx) }</dt>
+								<dd><code>{ vm.Show.ServerSaw.Check.Command }</code> { textos.IssuesNEnMs.T(ctx, strconv.FormatInt(vm.Show.ServerSaw.Check.DurationMs, 10)) }</dd>
+							</div>
+						}
+						if avisos := filtro.WarningsIn(ctx, vm.Show.ServerSaw.Warnings); len(avisos) > 0 {
+							<div>
+								<dt>{ textos.IssuesNAvisosAlEntrar.T(ctx) }</dt>
+								for _, a := range avisos {
+									<dd>{ a }</dd>
 								}
-							</dd>
-						</div>
-					}
-					if vm.SinCheck != "" {
-						<div>
-							<dt>{ textos.IssuesNAlEntrar.T(ctx) }</dt>
-							<dd>{ vm.SinCheck }</dd>
-						</div>
-					}
-					if vm.Show.Kind.Type == "revert" && vm.Show.Kind.Of != nil {
-						<div>
-							<dt>{ textos.IssuesNDeshace.T(ctx) }</dt>
-							<dd>{ textos.IssuesNEsReversion.T(ctx) } <a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(*vm.Show.Kind.Of, 10)) }>{ vbase.Txs(*vm.Show.Kind.Of) }</a>.
-								if vm.Show.Declared() {
-									{ textos.IssuesNDeclaraOrigen.T(ctx) }
-								} else if vbase.JigFolders(ctx) {
-									{ textos.IssuesNParaTraerlo.T(ctx) } <code>jig reapply { vbase.Txs(*vm.Show.Kind.Of) }</code>
-								}
-							</dd>
-						</div>
-					}
-					if vm.RevertedBy > 0 {
-						<div>
-							<dt>{ textos.IssuesNReversion.T(ctx) }</dt>
-							<dd><a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.RevertedBy, 10)) }>{ vbase.Txs(vm.RevertedBy) }</a> { textos.IssuesNLoRevirtio.T(ctx) }
-								if vbase.JigFolders(ctx) {
-									{ textos.IssuesNParaRecuperarlo.T(ctx) } <code>jig reapply { vbase.Txs(vm.Show.Tx) }</code>
-								}
-							</dd>
-						</div>
-					}
-					if vm.Show.ServerSaw.Check != nil {
-						<div>
-							<dt>{ textos.IssuesNCompilacionAlEntrar.T(ctx) }</dt>
-							<dd><code>{ vm.Show.ServerSaw.Check.Command }</code> { textos.IssuesNEnMs.T(ctx, strconv.FormatInt(vm.Show.ServerSaw.Check.DurationMs, 10)) }</dd>
-						</div>
-					}
-					if avisos := filtro.Warnings(vm.Show.ServerSaw.Warnings); len(avisos) > 0 {
-						<div>
-							<dt>{ textos.IssuesNAvisosAlEntrar.T(ctx) }</dt>
-							for _, a := range avisos {
-								<dd>{ a }</dd>
-							}
-						</div>
-					}
-					if vm.Show.ServerSaw.BatchSize > 1 || vm.Batch != nil {
-						<div>
-							<dt>{ textos.IssuesNLote.T(ctx) }</dt>
-							<dd>
-								if vm.Batch != nil {
-									<a href={ templ.SafeURL(vm.Batch.Href) }>{ textos.IssuesNEntroLote.T(ctx, vm.Batch.Size) }</a>
-								} else {
-									{ textos.IssuesNEntroLote.T(ctx, vm.Show.ServerSaw.BatchSize) }
-								}
-							</dd>
-						</div>
-					}
-					if vm.Show.Folder != "" {
-						<div>
-							<dt>{ textos.IssuesNCarpetaTrabajo.T(ctx) }</dt>
-							<dd class="mono">{ vm.Show.Folder }</dd>
-						</div>
-					}
-				</dl>
+							</div>
+						}
+						if vm.Show.ServerSaw.BatchSize > 1 || vm.Batch != nil {
+							<div>
+								<dt>{ textos.IssuesNLote.T(ctx) }</dt>
+								<dd>
+									if vm.Batch != nil {
+										<a href={ templ.SafeURL(vm.Batch.Href) }>{ textos.IssuesNEntroLote.T(ctx, vm.Batch.Size) }</a>
+									} else {
+										{ textos.IssuesNEntroLote.T(ctx, vm.Show.ServerSaw.BatchSize) }
+									}
+								</dd>
+							</div>
+						}
+						if vm.Show.Folder != "" {
+							<div>
+								<dt>{ textos.IssuesNCarpetaTrabajo.T(ctx) }</dt>
+								<dd class="mono">{ vm.Show.Folder }</dd>
+							</div>
+						}
+					</dl>
+				}
 			}
 			@declaredPanel(vm.Origin)
 			@vcodigo.ZonesPanel(vm)
@@ -724,7 +746,10 @@ templ changeSummaryView(vm vbase.ChangeVM) {
 						for _, f := range vm.Listed {
 							<li>
 								<span class={ "tocado-op", "op-" + f.Op }>{ vbase.OpLabelCtx(ctx, f.Op) }</span>
-								<a class="mono tocado-ruta" title={ textos.IssuesNVerDiffDe.T(ctx, f.Path) } href={ templ.SafeURL(fileDiffHref(vm.Base, f.Path)) }>
+								<a class="mono tocado-ruta" title={ textos.IssuesNVerDiffDe.T(ctx, f.Path) } href={ templ.SafeURL(fileDiffHref(vm.Base, f.Path)) } hx-boost="false">
+									if f.OldPath != "" {
+										<span class="tocado-dir">{ f.OldPath } →</span>
+									}
 									<span class="tocado-nom">{ path.Base(f.Path) }</span>
 									if dir := path.Dir(f.Path); dir != "." {
 										<span class="tocado-dir">{ dir }</span>
@@ -749,6 +774,19 @@ templ changeSummaryView(vm vbase.ChangeVM) {
 			}
 		</div>
 	</div>
+}
+
+// veredictoArriba: el resultado de la comprobación ya se dice en la prueba del cambio.
+func veredictoArriba(vm vbase.ChangeVM) bool {
+	return vm.Prueba != nil && (vm.State.Kind == "probado" || vm.State.Kind == "en-rojo")
+}
+
+// quedaPorContar: el panel «Lo que comprobó» tiene algo que no haya subido a la prueba del cambio.
+func quedaPorContar(vm vbase.ChangeVM) bool {
+	saw := vm.Show.ServerSaw
+	return vm.State.Detail != "" && !veredictoArriba(vm) || vm.SinCheck != "" || vm.Show.Kind.Type == "revert" && vm.Show.Kind.Of != nil ||
+		vm.RevertedBy > 0 || saw.Check != nil && vm.Prueba == nil || len(filtro.Warnings(saw.Warnings)) > 0 || saw.BatchSize > 1 ||
+		vm.Batch != nil || vm.Show.Folder != ""
 }
 
 // codeAt son los enlaces al código tal como quedó con este cambio.

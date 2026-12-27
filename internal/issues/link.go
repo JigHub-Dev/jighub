@@ -551,6 +551,7 @@ func (s *Service) closePending(ctx context.Context, p conv.Project, green uint64
 			}
 			switch {
 			case err == nil:
+				s.unstick(ctx, p, l.Tx)
 			case errors.Is(err, ErrState), errors.Is(err, ErrNotFound): // ya estaba cerrado, o el issue desapareció
 				state = "skipped"
 				// Cerrado por este mismo land: una pasada anterior lo cerró y falló después. El enlace cuenta, y revertirlo lo reabre.

@@ -44,7 +44,7 @@ func (s *session) setPackageTag(ctx context.Context, in packageTagInput) (string
 		if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 			return "", err
 		}
-		return "Etiqueta quitada.", nil
+		return s.dice("Etiqueta quitada."), nil
 	}
 	if in.Version == "" {
 		return "", errors.New("di «version», o remove=true para quitar la etiqueta")
@@ -52,5 +52,5 @@ func (s *session) setPackageTag(ctx context.Context, in packageTagInput) (string
 	if err := s.call(ctx, http.MethodPut, path, map[string]any{"version": in.Version}, nil); err != nil {
 		return "", err
 	}
-	return "Etiqueta puesta.", nil
+	return s.dice("Etiqueta puesta."), nil
 }

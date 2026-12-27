@@ -47,7 +47,7 @@ templ SolicitudesPanel(vm ChangeVM) {
 							<div class="solic-fila">
 								@ui.Cuenta(r.Name, r.Kind == "agent")
 								<span class="mut">
-									{ textos.OrgGPedidaPor.T(ctx, r.By) }
+									{ textos.OrgGPedidaPor.T(ctx, r.By) + " " }
 									@ui.TimeEl(r.At)
 								</span>
 							</div>

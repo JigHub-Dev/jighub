@@ -1,6 +1,7 @@
 package vcuentas
 
 import (
+	"jighub/internal/aparatos"
 	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
@@ -24,6 +25,9 @@ templ devicesSection(groups []DeviceGroup) {
 					<input type="hidden" name="cuenta" value={ g.Handle }/>
 					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasConectarCerrarTodoDe.T(ctx, g.Handle), Small: true, Type: "submit"})
 				</form>
+				if g.Managed {
+					<p><a href={ templ.SafeURL("/ajustes/agentes/" + g.Handle + "#cortar-t") }>{ textos.CuentasConectarCortarDelTodo.T(ctx, g.Handle) }</a></p>
+				}
 			}
 			<ul class="filas sesiones" role="list">
 				for _, x := range g.Items {
@@ -34,17 +38,22 @@ templ devicesSection(groups []DeviceGroup) {
 								<b>{ deviceName(ctx, x) }</b>
 								<small>{ deviceDetail(ctx, x) }</small>
 								<small>
-									{ textos.CuentasConectarDesde.T(ctx) }
+									{ textos.CuentasConectarDesde.T(ctx) + " " }
 									@ui.TimeEl(x.Created)
 									if x.LastUsed.IsZero() {
-										· { textos.CuentasConectarSinUsar.T(ctx) }
+										{ " · " + textos.CuentasConectarSinUsar.T(ctx) }
 									} else {
-										· { textos.CuentasConectarUltimoUso.T(ctx) }
+										{ " · " + textos.CuentasConectarUltimoUso.T(ctx) + " " }
 										@ui.TimeEl(x.LastUsed)
 									}
-									if !x.Expires.IsZero() {
-										· { textos.CuentasConectarVence.T(ctx) }
+									if x.Expired() {
+										{ " · " + textos.CuentasConectarYaNoActua.T(ctx) }
+									} else if !x.Expires.IsZero() {
+										{ " · " + textos.CuentasConectarVence.T(ctx) + " " }
 										@ui.TimeEl(x.Expires)
+										if x.Kind != aparatos.Web && x.Kind != aparatos.Token {
+											{ " " + textos.CuentasConectarSiNoSeUsa.T(ctx) }
+										}
 									}
 								</small>
 							</div>
@@ -53,8 +62,17 @@ templ devicesSection(groups []DeviceGroup) {
 							if x.Current {
 								@ui.PillIcon("accion", "", textos.CuentasConectarEstaSesion.T(ctx))
 							}
+							if x.Expired() {
+								@ui.Pill("neutro", textos.CuentasConectarCaducada.T(ctx))
+							}
+							if x.Replaced {
+								@ui.Pill("neutro", textos.CuentasConectarReemplazado.T(ctx))
+							}
 						</div>
 						<div class="fila-acciones">
+							if x.Kind != aparatos.Web && !x.OfOrg {
+								@credentialLink(x)
+							}
 							<form method="post" action={ templ.SafeURL(deviceItemPath(x)) }>
 								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunCerrar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"aria-label": textos.CuentasConectarCerrarDe.T(ctx, deviceName(ctx, x), x.Handle)}})
 							</form>
@@ -64,4 +82,54 @@ templ devicesSection(groups []DeviceGroup) {
 			</ul>
 		}
 	</section>
+}
+
+templ credentialLink(x aparatos.Item) {
+	<a href={ templ.SafeURL("/ajustes/registro?credencial=" + x.ID.String()) } aria-label={ textos.CuentasCortarQueHizoDe.T(ctx, deviceName(ctx, x)) }>{ textos.CuentasCortarQueHizo.T(ctx) }</a>
+}
+
+// closedSection es lo cerrado hace poco: después de cortar todo, es donde se sigue viendo qué había y desde dónde se usó.
+templ closedSection(items []aparatos.Item) {
+	<section class="seccion" aria-labelledby="cerrado-t">
+		<h2 id="cerrado-t">{ textos.CuentasCortarCerradoHace.T(ctx, aparatos.ClosedDays) }</h2>
+		<ul class="filas sesiones" role="list">
+			for _, x := range items {
+				<li class="fila">
+					<div class="fila-id">
+						@ui.Icon("monitor")
+						<div>
+							<b>{ deviceName(ctx, x) }</b>
+							<small>
+								{ x.Kind.Label(ctx) }
+								if x.Agent {
+									{ " · @" + x.Handle }
+								}
+							</small>
+							<small>
+								{ textos.CuentasCortarCerrado.T(ctx) + " " }
+								@ui.TimeEl(x.Revoked)
+								@credentialUse(x)
+							</small>
+						</div>
+					</div>
+					<div class="fila-acciones">
+						@credentialLink(x)
+					</div>
+				</li>
+			}
+		</ul>
+	</section>
+}
+
+// credentialUse dice cuándo y desde dónde se usó por última vez.
+templ credentialUse(x aparatos.Item) {
+	if x.LastUsed.IsZero() {
+		{ " · " + textos.CuentasConectarSinUsar.T(ctx) }
+	} else {
+		{ " · " + textos.CuentasConectarUltimoUso.T(ctx) + " " }
+		@ui.TimeEl(x.LastUsed)
+		if x.LastIP != "" {
+			{ " " + textos.CuentasCortarUltimoDesde.T(ctx, x.LastIP) }
+		}
+	}
 }

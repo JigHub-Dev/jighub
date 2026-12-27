@@ -62,7 +62,7 @@ func globalTabList(ctx context.Context, u *store.User) []vbase.GlobalTabVM {
 func tabKey(q issues.Query) string {
 	norm := func(q issues.Query) string {
 		q.State, q.Sort, q.Page = "", "", 0
-		return q.String()
+		return q.Resolve("yo").String() // «me» y «yo» son la misma pestaña
 	}
 	for _, t := range globalTabs {
 		if norm(issues.ParseQuery(t.Q)) == norm(q) {
@@ -131,7 +131,7 @@ func (s *Server) issuesGlobal(w http.ResponseWriter, r *http.Request) {
 	case q.UsesMe() && u == nil:
 		vm.NeedLogin = true
 	case !vm.NoProject:
-		if vm.Res, vm.More, err = s.issuesGlobalBatch(ctx, cps, q.Resolve(me)); err != nil {
+		if vm.Res, vm.More, err = s.issuesGlobalBatch(ctx, cps, q.Resolve(me).WithFactoryNames()); err != nil {
 			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIssues.T(r.Context()), err.Error())
 			return
 		}
@@ -148,6 +148,9 @@ func (s *Server) issuesGlobal(w http.ResponseWriter, r *http.Request) {
 	}
 	lists := s.listRefs(ctx)
 	vm.Refs = map[uuid.UUID]templ.Component{}
+	lists.load(len(vm.Res.Items), func(n int) (store.Project, string) {
+		return vm.Projects[vm.Res.Items[n].ProjectID].Project, vm.Res.Items[n].Title
+	})
 	for _, i := range vm.Res.Items {
 		if ref, ok := vm.Projects[i.ProjectID]; ok {
 			vm.Refs[i.ID] = lists.beside(ref.Project, i.Title)
@@ -192,7 +195,7 @@ func (s *Server) issuesGlobalCounts(w http.ResponseWriter, r *http.Request, u *s
 	counted := len(cps) > 0 && !(q.UsesMe() && u == nil)
 	if counted {
 		var err error
-		if vm.Res.Open, vm.Res.Closed, err = s.issues.Counts(ctx, cps, q.Resolve(me)); err != nil {
+		if vm.Res.Open, vm.Res.Closed, err = s.issues.Counts(ctx, cps, q.Resolve(me).WithFactoryNames()); err != nil {
 			s.logErr(r, err)
 			http.Error(w, textos.IssuesNNoContarIssues.T(r.Context()), http.StatusInternalServerError)
 			return
@@ -211,7 +214,7 @@ func (s *Server) issuesGlobalCounts(w http.ResponseWriter, r *http.Request, u *s
 					continue
 				}
 				var err error
-				if n, _, err = s.issues.Counts(ctx, cps, issues.ParseQuery(t.Q).Resolve(me)); err != nil {
+				if n, _, err = s.issues.Counts(ctx, cps, issues.ParseQuery(t.Q).Resolve(me).WithFactoryNames()); err != nil {
 					s.logErr(r, err) // la pestaña queda sin número
 					n = 0
 				}

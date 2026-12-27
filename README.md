@@ -50,7 +50,7 @@ jighub lee el código de tus proyectos de `jigd`, el servidor de jig, que se pub
 
 En Linux, `jigd` y `jig` piden Ubuntu 24.04 o igual de nuevo (glibc 2.39 o posterior). No hay `jig` para Mac con Intel.
 
-En `motor/` está además `jighubd`, el servidor propio de jighub que ocupará el sitio de `jigd`. No hace falta para lo que sigue y pide la versión 314 de jig: [motor/README.md](motor/README.md).
+En `motor/` está además `jighubd`, el servidor propio de jighub que ocupará el sitio de `jigd`. No hace falta para lo que sigue y pide la versión 315 de jig: [motor/README.md](motor/README.md).
 
 Para compilar hacen falta Go 1.27, Node 24 o posterior y conexión a internet la primera vez:
 
@@ -73,7 +73,7 @@ make db    # crea el rol jighub y las bases jighub_dev y jighub_test
 make dev   # compila y sirve http://localhost:8080
 ```
 
-La primera visita lleva a `/registro`. El primer usuario es el dueño: crea su passkey y el registro se cierra. Abre `localhost` y no `127.0.0.1`, porque la passkey queda ligada a ese nombre.
+La primera visita lleva a `/registro`, que pide el código de instalación que sale en la consola de `make dev`. El primer usuario es el dueño: crea su passkey y el registro se cierra. Abre `localhost` y no `127.0.0.1`, porque la passkey queda ligada a ese nombre.
 
 La contraseña `jighub_dev` que crea `make db` es solo para desarrollo.
 

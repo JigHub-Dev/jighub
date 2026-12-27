@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/antes"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 )
 
@@ -156,67 +157,96 @@ func (q *Query) applyIs(v string) bool {
 	return true
 }
 
-// String vuelve a escribir la búsqueda en su forma canónica (es lo que se muestra en la caja y en los enlaces).
-func (q Query) String() string {
+// String vuelve a escribir la búsqueda en su forma canónica.
+func (q Query) String() string { return q.write(func(w string) string { return w }) }
+
+// StringIn es String con las palabras en el idioma de ctx: lo que se muestra en la caja y en los enlaces.
+func (q Query) StringIn(ctx context.Context) string {
+	if idioma.Actual(ctx) == idioma.ES {
+		return q.String()
+	}
+	return q.write(func(w string) string {
+		if en, ok := enIngles[w]; ok {
+			return en
+		}
+		return w
+	})
+}
+
+// enIngles son las palabras de la búsqueda en inglés; ParseQuery entiende las dos.
+var enIngles = map[string]string{
+	"borrador": "draft", "lista": "ready", "abierta": "open", "unida": "merged", "cerrada": "closed",
+	"desactualizada": "stale", "esperando": "waiting", "bloqueada": "blocked", "sin-revisar": "unreviewed",
+	"comentada": "commented", "cambios-pedidos": "changes-requested", "aprobada": "approved", "agente": "agent", "persona": "person",
+	"etiqueta": "label", "autor": "author", "revisor": "review-requested", "revisado-por": "reviewed-by", "asignado": "assignee",
+	"comenta": "commenter", "participa": "involves", "yo": "me", "hito": "milestone", "ruta": "path",
+	"orden": "sort", "antiguas": "oldest", "comentadas": "comments", "actividad": "updated",
+}
+
+func (q Query) write(w func(string) string) string {
 	var p []string
 	switch {
 	case q.Draft == "borrador":
-		p = append(p, "is:borrador")
+		p = append(p, "is:"+w("borrador"))
 	case q.Draft == "lista":
-		p = append(p, "is:lista")
+		p = append(p, "is:"+w("lista"))
 	case q.State == StateOpen:
-		p = append(p, "is:abierta")
+		p = append(p, "is:"+w("abierta"))
 	case q.State == StateMerged:
-		p = append(p, "is:unida")
+		p = append(p, "is:"+w("unida"))
 	case q.State == StateClosed:
-		p = append(p, "is:cerrada")
+		p = append(p, "is:"+w("cerrada"))
 	}
 	if q.Stale {
-		p = append(p, "is:desactualizada")
+		p = append(p, "is:"+w("desactualizada"))
 	}
 	if q.Waiting {
-		p = append(p, "is:esperando")
+		p = append(p, "is:"+w("esperando"))
 	}
 	if q.Blocked {
-		p = append(p, "is:bloqueada")
+		p = append(p, "is:"+w("bloqueada"))
 	}
 	switch q.Review {
 	case "sin-revisar":
-		p = append(p, "is:sin-revisar")
+		p = append(p, "is:"+w("sin-revisar"))
 	case "comentada", "cambios-pedidos", "aprobada":
-		p = append(p, "is:"+q.Review)
+		p = append(p, "is:"+w(q.Review))
 	}
 	for _, l := range q.Labels {
-		p = append(p, "etiqueta:"+quote(l))
+		p = append(p, w("etiqueta")+":"+quote(l))
 	}
 	if q.NoLabel {
-		p = append(p, "no:etiqueta")
+		p = append(p, "no:"+w("etiqueta"))
 	}
 	for _, l := range q.NotLabels {
-		p = append(p, "-etiqueta:"+quote(l))
+		p = append(p, "-"+w("etiqueta")+":"+quote(l))
 	}
 	for _, f := range [...]struct{ name, v string }{{"autor", q.Author}, {"revisor", q.Reviewer}, {"revisado-por", q.ReviewedBy}, {"asignado", q.Assignee}, {"comenta", q.Commenter}, {"participa", q.Involves}} {
 		if f.v != "" {
-			p = append(p, f.name+":"+quote(f.v))
+			v := f.v
+			if strings.EqualFold(v, "yo") {
+				v = w("yo")
+			}
+			p = append(p, w(f.name)+":"+quote(v))
 		}
 	}
 	if q.Milestone != "" {
-		p = append(p, "hito:"+quote(q.Milestone))
+		p = append(p, w("hito")+":"+quote(q.Milestone))
 	}
 	if q.NoHito {
-		p = append(p, "no:hito")
+		p = append(p, "no:"+w("hito"))
 	}
 	if q.Path != "" {
-		p = append(p, "ruta:"+quote(q.Path))
+		p = append(p, w("ruta")+":"+quote(q.Path))
 	}
 	switch q.AuthorKind {
 	case "agent":
-		p = append(p, "is:agente")
+		p = append(p, "is:"+w("agente"))
 	case "user":
-		p = append(p, "is:persona")
+		p = append(p, "is:"+w("persona"))
 	}
 	if q.Sort != "" {
-		p = append(p, "orden:"+q.Sort)
+		p = append(p, w("orden")+":"+w(q.Sort))
 	}
 	if q.Text != "" {
 		p = append(p, q.Text)

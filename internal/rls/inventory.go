@@ -248,6 +248,7 @@ var Scoped = []string{
 	"project_subscriptions",
 	"project_templates",
 	"project_transfer_requests",
+	"project_upload_excluded",
 	"project_usage_badge",
 	"projects",
 	"proposal_assignees",
@@ -385,6 +386,8 @@ var Global = []string{
 	"event_marks",
 	"follows",
 	"former_security_addresses",
+	"gallery_order",
+	"gallery_topics",
 	"identities",
 	"instance_announcement",
 	"instance_settings",
@@ -472,7 +475,7 @@ func VerifyRole(ctx context.Context, db Querier) error {
 		return fmt.Errorf("rls: leyendo el rol de la base: %w", err) // idioma: no: arranque, para quien opera
 	}
 	if super || bypass {
-		return fmt.Errorf("rls: el rol %q es superusuario o tiene BYPASSRLS: se salta el aislamiento por organización. En modo cloud usa un rol sin esos atributos", user) // idioma: no: arranque, para quien opera
+		return fmt.Errorf("rls: el rol %q es superusuario o tiene BYPASSRLS: se salta el aislamiento por organización. En modo cloud pon en JIGHUB_DATABASE_URL un rol sin esos atributos", user) // idioma: no: arranque, para quien opera
 	}
 	return nil
 }

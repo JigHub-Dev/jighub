@@ -300,8 +300,12 @@ func textCost(s string) int64 {
 // bytes es lo que retiene la lista entera, con el hueco que sobre en el arreglo.
 func (s *Snapshot) bytes() int64 {
 	n := int64(cap(s.Files)-len(s.Files)) * int64(unsafe.Sizeof(File{}))
+	if s.noise > 0 { // la segunda lista, sin ruido: sus textos son los de la primera
+		n += int64(cap(s.clean)) * int64(unsafe.Sizeof(File{}))
+	}
 	for _, f := range s.Files {
 		n += fileCost(f)
 	}
+	n += int64(len(s.lower)) + 4*int64(len(s.starts))
 	return n
 }

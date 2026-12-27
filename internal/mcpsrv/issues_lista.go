@@ -63,7 +63,7 @@ func (s *session) listIssues(ctx context.Context, in listIssuesInput) (string, e
 			marks = append(marks, "hito: "+t.inline(i.Milestone, 80))
 		}
 		if len(who) > 0 {
-			marks = append(marks, "de: "+strings.Join(who, ", "))
+			marks = append(marks, "responsable: "+strings.Join(who, ", "))
 		}
 		if i.DueOn != "" {
 			late := ""

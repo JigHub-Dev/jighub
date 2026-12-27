@@ -74,7 +74,7 @@ func (p *peticion) pintaProyectosNuevos(x proyectosNuevosJSON) {
 	for _, l := range x.Labels {
 		nombres = append(nombres, l.Name)
 	}
-	p.di("visibilidad: %s", enClaroVisibilidad(x.Visibility))
+	p.di("visibilidad: %s", p.enClaroVisibilidad(x.Visibility))
 	p.di("etiquetas: %s", linea(strings.Join(nombres, ", ")))
 	p.di("secciones apagadas: %s", linea(strings.Join(x.SectionsOff, ", ")))
 }

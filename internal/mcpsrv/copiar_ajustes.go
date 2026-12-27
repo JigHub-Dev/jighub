@@ -69,13 +69,13 @@ func (s *session) copySettings(ctx context.Context, in copySettingsIn) (string, 
 	none := out.Applied && bad > 0 && changed == 0
 	switch {
 	case !out.Applied:
-		t.line("Ensayo: no se ha cambiado nada. Para aplicarlo, repite con confirm=true.")
+		t.line("%s", s.dice("Ensayo: no se ha cambiado nada. Para aplicarlo, repite con confirm=true."))
 	case none:
-		t.line("No se aplicó nada: %d fallos o proyectos sin tocar (abajo).", bad)
+		t.line(s.dice("No se aplicó nada: %d fallos o proyectos sin tocar (abajo)."), bad)
 	case bad > 0:
-		t.line("Aplicado a medias: %d fallos o proyectos sin tocar (abajo). Lo demás ya quedó.", bad)
+		t.line(s.dice("Aplicado a medias: %d fallos o proyectos sin tocar (abajo). Lo demás ya quedó."), bad)
 	default:
-		t.line("Aplicado.")
+		t.line("%s", s.dice("Aplicado."))
 	}
 	for _, n := range out.Notes {
 		t.line("%s", n)
@@ -83,20 +83,20 @@ func (s *session) copySettings(ctx context.Context, in copySettingsIn) (string, 
 	for _, r := range out.Results {
 		t.line("%s", r.Project)
 		if r.Error != "" {
-			t.line("  no se toca: %s", r.Error)
+			t.line(s.dice("  no se toca: %s"), r.Error)
 			continue
 		}
 		if r.Warning != "" {
-			t.line("  aviso: %s", r.Warning)
+			t.line(s.dice("  aviso: %s"), r.Warning)
 		}
 		for _, c := range r.Changes {
-			t.line("  cambia: %s", c)
+			t.line(s.dice("  cambia: %s"), c)
 		}
 		for _, c := range r.Skipped {
-			t.line("  se deja: %s", c)
+			t.line(s.dice("  se deja: %s"), c)
 		}
 		for _, c := range r.Failed {
-			t.line("  falló: %s", c)
+			t.line(s.dice("  falló: %s"), c)
 		}
 		if len(r.TurnedOn) > 0 {
 			t.line("  sections_turned_on: %s", strings.Join(r.TurnedOn, ", "))
@@ -105,7 +105,7 @@ func (s *session) copySettings(ctx context.Context, in copySettingsIn) (string, 
 			t.line("  %s: copied %d, skipped %d, failed %d", p.Setting, p.Copied, p.Skipped, p.Failed)
 		}
 	}
-	t.line("Las reglas de proyecto y de organización no se copian por aquí: solo en la web, por una persona.")
+	t.line("%s", s.dice("Las reglas de proyecto y de organización no se copian por aquí: solo en la web, por una persona."))
 	if none {
 		return "", errors.New(t.finish())
 	}

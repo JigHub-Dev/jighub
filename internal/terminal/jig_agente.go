@@ -75,7 +75,7 @@ func (p *peticion) jigDeAgente() error {
 	}
 
 	// Cómo se propone sin poder entrar cambios: es lo que hay que hacer después.
-	proponer := "Lo que cambies en la carpeta se propone con «" + terminalid.Nombre + " propuesta abrir " + p.args[0] + " --titulo T --carpeta .»."
+	proponer := p.tr("Lo que cambies en la carpeta se propone con «") + terminalid.Nombre + " propuesta abrir " + p.args[0] + " --titulo T --carpeta .»."
 	sinSesion := false
 	leer := "project:" + ya.JigProject + ":read"
 	c := canje{transporte: p.e.Transporte, ahora: p.e.Ahora, base: s.Servidor, largo: s.Token, alcance: leer + " project:" + ya.JigProject + ":land", clave: clave}
@@ -101,7 +101,7 @@ func (p *peticion) jigDeAgente() error {
 			return fallo(salidaPermiso, "Sin un rol en este proyecto no entras cambios. "+proponer)
 		}
 		sinSesion = true
-		fmt.Fprintln(p.err, "No tienes un rol en este proyecto público: jig va sin sesión, solo para leer. "+proponer)
+		fmt.Fprintln(p.err, p.tr("No tienes un rol en este proyecto público: jig va sin sesión, solo para leer. ")+proponer)
 	} else if !tokenSirve(tok, r) {
 		switch tok.Error {
 		case "invalid_grant":
@@ -133,7 +133,7 @@ func (p *peticion) jigDeAgente() error {
 	}
 	bin, err := rutaDeJig(p.e.Var)
 	if err != nil {
-		return fallo(salidaOtro, "No está jig en esta máquina. Instálalo («"+terminalid.Nombre+" diagnostico» dice cómo) o pídeselo a tu responsable.")
+		return fallo(salidaOtro, "No está jig en esta máquina. Instálalo («"+terminalid.Nombre+" doctor» dice cómo) o pídeselo a tu responsable.")
 	}
 	volver := ponerEnEntorno(map[string]string{"JIG_HOME": hogar, "JIG_TOKEN_FILE": archivo, "JIG_REMOTE": t.Remoto})
 	defer volver()
@@ -143,8 +143,8 @@ func (p *peticion) jigDeAgente() error {
 	var salio *exec.ExitError
 	if errors.As(err, &salio) {
 		if sinSesion && (orden[0] == "clone" || slices.Contains(orden, "start")) {
-			fmt.Fprintln(p.err, "Si jig pide entrar, esta instalación no deja clonar sin un rol: cambia archivos con «"+terminalid.Nombre+" archivo cambiar» o «"+
-				terminalid.Nombre+" escribir», que quedan como propuesta («"+terminalid.Nombre+" contribuir "+p.args[0]+"»).")
+			fmt.Fprintln(p.err, p.tr("Si jig pide entrar, esta instalación no deja clonar sin un rol: cambia archivos con «")+terminalid.Nombre+p.tr(" archivo cambiar» o «")+
+				terminalid.Nombre+p.tr(" escribir», que quedan como propuesta («")+terminalid.Nombre+" contribuir "+p.args[0]+"»).")
 		}
 		// Sale con el código de jig (3 choque, 5 reintentar, 7 nada que entrar): el agente decide por él. Con --json el «code»
 		// es «jig», porque esos números no son los de jh.
@@ -161,11 +161,11 @@ func (p *peticion) jigDeAgente() error {
 	// Tras «clone» y «start» jig enseña cómo seguir con «jig …» a secas, que sin «jig login» no entra.
 	if p.args[1] == "clone" || p.args[1] == "start" {
 		jh := terminalid.Nombre + " jig " + p.args[0] + " -- "
-		despues := jh + "land \"por qué\"."
+		despues := jh + p.tr("land \"por qué\".")
 		if sinSesion {
 			despues = "«" + terminalid.Nombre + " propuesta abrir " + p.args[0] + " --titulo T --carpeta .»."
 		}
-		fmt.Fprintln(p.err, "Con tu token sigue por aquí («jig» a secas pide «jig login»): "+jh+"start \"tarea\", y dentro de la carpeta que dé, "+despues)
+		fmt.Fprintln(p.err, p.tr("Con tu token sigue por aquí («jig» a secas pide «jig login»): ")+jh+p.tr("start \"tarea\", y dentro de la carpeta que dé, ")+despues)
 	}
 	return nil
 }

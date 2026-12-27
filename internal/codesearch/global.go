@@ -553,7 +553,7 @@ func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Mat
 		}
 	}
 	r, err := Search(pctx, db, Request{Project: p.ID, Files: files, Matcher: m, Context: globalContext, MaxMatches: maxLines, Limit: slice,
-		Has: f.Has, HasNot: f.HasNot, Second: SecondFor(jd, p.JigdProject, tx, keep.trunk, f)})
+		Has: f.Has, HasNot: f.HasNot, Second: SecondFor(jd, p.JigdProject, tx, keep.trunk, f, len(snap.Files))})
 	if err != nil {
 		return nil, idioma.Texto{}, err
 	}

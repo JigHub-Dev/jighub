@@ -11,4 +11,5 @@ type JigLinkVM struct {
 	Seen         int64  // el proyecto de jig sobre el que se decide; 0 si no hay
 	CreatedInJig string
 	Registered   string
+	Unread       bool // jig no contestó: Seen a 0 no dice que no haya proyecto
 }

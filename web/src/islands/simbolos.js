@@ -8,8 +8,8 @@ import { tx, txn } from '../js/idioma.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
-const enCampo = (t) => t && t.closest && t.closest('input,textarea,select,[contenteditable]')
-const toast = (m, t) => (window.jighub && window.jighub.toast ? window.jighub.toast(m, t) : 0)
+const enCampo = (t) => t?.closest?.('input,textarea,select,[contenteditable]')
+const toast = (m, t) => window.jighub?.toast?.(m, t)
 const panel = () => document.getElementById('panel-sim')
 const movil = () => matchMedia('(max-width: 700px)').matches
 
@@ -30,7 +30,7 @@ const cierra = () => {
   p.close()
   modo = ''
   pedido++
-  if (volver && volver.isConnected) volver.focus({ preventScroll: true })
+  if (volver?.isConnected) volver.focus({ preventScroll: true })
   volver = null
 }
 const titulo = (p, t) => {
@@ -40,7 +40,7 @@ const ponCuerpo = (p, html) => {
   const c = $('[data-sim-cuerpo]', p)
   c.innerHTML = html
   const raiz = c.firstElementChild
-  titulo(p, (raiz && raiz.dataset.titulo) || tx('Symbols', 'Símbolos'))
+  titulo(p, raiz?.dataset.titulo || tx('Symbols', 'Símbolos'))
   p.removeAttribute('aria-busy')
   return c
 }
@@ -168,7 +168,7 @@ const muestraUsos = async (url) => {
 // ---------- nombres de una línea (atajo «.») ----------
 const filaElegida = () => {
   const a = document.activeElement
-  const f = a && a.closest ? a.closest('.f') : null
+  const f = a?.closest?.('.f')
   return f || $('.f.sel') || $('.f.cur') // .cur: la línea del cursor del diff
 }
 const nombresDe = (fila) => [...new Set($$('a.sim', fila).map((a) => a.textContent.trim()))]
@@ -230,7 +230,7 @@ const alClic = (e) => {
   if (abrir) {
     e.preventDefault()
     const p = panel()
-    if (p && p.open && modo === 'esquema') cierra()
+    if (p?.open && modo === 'esquema') cierra()
     else muestraEsquema()
     return
   }
@@ -246,7 +246,7 @@ const alClic = (e) => {
     return muestraUsos(otros.getAttribute('href'))
   }
   const nom = t.closest('[data-sim-nombre]')
-  if (nom && nom.tagName === 'BUTTON') return muestraNombre(nom.dataset.simNombre, nom.dataset.simRuta, nom.dataset.simLinea)
+  if (nom?.tagName === 'BUTTON') return muestraNombre(nom.dataset.simNombre, nom.dataset.simRuta, nom.dataset.simLinea)
   const sim = t.closest('a.sim')
   if (sim && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button)) {
     e.preventDefault()
@@ -269,18 +269,18 @@ const alClic = (e) => {
 }
 
 const alInput = (e) => {
-  if (e.target.matches && e.target.matches('[data-sim-filtro]')) filtra(e.target)
+  if (e.target.matches?.('[data-sim-filtro]')) filtra(e.target)
 }
 
 const alTeclado = (e) => {
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
   const p = panel()
-  if (e.key === 'Escape' && p && p.open && !(e.target.closest && e.target.closest('dialog.paleta'))) {
+  if (e.key === 'Escape' && p?.open && !e.target.closest?.('dialog.paleta')) {
     e.preventDefault()
     return cierra()
   }
   // dentro del esquema y de los nombres de una línea: ↓ y ↑ pasan del campo a las filas y entre ellas
-  if (p && p.open && p.contains(e.target) && (modo === 'esquema' || modo === 'linea') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+  if (p?.open && p.contains(e.target) && (modo === 'esquema' || modo === 'linea') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     const filas = filasVisibles(p)
     const campo = $('[data-sim-filtro]', p)
     const i = filas.indexOf(document.activeElement)
@@ -290,7 +290,7 @@ const alTeclado = (e) => {
     else if (campo) campo.focus()
     return
   }
-  if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-sim-filtro]')) {
+  if (e.key === 'Enter' && e.target.matches?.('[data-sim-filtro]')) {
     const f = filasVisibles(p)[0]
     if (f) (e.preventDefault(), f.click())
     return

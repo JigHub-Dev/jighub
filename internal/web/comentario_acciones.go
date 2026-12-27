@@ -56,5 +56,5 @@ func (s *Server) issueFromComment(r *http.Request, ref vbase.ProjectRef, idText 
 	if !ok {
 		return "", false
 	}
-	return s.conv.IssueQuote(c, ref.Base())
+	return s.conv.IssueQuote(r.Context(), c, ref.Base())
 }

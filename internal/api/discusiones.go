@@ -38,7 +38,8 @@ func (a *API) registerDiscussions() {
 	a.handle("GET "+discussionFollowsPath, a.need(a.discussionFollows))
 	a.handle("PUT "+labelFollowPath, a.need(a.labelFollow))
 	a.handle("DELETE "+labelFollowPath, a.need(a.labelUnfollow))
-	a.handle("PUT "+discussionLabelPath, a.need(a.discussionLabelPut)) // discusiones_etiquetas.go
+	a.handle("PATCH "+discussionsBase+"/{number}/labels", a.need(a.discussionLabelsPatch)) // etiquetas_juntas.go
+	a.handle("PUT "+discussionLabelPath, a.need(a.discussionLabelPut))                     // discusiones_etiquetas.go
 	a.handle("DELETE "+discussionLabelPath, a.need(a.discussionLabelDelete))
 }
 

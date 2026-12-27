@@ -78,10 +78,11 @@ templ lineStep(vm LineHistoryVM, row LineStepRow) {
 					@vbase.Autolinked(row.Motive, vm.MotiveRefs)
 				</p>
 				<p class="hist-meta">
+					@vbase.ProcedenciaDe(vm.Proj.Base(), vm.De[row.Record.Tx])
 					@ui.Agent(row.Record.Agent)
 					@ui.TimeEl(row.Record.Time())
 					if row.Record.Task != "" {
-						<span>{ textos.RevisionCompararLineasTarea.T(ctx) } { row.Record.Task }</span>
+						<span>{ textos.RevisionCompararLineasTarea.T(ctx) } { textos.TareaGuardada(ctx, row.Record.Task) }</span>
 					}
 					<span>{ LineQuoteVM{From: row.From, To: row.To}.SpanIn(ctx) }</span>
 					<span>+{ strconv.Itoa(row.Added) } −{ strconv.Itoa(row.Removed) }</span>

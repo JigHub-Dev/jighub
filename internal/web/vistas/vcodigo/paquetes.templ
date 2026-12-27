@@ -17,7 +17,7 @@ func pkgLabel(ctx context.Context, format string) string {
 	if format == packages.Generic {
 		return textos.EntregaDPkgFiles.T(ctx)
 	}
-	return packages.Label(format)
+	return packages.LabelIn(ctx, format)
 }
 
 func pkgDownloads(ctx context.Context, n int64) string {
@@ -73,7 +73,13 @@ templ PkgListView(vm PkgListVM) {
 				}
 			</section>
 			<section class="seccion" aria-label={ textos.EntregaDPkgPublish.T(ctx) }>
-				@vbase.CopyExample("publicar", textos.EntregaDPkgHowPublish.T(ctx), vm.Help)
+				<h2>{ textos.EntregaDPkgHowPublish.T(ctx) }</h2>
+				for _, h := range vm.Publish {
+					if h.Config != "" {
+						@vbase.CopyExample("publicar-"+h.Format+"-config", h.Label+" · "+textos.EntregaDInYour.T(ctx, h.ConfigName), h.Config)
+					}
+					@vbase.CopyExample("publicar-"+h.Format, h.Label, h.Commands)
+				}
 				<p class="mut"><a href="/ayuda/paquetes">{ textos.EntregaDPkgHowWork.T(ctx) }</a></p>
 			</section>
 		</div>

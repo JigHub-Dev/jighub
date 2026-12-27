@@ -2,8 +2,10 @@ package vbase
 
 import (
 	"jighub/internal/textos"
+	"jighub/internal/authz"
 	"context"
 	"jighub/internal/releases"
+	"jighub/internal/store"
 	"jighub/internal/web/ui"
 )
 
@@ -47,13 +49,16 @@ templ ProjectHead(vm HomeVM) {
 					<span>{ textos.CodigoVerNuevaPagina.T(ctx) }</span>
 				</a>
 			}
-			if vm.Social != nil && !vm.Social.LoggedIn {
+			if vm.Social != nil && !vm.Social.LoggedIn && !vm.Social.CountsUnread {
 				<span class="cod-vis">{ PluralIn(ctx, vm.Social.Stars, textos.CodigoVerEstrella, textos.CodigoVerEstrellas) }</span>
 			}
-			if vm.Social != nil && vm.Social.hasActions(ctx) {
+			if vm.Social != nil && (vm.Social.hasActions(ctx) || vm.Social.deriveHref(ctx) != "") {
 				<section class="cod-social" aria-label={ textos.CodigoVerCabeceraProyecto.T(ctx) }>
 					@socialActions(*vm.Social)
 				</section>
+			}
+			// Sin cuenta, derivar no entra en el menú plegado: en móvil va a la vista, más abajo.
+			if vm.Social != nil && vm.Social.hasActions(ctx) {
 				<details class="menu-mas cod-social-plegado">
 					<summary class="btn btn-pequeno" aria-label={ vm.Social.actionsLabel(ctx) }>
 						@ui.Icon("star")
@@ -74,6 +79,21 @@ templ ProjectHead(vm HomeVM) {
 			@socialOrigin(vm.Social.Origin)
 			@OriginAheadLine(vm.Social.Origin)
 		}
+		if vm.Social != nil && vm.Social.deriveHref(ctx) != "" {
+			// En móvil lo social va plegado bajo la estrella: derivar, que es por donde se empieza a contribuir, queda a la vista.
+			<a
+				class="btn btn-pequeno cod-derivar-movil"
+				href={ templ.SafeURL(vm.Social.deriveHref(ctx)) }
+				if !vm.Social.LoggedIn {
+					rel="nofollow"
+					hx-boost="false"
+				}
+			>
+				@ui.Icon("git-fork")
+				<span>{ textos.CodigoVerDerivar.T(ctx) }</span>
+				@socialCount(*vm.Social, vm.Social.Forks)
+			</a>
+		}
 	</header>
 }
 
@@ -87,9 +107,12 @@ templ socialOrigin(o *OriginVM) {
 			} else {
 				<b>{ textos.CodigoVerOrigenOculto.T(ctx) }</b>
 			}
-			<span>{ OriginTail(o) }</span>
+			<span>{ OriginTailIn(ctx, o) }</span>
 			if o.CompareHref != "" {
 				<a href={ templ.SafeURL(o.CompareHref) }>{ textos.CodigoVerCompararOriginal.T(ctx) }</a>
+			}
+			if o.ProposeHref != "" {
+				<a href={ templ.SafeURL(o.ProposeHref) }>{ textos.ComunidadGenteContribProponerA.T(ctx, o.Title) }</a>
 			}
 		</span>
 	</p>
@@ -106,6 +129,13 @@ templ OriginAheadLine(o *OriginVM) {
 	}
 }
 
+// socialCount es la cifra de un botón; si no se pudo leer, el botón va sin número.
+templ socialCount(v SocialVM, n int) {
+	if !v.CountsUnread {
+		<span class="btn-cuenta">{ ItoaC(n) }</span>
+	}
+}
+
 // socialActions son Destacar, Observar y Derivar.
 // hasActions dice si queda algo que ofrecer: sin cuenta, solo patrocinar o el aviso de que el código está cerrado.
 func (v SocialVM) hasActions(ctx context.Context) bool {
@@ -117,6 +147,26 @@ func (v SocialVM) actionsLabel(ctx context.Context) string {
 		return textos.CodigoVerDestacarObservar.T(ctx)
 	}
 	return textos.CodigoVerAccionesProyecto.T(ctx)
+}
+
+// Derivable dice si el proyecto admite una copia: archivado o desligado de jig, a nadie.
+func Derivable(p store.Project) bool { return !p.ArchivedAt.Valid && p.JigdUnlinkedName == nil }
+
+// deriveHref es adónde lleva «Derivar»: con cuenta, al formulario; sin ella, a «Entrar», que vuelve a la página del proyecto. ""
+// si no se ofrece, que es donde la copia no se puede hacer. Quién deriva lo decide el servidor.
+func (v SocialVM) deriveHref(ctx context.Context) string {
+	switch p := v.Ref.Project; {
+	case CodeClosed(ctx) || !Derivable(p):
+		return ""
+	case v.LoggedIn:
+		if v.NoDerive {
+			return ""
+		}
+		return v.Ref.Base() + "/derivar"
+	case p.Visibility != authz.VisPublic:
+		return ""
+	}
+	return LoginHref(v.Ref.Base())
 }
 
 templ socialActions(v SocialVM) {
@@ -131,27 +181,27 @@ templ socialActions(v SocialVM) {
 					aria-pressed="true"
 					title={ textos.CodigoVerQuitarEstrella.T(ctx) }
 					if len(v.StarLists) > 0 {
-						hx-confirm={ unstarConfirm(v.StarLists) }
+						hx-confirm={ unstarConfirmIn(ctx, v.StarLists) }
 						data-aceptar={ textos.CodigoVerQuitarEstrella.T(ctx) }
 					}
 				>
 					@ui.Icon("star")
 					<span>{ textos.CodigoVerDestacado.T(ctx) }</span>
-					<span class="btn-cuenta">{ ItoaC(v.Stars) }</span>
+					@socialCount(v, v.Stars)
 				</button>
 			} else {
 				<button type="submit" class="btn btn-pequeno btn-fantasma" aria-pressed="false">
 					@ui.Icon("star")
 					<span>{ textos.CodigoVerDestacar.T(ctx) }</span>
-					<span class="btn-cuenta">{ ItoaC(v.Stars) }</span>
+					@socialCount(v, v.Stars)
 				</button>
 			}
 		</form>
 		<details class="menu-mas">
 			<summary class="btn btn-pequeno btn-fantasma">
 				@ui.Icon("eye")
-				<span>{ watchLabel(v.Watch) }</span>
-				<span class="btn-cuenta">{ ItoaC(v.Watchers) }</span>
+				<span>{ watchLabelIn(ctx, v.Watch) }</span>
+				@socialCount(v, v.Watchers)
 			</summary>
 			<div class="menu-mas-cuerpo menu-observar">
 				@watchOption(v, "excepciones", textos.CodigoVerSoloImportante.T(ctx), textos.CodigoVerSoloImportanteEs.T(ctx))
@@ -173,11 +223,18 @@ templ socialActions(v SocialVM) {
 	}
 	if CodeClosed(ctx) {
 		@ClosedNote()
-	} else if v.LoggedIn {
-		<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(v.Ref.Base() + "/derivar") }>
+	} else if v.deriveHref(ctx) != "" {
+		<a
+			class="btn btn-pequeno btn-fantasma cod-derivar"
+			href={ templ.SafeURL(v.deriveHref(ctx)) }
+			if !v.LoggedIn {
+				rel="nofollow"
+				hx-boost="false"
+			}
+		>
 			@ui.Icon("git-fork")
 			<span>{ textos.CodigoVerDerivar.T(ctx) }</span>
-			<span class="btn-cuenta">{ ItoaC(v.Forks) }</span>
+			@socialCount(v, v.Forks)
 		</a>
 	}
 	if v.SponsorHref != "" {

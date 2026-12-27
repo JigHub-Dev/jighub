@@ -59,9 +59,9 @@ func (p *peticion) peticionesDeAcceso() error {
 		for _, x := range rows {
 			renueva := ""
 			if x.RenewsUntil != nil {
-				renueva = "renueva el que caduca " + fecha(*x.RenewsUntil)
+				renueva = p.tr("renueva el que caduca ") + fecha(*x.RenewsUntil)
 			}
-			p.di("%s", partes("@"+linea(x.Account), enClaroRol(x.Role), fecha(x.CreatedAt), renueva, linea(x.Note)))
+			p.di("%s", partes("@"+linea(x.Account), p.enClaroRol(x.Role), fecha(x.CreatedAt), renueva, linea(x.Note)))
 		}
 	})
 }

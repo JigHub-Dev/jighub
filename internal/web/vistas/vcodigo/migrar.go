@@ -64,6 +64,7 @@ type MigrationVM struct {
 	Percent     int
 	Notes       []MigNote
 	Pending     *migrate.Pending // lo que sigue apuntando al origen; nil mientras corre o para quien no ajusta el proyecto
+	LeftOut     *migrate.LeftOut // lo que la subida del código dejó fuera; nil si nada o para quien no ajusta el proyecto
 	Log         []MigLine
 	ProjectHref string
 	CanCancel   bool

@@ -58,7 +58,7 @@ func (p *peticion) versionTrae(ruta, desde string) error {
 			Text string `json:"text"`
 		} `json:"upgrade"`
 	}) {
-		desde := "el principio"
+		desde := p.tr("el principio")
 		if v.Since != "" {
 			desde = linea(v.Since)
 		}
@@ -77,7 +77,7 @@ func (p *peticion) versionTrae(ruta, desde string) error {
 			if c.Reverted {
 				fuera = " (revertido)"
 			}
-			p.di("%s %s%s%s", en, linea(c.Motive), fuera, marca(c.subido))
+			p.di("%s %s%s%s", en, p.motivoCorto(c.Motive), fuera, marca(c.subido))
 		}
 		if len(v.Undone) > 0 {
 			p.di("Deshecho antes de esta versión (no está en ella):")
@@ -89,7 +89,7 @@ func (p *peticion) versionTrae(ruta, desde string) error {
 			return "@" + n10(tx)
 		}
 		for _, c := range v.Undone {
-			p.di("%s %s (deshecho en %s)%s", ref(c.Trunk, c.Tx), linea(c.Motive), ref(c.UndoneByTrunk, c.UndoneBy), marca(c.subido))
+			p.di("%s %s (deshecho en %s)%s", ref(c.Trunk, c.Tx), p.motivoCorto(c.Motive), ref(c.UndoneByTrunk, c.UndoneBy), marca(c.subido))
 		}
 		if v.Upgrade.Text != "" {
 			p.cuerpo(v.Upgrade.Text)

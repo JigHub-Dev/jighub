@@ -35,6 +35,12 @@ pub struct Query {
     /// Globs over paths. One without `/` matches the file name anywhere.
     pub include: Vec<String>,
     pub exclude: Vec<String>,
+    /// Exact paths to look at; empty for all of them.
+    pub paths: Vec<String>,
+    /// Texts a file must all have, ignoring case.
+    pub all: Vec<String>,
+    /// Texts a file must have none of, ignoring case.
+    pub none: Vec<String>,
     pub kind: Target,
     /// Change to search at; `None` is the tip.
     pub at: Option<u32>,
@@ -64,6 +70,8 @@ pub struct Limits {
     pub max_bytes: usize,
     /// Bytes of the contents looked at.
     pub max_read_bytes: u64,
+    /// A file with more matching lines than `per_file` says how many it has in all.
+    pub totals: bool,
     pub deadline: Duration,
     pub threads: usize,
 }
@@ -77,6 +85,7 @@ impl Default for Limits {
             context: 0,
             max_bytes: 1 << 20,
             max_read_bytes: 512 << 20,
+            totals: false,
             deadline: Duration::from_secs(3),
             threads: 2,
         }
@@ -104,7 +113,7 @@ pub struct Scope<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Answer {
     pub at: u32,
-    /// By path, component by component.
+    /// By the bytes of the path.
     pub files: Vec<File>,
     /// Why this is not the whole answer.
     pub cut: Option<Cut>,
@@ -115,14 +124,23 @@ pub struct Answer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub path: String,
-    /// The last change of the file at `at`.
-    pub tx: u32,
+    /// The last change of the file at `at`; `None` without an index of this history.
+    pub tx: Option<u32>,
     /// Empty for definitions.
     pub lines: Vec<Line>,
     /// Empty for text.
     pub defs: Vec<Def>,
     /// The file has more than what is here.
     pub more: bool,
+    /// Of a text with `more`, if `Limits::totals` asked for it.
+    pub total: Option<Total>,
+}
+
+/// All the matching lines of a file and the matches in them, each line counted up to 1,000.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Total {
+    pub lines: u32,
+    pub matches: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +149,8 @@ pub struct Line {
     pub text: String,
     /// Byte ranges of the matches within `text`; none in a line of context.
     pub spans: Vec<(u32, u32)>,
+    /// Matches in the whole line, counted up to 1,000; zero in a line of context.
+    pub matches: u32,
     /// `text` is a part of the line.
     pub clipped: bool,
 }
@@ -187,7 +207,10 @@ fn index_error(e: anyhow::Error) -> Error {
 }
 
 pub struct Engine<S> {
-    index: Index,
+    /// `None`: every file is read.
+    index: Option<Index>,
+    /// The index is of another history: it only answers for contents, not for paths or changes.
+    foreign: bool,
     source: S,
     /// The files at the tip and at one other change.
     trees: Mutex<Vec<Arc<tree::Tree>>>,
@@ -196,11 +219,27 @@ pub struct Engine<S> {
 impl<S: Contents> Engine<S> {
     pub fn new(index: Index, source: S) -> Result<Engine<S>> {
         ensure!(index.tip() <= source.tip(), Error::Index);
-        Ok(Engine {
+        Ok(Self::with(Some(index), false, source))
+    }
+
+    /// Without an index: the same answers, reading every file, but for `File::tx`.
+    pub fn direct(source: S) -> Engine<S> {
+        Self::with(None, false, source)
+    }
+
+    /// With the index of another history, such as another trunk of the same project: it rules out the contents
+    /// it knows, the files are those of `source`, and `File::tx` is not told.
+    pub fn foreign(index: Index, source: S) -> Engine<S> {
+        Self::with(Some(index), true, source)
+    }
+
+    fn with(index: Option<Index>, foreign: bool, source: S) -> Engine<S> {
+        Engine {
             index,
+            foreign,
             source,
             trees: Mutex::default(),
-        })
+        }
     }
 
     /// Lays out the files of the tip now rather than in the first query.
@@ -223,7 +262,7 @@ impl<S: Contents> Engine<S> {
         while trees.len() > 1 {
             trees.remove(0);
         }
-        let tree = Arc::new(tree::Tree::build(&self.source, &self.index, at)?);
+        let tree = Arc::new(tree::Tree::build(&self.source, self.index.as_ref(), self.foreign, at)?);
         trees.push(tree.clone());
         Ok(tree)
     }

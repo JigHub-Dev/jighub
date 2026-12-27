@@ -250,8 +250,8 @@ fn every_matching_line_satisfies_the_plan() {
             noise(&mut rng, &mut text, 6);
             text.extend_from_slice(&sample);
             noise(&mut rng, &mut text, 6);
-            for line in text.split(|&b| b == b'\n') {
-                // grep hands over the line with or without its `\r`.
+            // A `\r` ends a line too: the engine checks the lines this way.
+            for line in text.split(|&b| b == b'\n' || b == b'\r') {
                 if !re.is_match(line) {
                     continue;
                 }
@@ -318,6 +318,8 @@ fn plans_ask_for_what_they_can() {
         (r"\b[A-Z]{3}_[0-9]{3}\b", "x=ABC_123", "abc_123 ABC_DEF_1234"),
         (r"\b\d{4}-\d{2}-\d{2}\b", "2026-12-26", "2026-1-2 12-26-2026"),
         (r"\b\d{1,3}(\.\d{1,3}){3}\b", "at 10.0.255.1:", "1.2 10.255 3.14"),
+        ("[aeiou]{6}", "an EUOUAE.", "aeiou eau, queue"),
+        (r"^\d{5}$", "x\r12345\r\ny", "x12345\r1234"),
         (r"\bv\d+\.\d+\.\d+\b", "v1.20.3", "v1.20 1.20.3"),
         (r"[A-Z][a-z]+[0-9]{3}[A-Z]", "xPort123A", "Port12A 123 A"),
         ("[0-9a-f]{40}", "da39a3ee5e6b4b0d3255bfef95601890afd80709", "da39a3ee5e6b4b0d3255bfef95601890afd8070"),

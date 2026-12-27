@@ -133,7 +133,7 @@ templ LandingPage(vm PortadaVM) {
 				</section>
 			</main>
 			<footer class="pie">
-				<p>{ textos.PortadaPie.T(ctx) }</p>
+				<p>{ textos.PortadaPie.T(ctx) } <a href="/ayuda/conectar-jig">{ textos.PortadaPieInstalar.T(ctx) }</a></p>
 				<p>{ textos.PortadaPieRoble.T(ctx) }</p>
 				@vbase.LegalLinks(vm.Terms, vm.Abuse)
 				@ui.SelectorIdioma()

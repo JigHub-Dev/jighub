@@ -6,8 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use find_engine::{Answer, Cut, Engine, Error, Limits, Query, Scope, SymbolDefinitions, Target};
-use find_index::{BuildOptions, Identity, Shelf, State};
-use find_source::{HasStore, Source, StoreSource};
+use find_index::{BuildOptions, Identity, Index, Shelf, State};
+use find_source::{HasStore, LARGEST, Source, StoreSource};
 use jig_server::Project;
 use serde_json::{Value, json};
 
@@ -34,11 +34,11 @@ pub(super) fn identidad(proyecto: &Project) -> Identity {
     }
 }
 
-/// Un índice abierto.
+/// Lo que contesta las búsquedas de un tronco, con índice o sin él.
 pub(super) struct Motor {
     motor: Engine<StoreSource<Fuente>>,
     proyecto: Arc<Project>,
-    indexado: u32,
+    indexado: Option<u32>,
 }
 
 /// Por qué no hubo respuesta.
@@ -51,17 +51,50 @@ pub(super) enum Fallo {
     Danado,
 }
 
+fn fuente(proyecto: &Arc<Project>) -> Option<StoreSource<Fuente>> {
+    StoreSource::new(Fuente(proyecto.clone())).ok()
+}
+
 /// `None` si no hay índice que sirva: falta, es de otro proyecto o de otra historia, o está dañado.
+fn indice(carpeta: &Path, proyecto: &Arc<Project>, fuente: &StoreSource<Fuente>) -> Option<Index> {
+    match Shelf::open(carpeta, &identidad(proyecto), fuente) {
+        Ok(State::Ready(indice)) => Some(indice),
+        _ => None,
+    }
+}
+
+/// El tronco principal con su índice.
 pub(super) fn abrir(carpeta: &Path, proyecto: &Arc<Project>) -> Option<Motor> {
-    let fuente = StoreSource::new(Fuente(proyecto.clone())).ok()?;
-    let Ok(State::Ready(indice)) = Shelf::open(carpeta, &identidad(proyecto), &fuente) else {
-        return None;
-    };
-    let indexado = indice.tip();
+    let fuente = fuente(proyecto)?;
+    let indice = indice(carpeta, proyecto, &fuente)?;
+    let indexado = Some(indice.tip());
     Some(Motor {
         motor: Engine::new(indice, fuente).ok()?,
         proyecto: proyecto.clone(),
         indexado,
+    })
+}
+
+/// Otro tronco con el índice de `principal`, que vale por contenido.
+pub(super) fn ajeno(carpeta: &Path, principal: &Arc<Project>, tronco: &Arc<Project>) -> Option<Motor> {
+    if identidad(principal) != identidad(tronco) {
+        return None;
+    }
+    let indice = indice(carpeta, principal, &fuente(principal)?)?;
+    let indexado = Some(indice.tip());
+    Some(Motor {
+        motor: Engine::foreign(indice, fuente(tronco)?),
+        proyecto: tronco.clone(),
+        indexado,
+    })
+}
+
+/// Sin índice: se leen los archivos.
+pub(super) fn directo(proyecto: &Arc<Project>) -> Option<Motor> {
+    Some(Motor {
+        motor: Engine::direct(fuente(proyecto)?),
+        proyecto: proyecto.clone(),
+        indexado: None,
     })
 }
 
@@ -81,7 +114,9 @@ pub(super) fn actualizar(
     if !Shelf::update(carpeta, &fuente, &identidad(proyecto), opciones, parar)? {
         return Ok(0);
     }
-    Ok(fuente.files(fuente.tip())?.iter().map(|f| f.2).sum())
+    // Lo que no se busca tampoco está en el índice.
+    let tamanos = fuente.files(fuente.tip())?.into_iter().map(|f| f.2);
+    Ok(tamanos.filter(|&t| t <= LARGEST).sum())
 }
 
 impl Motor {
@@ -90,8 +125,8 @@ impl Motor {
         &self.proyecto
     }
 
-    /// Hasta qué cambio llega el índice.
-    pub(super) fn indexado(&self) -> u32 {
+    /// Hasta qué cambio de principal llega su índice; `None` sin índice.
+    pub(super) fn indexado(&self) -> Option<u32> {
         self.indexado
     }
 
@@ -99,8 +134,9 @@ impl Motor {
         &self,
         pedido: &Pedido,
         at: u32,
+        plazo: Duration,
         abandonar: &dyn Fn() -> bool,
-    ) -> Result<Value, Fallo> {
+    ) -> Result<Answer, Fallo> {
         let consulta = Query {
             pattern: pedido.query.clone(),
             regex: pedido.regex,
@@ -108,6 +144,9 @@ impl Motor {
             word: pedido.word,
             include: pedido.include.clone(),
             exclude: pedido.exclude.clone(),
+            paths: pedido.paths.clone(),
+            all: pedido.all.clone(),
+            none: pedido.none.clone(),
             kind: match pedido.kind {
                 Clase::Text => Target::Text,
                 Clase::Definitions => Target::Definitions,
@@ -121,24 +160,25 @@ impl Motor {
             per_file: pedido.per_file as usize,
             context: pedido.context as u32,
             max_bytes: RESULTADOS,
-            deadline: Duration::from_millis(pedido.deadline_ms),
+            deadline: plazo,
+            totals: pedido.totals,
             threads: HILOS,
             ..Limits::default()
         };
         // La red solo deja llegar aquí a quien tiene `read` sobre el proyecto: no hay rutas que ocultarle.
         let ve = Scope { hides: None };
-        match self.motor.search(&consulta, &topes, &ve, abandonar) {
-            Ok(respuesta) => Ok(escribir(respuesta)),
-            Err(e) => Err(match e.downcast_ref::<Error>() {
+        self.motor
+            .search(&consulta, &topes, &ve, abandonar)
+            .map_err(|e| match e.downcast_ref::<Error>() {
                 Some(Error::Pattern | Error::Glob) => Fallo::Pedido,
                 Some(Error::Damaged) => Fallo::Danado,
                 _ => Fallo::Lectura,
-            }),
-        }
+            })
     }
 }
 
-fn escribir(r: Answer) -> Value {
+/// La respuesta de `code_search`; `indexed` dice si se hizo con índice.
+pub(super) fn escribir(r: Answer, indexed: bool) -> Value {
     let archivos: Vec<Value> = r
         .files
         .into_iter()
@@ -146,9 +186,18 @@ fn escribir(r: Answer) -> Value {
             let lineas: Vec<Value> = a
                 .lines
                 .into_iter()
-                .map(|l| json!({"n": l.n, "text": l.text, "spans": l.spans, "clipped": l.clipped}))
+                .map(|l| {
+                    let mut linea = json!({"n": l.n, "text": l.text, "spans": l.spans, "clipped": l.clipped});
+                    if l.matches > 0 {
+                        linea["matches"] = l.matches.into();
+                    }
+                    linea
+                })
                 .collect();
             let mut archivo = json!({"path": a.path, "tx": a.tx, "lines": lineas, "more": a.more});
+            if let Some(total) = a.total {
+                archivo["total"] = json!({"lines": total.lines, "matches": total.matches});
+            }
             if !a.defs.is_empty() {
                 let definiciones = a.defs.into_iter().map(|d| {
                     json!({"name": d.name, "kind": format!("{:?}", d.kind).to_lowercase(), "start": d.start,
@@ -166,5 +215,5 @@ fn escribir(r: Answer) -> Value {
         Cut::Read => "read",
         Cut::Time => "time",
     });
-    json!({"state": "ready", "at": r.at, "files": archivos, "cut": corte, "next": r.next})
+    json!({"state": "ready", "indexed": indexed, "at": r.at, "files": archivos, "cut": corte, "next": r.next})
 }

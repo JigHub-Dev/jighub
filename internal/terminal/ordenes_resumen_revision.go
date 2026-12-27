@@ -146,7 +146,7 @@ func (p *peticion) pintarResumenRevision(que string, x resumenRevision) {
 			p.di("%s: no cambió nada, la versión %d es la actual.", que, x.Version)
 			return
 		}
-		que += " (de la versión " + strconv.Itoa(x.Since) + " a la " + strconv.Itoa(x.Version) + ")"
+		que += p.tr(" (de la versión ") + strconv.Itoa(x.Since) + p.tr(" a la ") + strconv.Itoa(x.Version) + ")"
 	}
 	var senales []string
 	for _, s := range senalesRevision {
@@ -197,7 +197,7 @@ func (p *peticion) pintarArchivoResumen(f archivoResumen) {
 		marcas = []string{"[" + strings.Join(marcas, "; ") + "]"}
 	}
 	if f.Mixed {
-		marcas = append(marcas, "el tronco también lo cambió: puede traer líneas y definiciones ajenas")
+		marcas = append(marcas, p.tr("el tronco también lo cambió: puede traer líneas y definiciones ajenas"))
 	}
 	if len(f.Owners) > 0 {
 		marcas = append(marcas, "responsables: "+linea(strings.Join(f.Owners, ", ")))
@@ -212,14 +212,14 @@ func (p *peticion) pintarArchivoResumen(f archivoResumen) {
 		donde := ":" + strconv.Itoa(cmp.Or(d.Line, d.OldLine))
 		publica := ""
 		if d.Public {
-			publica = " (pública)"
+			publica = p.tr(" (pública)")
 		}
 		switch d.What {
 		case "added":
 			nuevas = append(nuevas, nombre+donde)
 		case "changed":
 			if d.MovedTo != "" {
-				donde += " en " + linea(d.MovedTo)
+				donde += p.tr(" en ") + linea(d.MovedTo)
 			}
 			dentro = append(dentro, nombre+donde)
 		case "removed":

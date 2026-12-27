@@ -151,5 +151,5 @@ func (s *session) replySecurityReport(ctx context.Context, in securityReplyInput
 	if err := s.call(ctx, http.MethodPost, path+"/messages", map[string]any{"body": in.Body}, nil); err != nil {
 		return "", err
 	}
-	return "Mensaje escrito en el reporte.", nil
+	return s.dice("Mensaje escrito en el reporte."), nil
 }

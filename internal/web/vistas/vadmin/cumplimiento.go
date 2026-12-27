@@ -3,6 +3,7 @@ package vadmin
 import (
 	"context"
 	"jighub/internal/accounts"
+	"jighub/internal/authz"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strconv"
@@ -43,6 +44,10 @@ func complianceAccessDetail(ctx context.Context, x accounts.ComplianceAccess) st
 	if x.Name == "" && x.Apps > 0 {
 		what = append(what, textos.OrgCNAplicaciones.T(ctx, x.Apps))
 	}
-	what = append(what, strings.Join(x.Permissions, ", "))
+	perms := make([]string, len(x.Permissions))
+	for i, p := range x.Permissions {
+		perms[i] = authz.ActionLabelIn(ctx, authz.Action(p))
+	}
+	what = append(what, strings.Join(perms, ", "))
 	return strings.Join(what, " · ")
 }

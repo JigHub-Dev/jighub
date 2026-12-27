@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -278,21 +279,25 @@ func (a *API) discussionList(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las etiquetas.")
 		return
 	}
-	kinds := map[string]string{}
+	var authors []uuid.UUID
+	for _, d := range rows {
+		if d.AuthorID != nil && !slices.Contains(authors, *d.AuthorID) {
+			authors = append(authors, *d.AuthorID)
+		}
+	}
+	people, err := a.d.Q.UsersByIDs(r.Context(), authors) // todos de una vez, no uno por autor
+	if err != nil {
+		people = nil // como si no se supiera qué son: se dan por personas
+	}
+	kinds := make(map[uuid.UUID]string, len(people))
+	for _, u := range people {
+		kinds[u.ID] = kindOf(u.Kind)
+	}
 	out := make([]discussionJSON, 0, len(rows))
 	for _, d := range rows {
 		kind := "person"
-		if d.AuthorID != nil {
-			k, seen := kinds[d.AuthorName]
-			if !seen {
-				if u, err := a.d.Q.GetUser(r.Context(), *d.AuthorID); err == nil {
-					k = kindOf(u.Kind)
-				} else {
-					k = "person"
-				}
-				kinds[d.AuthorName] = k
-			}
-			kind = k
+		if d.AuthorID != nil && kinds[*d.AuthorID] != "" {
+			kind = kinds[*d.AuthorID]
 		}
 		out = append(out, discussionJSON{Number: int(d.Number), Title: d.Title, Category: d.CategorySlug, State: d.State, Locked: d.Locked,
 			Pinned: d.Pinned, Author: assigneeJSON{Handle: d.AuthorName, Kind: kind}, Votes: int(d.Votes), Labels: tags[d.Number], URL: a.discussionURL(org, p, d.Number),

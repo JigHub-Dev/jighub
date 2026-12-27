@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -32,8 +33,10 @@ import (
 	"jighub/internal/comprobar"
 	"jighub/internal/congelacion"
 	"jighub/internal/cuentas"
+	"jighub/internal/db"
 	"jighub/internal/esperapormi"
 	"jighub/internal/estadisticas"
+	"jighub/internal/histlineas"
 	"jighub/internal/idempotencia"
 	"jighub/internal/informeuso"
 	"jighub/internal/integridad"
@@ -192,6 +195,9 @@ type API struct {
 
 	// dispatch es por donde entra cada lectura de GET /api/v1/batch (lecturas_juntas.go).
 	dispatch http.Handler
+
+	// followed es la autoría ya seguida de cada versión (autoria_movidas.go).
+	followed *histlineas.Results
 }
 
 // handle registra una ruta y la anota: el documento OpenAPI y su prueba salen de esta lista.
@@ -229,7 +235,7 @@ func New(d Deps) *API {
 		d.AnonPerMinute = defaultAnonPerMinute
 	}
 	a := &API{d: d, au: audit.New(d.Q), mux: http.NewServeMux(), lim: newLimiter(time.Minute), orgAgentsPerMinute: d.TokenPerMinute,
-		idem: idempotencia.Store{DB: d.DB, Master: d.SecretKey}, waiting: esperapormi.NewCache()}
+		idem: idempotencia.Store{DB: d.DB, Master: d.SecretKey}, waiting: esperapormi.NewCache(), followed: histlineas.NewResults(maxFollowed)}
 	a.handle("GET /api/v1/user", a.need(a.user))
 	a.handle("GET /api/v1/instance/health", a.need(a.instanceHealth)) // salud.go
 	a.handle(uploadInfoRoute, a.need(a.uploadInfo))                   // subida.go
@@ -391,6 +397,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Set("X-Request-Id", id)
 	bw := &bufWriter{w: w, h: h}
+	bw.lang = askedLanguage(r)
 	defer bw.release() // hasta que la respuesta termina de salir
 	if br, cancel, inside := bounded(bw, r); inside {
 		defer cancel()
@@ -406,6 +413,7 @@ func fail(w http.ResponseWriter, status int, code, msg string) {
 
 // failDetails es fail con `error.details`: datos del fallo que un programa puede leer sin interpretar el mensaje.
 func failDetails(w http.ResponseWriter, status int, code, msg string, details any) {
+	base := msg
 	if status == http.StatusNotFound {
 		if what, d := policyFor(w, msg); d != nil { // politicas_noes.go
 			msg, details = what, d
@@ -419,6 +427,7 @@ func failDetails(w http.ResponseWriter, status int, code, msg string, details an
 	if status == http.StatusForbidden || status == http.StatusPaymentRequired {
 		msg, details = withAsk(w, code, msg, details) // errores_accionables.go
 	}
+	msg = translated(w, status, base, msg)
 	w.WriteHeader(status)
 	body := errorBody(w.Header().Get("X-Request-Id"), code, msg)
 	body.Error.Details = details
@@ -472,6 +481,7 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool
 	// followMoved ya la identificó y le descontó el ritmo.
 	if c, done := r.Context().Value(authedKey{}).(caller); done {
 		remember(w, c)
+		a.rememberLanguage(w, r, c)
 		a.rememberPolicy(w, r, c)
 		return c, true
 	}
@@ -522,6 +532,7 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (caller, bool
 		tope.Proven(r.Context(), tope.ByHeader, c.payer.String())
 	}
 	remember(w, c) // para decir dónde mirar si luego no está (errores_accionables.go)
+	a.rememberLanguage(w, r, c)
 	a.rememberPolicy(w, r, c)
 	// El de una aplicación (OAuth) dura una hora y se renueva solo (oauthsrv.AccessTTL): ese no avisa.
 	if t := c.token; t != nil && t.App == uuid.Nil && t.Token.ExpiresAt.Valid && time.Until(t.Token.ExpiresAt.Time) < tokenExpiryWarning {
@@ -678,6 +689,8 @@ type userJSON struct {
 	Responsible *respJSON     `json:"responsible,omitempty"`
 	Token       *tokenJSON    `json:"token,omitempty"`
 	Orgs        []orgRoleJSON `json:"orgs,omitempty"`
+	// Incomplete: lo que no se pudo leer; que orgs no venga no dice que no estés en ninguna.
+	Incomplete []string `json:"incomplete,omitempty"`
 }
 
 type respJSON struct {
@@ -777,10 +790,33 @@ func (a *API) userView(ctx context.Context, u store.User) userJSON {
 }
 
 func (a *API) projectView(ctx context.Context, c caller, org store.Organization, p store.Project, detail bool) projectJSON {
+	return a.projectViewWith(ctx, c, org, p, detail, a.d.Q.IsClosePending)
+}
+
+// closingInList es IsClosePending para una lista de proyectos: lee los cierres pendientes una sola vez, y solo si alguno no
+// es público.
+func (a *API) closingInList() func(context.Context, string) (bool, error) {
+	var pending map[string]bool
+	var err error
+	return func(ctx context.Context, name string) (bool, error) {
+		if pending == nil {
+			pending = map[string]bool{}
+			var names []string
+			names, err = a.d.Q.ListPendingCloses(ctx)
+			for _, n := range names {
+				pending[n] = true
+			}
+		}
+		return pending[name], err
+	}
+}
+
+func (a *API) projectViewWith(ctx context.Context, c caller, org store.Organization, p store.Project, detail bool,
+	closing func(context.Context, string) (bool, error)) projectJSON {
 	j := projectJSON{ID: p.ID.String(), Org: org.Slug, Slug: p.Slug, Name: p.Name, Description: p.Description, Visibility: p.Visibility,
 		JigProject: p.JigdProject, URL: strings.TrimRight(a.d.BaseURL, "/") + "/" + org.Slug + "/" + p.Slug}
 	if p.Visibility != authz.VisPublic {
-		pending, err := a.d.Q.IsClosePending(ctx, p.JigdProject)
+		pending, err := closing(ctx, p.JigdProject)
 		j.ClosingInJig = pending || err != nil // sin poder comprobarlo no se da por cerrado
 	}
 	if detail && p.Visibility == authz.VisPublic && a.d.Accounts != nil && !accounts.Replaced(p.JigdProject) &&
@@ -825,11 +861,11 @@ func (a *API) user(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		j.Token = tj
 	}
-	if orgs, err := a.d.Q.ListOrgsForUser(r.Context(), u.ID); err == nil {
-		for _, o := range orgs {
-			if a.d.Authz.Can(r.Context(), c.actor, authz.OrgRead, authz.OrgRes(o.ID)) {
-				j.Orgs = append(j.Orgs, orgRoleJSON{Slug: o.Slug, Role: o.Role})
-			}
+	orgs, err := a.d.Q.ListOrgsForUser(r.Context(), u.ID)
+	falta(r.Context(), &j.Incomplete, "tus organizaciones", err)
+	for _, o := range orgs {
+		if a.d.Authz.Can(r.Context(), c.actor, authz.OrgRead, authz.OrgRes(o.ID)) {
+			j.Orgs = append(j.Orgs, orgRoleJSON{Slug: o.Slug, Role: o.Role})
 		}
 	}
 	ok(w, j)
@@ -842,13 +878,26 @@ func (a *API) orgs(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	out := []orgJSON{}
+	var noSSO, noStrong []string // las propias que no salen, para decirlo
 	for _, o := range rows {
 		if a.d.Authz.Can(r.Context(), c.actor, authz.OrgRead, authz.OrgRes(o.ID)) {
 			out = append(out, orgJSON{ID: o.ID.String(), Slug: o.Slug, Name: o.Name, Role: o.Role, CreatedAt: o.CreatedAt.Time})
+			continue
+		}
+		sso, strong, err := a.d.Authz.LeFalta(r.Context(), c.actor, o.ID, authz.OrgRead)
+		if err != nil {
+			slog.WarnContext(r.Context(), "api: no se supo qué le falta a la lista", "error", err) // idioma: no
+		}
+		if sso {
+			noSSO = append(noSSO, o.Slug)
+		}
+		if strong {
+			noStrong = append(noStrong, o.Slug)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug }) // la base las da por nombre y el cursor es el slug
 	if pg, good := paginate(w, r, out, func(o orgJSON) string { return o.Slug }, ascKey); good {
+		tellPending(w, noSSO, noStrong)
 		ok(w, pg)
 	}
 }
@@ -916,6 +965,9 @@ func (a *API) members(w http.ResponseWriter, r *http.Request, c caller) {
 
 func (a *API) orgProjects(w http.ResponseWriter, r *http.Request, c caller) {
 	org, err := a.d.Q.GetOrgBySlug(r.Context(), r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return
@@ -930,22 +982,62 @@ func (a *API) orgProjects(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	want := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	out := []projectJSON{}
+	var out []store.Project
 	for _, p := range visible {
 		if p.OrgID == org.ID && matchesProject(p, want) {
-			out = append(out, a.projectView(r.Context(), c, org, p, false))
+			out = append(out, p)
 		}
 	}
 	// Sin búsqueda, no ver ningún proyecto y no ser de la organización es no encontrarla; buscando, puede no haber coincidencias.
 	seen := len(out) > 0 || want != "" && slices.ContainsFunc(visible, func(p store.Project) bool { return p.OrgID == org.ID })
 	if !seen && !a.d.Authz.Can(r.Context(), c.actor, authz.OrgRead, authz.OrgRes(org.ID)) {
+		// A un miembro cuyo token falta por autorizar se le dice eso, como en las demás rutas de la organización.
+		if shut, err := a.ssoShuts(r, c, org.ID); err == nil && shut {
+			fail(w, http.StatusForbidden, "sso_required", ssoNeeded(a.d.BaseURL, org.Slug))
+			return
+		}
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
-	if pg, good := paginate(w, r, out, func(p projectJSON) string { return p.Slug }, ascKey); good {
-		ok(w, pg)
+	if pg, good := paginate(w, r, out, func(p store.Project) string { return p.Slug }, ascKey); good {
+		views := a.projectViews(r.Context(), c, map[uuid.UUID]store.Organization{org.ID: org}, pg.Data)
+		ok(w, Page[projectJSON]{Data: views, NextCursor: pg.NextCursor})
 	}
+}
+
+// projectViews es projectView, sin detalle, de cada uno: sin detalle solo se pregunta por los cierres pendientes, y va una
+// vez para toda la lista.
+func (a *API) projectViews(ctx context.Context, c caller, orgs map[uuid.UUID]store.Organization, ps []store.Project) []projectJSON {
+	closing := a.closingInList()
+	out := make([]projectJSON, len(ps))
+	for i, p := range ps {
+		out[i] = a.projectViewWith(ctx, c, orgs[p.OrgID], p, false, closing)
+	}
+	return out
+}
+
+// orgsOf es la organización de cada proyecto de ps, todas leídas en una ida.
+func (a *API) orgsOf(ctx context.Context, ps []store.Project) (map[uuid.UUID]store.Organization, error) {
+	read := map[uuid.UUID]*store.Organization{}
+	var reads []func(context.Context) error
+	for _, p := range ps {
+		id := p.OrgID
+		if read[id] != nil {
+			continue
+		}
+		o := &store.Organization{}
+		read[id] = o
+		reads = append(reads, func(ctx context.Context) (err error) { *o, err = a.d.Q.GetOrg(ctx, id); return })
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]store.Organization, len(read))
+	for id, o := range read {
+		out[id] = *o
+	}
+	return out, nil
 }
 
 // projects lista lo que se puede ver, de a una página leída de la base: el cursor es «organización/proyecto» del último.
@@ -955,41 +1047,44 @@ func (a *API) projects(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	afterOrg, afterSlug, _ := strings.Cut(cursor, "/")
-	rows, err := a.d.Authz.VisibleProjectsPage(r.Context(), c.actor, afterOrg, afterSlug, limit+1) // uno de más: dice si sigue
+	rows, cut, err := a.d.Authz.VisibleProjectsPageCut(r.Context(), c.actor, afterOrg, afterSlug, limit+1) // uno de más: dice si sigue
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los proyectos.")
 		return
 	}
-	orgs := map[string]store.Organization{}
-	pg := Page[projectJSON]{Data: []projectJSON{}}
-	for i, p := range rows {
-		if i == limit {
-			last := pg.Data[len(pg.Data)-1]
-			next := encodeCursor(last.Org + "/" + last.Slug)
-			pg.NextCursor = &next
-			setNextLink(w, r, next)
-			break
-		}
-		org, found := orgs[p.OrgID.String()]
-		if !found {
-			if org, err = a.d.Q.GetOrg(r.Context(), p.OrgID); err != nil {
-				fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los proyectos.")
-				return
-			}
-			orgs[p.OrgID.String()] = org
-		}
-		pg.Data = append(pg.Data, a.projectView(r.Context(), c, org, p, false))
+	more := len(rows) > limit
+	if more {
+		rows = rows[:limit]
 	}
+	orgs, err := a.orgsOf(r.Context(), rows)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los proyectos.")
+		return
+	}
+	pg := Page[projectJSON]{Data: a.projectViews(r.Context(), c, orgs, rows)}
+	if more {
+		last := rows[len(rows)-1]
+		next := encodeCursor(orgs[last.OrgID].Slug + "/" + last.Slug)
+		pg.NextCursor = &next
+		setNextLink(w, r, next)
+	}
+	tellPending(w, a.slugsOf(r.Context(), cut.SSO), a.slugsOf(r.Context(), cut.DosPasos))
 	ok(w, pg)
 }
 
 func (a *API) project(w http.ResponseWriter, r *http.Request, c caller) {
 	org, err := a.d.Q.GetOrgBySlug(r.Context(), r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto o no tienes acceso.")
 		return
 	}
 	p, err := a.d.Q.GetProject(r.Context(), store.GetProjectParams{OrgID: org.ID, Slug: r.PathValue("project")})
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil || !a.d.Authz.Can(r.Context(), c.actor, authz.ProjectRead, authz.ProjectRes(p)) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto o no tienes acceso.")
 		return

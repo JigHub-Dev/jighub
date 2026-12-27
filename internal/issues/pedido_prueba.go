@@ -75,6 +75,7 @@ type ProofShot struct {
 // Proof es la prueba de un pedido y lo que jighub comprobó de ella.
 type Proof struct {
 	State    string
+	Issue    int // el issue al que está anclada; cero si es de un @N
 	Rev      int
 	What     string
 	TryURL   string
@@ -85,6 +86,9 @@ type Proof struct {
 	By       string
 	Agent    bool
 	At       time.Time
+	// Earlier son las capturas de las pruebas que esta reemplazó: cada archivo y la última versión que enseñaron. Solo lo llena
+	// Proof.
+	Earlier map[uuid.UUID]int
 }
 
 func noProof() Proof {
@@ -297,6 +301,9 @@ func (s *Service) proofFromRow(ctx context.Context, p conv.Project, row store.Re
 	out := noProof()
 	out.State, out.Rev, out.By, out.Agent, out.At = ProofCurrent, int(row.Rev), row.CreatedByName, row.Agent, row.CreatedAt.Time
 	out.What, out.TryURL = tapado.Para(ctx, p.ID, row.What), tapado.Para(ctx, p.ID, row.TryUrl)
+	if row.IssueNumber != nil {
+		out.Issue = int(*row.IssueNumber)
+	}
 	if err := json.Unmarshal(row.Shots, &out.Shots); err != nil {
 		return out, err
 	}
@@ -347,20 +354,51 @@ func (s *Service) fillGone(ctx context.Context, p conv.Project, proofs []*Proof)
 	return nil
 }
 
-// Proof es la prueba vigente de un pedido; sin ella, State es ProofNone.
+// Proof es la prueba vigente de un pedido, con lo que enseñaron las anteriores; sin ella, State es ProofNone.
 func (s *Service) Proof(ctx context.Context, p conv.Project, ref LeftRef) (Proof, error) {
 	req, err := s.proofAnchors(ctx, p, ref)
 	if err != nil {
 		return noProof(), err
 	}
-	row, err := s.q.LatestRequestProof(ctx, store.LatestRequestProofParams{ProjectID: p.ID, Numbers: req.numbers, Txs: req.txs})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return noProof(), nil
+	return s.proofWith(ctx, p, req)
+}
+
+// ProofOf es Proof para el pedido del issue number cuando ya se leyó (x): no vuelve a leer sus cambios ni sus reversiones.
+func (s *Service) ProofOf(ctx context.Context, p conv.Project, number int, x PedidoChanges) (Proof, error) {
+	req := proofRequest{reverted: map[uint64]bool{}}
+	req.numbers, req.txs = issueAnchors(p, number, x)
+	for _, c := range x.Changes {
+		if c.Project.ID == p.ID && c.RevertedBy != 0 {
+			req.reverted[c.Tx] = true
+		}
 	}
+	return s.proofWith(ctx, p, req)
+}
+
+func (s *Service) proofWith(ctx context.Context, p conv.Project, req proofRequest) (Proof, error) {
+	rows, err := s.q.ListRequestProofs(ctx, store.ListRequestProofsParams{ProjectID: p.ID, Numbers: req.numbers, Txs: req.txs})
+	if err != nil || len(rows) == 0 {
+		return noProof(), err
+	}
+	out, err := s.proofOf(ctx, p, rows[0], req)
 	if err != nil {
 		return noProof(), err
 	}
-	return s.proofOf(ctx, p, row, req)
+	out.Earlier = map[uuid.UUID]int{}
+	for _, row := range rows[1:] {
+		var shots []ProofShot
+		if err := json.Unmarshal(row.Shots, &shots); err != nil {
+			return noProof(), err
+		}
+		for _, x := range shots {
+			for _, f := range []*ProofFile{x.Before, x.After} {
+				if f != nil {
+					out.Earlier[f.ID] = max(out.Earlier[f.ID], f.Rev)
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 // Unprove quita la prueba de un pedido. La quita quien la escribió (o su responsable) y quien mantiene el proyecto. Lo que
@@ -382,9 +420,14 @@ func (s *Service) Unprove(ctx context.Context, p conv.Project, by LeftBy, ref Le
 		return ErrLeftForbidden
 	}
 	if by.Agent {
-		return s.q.HideRequestProofs(ctx, store.HideRequestProofsParams{ProjectID: p.ID, Numbers: req.numbers, Txs: req.txs})
+		err = s.q.HideRequestProofs(ctx, store.HideRequestProofsParams{ProjectID: p.ID, Numbers: req.numbers, Txs: req.txs})
+	} else {
+		err = s.q.DeleteRequestProofs(ctx, store.DeleteRequestProofsParams{ProjectID: p.ID, Numbers: req.numbers, Txs: req.txs})
 	}
-	return s.q.DeleteRequestProofs(ctx, store.DeleteRequestProofsParams{ProjectID: p.ID, Numbers: req.numbers, Txs: req.txs})
+	if err != nil {
+		return err
+	}
+	return s.expireProjectExports(ctx, p.ID)
 }
 
 // ProofsOnChanges dice, de cada uno de esos @N de p, la última prueba que lo cubre; para listas y para la página de un cambio.

@@ -101,6 +101,7 @@ type OCIManifest struct {
 	Index       bool
 	Annotations map[string]string
 	config      string
+	configType  string
 	blobs       []ociDescriptor // configuración y capas
 	children    []ociDescriptor
 }
@@ -136,7 +137,7 @@ func ParseOCIManifest(contentType string, body []byte) (OCIManifest, error) {
 		if doc.Config == nil || doc.Manifests != nil {
 			return out, manifestInvalid("El manifiesto de una imagen lleva «config» y «layers».") // idioma: no (lo recibe el cliente de paquetes o la API)
 		}
-		out.config = doc.Config.Digest
+		out.config, out.configType = doc.Config.Digest, doc.Config.MediaType
 		out.blobs = append(out.blobs, *doc.Config)
 		for _, l := range doc.Layers {
 			// Las capas «foreign» de Windows no se suben: el cliente las baja de donde diga el manifiesto.
@@ -260,7 +261,11 @@ func (s *Service) PushManifest(ctx context.Context, in OCIPush) (string, error) 
 		return "", err
 	}
 	defer file.Discard()
-	summary, err := json.Marshal(map[string]any{"mediaType": in.Manifest.MediaType, "size": size, "children": children})
+	fields := map[string]any{"mediaType": in.Manifest.MediaType, "size": size, "children": children}
+	if in.Manifest.configType == helmConfig {
+		fields["config"] = helmConfig // la web enseña cómo bajarlo con helm: docker no sabe
+	}
+	summary, err := json.Marshal(fields)
 	if err != nil {
 		return "", err
 	}
@@ -381,7 +386,40 @@ func ociHelp(p Place) Help {
 		Install: "docker pull " + image}
 }
 
+// helmConfig es el tipo de la configuración de un chart de Helm.
+const helmConfig = "application/vnd.cncf.helm.config.v1+json"
+
+// helmUsage es cómo bajar un chart. helm etiqueta con la versión del chart y escribe «_» donde esta lleva «+».
+func helmUsage(p Place, pkg Package, v Version) (string, string, string) {
+	host, plain := ociHost(p.Base), ""
+	if strings.HasPrefix(p.Base, "http://") {
+		plain = " --plain-http"
+	}
+	cmd := "helm pull oci://" + host + "/" + p.Org + "/" + pkg.Name
+	number := ""
+	for _, t := range v.Tags {
+		if number == "" || ociFixedRe.MatchString(t) {
+			number = t
+		}
+	}
+	if number != "" {
+		cmd += " --version " + strings.ReplaceAll(number, "_", "+")
+	} else {
+		cmd += "@" + v.Version
+	}
+	if !p.Private {
+		return "", "", cmd + plain
+	}
+	return "terminal", `echo "$JIGHUB_TOKEN" | helm registry login ` + host + " -u token --password-stdin" + plain, cmd + plain
+}
+
 func ociUsage(p Place, pkg Package, v Version) (string, string, string) {
+	var summary struct {
+		Config string `json:"config"`
+	}
+	if v.Version != "" && json.Unmarshal(v.Manifest, &summary) == nil && summary.Config == helmConfig {
+		return helmUsage(p, pkg, v)
+	}
 	host := ociHost(p.Base)
 	image := host + "/" + p.Org + "/" + pkg.Name
 	cmd := ""

@@ -34,6 +34,6 @@ func (s *session) setAccountDisabled(ctx context.Context, in accountDisabledIn) 
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("%s desactivada: %t", out.Handle, out.Disabled)
+	t.line(s.dice("%s desactivada: %t"), out.Handle, out.Disabled)
 	return t.finish(), nil
 }

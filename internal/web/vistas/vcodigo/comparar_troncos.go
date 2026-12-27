@@ -18,6 +18,7 @@ type CrossCompareVM struct {
 	Patch, Diff            string // las descargas
 	// History son los cambios de cada lado desde el punto común; nil si no se pudieron leer.
 	History *trunks.Divergence
+	De      map[string]vbase.DeLaPropuesta // de qué propuesta viene, por tronco y @N
 }
 
 // changeHref abre un cambio de la lista: el de principal en su página; el de otro tronco, como comparación.

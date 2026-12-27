@@ -74,6 +74,75 @@ type Indexer struct {
 	MaxTotal int64 // texto de todos los proyectos a partir del cual no entran nuevos (0: MaxTotalBytes)
 }
 
+// Engine contesta req con el segundo motor sin esperar a que el índice de PostgreSQL esté al día. ok es false si no le toca o
+// no pudo: entonces se indexa y se busca con Search, con req.Second a nil para no volver a preguntarle.
+func Engine(ctx context.Context, req Request) (res Result, ok bool, err error) {
+	done, err := turn(ctx)
+	if err != nil {
+		return Result{}, false, err
+	}
+	defer done()
+	start := time.Now()
+	maxMatches := req.MaxMatches
+	if maxMatches <= 0 {
+		maxMatches = DefaultMaxMatches
+	}
+	limit := timeLeft(ctx)
+	res, cause := collect(ctx, req, maxMatches, min(limit/2, engineWait), limit)
+	if cause != "" {
+		return Result{}, false, ctx.Err()
+	}
+	res.Elapsed = time.Since(start)
+	return res, true, nil
+}
+
+// EngineAnswers dice si contesta el segundo motor.
+func EngineAnswers() bool { return secondMode.Load() == secondAnswers }
+
+// EngineTakes dice si a req le contesta el segundo motor.
+func EngineTakes(req Request) bool { return secondMode.Load() == secondAnswers && req.expressible() }
+
+// OmittedIn cuenta los archivos de snap que no se indexan mirando solo los que PostgreSQL ya apartó, sin preguntar por todo el
+// árbol: con el índice al día es lo mismo que Progress.Omitted.
+func OmittedIn(ctx context.Context, db DB, project uuid.UUID, snap *Snapshot) (Omitted, error) {
+	rows, err := db.Query(ctx, `SELECT hash, skipped FROM code_file WHERE project_id = $1 AND skipped IS NOT NULL`, project)
+	if err != nil {
+		return Omitted{}, err
+	}
+	defer rows.Close()
+	skipped := map[string]string{}
+	for rows.Next() {
+		var h, why string
+		if err := rows.Scan(&h, &why); err != nil {
+			return Omitted{}, err
+		}
+		skipped[h] = why
+	}
+	if err := rows.Err(); err != nil {
+		return Omitted{}, err
+	}
+	var out Omitted
+	for _, f := range snap.Files {
+		if f.Hash == "" {
+			out.NoHash++
+			continue
+		}
+		out.add(skipped[f.Hash])
+	}
+	return out, nil
+}
+
+func (o *Omitted) add(why string) {
+	switch why {
+	case SkipBinary:
+		o.Binary++
+	case SkipMinified:
+		o.Minified++
+	case SkipLarge:
+		o.Large++
+	}
+}
+
 // Ensure indexa los contenidos que faltan de la instantánea y devuelve cómo quedó. Se detiene cuando ctx vence: lo hecho se queda
 // y la siguiente llamada sigue donde quedó (cada archivo se guarda por separado y de forma idempotente).
 func (ix *Indexer) Ensure(ctx context.Context, projectID uuid.UUID, jigdProject string, snap *Snapshot) (pr Progress, err error) {
@@ -230,14 +299,7 @@ func (ix *Indexer) Ensure(ctx context.Context, projectID uuid.UUID, jigdProject 
 			pr.Omitted.NoHash++
 			continue
 		}
-		switch known[f.Hash] {
-		case SkipBinary:
-			pr.Omitted.Binary++
-		case SkipMinified:
-			pr.Omitted.Minified++
-		case SkipLarge:
-			pr.Omitted.Large++
-		}
+		pr.Omitted.add(known[f.Hash])
 	}
 	if pr.Done() {
 		return pr, nil

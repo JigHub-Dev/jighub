@@ -8,6 +8,9 @@ import (
 // swarmHaltSection va en la pantalla Enjambre, fuera de lo que se refresca solo: el estado y, a quien gestiona el proyecto,
 // parar o reanudar.
 templ SwarmHaltSection(base string, h SwarmHaltVM, member, manage bool) {
+	if h.Unread {
+		@ui.Flash("aviso", textos.ErroresQParadaSinLeer.T(ctx))
+	}
 	if h.Halted {
 		<section class="seccion" aria-labelledby="parada">
 			<h2 id="parada">{ textos.EnjambreParteEnjambreParado.T(ctx) }</h2>
@@ -30,6 +33,7 @@ templ SwarmHaltSection(base string, h SwarmHaltVM, member, manage bool) {
 			<summary>{ textos.EnjambrePartePararEnjambre.T(ctx) }</summary>
 			<p class="mut">{ textos.EnjambrePartePararCuerpo.T(ctx) }</p>
 			@ui.Form(ui.FormProps{Action: base + "/enjambre/parar"}) {
+				<button type="submit" disabled hidden></button>
 				@ui.TextInput(ui.FieldProps{ID: "parada-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Optional: true})
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.EnjambrePartePararEnjambre.T(ctx), Type: "submit"})

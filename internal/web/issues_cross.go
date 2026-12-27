@@ -43,8 +43,12 @@ func crossIssueRef(v string) (slug string, n int, ok bool) {
 func (s *Server) issueCross(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User, i issues.Issue, rel, slug string, n int, remove bool, anchor string) {
 	ctx := r.Context()
 	back := func(err error, code string) { s.issueBack(w, r, ref, i, err, code, anchor) }
+	done := "rel-ok"
+	if remove {
+		done = "rel-quitada"
+	}
 	if slug == ref.Project.Slug { // `este#12` es un issue de aquí
-		back(s.issueSameProject(ctx, convProject(ref), i.Number, convActor(u), rel, n, remove), "rel-ok")
+		back(s.issueSameProject(ctx, convProject(ref), i.Number, convActor(u), rel, n, remove), done)
 		return
 	}
 	dest, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: ref.Org.ID, Slug: slug})
@@ -70,7 +74,7 @@ func (s *Server) issueCross(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		back(nil, "rel-otro-apagado")
 		return
 	}
-	back(err, "rel-ok")
+	back(err, done)
 }
 
 // withRelationHistory intercala en la línea de tiempo los padres y bloqueos que ya no están y quien mira puede leer. No son

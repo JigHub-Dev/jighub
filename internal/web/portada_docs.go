@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"jighub/internal/authz"
+	"jighub/internal/db"
 	"jighub/internal/jigd"
 	"jighub/internal/secciones"
 	"jighub/internal/store"
@@ -44,7 +45,7 @@ type docItem struct {
 // de «Nueva página», vacía para quien no puede escribir.
 func (s *Server) docsRow(ctx context.Context, ref vbase.ProjectRef, u *store.User, tx uint64, root []vcodigo.Entry, readme, current string) (row *vbase.DocsRow, newHref string, err error) {
 	p := ref.Project
-	files, order, err := s.docFiles(ctx, ref, tx, root)
+	files, order, err := s.docFiles(db.Sola(ctx), ref, tx, root) // pasa por memo: fuera de todo lote
 	if err != nil {
 		return nil, "", err
 	}
@@ -61,8 +62,8 @@ func (s *Server) docsRow(ctx context.Context, ref vbase.ProjectRef, u *store.Use
 			}
 			pages = append(pages, docItem{Key: x.Slug, Label: wiki.PageName(x.Title), Href: wikiBase(ref) + "/" + x.Slug, Pinned: x.Pinned})
 		}
-		// Se ofrece a quien puede proponer cambios, que la portada ya sabe; quién escribe de verdad lo decide el formulario.
-		if u != nil && !p.ArchivedAt.Valid && !secciones.ReadOnly(p, secciones.Wiki) && s.can(ctx, u, authz.ProjectPropose, ref) {
+		// Se ofrece a quien tiene el permiso de la wiki: con proponer no basta, y el botón acababa en «no puedes».
+		if u != nil && !p.ArchivedAt.Valid && !secciones.ReadOnly(p, secciones.Wiki) && s.can(ctx, u, authz.ProjectWiki, ref) {
 			newHref = wikiBase(ref) + "/nueva"
 		}
 	}
@@ -350,14 +351,14 @@ func wantsPanel(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // readmePanel es el README como panel de la fila.
-func (s *Server) readmePanel(ctx context.Context, ref vbase.ProjectRef, u *store.User, rf vbase.RefInfo, readme string, row *vbase.DocsRow) vbase.DocPanel {
+func (s *Server) readmePanel(ctx context.Context, ref vbase.ProjectRef, rf vbase.RefInfo, readme string, row *vbase.DocsRow, editHref string) vbase.DocPanel {
 	l := vbase.CodeLinks{Base: ref.Base(), Tx: rf.Tx, AtTip: true}
 	doc := hideRepeatedTitle(s.readme(ctx, ref.Project, rf.Tx, readme, "", l), ref.Project.Name)
 	doc = docLinks(doc, ref, l, rf.Tx, row, readme)
 	return vbase.DocPanel{
 		Path: ref.Base() + "/", Title: ref.Project.Name, Label: "README", Body: doc, FileHref: l.File(readme),
 		Index: readmeIndex(doc), HistoryHref: l.History(readme),
-		EditHref: s.editAccess(ctx, ref, u, rf, readme, vbase.KindMarkdown, false).EditHref,
+		EditHref: editHref,
 	}
 }
 

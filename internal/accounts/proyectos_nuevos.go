@@ -111,7 +111,9 @@ func (s *Service) SetNewProjectDefaults(ctx context.Context, c Caller, org store
 	// Se vuelven a validar aquí: quien llama puede no haber pasado por ParseSet.
 	set, err := labels.ParseSet(labels.FormatSet(in.Labels))
 	if err != nil {
-		return atField(invalid("Etiquetas, %s.", err.Error()), badNewLabels)
+		return atField(errVisto(KindInvalid, func(ctx context.Context) string {
+			return textos.OrganizacionesEtiquetasNoValen.T(ctx, textos.IssuesEMensaje(ctx, err))
+		}), badNewLabels)
 	}
 	raw, err := json.Marshal(set)
 	if err != nil {

@@ -71,6 +71,7 @@ type options struct {
 	config    string
 	args      []string
 	runner    bool
+	env       []string
 }
 
 // Option ajusta el arranque.
@@ -88,6 +89,9 @@ func Config(toml string) Option { return func(o *options) { o.config += toml + "
 // Args añade argumentos a la línea de `jigd`.
 func Args(args ...string) Option { return func(o *options) { o.args = append(o.args, args...) } }
 
+// Env añade variables de entorno al proceso, también al reiniciarlo.
+func Env(vars ...string) Option { return func(o *options) { o.env = append(o.env, vars...) } }
+
 // Server es un jigd de prueba en marcha.
 type Server struct {
 	Home   string // hogar de jigd (también HOME y JIG_HOME de la CLI)
@@ -98,6 +102,10 @@ type Server struct {
 	t      testing.TB
 	seq    atomic.Uint64
 	runner *runnerAccess // cómo entra el runner de prueba (Runner)
+	args   []string      // lo añadido a la línea de jigd (Args)
+	extra  []string      // lo añadido a su entorno (Env)
+	cmd    *exec.Cmd
+	exited chan struct{} // se cierra cuando acaba el proceso en marcha
 }
 
 // Start arranca el jigd de prueba y lo apaga (y borra sus temporales) al terminar la prueba.
@@ -113,7 +121,7 @@ func Start(t testing.TB, opts ...Option) *Server {
 		f(&o)
 	}
 	home := tempHome(t)
-	s := &Server{Home: home, Socket: filepath.Join(home, "jigd.sock"), Bin: bin, User: me, t: t}
+	s := &Server{Home: home, Socket: filepath.Join(home, "jigd.sock"), Bin: bin, User: me, t: t, args: o.args, extra: o.env}
 
 	conf := "[server]\nhost_only = true\n"
 	if len(o.delegates) > 0 {
@@ -132,33 +140,48 @@ func Start(t testing.TB, opts ...Option) *Server {
 		t.Fatal(err)
 	}
 
-	logPath := filepath.Join(home, "jigd.log")
-	logf, err := os.Create(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(bin, append([]string{"--home", home, "--work", filepath.Join(home, "work")}, o.args...)...)
-	// JIG_DIE_WITH_PID: si la prueba muere sin limpiar, el jigd de prueba se cierra solo.
-	cmd.Env = append(s.env(), fmt.Sprintf("JIG_DIE_WITH_PID=%d", os.Getpid()))
-	cmd.Stdout, cmd.Stderr = logf, logf
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("arrancando %s: %v", bin, err)
-	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		<-exited
-		logf.Close()
+		if s.cmd != nil {
+			s.Stop(os.Kill)
+		}
 		if t.Failed() {
 			t.Logf("registro de jigd:\n%s", s.Log()) // idioma: no: ayuda de las pruebas
 		}
 	})
+	s.Restart()
+	return s
+}
+
+// Stop manda la señal y espera a que el proceso acabe: os.Kill es una caída; SIGTERM, la parada ordenada de una actualización.
+func (s *Server) Stop(sig os.Signal) {
+	_ = s.cmd.Process.Signal(sig)
+	<-s.exited
+}
+
+// Restart arranca jigd sobre el mismo hogar y espera a que conteste. Después de Stop.
+func (s *Server) Restart() {
+	t := s.t
+	t.Helper()
+	logf, err := os.OpenFile(filepath.Join(s.Home, "jigd.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logf.Close() // el proceso tiene su copia
+	cmd := exec.Command(s.Bin, append([]string{"--home", s.Home, "--work", filepath.Join(s.Home, "work")}, s.args...)...)
+	// JIG_DIE_WITH_PID: si la prueba muere sin limpiar, el jigd de prueba se cierra solo.
+	cmd.Env = append(append(s.env(), s.extra...), fmt.Sprintf("JIG_DIE_WITH_PID=%d", os.Getpid()))
+	cmd.Stdout, cmd.Stderr = logf, logf
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("arrancando %s: %v", s.Bin, err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	s.cmd, s.exited = cmd, exited
 
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		if _, err := s.Request("ping", nil); err == nil {
-			return s
+			return
 		} else if time.Now().After(deadline) {
 			t.Fatalf("jigd no contesta: %v\n%s", err, s.Log()) // idioma: no: ayuda de las pruebas
 		}

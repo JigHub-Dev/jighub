@@ -40,10 +40,10 @@ func (p *peticion) propuestaDepende() error {
 			p.di("No depende de ninguna.")
 		}
 		for _, d := range x.DependsOn {
-			p.di("Depende de #%d (%s): %s", d.Number, estadoDeDependencia[d.State], linea(d.Title))
+			p.di("Depende de #%d (%s): %s", d.Number, p.tr(estadoDeDependencia[d.State]), linea(d.Title))
 		}
 		for _, d := range x.Blocks {
-			p.di("La espera #%d (%s): %s", d.Number, estadoDeDependencia[d.State], linea(d.Title))
+			p.di("La espera #%d (%s): %s", d.Number, p.tr(estadoDeDependencia[d.State]), linea(d.Title))
 		}
 		if x.Blocked {
 			p.di("No se puede unir todavía.")

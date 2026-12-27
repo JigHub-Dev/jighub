@@ -39,7 +39,7 @@ type instanceCapsJSON struct {
 	Closed *aplicar.LimitImpact `json:"closed,omitempty"`
 }
 
-func (a *API) instanceCapsReady(w http.ResponseWriter, r *http.Request, c caller, write bool) bool {
+func (a *API) instanceCapsReady(w http.ResponseWriter, r *http.Request, c caller) bool {
 	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "caps")
 		return false
@@ -53,7 +53,7 @@ func (a *API) instanceCapsReady(w http.ResponseWriter, r *http.Request, c caller
 }
 
 func (a *API) instanceCapsGet(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.instanceCapsReady(w, r, c, false) {
+	if !a.instanceCapsReady(w, r, c) {
 		return
 	}
 	limits, err := a.instanceCaps.Read(r.Context())
@@ -65,7 +65,7 @@ func (a *API) instanceCapsGet(w http.ResponseWriter, r *http.Request, c caller) 
 }
 
 func (a *API) instanceCapsPut(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.instanceCapsReady(w, r, c, true) {
+	if !a.instanceCapsReady(w, r, c) {
 		return
 	}
 	var in instanceCapsIn

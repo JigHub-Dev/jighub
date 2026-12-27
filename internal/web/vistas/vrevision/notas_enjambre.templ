@@ -104,6 +104,7 @@ templ swarmNoteCard(vm SwarmNotesVM, n SwarmNoteRow) {
 				}
 				if n.State != "retirada" {
 					<form method="post" action={ templ.SafeURL(vm.Base + "/notas-agentes/" + n.ID.String() + "/ya-no-vale") }>
+						<button type="submit" disabled hidden></button>
 						<input type="hidden" name="volver" value={ vm.Base + "/notas-agentes" }/>
 						<label for={ "m-" + n.ID.String() }>{ textos.RevisionUnionNotasPorQue.T(ctx) }</label>
 						<input class="entrada" id={ "m-" + n.ID.String() } type="text" name="motivo" maxlength="200"/>

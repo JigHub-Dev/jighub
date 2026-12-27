@@ -57,5 +57,5 @@ func (s *session) deleteComment(ctx context.Context, in deleteCommentInput) (str
 	if err != nil {
 		return "", staleError(err, "edit_comment sin body")
 	}
-	return "Comentario borrado.", nil
+	return s.dice("Comentario borrado."), nil
 }

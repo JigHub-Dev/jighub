@@ -38,7 +38,7 @@ type markRequestSeenInput struct {
 func registerRequests(srv *mcp.Server, s *session) {
 	add(srv, "list_requests", "Pedidos del proyecto", "Lo que entró desde cada conversación, sin que nadie cree nada: título, sus @N con verificación y deshechos, y cuántos quedan por ver. El que se movió último primero.", true, s.listRequests)
 	add(srv, "get_request", "Un pedido entero", "De un issue y sus sub-issues, de una vez: en qué va cada tarea, los @N con su verificación y los deshechos, quién trabaja, preguntas, gasto declarado y desde cuándo no se mueve.", true, s.getRequest)
-	add(srv, "mark_request_seen", "Dar por visto un pedido", "Marca como vistos los cambios del pedido y deja el visto bueno donde las reglas lo admiten. Solo cuando tu persona lo pida, y con su token. Lo que entre después queda por ver.", false, s.markRequestSeen)
+	add(srv, "mark_request_seen", "Dar por visto un pedido", "Marca como vistos los cambios del pedido. No es un visto bueno: no aprueba nada (para eso, answer_review). Solo cuando tu persona lo pida, y con su token. Lo que entre después queda por ver.", false, s.markRequestSeen)
 }
 
 func requestPath(project string, number int) (string, error) {
@@ -117,6 +117,7 @@ var requestWhyNames = map[string]string{
 	"question": "hay una pregunta sin contestar", "exhausted": "agotó sus intentos", "changed": "su texto cambió", "not_closed": "un cambio no pudo cerrarla",
 	"says_stuck": "quien la tiene dice que está atascado", "blocked_outside": "la bloquea algo de fuera del pedido", "paused": "el reparto está en pausa",
 	"no_agent": "ningún agente puede tomarla", "awaiting_tests": "esperando las pruebas", "blocked": "espera a otra tarea",
+	"concern": "tiene un reparo abierto", "proposal": "hay una propuesta sin unir",
 }
 
 var requestCheckNames = map[string]string{
@@ -161,7 +162,13 @@ func (s *session) getRequest(ctx context.Context, in getRequestInput) (string, e
 			RevertedBy   uint64 `json:"reverted_by"`
 			Shared       bool   `json:"also_outside_request"`
 			Seen         bool   `json:"seen"`
+			Concern      bool   `json:"open_concern"`
 		} `json:"changes"`
+		Proposals []struct {
+			requestTaskRef
+			Title string           `json:"title"`
+			Tasks []requestTaskRef `json:"tasks"`
+		} `json:"proposals"`
 		Unseen  int  `json:"changes_unseen"`
 		Member  bool `json:"member"`
 		Working []struct {
@@ -188,6 +195,9 @@ func (s *session) getRequest(ctx context.Context, in getRequestInput) (string, e
 	if err := s.get(ctx, path, &out); err != nil {
 		return "", err
 	}
+	// El estado de la prueba; si no se puede leer, el pedido sale sin esa línea.
+	var proof requestProof
+	proved := s.get(ctx, path+"/proof", &proof) == nil
 	t := newText(ctx, in.textInput)
 	c := out.Counts
 	t.line("Pedido #%d: %s. Tareas: %d; hechas %d, en marcha %d, atascadas %d, esperan a una persona %d, sin empezar %d, descartadas %d.",
@@ -219,6 +229,9 @@ func (s *session) getRequest(ctx context.Context, in getRequestInput) (string, e
 			if x.RevertedBy != 0 {
 				l += " por @" + strconv.FormatUint(x.RevertedBy, 10)
 			}
+			if x.Concern {
+				l += " · con un reparo abierto"
+			}
 			if x.Shared {
 				l += " · también de algo fuera del pedido"
 			}
@@ -226,6 +239,13 @@ func (s *session) getRequest(ctx context.Context, in getRequestInput) (string, e
 				l += " · por ver"
 			}
 			t.line("%s", l)
+		}
+		for _, o := range out.Proposals {
+			fixes := make([]string, 0, len(o.Tasks))
+			for _, r := range o.Tasks {
+				fixes = append(fixes, r.String())
+			}
+			t.line("Propuesta sin unir %s: %s · dice arreglar %s", o.String(), t.inline(o.Title, 200), strings.Join(fixes, ", "))
 		}
 		for _, x := range out.Working {
 			l := "Trabaja en " + x.String() + ": " + t.inline(x.Agent, 80)
@@ -252,6 +272,13 @@ func (s *session) getRequest(ctx context.Context, in getRequestInput) (string, e
 		}
 	})
 	switch {
+	case !proved:
+	case proof.State == "none":
+		t.line("Sin prueba: se deja con leave_request_proof.")
+	default:
+		t.line("%s (read_request_proof)", proof.summary())
+	}
+	switch {
 	case !out.Member:
 		t.line("Quién trabaja, las preguntas y el gasto solo los ven los miembros.")
 	case out.Spend != nil:
@@ -264,11 +291,6 @@ func (s *session) getRequest(ctx context.Context, in getRequestInput) (string, e
 		t.line("No se pudo leer de jig: %s.", strings.Join(out.Incomplete, ", "))
 	}
 	return t.finish(), nil
-}
-
-var requestSkipNames = map[string]string{
-	"own": "es en parte suyo: el visto bueno lo da otra persona", "concern": "tiene un reparo abierto", "reverted": "está deshecho",
-	"no_permission": "sin permiso para aprobar ahí", "limit": "tope de revisiones, repite más tarde", "error": "no se pudo",
 }
 
 func (s *session) markRequestSeen(ctx context.Context, in markRequestSeenInput) (string, error) {
@@ -288,21 +310,11 @@ func (s *session) markRequestSeen(ctx context.Context, in markRequestSeenInput) 
 		body["changes"] = in.Changes
 	}
 	var out struct {
-		Seen        int `json:"seen"`
-		Approved    int `json:"approved"`
-		NotApproved []struct {
-			Project string `json:"project"`
-			Tx      uint64 `json:"tx"`
-			Reason  string `json:"reason"`
-		} `json:"not_approved"`
+		Seen   int `json:"seen"`
 		Unseen int `json:"changes_unseen"`
 	}
 	if err := s.post(ctx, path+"/seen", body, &out); err != nil {
 		return "", err
 	}
-	lines := []string{"Vistos " + strconv.Itoa(out.Seen) + " cambios; con visto bueno " + strconv.Itoa(out.Approved) + "; quedan por ver " + strconv.Itoa(out.Unseen) + "."}
-	for _, x := range out.NotApproved {
-		lines = append(lines, "Sin visto bueno "+strings.TrimSpace(x.Project+" @"+strconv.FormatUint(x.Tx, 10))+": "+requestSkipNames[x.Reason])
-	}
-	return strings.Join(lines, "\n"), nil
+	return s.dice("Vistos ") + strconv.Itoa(out.Seen) + s.dice(" cambios; quedan por ver ") + strconv.Itoa(out.Unseen) + ".", nil
 }

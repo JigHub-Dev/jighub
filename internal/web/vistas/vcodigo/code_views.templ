@@ -1,6 +1,7 @@
 package vcodigo
 
 import (
+	"cmp"
 	"context"
 	"jighub/internal/autoria"
 	"jighub/internal/escritura"
@@ -23,7 +24,11 @@ func rowName(r EntryRow) string {
 templ lastChangeLine(proj vbase.ProjectRef, lc *vbase.LastChange) {
 	if lc != nil {
 		<span class="ultimo">
-			@ui.Agent(lc.Agent)
+			if lc.GitAuthor != "" {
+				@ui.GitAuthor(lc.GitAuthor)
+			} else {
+				@ui.Agent(lc.Agent)
+			}
 			if lc.Aparte != "" {
 				<span class="mut">{ lc.Aparte }</span>
 			}
@@ -206,12 +211,19 @@ func conAparte(name, aparte string) string {
 }
 
 func blameTitle(ctx context.Context, b vbase.BlameLine) string {
-	title := vbase.At(b.Tx) + " · " + conAparte(b.Agent, b.Aparte) + " · " + b.Motive
+	quien := conAparte(b.Agent, b.Aparte)
+	if b.GitAuthor != "" { // lo dice la confirmación de git; quien lo subió está en el cambio
+		quien = textos.RevisionAgentesAutoriaAutorGit.T(ctx, b.GitAuthor)
+	}
+	title := vbase.At(b.Tx) + " · " + quien + " · " + b.Motive
 	if b.Skipped > 0 {
 		title += " · " + skippedTitle(ctx, b.Skipped)
 	}
 	if b.MovedBy > 0 {
 		title += " · " + movedTitle(ctx, b.MovedBy, b.MovedFrom)
+	}
+	if b.Restored > 0 {
+		title += " · " + restoredTitle(ctx, b.Undid, b.Restored)
 	}
 	return title
 }
@@ -282,7 +294,7 @@ templ FilePage(vm vbase.FileVM) {
 				<div class="cod-ruta">
 					@ui.Breadcrumb(append([]ui.Crumb{{Label: vm.Proj.Project.Name, Href: vm.L.Tree("")}}, vbase.ToUICrumbs(vm.Crumbs[1:])...))
 				</div>
-				if !vm.Ref.AtTip {
+				if !vm.Ref.AtTip && vm.Ref.Tx < vm.Ref.Tip {
 					<span class="cod-viejo">
 						{ textos.CodigoVerMiras.T(ctx) } <span class="mono">{ vbase.At(vm.Ref.Tx) }</span>; { textos.CodigoVerElTroncoVa.T(ctx) } <span class="mono">{ vbase.At(vm.Ref.Tip) }</span>.
 						<a href={ templ.SafeURL(vbase.CodeLinks{Base: vm.Proj.Base(), Trunk: vm.Proj.Trunk, AtTip: true, Tx: vm.Ref.Tip}.File(vm.Path)) }>{ textos.CodigoVerVerPunta.T(ctx) }</a>
@@ -363,7 +375,7 @@ templ FilePage(vm vbase.FileVM) {
 						if vm.Kind == vbase.KindText || vm.Kind == vbase.KindHuge || vm.Kind == vbase.KindMarkdown {
 							@porqueBoton(vm)
 						}
-						if vm.BState == vbase.BlameReady {
+						if vm.BState == vbase.BlameReady || vm.BState == vbase.BlameWaiting {
 							<button type="button" class="btn btn-pequeno btn-fantasma" data-autoria-conmutar aria-pressed="true" title={ textos.CodigoVerAutoriaTitulo.T(ctx) }>
 								@ui.Icon("users")
 								<span>{ textos.CodigoVerAutoria.T(ctx) }</span>
@@ -545,7 +557,7 @@ templ codeView(vm vbase.FileVM) {
 								if i > 0 {
 									{ " · " }
 								}
-								{ ui.NombreVisible(a.Agent) } ({ lineShare(ctx, a.Lines, len(vm.Blame)) })
+								{ ui.Firma(ctx, a.Agent) } ({ lineShare(ctx, a.Lines, len(vm.Blame)) })
 							}
 						</span>
 					}
@@ -628,13 +640,7 @@ templ FileTramo(vm vbase.FileVM, k int) {
 
 templ trozoLlano(vm vbase.FileVM, c int) {
 	{{ a, b := chunkBounds(vm, c) }}
-	<div class="trozo">
-		for i := a; i < b; i++ {
-			<div id={ lineID(vm.First + i) } class={ lineClass(vm, i), "llana" } data-n={ vbase.LineNum(vm.First + i) }>
-				@templ.Raw(vm.Llanas[i])
-			</div>
-		}
-	</div>
+	@templ.Raw(vm.TrozoLlano(a, b))
 }
 
 templ trozoPintado(vm vbase.FileVM, c int) {
@@ -653,7 +659,14 @@ templ trozoPintado(vm vbase.FileVM, c int) {
 							if bl.MovedBy > 0 {
 								<span class="bl-salto" title={ movedTitle(ctx, bl.MovedBy, bl.MovedFrom) }>↷</span>
 							}
-							<span class="bl-ag">{ ui.NombreVisible(bl.Agent) }</span>
+							if bl.Restored > 0 {
+								<span class="bl-salto" title={ restoredTitle(ctx, bl.Undid, bl.Restored) }>↶</span>
+							}
+							if bl.GitAuthor != "" {
+								<span class="bl-ag">{ bl.GitAuthor }</span>
+							} else {
+								<span class="bl-ag">{ ui.Firma(ctx, bl.Agent) }</span>
+							}
 							<span class="bl-mo">{ bl.Motive }</span>
 							@ui.TimeEl(bl.At)
 							@blamePrior(bl)
@@ -698,6 +711,8 @@ templ HistoryPageView(vm CodeHistoryVM) {
 							{ textos.CodigoVerNiArchivoNiCarp.T(ctx) }
 						} else if vm.Pending {
 							{ textos.CodigoVerIndiceRutas.T(ctx) }
+						} else if vm.Path == "" {
+							{ textos.CodigoVerCambiosProyecto.T(ctx) }
 						} else if vm.IsDir {
 							{ textos.CodigoVerCambiosCarpeta.T(ctx) }
 						} else {
@@ -829,7 +844,12 @@ templ HistoryPageView(vm CodeHistoryVM) {
 										@vbase.Autolinked(row.Motive, vm.MotiveRefs)
 									</p>
 									<p class="hist-meta">
-										@ui.Agent(row.Agent)
+										@vbase.ProcedenciaDe(vm.Proj.Base(), vm.De[row.Tx])
+										if row.GitAuthor != "" {
+											@ui.GitAuthor(mensaje.SinCorreos(row.GitAuthor))
+										} else {
+											@ui.Agent(row.Agent)
+										}
 										if row.Aparte != "" {
 											<span>{ row.Aparte }</span>
 										}
@@ -838,7 +858,7 @@ templ HistoryPageView(vm CodeHistoryVM) {
 										}
 										@ui.TimeEl(row.At)
 										if row.Task != "" {
-											<span>{ textos.CodigoVerTarea.T(ctx, row.Task) }</span>
+											<span>{ textos.CodigoVerTarea.T(ctx, textos.TareaGuardada(ctx, row.Task)) }</span>
 										}
 										if vm.IsDir && row.Files > 0 {
 											<span>{ textos.CodigoVerSusArchivos.T(ctx, row.Files) }</span>
@@ -847,6 +867,9 @@ templ HistoryPageView(vm CodeHistoryVM) {
 										}
 										if row.RevertOf > 0 {
 											<span>{ textos.CodigoVerRevierte.T(ctx, vbase.At(row.RevertOf)) }</span>
+										}
+										if row.RenamedFrom != "" {
+											<span>{ textos.CodigoVerPasoLlamarse.T(ctx) } <code>{ row.RenamedFrom }</code></span>
 										}
 										if row.Git != "" {
 											<span title={ textos.CodigoVerEspejoGit.T(ctx) }>git <code>{ row.Git }</code></span>
@@ -899,6 +922,10 @@ templ HistoryPageView(vm CodeHistoryVM) {
 						<div class="mas-viejos">
 							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerMasAntiguos.T(ctx), Href: vm.olderHref(), Icon: "arrow-down"})
 						</div>
+					} else if len(vm.Former) > 0 {
+						<div class="mas-viejos">
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerNombreAnterior.T(ctx), Href: formerHistoryHref(vm.Proj.Base(), vm.Former[0]), Icon: "history"})
+						</div>
 					}
 				}
 			}
@@ -912,7 +939,7 @@ templ pathAuthorsLine(vm CodeHistoryVM) {
 		<strong>{ textos.CodigoVerQuienTrabajo.T(ctx) }</strong>
 		for _, a := range vm.Authors {
 			<span>
-				<a href={ templ.SafeURL(vm.Proj.Base() + "/historia/" + vbase.EscPath(vm.Path) + "?agente=" + EscQuery(a.Agent)) }>{ ui.NombreVisible(a.Agent) }</a>
+				<a href={ templ.SafeURL(vm.Proj.Base() + "/historia/" + vbase.EscPath(cmp.Or(a.Path, vm.Path)) + "?agente=" + EscQuery(a.Agent)) }>{ ui.Firma(ctx, a.Agent) }</a>
 				if a.Human != "" && a.Human != a.Agent {
 					{ textos.CodigoVerDe.T(ctx, mensaje.SinCorreos(a.Human)) }
 				}
@@ -1201,7 +1228,7 @@ templ SearchPageView(vm SearchVM) {
 				<p class="buscador-nota">{ textos.CodigoVerDentroNo.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/buscar?modo=texto&q=" + EscQuery(vm.Res.Query.Text)) }>{ textos.CodigoVerBuscarEnTexto.T(ctx) }</a>.</p>
 			}
 			<p class="buscador-ayuda">
-				{ textos.CodigoVerFiltros.T(ctx) } <code>ruta:src/web</code> <code>ruta:*.go</code> <code>agente:ana</code> <code>etiqueta:urgente</code> <code>{ textos.CodigoVerEjemploTarea.T(ctx) }</code>. { textos.CodigoVerPulsa.T(ctx) } <kbd>⌘K</kbd> { textos.CodigoVerParaSaltar.T(ctx) }
+				{ textos.CodigoVerFiltros.T(ctx) } <code>{ textos.CodigoBuscaKeyPath.T(ctx) + "src/web" }</code> <code>{ textos.CodigoBuscaKeyPath.T(ctx) + "*.go" }</code> <code>{ textos.CodigoBuscaKeyAgent.T(ctx) + "ana" }</code> <code>{ textos.CodigoBuscaKeyLabel.T(ctx) + "urgent" }</code> <code>{ textos.CodigoVerEjemploTarea.T(ctx) }</code>. { textos.CodigoVerPulsa.T(ctx) } <kbd>⌘K</kbd> { textos.CodigoVerParaSaltar.T(ctx) }
 			</p>
 			if vm.Q == "" {
 				@ui.EmptyState(textos.CodigoVerEscribeBuscas.T(ctx), textos.CodigoVerBuscaPor.T(ctx), nil)
@@ -1244,7 +1271,7 @@ templ searchResults(vm SearchVM) {
 						@ui.Icon("file")
 						<a class="mono" href={ templ.SafeURL(vbase.CodeLinks{Base: vm.Base, Tx: vm.Tip}.PermaFile(f.Path)) }>{ f.Path }</a>
 						if f.Last != nil {
-							<span class="res-meta mut">{ conAparte(ui.NombreVisible(f.Last.Agent), f.Last.Aparte) }: { f.Last.Motive }</span>
+							<span class="res-meta mut">{ conAparte(ui.Firma(ctx, f.Last.Agent), f.Last.Aparte) }: { f.Last.Motive }</span>
 						}
 					</li>
 				}
@@ -1259,7 +1286,7 @@ templ searchResults(vm SearchVM) {
 					<li class="res-bloque">
 						<a class="res-ruta mono" href={ templ.SafeURL(c.Href) }>{ c.Path }<span class="res-lineas">:{ strconv.Itoa(c.Start) }–{ strconv.Itoa(c.End) }</span></a>
 						if c.Last != nil {
-							<span class="res-meta mut">{ conAparte(ui.NombreVisible(c.Last.Agent), c.Last.Aparte) }, { vbase.At(c.Last.Tx) }</span>
+							<span class="res-meta mut">{ conAparte(ui.Firma(ctx, c.Last.Agent), c.Last.Aparte) }, { vbase.At(c.Last.Tx) }</span>
 						}
 						<pre class="res-pre" tabindex="0"><code>
 							for i, l := range c.Snippet {
@@ -1284,6 +1311,7 @@ templ searchResults(vm SearchVM) {
 							@vbase.Autolinked(c.Motive, vm.MotiveRefs)
 						</span>
 						<span class="res-meta mut">
+							@vbase.ProcedenciaDe(vm.Base, r.ChangeDe[c.Tx])
 							@ui.Agent(c.Agent)
 							if c.Aparte != "" {
 								<span>{ c.Aparte }</span>

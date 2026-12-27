@@ -30,7 +30,7 @@ func (s *session) remindMe(ctx context.Context, in reminderInput) (string, error
 		if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 			return "", err
 		}
-		return "Recordatorio quitado.", nil
+		return s.dice("Recordatorio quitado."), nil
 	}
 	var d struct {
 		At string `json:"at"`
@@ -40,12 +40,12 @@ func (s *session) remindMe(ctx context.Context, in reminderInput) (string, error
 			return "", err
 		}
 		if d.At == "" {
-			return "No hay ningún recordatorio puesto.", nil
+			return s.dice("No hay ningún recordatorio puesto."), nil
 		}
-		return "Se recordará el " + d.At + ".", nil
+		return s.dice("Se recordará el ") + d.At + ".", nil
 	}
 	if err := s.call(ctx, http.MethodPut, path, map[string]any{"when": in.When}, &d); err != nil {
 		return "", err
 	}
-	return "Puesto para el " + d.At + "." + undoHint("remind_me con cancel=true lo quita"), nil
+	return s.dice("Puesto para el ") + d.At + "." + s.deshacer(s.dice("remind_me con cancel=true lo quita")), nil
 }

@@ -33,16 +33,16 @@ type bloqueadorAnterior struct {
 // relacionesFuera escribe las relaciones con otros proyectos.
 func (p *peticion) relacionesFuera(rs []relacionFuera) {
 	for _, r := range rs {
-		que := "Lo bloquea"
+		que := p.tr("Lo bloquea")
 		switch r.Relation {
 		case "blocks":
-			que = "Bloquea a"
+			que = p.tr("Bloquea a")
 		case "parent":
-			que = "Sub-issue de"
+			que = p.tr("Sub-issue de")
 		case "sub_issue":
-			que = "Sub-issue suyo:"
+			que = p.tr("Sub-issue suyo:")
 		}
-		p.di("%s %s#%d (%s): %s", que, linea(r.Project), r.Number, enClaro(r.State), linea(r.Title))
+		p.di("%s %s#%d (%s): %s", que, linea(r.Project), r.Number, p.enClaro(r.State), linea(r.Title))
 	}
 }
 

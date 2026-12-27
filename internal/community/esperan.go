@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/db"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 )
@@ -71,6 +74,44 @@ type AwaitingMay struct {
 	Account *store.User // la cuenta que mira: con ella salen los ofrecimientos de ayuda, sin los de quien tiene bloqueado
 	Wiki    bool        // puede resolver las sugerencias a la wiki
 	Person  bool        // persona que modera: reportes, apelaciones, lo retenido y los ofrecimientos ya contestados
+	Empty   AwaitingEmpty
+}
+
+// AwaitingEmpty son las fuentes de las que ya se sabe que no hay nada (AwaitingEmptyAmong): no se leen. El valor vacío lo lee
+// todo.
+type AwaitingEmpty struct {
+	Conversations, Offers, Suggestions, Takedowns, Reports, Appeals, Held bool
+}
+
+// Más amplio que cada consulta a la que sustituye: solo dice «vacío» donde ninguna podría dar una fila.
+const awaitingEmptyAmong = `
+	SELECT p.id,
+		NOT EXISTS (SELECT 1 FROM discussions x WHERE x.project_id = p.id AND x.state = 'abierta' AND NOT x.hidden AND NOT x.locked)
+			AND NOT EXISTS (SELECT 1 FROM issues x WHERE x.project_id = p.id AND x.state = 'open' AND NOT x.locked AND NOT x.accepted)
+			AND NOT EXISTS (SELECT 1 FROM proposals x WHERE x.project_id = p.id AND x.state = 'open' AND NOT x.draft),
+		NOT EXISTS (SELECT 1 FROM help_offers x WHERE x.project_id = p.id AND x.status = 'pendiente'),
+		NOT EXISTS (SELECT 1 FROM wiki_suggestions x WHERE x.project_id = p.id AND x.state = 'abierta'),
+		NOT EXISTS (SELECT 1 FROM takedowns x WHERE x.project_id = p.id AND x.appealed_at IS NOT NULL AND x.outcome = '' AND x.restored_at IS NULL),
+		NOT EXISTS (SELECT 1 FROM reports x WHERE x.project_id = p.id AND x.state = 'abierto' AND NOT x.escalated),
+		NOT EXISTS (SELECT 1 FROM appeals x WHERE x.project_id = p.id AND x.state = 'abierta'),
+		NOT EXISTS (SELECT 1 FROM held_contributions x WHERE x.project_id = p.id AND x.state = 'pending')
+	  FROM projects p WHERE p.id = ANY($1)`
+
+// AwaitingEmptyAmong dice de una vez, para los proyectos de una organización, de qué no hay nada que leer en cada uno. No
+// mira quién pregunta ni enseña nada: eso lo sigue decidiendo AwaitingReply en cada proyecto. El que no salga se lee entero.
+func (s *Service) AwaitingEmptyAmong(ctx context.Context, org uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]AwaitingEmpty, error) {
+	rows, err := s.pool.Query(rls.WithOrg(ctx, org), awaitingEmptyAmong, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[uuid.UUID]AwaitingEmpty{}
+	var id uuid.UUID
+	var e AwaitingEmpty
+	_, err = pgx.ForEachRow(rows, []any{&id, &e.Conversations, &e.Offers, &e.Suggestions, &e.Takedowns, &e.Reports, &e.Appeals, &e.Held}, func() error {
+		out[id] = e
+		return nil
+	})
+	return out, err
 }
 
 var awaitingSections = map[string]string{"discussion": "/discusiones/", "issue": "/issues/", "proposal": "/propuestas/"}
@@ -155,11 +196,31 @@ const awaitingItems = `
 // que hay más de las que se devuelven. viewer tiene que mantener el proyecto; may, qué colas puede resolver.
 func (s *Service) AwaitingReply(ctx context.Context, viewer authz.Actor, p store.Project, days int, may AwaitingMay) (out []Awaiting, more bool, err error) {
 	days = min(max(days, 0), MaxAwaitingDays)
+	before := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	out = []Awaiting{}
+	if !may.Empty.Conversations {
+		if out, more, err = s.awaitingConversations(ctx, viewer, p, before); err != nil {
+			return nil, false, err
+		}
+	}
+	queued, err := s.awaitingQueues(ctx, p, before, may)
+	if err != nil {
+		return nil, false, err
+	}
+	out = append(out, queued...)
+	slices.SortStableFunc(out, func(a, b Awaiting) int { return a.Since.Compare(b.Since) })
+	if len(out) > awaitingShown {
+		out, more = out[:awaitingShown], true
+	}
+	return out, more, nil
+}
+
+// awaitingConversations son las discusiones, preguntas y primeras contribuciones de AwaitingReply.
+func (s *Service) awaitingConversations(ctx context.Context, viewer authz.Actor, p store.Project, before time.Time) (out []Awaiting, more bool, err error) {
 	house, outside, first, err := s.awaitingHouse(ctx, viewer, p)
 	if err != nil {
 		return nil, false, err
 	}
-	before := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
 	rows, err := s.pool.Query(ctx, awaitingItems, p.ID, before, house, outside, p.DiscussionsOn, !p.IssuesOff, awaitingRead)
 	if err != nil {
 		return nil, false, err
@@ -206,15 +267,6 @@ func (s *Service) AwaitingReply(ctx context.Context, viewer authz.Actor, p store
 	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
-	queued, err := s.awaitingQueues(ctx, p, before, may)
-	if err != nil {
-		return nil, false, err
-	}
-	out = append(out, queued...)
-	slices.SortStableFunc(out, func(a, b Awaiting) int { return a.Since.Compare(b.Since) })
-	if len(out) > awaitingShown {
-		out, more = out[:awaitingShown], true
-	}
 	return out, more, nil
 }
 
@@ -226,7 +278,7 @@ func (s *Service) OutsideProposals(ctx context.Context, viewer authz.Actor, p st
 		return nil, err
 	}
 	// Un minuto por delante: la fecha la pone la base y su reloj puede ir algo adelantado.
-	rows, err := s.pool.Query(ctx, awaitingItems, p.ID, time.Now().Add(time.Minute), house, outside, false, false, awaitingRead)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, awaitingItems, p.ID, time.Now().Add(time.Minute), house, outside, false, false, awaitingRead)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +302,7 @@ func (s *Service) OutsideProposals(ctx context.Context, viewer authz.Actor, p st
 func (s *Service) awaitingHouse(ctx context.Context, viewer authz.Actor, p store.Project) (house, outside []uuid.UUID, first map[uuid.UUID]firstWrite, err error) {
 	responsible := map[uuid.UUID]uuid.UUID{}
 	var ids []uuid.UUID
-	rows, err := s.pool.Query(ctx, awaitingAccounts, p.ID, awaitingAuthors)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, awaitingAccounts, p.ID, awaitingAuthors)
 	if err != nil {
 		return nil, nil, nil, err
 	}

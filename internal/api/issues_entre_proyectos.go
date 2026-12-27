@@ -3,13 +3,16 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
@@ -30,7 +33,17 @@ import (
 func (a *API) readable(h handler) handler {
 	return func(w http.ResponseWriter, r *http.Request, c caller) {
 		var mu sync.Mutex
+		var unread atomic.Bool
 		known := map[uuid.UUID]bool{}
+		// lookup lee un proyecto citado. Si la lectura falla se niega igual, y se apunta para decirlo.
+		lookup := func(ctx context.Context, id uuid.UUID) (store.Project, bool) {
+			p, err := a.d.Q.ProjectByID(ctx, id)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				slog.ErrorContext(ctx, "api: no se pudo leer un proyecto citado", "proyecto", id, "error", err)
+				unread.Store(true)
+			}
+			return p, err == nil
+		}
 		f := func(ctx context.Context, id uuid.UUID) bool {
 			mu.Lock() // nunca mientras se consulta: con db.Juntas la otra lectura se quedaría esperando
 			good, found := known[id]
@@ -38,20 +51,31 @@ func (a *API) readable(h handler) handler {
 			if found {
 				return good
 			}
-			if p, err := a.d.Q.ProjectByID(ctx, id); err == nil {
-				good = a.d.Authz.Can(ctx, c.actor, authz.ProjectRead, authz.ProjectRes(p))
+			p, read := lookup(ctx, id)
+			if !read {
+				return false // no se recuerda: otra mirada de la misma petición puede leerlo
 			}
+			good = a.d.Authz.Can(ctx, c.actor, authz.ProjectRead, authz.ProjectRes(p))
 			mu.Lock()
 			known[id] = good
 			mu.Unlock()
 			return good
 		}
 		member := func(ctx context.Context, id uuid.UUID) bool { // `cola:` en las búsquedas: la cola es de los miembros
-			p, err := a.d.Q.ProjectByID(ctx, id)
-			return err == nil && a.d.Authz.Member(ctx, c.actor, authz.ProjectRes(p))
+			p, read := lookup(ctx, id)
+			return read && a.d.Authz.Member(ctx, c.actor, authz.ProjectRes(p))
 		}
-		h(w, r.WithContext(conv.WithMember(conv.WithReadable(r.Context(), f), member)), c)
+		ctx := context.WithValue(r.Context(), unreadProjectsKey{}, &unread)
+		h(w, r.WithContext(conv.WithMember(conv.WithReadable(ctx, f), member)), c)
 	}
+}
+
+type unreadProjectsKey struct{}
+
+// unreadProjects dice si en esta petición no se pudo leer algún proyecto citado: lo suyo sale oculto aunque quizá se pueda ver.
+func unreadProjects(ctx context.Context) bool {
+	unread, _ := ctx.Value(unreadProjectsKey{}).(*atomic.Bool)
+	return unread != nil && unread.Load()
 }
 
 type transferIn struct {
@@ -105,6 +129,9 @@ func (a *API) issueTransfer(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	dest, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: slugInOrg(org.Slug, in.Project)})
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil || !a.can(ctx, c, authz.ProjectRead, dest) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto en la organización o no tienes acceso.")
 		return
@@ -136,7 +163,7 @@ func (a *API) issueTransfer(w http.ResponseWriter, r *http.Request, c caller) {
 		TransferredFrom: p.Slug + "#" + strconv.Itoa(n),
 	}
 	if loadErr != nil {
-		out.Warnings = append(out.Warnings, "El traslado se hizo, pero el issue nuevo no se pudo leer entero: pídelo por su número.")
+		out.Warnings = append(out.Warnings, said(w, "El traslado se hizo, pero el issue nuevo no se pudo leer entero: pídelo por su número."))
 	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(out)

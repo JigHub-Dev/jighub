@@ -87,3 +87,15 @@ func TestNoEstaYSinRolDicenElPaso(t *testing.T) {
 		t.Errorf("sin a quién pedirlo: %q", msg)
 	}
 }
+
+// Preguntar pide comentar: a un agente cuyo token no comenta no se le manda a ask_question, que le diría el mismo «no».
+func TestSinComentarNoSeMandaAPreguntar(t *testing.T) {
+	a := &API{}
+	for perms, can := range map[authz.Action]bool{authz.ProjectComment: true, authz.ProjectRead: false} {
+		c := caller{actor: authz.Actor{Kind: "agent", Token: &authz.TokenScope{Permissions: map[authz.Action]bool{perms: true}}}}
+		msg, _ := a.denialOf(c, authz.ProjectLand)
+		if strings.Contains(msg, "ask_question") != can || strings.Contains(msg, "quien te lanzó") == can {
+			t.Errorf("token con %s: %s", perms, msg)
+		}
+	}
+}

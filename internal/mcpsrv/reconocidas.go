@@ -40,7 +40,7 @@ func (s *session) recognizeHelp(ctx context.Context, in recognizeHelpInput) (str
 		if err := s.call(ctx, http.MethodPost, base+"/help-credits/"+name+"/restore", nil, nil); err != nil {
 			return "", err
 		}
-		return "Vuelve a salir lo que tenía anotado.", nil
+		return s.dice("Vuelve a salir lo que tenía anotado."), nil
 	case in.Remove:
 		path := base + "/help-credits/" + name
 		if in.Kind != "" {
@@ -53,9 +53,9 @@ func (s *session) recognizeHelp(ctx context.Context, in recognizeHelpInput) (str
 			return "", err
 		}
 		if out.Declined {
-			return "Quitado. No se volverá a anotar en este proyecto hasta usar restore.", nil
+			return s.dice("Quitado. No se volverá a anotar en este proyecto hasta usar restore."), nil
 		}
-		return "Quitado.", nil
+		return s.dice("Quitado."), nil
 	case strings.TrimSpace(in.Kind) == "":
 		return "", errors.New("«kind» dice en qué ayudó: responder, revisar, documentar, probar, traducir o disenar")
 	}
@@ -63,5 +63,5 @@ func (s *session) recognizeHelp(ctx context.Context, in recognizeHelpInput) (str
 	if err := s.call(ctx, http.MethodPost, base+"/help-credits", body, nil); err != nil {
 		return "", err
 	}
-	return "Anotado." + undoHint("recognize_help con remove=true lo quita"), nil
+	return s.dice("Anotado.") + s.deshacer(s.dice("recognize_help con remove=true lo quita")), nil
 }

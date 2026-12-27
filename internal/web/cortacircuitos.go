@@ -12,6 +12,7 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/web/vistas/vrevision"
 )
 
 // Cortacircuitos de la cola (docs/diseno/CORTACIRCUITOS.md): el ajuste en Ajustes, «Cola de agentes», y «Volver a habilitar»
@@ -22,8 +23,8 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/ajustes/cola/cortacircuitos", s.project(s.writer(authz.ProjectSettings, s.breakerSave)))
 		p.HandleFunc("POST /{org}/{proj}/issues/cola/habilitar", s.project(s.writer(authz.ProjectSettings, s.breakerLift)))
 	})
-	vbase.AuditLabels[audit.QueueBreakerSet] = textos.ProyectoVariosAudCortacircuitos.En(idioma.ES)
-	vbase.AuditLabels[audit.QueueBreakerLifted] = textos.ProyectoVariosAudHabilitado.En(idioma.ES)
+	vbase.AuditText(audit.QueueBreakerSet, textos.ProyectoVariosAudCortacircuitos)
+	vbase.AuditText(audit.QueueBreakerLifted, textos.ProyectoVariosAudHabilitado)
 }
 
 func (s *Server) breakerSave(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -48,13 +49,19 @@ func (s *Server) breakerSave(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	in := issues.Breaker{Reverts: read("revertidos", 0), Hours: read("horas", issues.BreakerSuggestedHours)}
 	err := s.issues.SetBreaker(r.Context(), convProject(ref), u.ID, in)
-	if errors.Is(err, issues.ErrBreakerValues) {
-		s.fail(w, r, http.StatusUnprocessableEntity, textos.ProyectoVariosNoSeGuardo.T(r.Context()), vbase.Capitalize(idioma.Mensaje(r.Context(), err))+".")
-		return
-	}
-	if err != nil {
-		s.logErr(r, err)
-		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoVariosNoSeGuardo.T(r.Context()), textos.ProyectoVariosFalloNuestro.T(r.Context()))
+	if err != nil { // la pantalla vuelve con lo escrito y el motivo junto a sus casillas
+		vm, ok := s.queueLimitsVM(w, r, ref, &u)
+		if !ok {
+			return
+		}
+		vm.BreakerTyped = [2]string{formVal(r, "revertidos"), formVal(r, "horas")}
+		status := http.StatusUnprocessableEntity
+		if errors.Is(err, issues.ErrBreakerValues) {
+			vm.BreakerAlert = vbase.Capitalize(idioma.Mensaje(r.Context(), err)) + "."
+		} else {
+			status, vm.BreakerAlert = http.StatusInternalServerError, ownFault(r.Context(), textos.RevisionCompararColaNoSeGuardoAjustes.T(r.Context()), err)
+		}
+		s.render(w, r, status, vrevision.QueueLimitsView(vm))
 		return
 	}
 	s.audit.Log(r.Context(), audit.Event{OrgID: &ref.Project.OrgID, Action: audit.QueueBreakerSet, ResourceKind: "project",

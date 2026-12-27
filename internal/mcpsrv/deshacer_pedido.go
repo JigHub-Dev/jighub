@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,6 +31,10 @@ type undoRequestInput struct {
 
 type undoRequestAnswer struct {
 	ID     string `json:"id"`
+	Source struct {
+		Kind string `json:"kind"`
+		Ref  string `json:"ref"`
+	} `json:"source"`
 	State  string `json:"state"`
 	Total  int    `json:"total"`
 	Undone int    `json:"undone"`
@@ -63,6 +68,15 @@ type undoRequestAnswer struct {
 		Tx  uint64 `json:"tx"`
 		Why string `json:"why"`
 	} `json:"stopped"`
+}
+
+// undoTxs escribe los @N como los lee «omit».
+func undoTxs(txs []uint64) string {
+	out := make([]string, len(txs))
+	for i, tx := range txs {
+		out[i] = "@" + strconv.FormatUint(tx, 10)
+	}
+	return strings.Join(out, " ")
 }
 
 // undoListMax es cuántos cambios se detallan: un pedido de cientos no cabe en la respuesta.
@@ -131,20 +145,28 @@ func (s *session) undoRequest(ctx context.Context, in undoRequestInput) (string,
 	}
 	t := newText(ctx, in.textInput)
 	preview := d.State == "preview"
-	t.line("%s: %d cambios, %d deshechos, %d por deshacer%s.", undoStateNames[d.State], d.Total, d.Undone, d.Left, map[bool]string{true: ", " + strconv.Itoa(d.Files) + " archivos"}[d.Files > 0])
+	t.line("%s. Cambios: %d, deshechos: %d, por deshacer: %d%s.", undoStateNames[d.State], d.Total, d.Undone, d.Left, map[bool]string{true: ", archivos: " + strconv.Itoa(d.Files)}[d.Files > 0])
 	if d.ID != "" {
 		t.line("id: %s", d.ID)
 	}
 	if d.Stopped != nil {
-		t.line("Se paró en @%d: %s", d.Stopped.Tx, t.path(d.Stopped.Why))
+		en := ""
+		if d.Stopped.Tx != 0 {
+			en = " en @" + strconv.FormatUint(d.Stopped.Tx, 10)
+		}
+		t.line("Se paró%s: %s", en, t.path(d.Stopped.Why))
+	}
+	if len(d.Omitted) > 0 {
+		t.line("Se dejan como están (omit): %s", undoTxs(d.Omitted))
 	}
 	t.open()
-	shown, braked, clashing := 0, 0, 0
+	shown, braked := 0, 0
+	var stuck []uint64 // los que no dejan confirmar
 	for _, c := range d.Changes {
 		braked += c.MassDeleteFiles
 		bad := len(c.Conflicts) > 0 || c.State == "failed" || c.State == "refused"
-		if len(c.Conflicts) > 0 {
-			clashing++
+		if c.State == "refused" || c.State == "revert" && len(c.Conflicts) > 0 {
+			stuck = append(stuck, c.Tx)
 		}
 		if shown >= undoListMax && !bad {
 			continue
@@ -194,18 +216,27 @@ func (s *session) undoRequest(ctx context.Context, in undoRequestInput) (string,
 		t.line("Entraron mientras tanto y se conservaron: %d cambios.", len(d.Meanwhile))
 	}
 	t.close()
+	if preview && d.ID != "" {
+		t.line("Hay un deshacer a medias: action=\"continue\" e id=%q sigue con lo confirmado; confirmar esta vista lo retoma.", d.ID)
+	}
 	switch {
 	case preview && d.Blocker != "":
 		t.line("No se puede confirmar: %s", t.path(d.Blocker))
-	case preview && clashing > 0:
-		t.line("Hay choques: quita esos cambios con omit o arregla antes lo que entró después.")
+		// Dejar fuera lo que choca solo sirve si queda algo más que deshacer, y rehacer no deja nada fuera.
+		if len(stuck) > 0 && d.Left > len(stuck) && d.Source.Kind != "redo" {
+			t.line("Para verlo sin eso: repite con omit=%q.", undoTxs(append(slices.Clone(d.Omitted), stuck...)))
+		}
 	case preview && braked > 0:
 		t.line("Borra %d archivos y jig lo frena por grande. Si es a propósito: repite con confirm=true, reason, seen=%q y allow_mass_delete=true.", braked, d.Seen)
 	case preview:
-		t.line("Para deshacer: repite con confirm=true, reason y seen=%q.", d.Seen)
+		verb := "deshacer"
+		if d.Source.Kind == "redo" {
+			verb = "rehacer"
+		}
+		t.line("Para %s: repite con confirm=true, reason y seen=%q.", verb, d.Seen)
 	case d.Retry:
 		t.line("Solo faltó tiempo: sigue con action=\"continue\" e id=%q.", d.ID)
-	case d.State == "done":
+	case d.State == "done" && d.Source.Kind != "redo":
 		t.line("Para rehacer lo quitado: action=\"redo\" e id=%q (sin confirm primero).", d.ID)
 	case d.State == "stopped" || d.State == "waiting":
 		t.line("No está hecho. Sigue con action=\"continue\" e id=%q; si dice preview_changed, pide otra vista previa.", d.ID)

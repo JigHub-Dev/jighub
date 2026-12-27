@@ -79,7 +79,7 @@ func (a *API) deliveryRedeliverFailed(w http.ResponseWriter, r *http.Request, c 
 	}
 	out := redeliverFailedJSON{Since: since, DryRun: in.DryRun, Data: make([]deliveryJSON, 0, len(batch.Sent)), Remaining: batch.Remaining, More: batch.More}
 	for _, d := range batch.Sent {
-		out.Data = append(out.Data, deliveryView(d, false))
+		out.Data = append(out.Data, deliveryView(r.Context(), at.hook, d, false))
 	}
 	switch {
 	case errors.Is(batch.Stopped, webhooks.ErrTooMany):

@@ -13,7 +13,6 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/ui"
@@ -21,8 +20,8 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels[audit.ProjectAnnouncementSet] = textos.ComunidadPortalAuditAnuncioPuesto.En(idioma.ES)
-	vbase.AuditLabels[audit.ProjectAnnouncementRemoved] = textos.ComunidadPortalAuditAnuncioQuitado.En(idioma.ES)
+	vbase.AuditText(audit.ProjectAnnouncementSet, textos.ComunidadPortalAuditAnuncioPuesto)
+	vbase.AuditText(audit.ProjectAnnouncementRemoved, textos.ComunidadPortalAuditAnuncioQuitado)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, _, p *http.ServeMux) {
 		p.HandleFunc("POST /{org}/{proj}/ajustes/presentacion/aviso", s.project(s.projectNoticeSave))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/presentacion/aviso/quitar", s.project(s.projectNoticeRemove))

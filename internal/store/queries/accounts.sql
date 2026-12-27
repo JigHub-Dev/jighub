@@ -168,6 +168,28 @@ WHERE i.org_id = $1 AND i.project_id IS NOT DISTINCT FROM sqlc.narg(project_id):
     AND (i.access_expires_at IS NULL OR i.access_expires_at > now())
 ORDER BY i.created_at DESC;
 
+-- Los que caducaron hace poco sin usarse ni anularse: la lista dice cuál y cuándo.
+-- name: ListExpiredInvitations :many
+SELECT i.*, coalesce(c.handle, '')::text AS created_handle, coalesce(k.handle, '')::text AS claimed_handle
+FROM org_invitations i
+LEFT JOIN users c ON c.id = i.created_by
+LEFT JOIN users k ON k.id = i.claimed_by
+WHERE i.org_id = $1 AND i.project_id IS NOT DISTINCT FROM sqlc.narg(project_id)::uuid
+    AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at <= now() AND i.expires_at > now() - interval '30 days'
+    AND (i.access_expires_at IS NULL OR i.access_expires_at > now())
+ORDER BY i.expires_at DESC LIMIT 20;
+
+-- El que se va a cambiar por uno nuevo: sin usar del todo ni anular, caducado o no.
+-- name: GetOpenLink :one
+SELECT * FROM org_invitations
+WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM sqlc.narg(project_id)::uuid AND used_at IS NULL AND revoked_at IS NULL;
+
+-- Anula el que se cambia solo si sigue con los usos que se leyeron.
+-- name: ReplaceInvitation :execrows
+UPDATE org_invitations SET revoked_at = now()
+WHERE id = $1 AND org_id = $2 AND project_id IS NOT DISTINCT FROM sqlc.narg(project_id)::uuid AND used_at IS NULL AND revoked_at IS NULL
+    AND uses = sqlc.arg(uses);
+
 -- Cuándo vence cada enlace pendiente de la organización, proyectos incluidos: para el tope y para decir cuándo vuelve a caber.
 -- name: ListPendingLinkExpiries :many
 SELECT expires_at FROM org_invitations

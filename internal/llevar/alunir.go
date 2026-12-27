@@ -342,7 +342,7 @@ func (s Backports) carry(ctx context.Context, p store.Project, pr proposals.Prop
 			return err
 		}
 		s.Props.Note(ctx, p, pr.Number, nil, "proposal_backport_held", map[string]any{"trunk": r.Trunk})
-		s.Props.TellAsker(ctx, p, pr.Number, r.RequestedBy, fmt.Sprintf("Llevar #%d a %s espera la aprobación de una zona", pr.Number, r.Trunk),
+		s.Props.TellAsker(ctx, p, pr.Number, r.RequestedBy, func(c context.Context) string { return textos.UnionZonaLlevarEspera.T(c, pr.Number, r.Trunk) },
 			fmt.Sprintf("llevar-%s-%d", r.Trunk, r.CreatedAt.Time.UnixNano()))
 	} else {
 		detail["as"] = done.Tx
@@ -384,7 +384,7 @@ func (s Backports) failed(ctx context.Context, p store.Project, pr proposals.Pro
 // sayFailed lo cuenta en la conversación y avisa a quien lo pidió.
 func (s Backports) sayFailed(ctx context.Context, p store.Project, pr proposals.Proposal, r store.ListProposalBackportsRow, reason string) {
 	s.Props.Note(ctx, p, pr.Number, nil, "proposal_backport_failed", map[string]any{"trunk": r.Trunk, "reason": reason})
-	s.Props.TellAsker(ctx, p, pr.Number, r.RequestedBy, fmt.Sprintf("#%d no se llevó a %s", pr.Number, r.Trunk),
+	s.Props.TellAsker(ctx, p, pr.Number, r.RequestedBy, func(c context.Context) string { return textos.UnionZonaLlevarNo.T(c, pr.Number, r.Trunk) },
 		fmt.Sprintf("llevar-no-%s-%d", r.Trunk, r.CreatedAt.Time.UnixNano()))
 }
 
@@ -399,7 +399,7 @@ func (s Backports) delay(ctx context.Context, p store.Project, pr proposals.Prop
 		return err
 	}
 	s.Props.Note(ctx, p, pr.Number, nil, "proposal_backport_waiting", map[string]any{"trunk": r.Trunk, "reason": reason})
-	s.Props.TellAsker(ctx, p, pr.Number, r.RequestedBy, fmt.Sprintf("#%d espera para llevarse a %s", pr.Number, r.Trunk),
+	s.Props.TellAsker(ctx, p, pr.Number, r.RequestedBy, func(c context.Context) string { return textos.UnionZonaLlevarPendiente.T(c, pr.Number, r.Trunk) },
 		fmt.Sprintf("llevar-espera-%s-%d", r.Trunk, r.CreatedAt.Time.UnixNano()))
 	return nil
 }

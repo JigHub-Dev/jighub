@@ -30,6 +30,6 @@ func (s *session) renameProject(ctx context.Context, in renameProjectInput) (str
 		return "", err
 	}
 	t := &text{}
-	t.line("El proyecto ahora está en %s/%s %s", out.Org, out.Slug, out.URL)
+	t.line(s.dice("El proyecto ahora está en %s/%s %s"), out.Org, out.Slug, out.URL)
 	return t.finish(), nil
 }

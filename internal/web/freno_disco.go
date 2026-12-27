@@ -84,9 +84,9 @@ func (s *Server) refuseFullWrite(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/api/"):
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "disk_full", "message": authz.DiskFullMessage}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "disk_full", "message": apiSpoken(r, http.StatusServiceUnavailable, authz.DiskFullMessage)}})
 	case wantsJSON(r):
-		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": authz.DiskFullMessage})
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": apiSpoken(r, http.StatusServiceUnavailable, authz.DiskFullMessage)})
 	default:
 		pg := vbase.Page{Title: "Disco casi lleno"}
 		if u, ok := s.currentUser(r); ok {

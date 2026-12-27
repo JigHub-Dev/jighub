@@ -23,11 +23,11 @@ import (
 // issues (project.land) y es una persona, que además las ordena; suelta esa misma gente o quien responde por el agente que lo tiene.
 
 func init() {
-	vbase.AuditLabels[audit.QueueAttemptErased] = "Borró el texto de un intento de la cola de agentes" // idioma: no (AuditLabels es de otra zona; traducción en textos)
-	vbase.AuditLabels[audit.QueuePaused] = "Pausó el reparto de la cola de agentes"                    // idioma: no (AuditLabels es de otra zona; traducción en textos)
-	vbase.AuditLabels[audit.QueueResumed] = "Reanudó el reparto de la cola de agentes"                 // idioma: no (AuditLabels es de otra zona; traducción en textos)
-	vbase.AuditLabels[audit.PlanPaused] = "Pausó un plan de la cola de agentes"                        // idioma: no (AuditLabels es de otra zona; traducción en textos)
-	vbase.AuditLabels[audit.PlanResumed] = "Reanudó un plan de la cola de agentes"                     // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditText(audit.QueueAttemptErased, textos.RevisionCompararAudIntentoBorrado)
+	vbase.AuditText(audit.QueuePaused, textos.RevisionCompararAudPausa)
+	vbase.AuditText(audit.QueueResumed, textos.RevisionCompararAudReanuda)
+	vbase.AuditText(audit.PlanPaused, textos.RevisionCompararAudPlanPausa)
+	vbase.AuditText(audit.PlanResumed, textos.RevisionCompararAudPlanReanuda)
 }
 
 // SweepQueue devuelve a la cola lo que pasó su plazo; lo llama la pasada de fondo (jobs.WithQueueSweep).
@@ -53,6 +53,7 @@ func (s *Server) issueQueueWhy(ctx context.Context, ref vbase.ProjectRef, u *sto
 	if k < 0 {
 		return nil
 	}
+	q.Changed = items[k].Changed && items[k].Holder == ""
 	if it := items[k]; !it.Exhausted() || it.Changed { // que está agotado ya lo dice la ficha
 		q.Waiting = it.WaitingIn(ctx)
 	}

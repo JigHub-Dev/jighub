@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,8 +11,10 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
+	"jighub/internal/aparatos"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/idioma"
@@ -60,27 +63,27 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/aplicaciones/{id}/logo", s.acct(s.oauthAppLogo))
 		g.HandleFunc("POST /orgs/{org}/aplicaciones/{id}/borrar", s.acct(s.oauthAppDelete))
 	})
-	for k, v := range map[string]string{
-		audit.OAuthAppCreated:          textos.CuentasOauthAuditCreada.En(idioma.ES),
-		audit.OAuthAppUpdated:          textos.CuentasOauthAuditCambiada.En(idioma.ES),
-		audit.OAuthAppDeleted:          textos.CuentasOauthAuditBorrada.En(idioma.ES),
-		audit.OAuthAppSecretRotated:    textos.CuentasOauthAuditSecretoRotado.En(idioma.ES),
-		audit.OAuthAppRegistered:       textos.CuentasOauthAuditClienteDinamico.En(idioma.ES),
-		audit.OAuthRegistrationChanged: textos.CuentasOauthAuditRegistro.En(idioma.ES),
-		audit.OAuthGrantCreated:        textos.CuentasOauthAuditAutorizo.En(idioma.ES),
-		audit.OAuthGrantDenied:         textos.CuentasOauthAuditRechazo.En(idioma.ES),
-		audit.OAuthGrantRevoked:        textos.CuentasOauthAuditRetiroAcceso.En(idioma.ES),
-		audit.OAuthGrantBlocked:        textos.CuentasOauthAuditNoAprobada.En(idioma.ES),
-		audit.OAuthTokenRevoked:        textos.CuentasOauthAuditTokenRevocado.En(idioma.ES),
-		audit.OAuthTokenReuse:          textos.CuentasOauthAuditTokenReusado.En(idioma.ES),
-		audit.OAuthTokenRejected:       textos.CuentasOauthAuditClienteRechazado.En(idioma.ES),
-		audit.OAuthOrgPolicy:           textos.CuentasOauthAuditPolitica.En(idioma.ES),
-		audit.OAuthOrgAppApproved:      textos.CuentasOauthAuditAproboTercero.En(idioma.ES),
-		audit.OAuthOrgAppRemoved:       textos.CuentasOauthAuditQuitoAprobada.En(idioma.ES),
-		audit.OAuthOrgAppRequested:     textos.CuentasOauthAuditPidioAprobar.En(idioma.ES),
-		audit.OAuthOrgRequestDismissed: textos.CuentasOauthAuditDescarto.En(idioma.ES),
+	for k, v := range map[string]idioma.Texto{
+		audit.OAuthAppCreated:          textos.CuentasOauthAuditCreada,
+		audit.OAuthAppUpdated:          textos.CuentasOauthAuditCambiada,
+		audit.OAuthAppDeleted:          textos.CuentasOauthAuditBorrada,
+		audit.OAuthAppSecretRotated:    textos.CuentasOauthAuditSecretoRotado,
+		audit.OAuthAppRegistered:       textos.CuentasOauthAuditClienteDinamico,
+		audit.OAuthRegistrationChanged: textos.CuentasOauthAuditRegistro,
+		audit.OAuthGrantCreated:        textos.CuentasOauthAuditAutorizo,
+		audit.OAuthGrantDenied:         textos.CuentasOauthAuditRechazo,
+		audit.OAuthGrantRevoked:        textos.CuentasOauthAuditRetiroAcceso,
+		audit.OAuthGrantBlocked:        textos.CuentasOauthAuditNoAprobada,
+		audit.OAuthTokenRevoked:        textos.CuentasOauthAuditTokenRevocado,
+		audit.OAuthTokenReuse:          textos.CuentasOauthAuditTokenReusado,
+		audit.OAuthTokenRejected:       textos.CuentasOauthAuditClienteRechazado,
+		audit.OAuthOrgPolicy:           textos.CuentasOauthAuditPolitica,
+		audit.OAuthOrgAppApproved:      textos.CuentasOauthAuditAproboTercero,
+		audit.OAuthOrgAppRemoved:       textos.CuentasOauthAuditQuitoAprobada,
+		audit.OAuthOrgAppRequested:     textos.CuentasOauthAuditPidioAprobar,
+		audit.OAuthOrgRequestDismissed: textos.CuentasOauthAuditDescarto,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 
@@ -146,7 +149,11 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request, u store.User, a
 		s.fail(w, r, http.StatusInternalServerError, textos.CuentasOauthNoSeLeyeronOrgs.T(ctx), err.Error())
 		return
 	}
-	projects, _ := s.projectOpts(r, u)
+	projects, _, err := s.readProjectOpts(r, u)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerProyectos.T(ctx), err.Error())
+		return
+	}
 	pg := vbase.Page{Title: textos.CuentasOauthAutorizarNombre.T(ctx, az.App.Name), User: &u, Active: "ajustes", Crumbs: []vbase.Crumb{{Label: textos.CuentasOauthAutorizarUna.T(ctx)}}}
 	if msg != "" {
 		pg.Flash, pg.FlashKind = msg, "peligro"
@@ -393,6 +400,7 @@ func (s *Server) oauthGrantsView(w http.ResponseWriter, r *http.Request, u store
 	for _, g := range rows {
 		row := vcuentas.OAuthGrantRow{ID: g.ID, Name: g.AppName, ClientID: g.AppClientID, HasLogo: g.AppHasLogo, Scopes: oauthsrv.Describe(g.Scopes), Created: g.CreatedAt.Time,
 			LastUsed: g.LastUsedAt.Time, Dynamic: g.AppDynamic}
+		row.Expired = aparatos.GrantExpired(row.Created, row.LastUsed, g.TokensUntil.Time)
 		switch {
 		case g.AppDynamic:
 			row.Owner = textos.CuentasOauthClienteSinVerificar.T(ctx)
@@ -434,6 +442,7 @@ func (s *Server) oauthGrantsView(w http.ResponseWriter, r *http.Request, u store
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
+	slices.SortStableFunc(vm.Rows, func(a, b vcuentas.OAuthGrantRow) int { return expiredLast(a.Expired, b.Expired) })
 	s.render(w, r, http.StatusOK, vcuentas.OauthGrantsPage(vm))
 }
 
@@ -568,9 +577,8 @@ func (s *Server) afterAppSaved(w http.ResponseWriter, r *http.Request, u store.U
 
 // oauthAppVM arma la pantalla de una aplicación (personal con orgSlug vacío; de una organización con su slug).
 func (s *Server) oauthAppVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, orgSlug string, id uuid.UUID) (vcuentas.OAuthAppVM, bool) {
-	app, users, err := s.oauth.App(r.Context(), c, id)
-	if err != nil || !s.appBelongsTo(app, u, orgSlug, r) {
-		s.notFound(w, r)
+	app, users, ok := s.ownApp(w, r, u, c, orgSlug, id)
+	if !ok {
 		return vcuentas.OAuthAppVM{}, false
 	}
 	ctx := r.Context()
@@ -589,12 +597,34 @@ func (s *Server) oauthAppVM(w http.ResponseWriter, r *http.Request, u store.User
 }
 
 // appBelongsTo comprueba que la aplicación es del dueño de la dirección: una dirección de organización no abre la de otra ni una personal.
-func (s *Server) appBelongsTo(app store.OauthApp, u store.User, orgSlug string, r *http.Request) bool {
+func (s *Server) appBelongsTo(app store.OauthApp, u store.User, orgSlug string, r *http.Request) (bool, error) {
 	if orgSlug == "" {
-		return app.OwnerUserID != nil && *app.OwnerUserID == u.ID
+		return app.OwnerUserID != nil && *app.OwnerUserID == u.ID, nil
 	}
 	o, err := s.q.GetOrgBySlug(r.Context(), orgSlug)
-	return err == nil && app.OwnerOrgID != nil && *app.OwnerOrgID == o.ID
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && app.OwnerOrgID != nil && *app.OwnerOrgID == o.ID, err
+}
+
+// ownApp lee la aplicación de la dirección. Si no se puede abrir ya respondió: «no existe» solo si no existe o no es suya.
+func (s *Server) ownApp(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, orgSlug string, id uuid.UUID) (store.OauthApp, int32, bool) {
+	app, users, err := s.oauth.App(r.Context(), c, id)
+	mine := false
+	if err == nil {
+		mine, err = s.appBelongsTo(app, u, orgSlug, r)
+	}
+	switch {
+	case err != nil && accounts.KindOf(err) != accounts.KindNotFound:
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusInternalServerError, textos.ErroresR2Aplicacion.T(r.Context()), textos.ErroresR2Recarga.T(r.Context()))
+	case !mine:
+		s.notFound(w, r)
+	default:
+		return app, users, true
+	}
+	return app, users, false
 }
 
 func (s *Server) oauthAppView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -616,9 +646,7 @@ func (s *Server) appCtx(w http.ResponseWriter, r *http.Request, u store.User, c 
 		return id, "", false
 	}
 	orgSlug = r.PathValue("org") // vacío en las rutas personales
-	app, _, err := s.oauth.App(r.Context(), c, id)
-	if err != nil || !s.appBelongsTo(app, u, orgSlug, r) {
-		s.notFound(w, r)
+	if _, _, ok := s.ownApp(w, r, u, c, orgSlug, id); !ok {
 		return id, "", false
 	}
 	return id, orgSlug, true

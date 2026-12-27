@@ -1,8 +1,11 @@
 package escritura_test
 
 // Las vías por las que entra contenido al código, todas, y qué freno de claves tiene cada una. La prueba lee el código: una
-// operación nueva de jig que meta contenido, o una función nueva que lo arme o lo mande, la hace fallar hasta que se apunte
-// aquí con el freno que la cubre o la razón por la que no le hace falta.
+// operación nueva de jig que meta contenido, o una función nueva que lo arme, lo mande o lo guarde en una propuesta, la hace
+// fallar hasta que se apunte aquí con el freno que la cubre o la razón por la que no le hace falta.
+//
+// No ve los textos (issues, comentarios, wiki, versiones) ni los archivos que no van al código (adjuntos, imágenes, paquetes),
+// ni una función del cliente de jig guardada en una variable con otro nombre, ni una tabla nueva que guarde código.
 
 import (
 	"errors"
@@ -11,7 +14,9 @@ import (
 	"go/token"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,14 +37,21 @@ var opsSinContenido = []string{
 	"git_index", "git_mirror", "job_cancel", "job_status", "job_submit", "log", "mark_create", "mark_delete", "mark_move",
 	"markers", "note", "notices", "ping", "project_access", "project_delete", "project_group", "project_info", "project_quota",
 	"projects", "push_state", "push_unlink", "queue", "reject", "runner_list", "runner_revoke", "runner_revoked", "runs", "search", "show", "stats", "task_list", "tests",
-	"token_revoke", "tree", "trunk_blobs", "trunk_close", "trunk_create", "trunks", "usage", "verify_cancel", "verify_status", "why", "zone_for",
+	"token_revoke", "tree", "tree_files", "trunk_blobs", "trunk_close", "trunk_create", "trunks", "usage", "verify_cancel", "verify_status", "why", "zone_for",
 }
 
-// embudos son las funciones de jighub por las que el contenido llega a las de arriba.
-var embudos = []string{"ApplyPull", "ApplySuggestion", "ApplySuggestionToChange", "Propose", "commitBuilt", "commitFor", "saveRequest"}
+// embudos son las funciones de jighub por las que el contenido llega a las de arriba o a la base: InsertProposalChange es la
+// que guarda el código de una propuesta.
+var embudos = []string{"ApplyPull", "ApplySuggestion", "ApplySuggestionToChange", "InsertProposalChange", "Propose", "commitBuilt", "commitFor", "insertRevision", "saveRequest"}
+
+// dePropuestas son los métodos del servicio de propuestas que guardan código.
+var dePropuestas = []string{"AddRevision", "Create", "Import"}
+
+// receptoresJig son los nombres con los que jighub guarda su cliente de jig.
+var receptoresJig = []string{"JD", "Jig", "Mirror", "jd", "jig"}
 
 // tiposConContenido son los que llevan archivos hacia jig: quien arma uno está metiendo contenido.
-var tiposConContenido = []string{"escritura.Change", "escritura.Request", "jigd.LandFile", "jigd.SourceFile", "proposals.FileInput", "proposals.SourceInput"}
+var tiposConContenido = []string{"escritura.Change", "escritura.Request", "jigd.LandFile", "jigd.SourceFile", "proposals.FileInput", "proposals.Imported", "proposals.SourceInput"}
 
 type via struct {
 	frena  []string // «archivo:función» que mira si hay claves
@@ -65,6 +77,7 @@ const (
 	frenoSugerencia  = "internal/proposals/sugerencia.go:ApplySuggestion"
 	frenoSugerirEnN  = "internal/proposals/sugerencia.go:ApplySuggestionToChange"
 	frenoDelDerivado = "internal/proposals/proposals.go:Prepare" // lo de un derivado, que entró allí sin pasar por jighub
+	frenoDeLoTraido  = "internal/proposals/proposals.go:Prepare" // las solicitudes abiertas de otro sitio (Import)
 )
 
 const (
@@ -74,24 +87,28 @@ const (
 	yaPropuesto = "lleva lo que la propuesta ya tiene, y eso pasó el freno al proponerse"
 	ensayo      = "pregunta a jig qué pasaría, sin escribir"
 	soloFormato = "anota un @N en la lista de cambios de formato: el contenido lo arma jighub (y además pasa por Request.Check)"
+	// Create y AddRevision se cuentan como vía en quien las llama.
+	deQuienLlama = "guarda lo que le dan: los archivos ya los pasó por el freno quien llama, y lo de un parche o de un derivado lo mira Prepare"
 )
 
 var (
-	porLaAPI     = pruebas("TestCommitsAPI", "TestViaClaveEscribirPorLaAPI")
-	restaurarAPI = pruebas("TestViaClaveRestaurarPorLaAPI")
-	enLaAPI      = pruebas("TestUnaPropuestaConUnaClaveSeDetiene", "TestViaClaveParcheCambiaElCuerpo")
-	enElForm     = pruebas("TestElFormularioDePropuestaDetieneUnaClave")
-	enElEditor   = pruebas("TestElEditorDetieneUnaClave", "TestViaClaveProponerDesdeElEditor")
-	enVarios     = pruebas("TestViaClaveVarios")
-	alSubir      = pruebas("TestSubirSecretoEnElContenidoDiceArchivoYLinea", "TestViaClaveSubirProponiendo")
-	alReemplazar = pruebas("TestViaClaveReemplazar")
-	alRestaurar  = pruebas("TestViaClaveRestaurarArchivo")
-	laCarpeta    = pruebas("TestRestaurarCarpetaPideConfirmarSecretos")
-	dePlantilla  = pruebas("TestPlantillaConUnaClaveNoSeCopia")
-	deDerivado   = pruebas("TestViaClaveProponerDesdeUnDerivado")
-	alCrear      = pruebas("TestViaClaveCrearProyecto")
-	alParchear   = pruebas("TestViaClaveAplicarUnParche")
-	sugeridas    = pruebas("TestUnaSugerenciaConUnaClaveNoEntraAlTronco", "TestAplicarUnaSugerenciaConUnaClaveSeDetiene", "TestElBotonDeSugerenciaDetieneUnaClave")
+	porLaAPI      = pruebas("TestCommitsAPI", "TestViaClaveEscribirPorLaAPI")
+	restaurarAPI  = pruebas("TestViaClaveRestaurarPorLaAPI")
+	enLaAPI       = pruebas("TestUnaPropuestaConUnaClaveSeDetiene", "TestViaClaveParcheCambiaElCuerpo")
+	enElForm      = pruebas("TestElFormularioDePropuestaDetieneUnaClave")
+	enElEditor    = pruebas("TestElEditorDetieneUnaClave", "TestViaClaveProponerDesdeElEditor")
+	enVarios      = pruebas("TestViaClaveVarios")
+	alSubir       = pruebas("TestSubirSecretoEnElContenidoDiceArchivoYLinea", "TestViaClaveSubirProponiendo")
+	alReemplazar  = pruebas("TestViaClaveReemplazar")
+	alRestaurar   = pruebas("TestViaClaveRestaurarArchivo")
+	laCarpeta     = pruebas("TestRestaurarCarpetaPideConfirmarSecretos")
+	dePlantilla   = pruebas("TestPlantillaConUnaClaveNoSeCopia")
+	deDerivado    = pruebas("TestViaClaveProponerDesdeUnDerivado")
+	alCrear       = pruebas("TestViaClaveCrearProyecto")
+	alParchear    = pruebas("TestViaClaveAplicarUnParche")
+	alTraer       = pruebas("TestViaClaveSolicitudAbierta")
+	deExportacion = pruebas("TestAPITraerPropuesta")
+	sugeridas     = pruebas("TestUnaSugerenciaConUnaClaveNoEntraAlTronco", "TestAplicarUnaSugerenciaConUnaClaveSeDetiene", "TestElBotonDeSugerenciaDetieneUnaClave")
 )
 
 // vias es el censo: una entrada por cada función que arma o manda contenido.
@@ -106,9 +123,11 @@ var vias = map[string]via{
 	"internal/api/autoria_formato_marcar.go:changeFormatOnly":       exenta(soloFormato),
 	"internal/api/propuestas.go:inputOf":                            conFreno(enLaAPI, frenoDeProponerA, frenoDelParche),
 	"internal/api/propuestas.go:propCreate":                         conFreno(enLaAPI, frenoDeProponerA, frenoDelParche),
+	"internal/api/propuestas.go:propRevise":                         conFreno(enLaAPI, frenoDeProponerA, frenoDelParche),
 	"internal/api/propuestas_sugerencias.go:propApplySuggestions":   conFreno(sugeridas, frenoSugerencia),
 	"internal/api/propuestas_sugerencias.go:changeApplySuggestions": conFreno(sugeridas, frenoSugerirEnN),
 	"internal/api/issues_importar.go:csvByHeader":                   exenta(noEscribe),
+	"internal/api/propuestas_importar.go:propImport":                conFreno(deExportacion, "internal/api/propuestas_importar.go:propImport"),
 
 	// Web
 	"internal/web/code_edicion.go:editLand":                    conFreno(enElEditor, frenoDelEditor),
@@ -127,6 +146,7 @@ var vias = map[string]via{
 	"internal/web/code_gestion.go:gestionPropose":              exenta(yaEnElTron),
 	"internal/web/propuestas.go:inputFromForm":                 conFreno(enElForm, frenoDeProponer, frenoDelParche),
 	"internal/web/propuestas.go:propCreate":                    conFreno(enElForm, frenoDeProponer, frenoDelParche),
+	"internal/web/propuestas.go:propUpdate":                    conFreno(enElForm, frenoDeProponer, frenoDelParche),
 	"internal/web/sugerencias.go:propSuggestion":               conFreno(sugeridas, frenoSugerencia),
 	"internal/web/sugerencias.go:changeSuggestion":             conFreno(sugeridas, frenoSugerirEnN),
 	"internal/web/sugerencias_lote.go:propSuggestionsApply":    conFreno(sugeridas, frenoSugerencia),
@@ -155,13 +175,26 @@ var vias = map[string]via{
 	"internal/onboarding/desde_plantilla.go:readTemplate":       conFreno(dePlantilla, "internal/onboarding/desde_plantilla.go:readTemplate"),
 	"internal/community/forks.go:Fork":                          exenta(yaEnElTron),
 
+	// Migrar: las solicitudes abiertas de otro sitio entran como propuestas
+	"internal/migrate/github_abiertos.go:PullChanges": conFreno(alTraer, frenoDeLoTraido),
+	"internal/migrate/otros_abiertos.go:add":          conFreno(alTraer, frenoDeLoTraido),
+	"internal/migrate/otros_abiertos.go:remove":       exenta("solo arma borrados: no entra contenido"),
+	"internal/migrate/abiertos.go:importOpen":         conFreno(alTraer, frenoDeLoTraido),
+	"internal/proposals/importada.go:Import":          conFreno(alTraer, frenoDeLoTraido),
+
+	// Guardar el código de una propuesta
+	"internal/proposals/proposals.go:Create":         exenta(deQuienLlama),
+	"internal/proposals/proposals.go:AddRevision":    exenta(deQuienLlama),
+	"internal/proposals/proposals.go:insertRevision": exenta(deQuienLlama),
+	"internal/proposals/repartir.go:Split":           exenta(yaPropuesto),
+
 	// Propuestas: desde un derivado (web, API, MCP y jh), unir, poner al día, sugerencias
 	"internal/proposals/origen.go:ResolveSource":               conFreno(deDerivado, frenoDelDerivado),
 	"internal/proposals/aldia.go:planPull":                     exenta(yaEnElTron),
 	"internal/proposals/sugerencia.go:ApplySuggestion":         conFreno(sugeridas, frenoSugerencia),
 	"internal/proposals/sugerencia.go:ApplySuggestionToChange": conFreno(sugeridas, frenoSugerirEnN),
 	"internal/proposals/conservar.go:editsToKeep":              exenta("solo lee la versión actual para juntarla: lo escrito en la propuesta ya pasó el freno al escribirse y lo del derivado lo mira frenoDelDerivado"),
-	"internal/proposals/editor.go:keepUnshown":                 exenta("conserva lo que la versión anterior ya tenía, que pasó el freno; lo que envía el formulario lo mira inputFromForm"),
+	"internal/proposals/editor.go:keepUnshown":                 exenta("conserva lo que la versión anterior ya tenía, que pasó el freno; lo que envían el formulario y la API lo miran inputFromForm e inputOf"),
 	"internal/proposals/proposals.go:rebase":                   exenta(yaPropuesto),
 	"internal/proposals/merge.go:mergeByGraft":                 exenta(yaPropuesto),
 	"internal/proposals/merge.go:mergeDirect":                  exenta(yaPropuesto),
@@ -275,23 +308,88 @@ func TestViaClaveTodasClasificadas(t *testing.T) {
 		}
 	}
 
-	// 2. Toda función que arma o manda contenido está en el censo.
-	found := map[string]bool{}
-	for key, fn := range funcs {
+	// Quien pide algo a jig sin pasar por un método de jigd tiene que decir qué pide.
+	raw := map[string]bool{}
+	for _, key := range slices.Sorted(maps.Keys(funcs)) {
 		if strings.HasPrefix(key, "internal/jigd/") || strings.HasPrefix(key, "internal/jigdtest/") {
 			continue
 		}
+		ast.Inspect(funcs[key].Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) < 2 {
+				return true
+			}
+			x, name := callee(call)
+			if name != "Call" || !slices.Contains(receptoresJig, x) {
+				return true
+			}
+			lit, ok := call.Args[1].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				t.Errorf("%s pide a jig una operación que no está escrita en la llamada: escríbela, o llama a un método de jigd", key)
+				return true
+			}
+			switch op, _ := strconv.Unquote(lit.Value); {
+			case slices.Contains(opsConContenido, op):
+				raw[key] = true
+			case !slices.Contains(opsSinContenido, op):
+				t.Errorf("%s pide a jig «%s», que no está en opsConContenido ni en opsSinContenido", key, op)
+			}
+			return true
+		})
+	}
+
+	// Solo InsertProposalChange guarda código de una propuesta: otra consulta que lo haga tiene que ir a embudos.
+	queries, err := filepath.Glob(filepath.Join(root, "internal", "store", "queries", "*.sql"))
+	if err != nil || len(queries) == 0 {
+		t.Fatalf("no se encuentran las consultas: %v", err)
+	}
+	writes := regexp.MustCompile(`(?is)INSERT\s+INTO\s+proposal_changes\b|UPDATE\s+proposal_changes\b[^;]*\b(new_content|diff)\s*=\s*(\$|@|sqlc\.)`)
+	seenInsert := false
+	for _, file := range queries {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range strings.Split(string(b), "-- name: ")[1:] {
+			if name, _, _ := strings.Cut(q, " "); writes.MatchString(q) {
+				seenInsert = seenInsert || name == "InsertProposalChange"
+				if !slices.Contains(embudos, name) {
+					t.Errorf("la consulta %s guarda código de una propuesta: apúntala en embudos", name)
+				}
+			}
+		}
+	}
+	if !seenInsert {
+		t.Fatal("no se reconoce InsertProposalChange: la prueba dejó de ver las consultas")
+	}
+
+	// 2. Toda función que arma o manda contenido está en el censo.
+	found := raw
+	for key, fn := range funcs {
+		if strings.HasPrefix(key, "internal/jigd/") || strings.HasPrefix(key, "internal/jigdtest/") || strings.HasPrefix(key, "internal/store/") {
+			continue
+		}
 		pkg := filepath.Base(filepath.Dir(key))
+		called := map[ast.Expr]bool{}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.CallExpr:
+				called[n.Fun] = true
 				x, name := callee(n)
-				props := name == "Create" && (strings.HasSuffix(x, "props") || strings.HasSuffix(x, "Props") || pkg == "proposals" && x == "s")
+				props := slices.Contains(dePropuestas, name) && (strings.HasSuffix(x, "props") || strings.HasSuffix(x, "Props") || x == "Proposals" || pkg == "proposals" && x == "s")
 				if x != "" && (sinks[name] || props) || slices.Contains(embudos, name) {
 					found[key] = true
 				}
 			case *ast.SelectorExpr:
 				if x, ok := n.X.(*ast.Ident); ok && slices.Contains(tiposConContenido, x.Name+"."+n.Sel.Name) {
+					found[key] = true
+				}
+				// Un método de jigd que se pasa como valor, sin llamarlo aquí.
+				if !called[n] && sinks[n.Sel.Name] && slices.Contains(receptoresJig, last(n.X)) {
+					found[key] = true
+				}
+			case *ast.BasicLit: // la consulta escrita a mano
+				if n.Kind == token.STRING && writes.MatchString(n.Value) {
 					found[key] = true
 				}
 			case *ast.CompositeLit:
@@ -350,6 +448,17 @@ func callee(call *ast.CallExpr) (x, name string) {
 		return "?", f.Sel.Name
 	}
 	return "", ""
+}
+
+// last es el último nombre de una expresión como a.b.c.
+func last(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return x.Name
+	case *ast.SelectorExpr:
+		return x.Sel.Name
+	}
+	return ""
 }
 
 // elem es el tipo de los elementos de una lista o el propio tipo.

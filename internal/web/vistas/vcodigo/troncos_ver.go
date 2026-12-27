@@ -22,9 +22,14 @@ type TrunkViewVM struct {
 	T       trunks.Trunk
 	Ov      trunks.Overview
 	Changes []jigd.Record
+	De      map[uint64]vbase.DeLaPropuesta // por @N
 	Markers []MarkerRow
 	CanLand bool
 	Alert   string
+	// BrokenID es el incidente abierto del tronco (0: ninguno). Broken son el culpable, si BrokenCulprit, o los sospechosos.
+	BrokenID      int64
+	Broken        []vbase.Suspect
+	BrokenCulprit bool
 	// Aviso de lectura: lo que no se pudo leer de jig sin que la página deje de servir.
 	Notes []string
 	// Missing son los @N de principal más nuevos que el tronco no tiene, y MissingTotal cuántos faltan en total.

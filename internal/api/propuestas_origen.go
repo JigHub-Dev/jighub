@@ -5,6 +5,7 @@ package api
 // de la ruta no miran porque la dirección nombra la del original.
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
@@ -88,6 +89,29 @@ func (a *API) fromDerived(w http.ResponseWriter, r *http.Request, c caller, p st
 	}
 	in.Source = got
 	return true
+}
+
+// originOf es de dónde salió pr, para quien puede leerlo con el SSO de su organización.
+func (a *API) originOf(r *http.Request, c caller, p store.Project, pr proposals.Proposal) *proposals.Origin {
+	if pr.Source == nil {
+		return nil
+	}
+	var u *store.User
+	if !c.actor.IsAnonymous() {
+		if found, err := a.d.Q.GetUser(r.Context(), c.actor.ID); err == nil {
+			u = &found
+		}
+	}
+	return a.prop.Props.OriginOf(r.Context(), p, pr, u, func(ctx context.Context, act authz.Action, d store.Project) bool {
+		if !a.can(ctx, c, act, d) {
+			return false
+		}
+		if d.Visibility == authz.VisPublic {
+			return true
+		}
+		shut, err := a.ssoShuts(r, c, d.OrgID)
+		return err == nil && !shut
+	})
 }
 
 // originMoved solo dice algo a quien puede leer p y traer a la copia de la que salió pr, con el SSO de la organización de esta.

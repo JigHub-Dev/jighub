@@ -44,7 +44,7 @@ func PicturesFrom(client AssetClient, pages func(context.Context) ([]string, err
 }
 
 func (g *GitHub) picture(ctx context.Context, link string, save func(io.Reader) error) error {
-	err := g.download1(ctx, link, save)
+	err := g.warmed(ctx, link, save)
 	if ghFileRE.MatchString(link) {
 		// El token es de la API: estas direcciones son de la web y van sin él, así que las de un repositorio privado no se abren.
 		if errors.Is(err, ErrAttachment) && g.Authenticated() {
@@ -71,26 +71,29 @@ func (g *GitHub) picture(ctx context.Context, link string, save func(io.Reader) 
 
 // download1 baja una imagen sin credencial. La dirección ya pasó por ghUploadRE o ghSignedRE.
 func (g *GitHub) download1(ctx context.Context, address string, save func(io.Reader) error) error {
-	u, err := url.Parse(address)
-	if err != nil || u.Scheme != "https" || u.User != nil {
-		return attachmentErr("la dirección de la imagen no se entiende")
-	}
 	l := leaseOf(ctx)
 	l.drop()
-	err = func() error {
-		for hop := 0; hop <= maxFileHops; hop++ {
-			next, err := g.fileHop(ctx, u, false, "GitHub no la entregó", save)
-			if next == nil {
-				return err
-			}
-			u = next
-		}
-		return attachmentErr("demasiadas redirecciones")
-	}()
+	err := g.follow(ctx, address, save)
 	if herr := l.hold(ctx); herr != nil && err == nil {
 		return herr
 	}
 	return err
+}
+
+// follow es download1 sin soltar el turno: lo usan también las descargas por delante.
+func (g *GitHub) follow(ctx context.Context, address string, save func(io.Reader) error) error {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.User != nil {
+		return attachmentErr("la dirección de la imagen no se entiende")
+	}
+	for hop := 0; hop <= maxFileHops; hop++ {
+		next, err := g.fileHop(ctx, u, false, "GitHub no la entregó", save)
+		if next == nil {
+			return err
+		}
+		u = next
+	}
+	return attachmentErr("demasiadas redirecciones")
 }
 
 // signedPictures son las direcciones firmadas de las imágenes del issue y sus comentarios, por el identificador de cada una.

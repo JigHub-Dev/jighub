@@ -34,12 +34,14 @@ type MergeNeed struct {
 	Who    string `json:"who,omitempty"`    // quién puede resolverlo
 	Action string `json:"action,omitempty"` // qué hacer
 	// Optional: aunque no esté cumplido, no impide unir.
-	Optional bool      `json:"optional,omitempty"`
-	say      [4]saying // título, detalle, quién y qué hacer, para quien lo lee en otro idioma (In)
+	Optional bool `json:"optional,omitempty"`
+	// Paths son los archivos que chocan, en el punto «applies».
+	Paths []string  `json:"paths,omitempty"`
+	say   [4]saying // título, detalle, quién y qué hacer, para quien lo lee en otro idioma (In)
 }
 
-// needOf arma un punto con sus frases (nil: sin ese campo). Los campos van en español, que es lo que leen la API, MCP y jh, e In
-// los cambia por los del idioma de quien mira la web.
+// needOf arma un punto con sus frases (nil: sin ese campo). Los campos salen en español e In los cambia por los del idioma de
+// quien los lee.
 func needOf(key, state string, title, detail, who, action saying) MergeNeed {
 	return MergeNeed{Key: key, State: state, Title: title.es(), Detail: detail.es(), Who: who.es(), Action: action.es(),
 		say: [4]saying{title, detail, who, action}}
@@ -64,9 +66,11 @@ type ToMerge struct {
 	// Ready: quien pregunta puede unirla ahora.
 	Ready bool        `json:"ready"`
 	Items []MergeNeed `json:"items"`
+	// NewVersionCommand: solo para quien la propuso desde un derivado que puede leer: la orden de jh que sube otra versión.
+	NewVersionCommand string `json:"new_version_command,omitempty"`
 }
 
-// In es la lista como la lee quien mira la web. Solo cambia lo que nadie reescribió después.
+// In es la lista en el idioma de quien la lee (la web y la API). Solo cambia lo que nadie reescribió después.
 func (t ToMerge) In(ctx context.Context) ToMerge {
 	es := idioma.Con(context.Background(), "es")
 	items := slices.Clone(t.Items)
@@ -163,6 +167,10 @@ func (s *Service) ToMerge(ctx context.Context, p store.Project, pr Proposal, who
 	}
 
 	needApplies(byName, pr, add)
+	if c, ok := byName[checkUndoes]; ok {
+		n := needOf("reverts", NeedMissing, says(textos.RevisionUnionDeshaceTitulo), func(ctx context.Context) string { return c.In(ctx).Detail }, authorResolves(pr), nil)
+		add(n.optional())
+	}
 	needVerification(byName, pr, add)
 
 	if pendingStop(pr) != nil {
@@ -221,6 +229,10 @@ func (s *Service) ToMerge(ctx context.Context, p store.Project, pr Proposal, who
 	if err := s.needMerger(ctx, p, pr, who, add); err != nil {
 		return out, err
 	}
+	if !who.CanLand {
+		acts := who.User.Kind != "" && s.ActsForAuthor(ctx, who.User.ID, pr)
+		out.onlyWhatTheyCan(acts, acts && who.Member && who.User.ID == pr.Author.ID)
+	}
 
 	out.Ready = true
 	for _, n := range out.Items {
@@ -229,6 +241,32 @@ func (s *Service) ToMerge(ctx context.Context, p store.Project, pr Proposal, who
 		}
 	}
 	return out, nil
+}
+
+// onlyWhatTheyCan quita de la lista de quien no puede unir las órdenes que no puede cumplir: se le dice qué falta y quién lo
+// resuelve. acts: la propuso o responde por el agente que la propuso. asks: además puede pedir revisión.
+func (t *ToMerge) onlyWhatTheyCan(acts, asks bool) {
+	drop := func(n *MergeNeed) { n.Action, n.say[3] = "", nil }
+	for i := range t.Items {
+		n := &t.Items[i]
+		switch {
+		case !acts && n.Key == "verification" && n.Optional: // sin decirlo, parecería que hace falta
+			*n = needOf(n.Key, n.State, n.say[0], n.say[1], n.say[2], says(textos.RevisionUnionNoImpide)).optional()
+		case !acts:
+			drop(n)
+			if n.Key == "merger" && n.State != NeedDone {
+				other := n.say[2]
+				*n = needOf("merger", NeedMissing, says(textos.RevisionUnionFaltaUnirla), nil, other, nil)
+			}
+		case n.Key == "run_approval" || n.Key == "act_as": // lo hace quien escribe o administra
+			drop(n)
+		case asks:
+		case n.Key == "approval":
+			drop(n)
+		case n.Key == "merger" && n.State != NeedDone:
+			*n = needOf("merger", NeedMissing, n.say[0], n.say[1], n.say[2], says(textos.RevisionUnionEsperaRevision))
+		}
+	}
 }
 
 // needChain es el orden de la cadena: inOrder es la regla.
@@ -324,7 +362,9 @@ func needApplies(byName map[string]Check, pr Proposal, add func(MergeNeed)) {
 		if len(paths) > 0 {
 			detail = says1(textos.RevisionUnionChocaEn, strings.Join(paths, ", "))
 		}
-		add(needOf("applies", NeedBlocked, says(textos.RevisionUnionChocaConTronco), detail, lit("@"+pr.Author.Handle), says(textos.RevisionUnionSubeQueRepita)))
+		n := needOf("applies", NeedBlocked, says(textos.RevisionUnionChocaConTronco), detail, authorResolves(pr), says(textos.RevisionUnionSubeQueRepita))
+		n.Paths = paths
+		add(n)
 	case "info":
 		add(needOf("applies", NeedBlocked, says(textos.RevisionUnionNadaQueUnir), said, says(textos.RevisionUnionQuienAutor), says(textos.RevisionUnionCierrala)))
 	default:
@@ -347,7 +387,7 @@ func needVerification(byName map[string]Check, pr Proposal, add func(MergeNeed))
 	case "ok":
 		state = NeedDone
 	case "fail":
-		state, who, action = NeedBlocked, lit("@"+pr.Author.Handle), says(textos.RevisionUnionArreglaYSube)
+		state, who, action = NeedBlocked, authorResolves(pr), says(textos.RevisionUnionArreglaYSube)
 	case "info": // nadie la está probando: no hay resultado que esperar
 		state, optional, action = NeedMissing, true, says(textos.RevisionUnionUnirSinEl)
 	default:
@@ -381,6 +421,9 @@ func (s *Service) needReview(ctx context.Context, p store.Project, pr Proposal, 
 	}
 	blocking := handles(st.Blocking)
 	detail, action := says1(textos.RevisionUnionCambiosPor, blocking), says(textos.RevisionUnionLeeYCorrige)
+	if pr.Source != nil {
+		action = says(textos.RevisionUnionLeeYCorrigeDerivado)
+	}
 	if asked := st.changesAskedOn(); asked > 0 && asked < pr.Rev {
 		detail = followedBy(detail, says2(textos.RevisionUnionPedidosSobre, asked, pr.Rev))
 		action = says1(textos.RevisionUnionFaltaQueMire, blocking)

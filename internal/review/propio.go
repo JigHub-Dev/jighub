@@ -9,10 +9,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/antes"
 	"jighub/internal/approvals"
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -32,8 +34,16 @@ func (s *Service) OwnChange(ctx context.Context, p conv.Project, tx uint64, acto
 	if err != nil {
 		return false, err
 	}
-	who, err := actorsOf(ctx, s.q, p, actor, time.Now())
-	if err != nil {
+	var who []authz.Actor
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { who, err = actorsOf(ctx, s.q, p, actor, time.Now()); return err },
+		func(ctx context.Context) error {
+			if q, ok := s.q.(*memoQ); ok { // sin memoria, leer antes sería leer dos veces
+				adelantar(ctx, q, p, landed)
+			}
+			return nil
+		},
+	); err != nil {
 		return false, err
 	}
 	return anyOwn(ctx, s.q, p, landed, who)
@@ -43,47 +53,141 @@ func (s *Service) OwnChange(ctx context.Context, p conv.Project, tx uint64, acto
 // les pide revisión. Usa lo que la lista ya trae y pregunta de una vez quién lanzó a los agentes y a qué cuenta está vinculado
 // cada carril: las lecturas no crecen con las personas de la organización ni con los nombres que han trabajado en el proyecto.
 func (s *Service) Parties(ctx context.Context, p conv.Project, tx uint64, people []Person) (map[string]bool, error) {
-	q, ok := s.q.(*memoQ)
-	if !ok {
-		q = newMemoQ(s.q)
-	}
+	q := s.memoized()
 	landed, err := landedOf(ctx, q, p, tx)
 	if err != nil {
 		return nil, err
 	}
 	var agents []uuid.UUID
+	var names []string
 	for _, c := range people {
 		if c.Kind == "agent" && c.UserID != nil {
 			agents = append(agents, *c.UserID)
 		}
-	}
-	launchers := map[uuid.UUID][]authz.Actor{}
-	if len(agents) > 0 {
-		rows, err := s.q.ListLiveBackersOfAgents(ctx, agents)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range rows {
-			launchers[r.AgentID] = append(launchers[r.AgentID], authz.Actor{ID: r.ID, Handle: r.Handle})
-		}
-	}
-	names := []string{landed.Agent, landed.Human}
-	for _, c := range people {
 		if c.UserID == nil {
 			names = append(names, c.Name)
 		}
 	}
-	if err := q.recordarVinculos(ctx, p.OrgID, names); err != nil {
+	read, err := s.readNames(ctx, q, p, landed, agents, names)
+	if err != nil {
 		return nil, err
 	}
-	if err := q.recordarCuentas(ctx, names); err != nil {
-		return nil, err
+	return partiesAmong(ctx, q, p, landed, people, read)
+}
+
+// Askable es Candidates y, de esa lista, Parties, con roster ya leído: lo que no depende de otra lectura va en la misma ida.
+// party es nil si @tx todavía no está indexado (entonces tampoco se puede pedir).
+func (s *Service) Askable(ctx context.Context, p conv.Project, tx uint64, roster Roster) (people []Person, party map[string]bool, err error) {
+	q := s.memoized()
+	landed, errLanded := landedOf(ctx, q, p, tx)
+	if errLanded != nil && !errors.Is(errLanded, ErrNoLand) {
+		return nil, nil, errLanded
 	}
+	read, err := s.readNames(ctx, q, p, landed, roster.agents(), roster.names)
+	if err != nil {
+		return nil, nil, err
+	}
+	people = roster.people(read.former)
+	if errLanded != nil {
+		return people, nil, nil
+	}
+	party, err = partiesAmong(ctx, q, p, landed, people, read)
+	return people, party, err
+}
+
+func (s *Service) memoized() *memoQ {
+	if q, ok := s.q.(*memoQ); ok {
+		return q
+	}
+	return newMemoQ(s.q)
+}
+
+// namesRead es lo que se lee de una vez de los nombres de un cambio y de quienes podrían revisarlo.
+type namesRead struct {
+	launchers map[uuid.UUID][]authz.Actor
+	linked    []uuid.UUID // las cuentas vinculadas a alguno de los nombres
+	former    []store.UsersByFormerHandlesRow
+}
+
+func (s *Service) readNames(ctx context.Context, q *memoQ, p conv.Project, landed approvals.Landed, agents []uuid.UUID, names []string) (namesRead, error) {
+	out := namesRead{launchers: map[uuid.UUID][]authz.Actor{}}
+	names = append([]string{landed.Agent, landed.Human}, names...)
+	err := db.Juntas(ctx,
+		func(ctx context.Context) error {
+			if len(agents) == 0 {
+				return nil
+			}
+			rows, err := s.q.ListLiveBackersOfAgents(ctx, agents)
+			for _, r := range rows {
+				out.launchers[r.AgentID] = append(out.launchers[r.AgentID], authz.Actor{ID: r.ID, Handle: r.Handle})
+			}
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			out.linked, err = q.recordarVinculos(ctx, p.OrgID, names)
+			return err
+		},
+		func(ctx context.Context) (err error) { out.former, err = q.cuentas(ctx, names); return err },
+		func(ctx context.Context) error { adelantar(ctx, q, p, landed); return nil },
+	)
+	return out, err
+}
+
+// adelantar lee junto lo que la norma pregunta del cambio; se queda recordado y de ello contesta después. Lo que falle aquí se
+// vuelve a ver, con su error, donde se use.
+func adelantar(ctx context.Context, q *memoQ, p conv.Project, landed approvals.Landed) {
+	if landed.Tx != 0 {
+		(&approvals.Service{Q: q}).ReadAhead(ctx, store.Project{ID: p.ID, OrgID: p.OrgID}, landed)
+	}
+}
+
+// adelantarCuentas hace lo mismo con lo que depende de las cuentas de quien escribió: desde cuándo se usa su nombre aquí, qué
+// lo respalda y quién lanzó a ese agente.
+func adelantarCuentas(ctx context.Context, q *memoQ, p conv.Project, landed approvals.Landed, linked []uuid.UUID) []func(context.Context) error {
+	var reads []func(context.Context) error
+	for _, id := range linked {
+		reads = append(reads, func(ctx context.Context) error { _, _ = q.GetUser(ctx, id); return nil })
+	}
+	at := time.UnixMilli(landed.LandedMs)
+	for i, name := range []string{landed.Agent, landed.Human} {
+		if name == "" || i == 1 && name == landed.Agent {
+			continue
+		}
+		live := approvals.Span{}
+		if i == 0 && landed.LandedMs > 0 {
+			live = approvals.SpanOf(landed.LandedMs, landed.LandedMs)
+		}
+		reads = append(reads, func(ctx context.Context) error {
+			root, _, _ := strings.Cut(name, "/")
+			u, err := antes.User(ctx, q, name)
+			if errors.Is(err, pgx.ErrNoRows) && root != name {
+				u, err = antes.User(ctx, q, root)
+			}
+			if err != nil || landed.LandedMs <= 0 {
+				return nil
+			}
+			if ok, err := autoria.DelCarril(ctx, q, p.OrgID, p.ID, name, u, at); err == nil && ok && u.Kind == "agent" {
+				_, _ = q.ListAgentLaunchers(ctx, store.ListAgentLaunchersParams{Agent: u.ID, Since: live.From, Until: live.To})
+			}
+			return nil
+		})
+	}
+	return reads
+}
+
+func partiesAmong(ctx context.Context, q *memoQ, p conv.Project, landed approvals.Landed, people []Person, read namesRead) (map[string]bool, error) {
 	now := time.Now() // el mismo para todos: con uno por carril, las credenciales del agente vinculado se volverían a pedir
+	if len(people) > 0 {
+		// Lo que se lee depende de los nombres del cambio y no de por quién se pregunta: tras esto los demás casi no consultan.
+		if err := db.Juntas(ctx, adelantarCuentas(ctx, q, p, landed, read.linked)...); err != nil {
+			return nil, err
+		}
+	}
 	out := map[string]bool{}
 	for _, c := range people {
 		var who []authz.Actor
 		if c.UserID == nil { // un carril sin cuenta: puede tener un vínculo
+			var err error
 			if who, err = actorsOf(ctx, q, p, c.actor(), now); err != nil {
 				return nil, err
 			}
@@ -92,7 +196,7 @@ func (s *Service) Parties(ctx context.Context, p conv.Project, tx uint64, people
 			if c.ResponsibleID != nil {
 				who = append(who, authz.Actor{ID: *c.ResponsibleID, Handle: c.Responsible})
 			}
-			who = append(who, launchers[*c.UserID]...)
+			who = append(who, read.launchers[*c.UserID]...)
 		}
 		own, err := anyOwn(ctx, q, p, landed, who)
 		if err != nil {

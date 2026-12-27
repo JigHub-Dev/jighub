@@ -38,7 +38,7 @@ func (s *session) haltAgents(ctx context.Context, in haltAgentsInput) (string, e
 		if err := s.post(ctx, "/api/v1/agents/"+url.PathEscape(agent)+"/halt", body, &out); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("@%s está parado. Lo reanuda una persona en la web, en la página del agente.", out.Handle), nil
+		return fmt.Sprintf(s.dice("@%s está parado. Lo reanuda una persona en la web, en la página del agente."), out.Handle), nil
 	}
 	if strings.TrimSpace(in.Project) != "" {
 		base, err := projectPath(in.Project)
@@ -51,7 +51,7 @@ func (s *session) haltAgents(ctx context.Context, in haltAgentsInput) (string, e
 		if err := s.post(ctx, base+"/swarm/halt", body, &out); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Enjambre de %s parado. Lo reanuda una persona en la web.", out.Project), nil
+		return fmt.Sprintf(s.dice("Enjambre de %s parado. Lo reanuda una persona en la web."), out.Project), nil
 	}
 	var out struct {
 		Halted []string `json:"halted"`
@@ -60,7 +60,7 @@ func (s *session) haltAgents(ctx context.Context, in haltAgentsInput) (string, e
 		return "", err
 	}
 	if len(out.Halted) == 0 {
-		return "Ningún agente nuevo que parar.", nil
+		return s.dice("Ningún agente nuevo que parar."), nil
 	}
-	return "Parados: " + strings.Join(out.Halted, ", ") + ". Los reanuda una persona en la web.", nil
+	return s.dice("Parados: ") + strings.Join(out.Halted, ", ") + s.dice(". Los reanuda una persona en la web."), nil
 }

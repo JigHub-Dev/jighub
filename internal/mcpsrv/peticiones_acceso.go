@@ -44,12 +44,12 @@ func (s *session) accessRequest(ctx context.Context, in accessRequestInput) (str
 		if err := s.call(ctx, http.MethodPost, base, body, nil); err != nil {
 			return "", err
 		}
-		return "Acceso pedido.", nil
+		return s.dice("Acceso pedido."), nil
 	case "withdraw":
 		if err := s.call(ctx, http.MethodDelete, base, nil, nil); err != nil {
 			return "", err
 		}
-		return "Petición retirada.", nil
+		return s.dice("Petición retirada."), nil
 	case "list":
 		var out json.RawMessage
 		err := s.get(ctx, base, &out)

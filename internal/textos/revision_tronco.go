@@ -259,7 +259,7 @@ var (
 
 // Filtro «revisión:» del tronco (web/tronco_revision.go).
 var (
-	RevisionTroncoFiltroRevision = t("“revisión:” accepts sin-revisar, con-reparos, revisado, or reparos-resueltos.", "«revisión:» admite sin-revisar, con-reparos, revisado o reparos-resueltos.")
+	RevisionTroncoFiltroRevision = t("“review:” accepts unreviewed, concerns, reviewed, or resolved.", "«revisión:» admite sin-revisar, con-reparos, revisado o reparos-resueltos.")
 )
 
 // Aceptación de una tarea (vrevision/tareas.go).
@@ -597,7 +597,7 @@ var (
 	RevisionTroncoVersionYMas                    = idioma.Nuevo1[int](" and %d more", " y %d más")
 	RevisionTroncoVersionEntreLasDos             = idioma.Nuevo1[string](" Changed between the two: %s.", " Entre las dos cambia: %s.")
 	RevisionTroncoVersionRehaz                   = idioma.Nuevo1[int](" Redo the change on version %d and upload it saying that it starts from it.", " Rehaz el cambio sobre la versión %d y súbelo diciendo que parte de ella.")
-	RevisionTroncoVersionMiraLaNueva             = t(" Look at the current version (on the web, under “Files”) and try again with it.", " Mira la versión de ahora (en la web, en «Archivos») y repite con ella.")
+	RevisionTroncoVersionMiraLaNueva             = t(" Look at the current version (on the web, under “Files”; in jh, “propuesta diff”) and try again with it.", " Mira la versión de ahora (en la web, en «Archivos»; en jh, «propuesta diff») y repite con ella.")
 )
 
 // Verificación previa: lo que dice del tronco de una propuesta.
@@ -846,3 +846,6 @@ var (
 	RevisionTroncoWikiAvisoRechazada      = idioma.Nuevo1[string]("Your suggestion to the %s wiki was rejected", "Rechazaron tu sugerencia a la wiki de %s")
 	RevisionTroncoWikiAvisoMotivo         = idioma.Nuevo1[string]("Reason: %s", "Motivo: %s")
 )
+
+// El motivo con el que releases fija el marcador de una versión.
+var RevisionTroncoMarcadorVersion = idioma.Nuevo1[string]("Release %s", "Versión %s")

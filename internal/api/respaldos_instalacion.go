@@ -48,7 +48,7 @@ func (a *API) registerInstanceBackups() {
 }
 
 // instanceBackupsOperator pasa a quien administra la instalación; con false ya respondió.
-func (a *API) instanceBackupsOperator(w http.ResponseWriter, r *http.Request, c caller, write bool) bool {
+func (a *API) instanceBackupsOperator(w http.ResponseWriter, r *http.Request, c caller) bool {
 	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "backups")
 		return false
@@ -62,13 +62,13 @@ func (a *API) instanceBackupsOperator(w http.ResponseWriter, r *http.Request, c 
 }
 
 func (a *API) instanceBackupsGet(w http.ResponseWriter, r *http.Request, c caller) {
-	if a.instanceBackupsOperator(w, r, c, false) {
+	if a.instanceBackupsOperator(w, r, c) {
 		ok(w, a.backups.State(time.Now()))
 	}
 }
 
 func (a *API) instanceBackupsAsk(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.instanceBackupsOperator(w, r, c, true) || !a.accountsReady(w) {
+	if !a.instanceBackupsOperator(w, r, c) || !a.accountsReady(w) {
 		return
 	}
 	state := a.backups.State(time.Now())

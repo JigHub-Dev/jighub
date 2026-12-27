@@ -16,39 +16,55 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/esperapormi"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
 
-// mentions son las menciones de quien llama. Una sola consulta; el permiso se pregunta una vez por proyecto (readers).
-func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, covered func(esperapormi.Notice) bool, done, snoozed, saved bool) ([]notificationJSON, error) {
+// failUnchecked: no se pudo comprobar el permiso de un aviso. Se sigue sin enseñar, pero no se contesta como si no existiera.
+func failUnchecked(w http.ResponseWriter) {
+	fail(w, http.StatusInternalServerError, "server_error", "No se pudo comprobar el permiso de los avisos. Vuelve a pedirlos.")
+}
+
+// mentionWords da el título y la ruta de las menciones y respuestas, en el idioma de ctx: el de quien pide la lista, como los
+// demás avisos.
+func (a *API) mentionWords(ctx context.Context) func(store.ListNoticesForUserRow) (string, string) {
+	if idioma.Actual(ctx) != idioma.EN {
+		return a.t.MentionText
+	}
+	return func(n store.ListNoticesForUserRow) (string, string) {
+		_, path := a.t.MentionText(n)
+		return notify.NoticePhrase(ctx, n.FromName, n.Kind, notify.SubjectName(ctx, n.SubjectKind, n.SubjectKey, n.SubjectKind+" "+n.SubjectKey)), path
+	}
+}
+
+// mentionRows son las menciones guardadas de user, o las últimas; ninguna si no hay con qué escribirlas.
+func (a *API) mentionRows(ctx context.Context, user uuid.UUID, saved bool) ([]store.ListNoticesForUserRow, error) {
 	if a.t.MentionText == nil {
 		return nil, nil
 	}
-	var rows []store.ListNoticesForUserRow
-	var err error
-	if saved {
-		var kept []store.ListSavedNoticesRow
-		kept, err = a.d.Q.ListSavedNotices(ctx, &c.actor.ID)
-		for _, row := range kept {
-			rows = append(rows, store.ListNoticesForUserRow(row))
-		}
-		done = true // un guardado leído sigue guardado
-	} else {
+	if !saved {
 		// Las sin leer van primero en la consulta: el tope no las deja fuera por leídas.
-		rows, err = a.d.Q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &c.actor.ID, Limit: 500})
+		return a.d.Q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &user, Limit: 500})
 	}
-	if err != nil {
-		return nil, err
+	kept, err := a.d.Q.ListSavedNotices(ctx, &user)
+	var rows []store.ListNoticesForUserRow
+	for _, row := range kept {
+		rows = append(rows, store.ListNoticesForUserRow(row))
 	}
+	return rows, err
+}
+
+// mentions son las menciones de quien llama que puede ver. El permiso se pregunta una vez por proyecto (readers, que ya
+// trae cargados los de rows).
+func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, covered func(esperapormi.Notice) bool, rows []store.ListNoticesForUserRow, done, snoozed bool) []notificationJSON {
 	base := strings.TrimRight(a.d.BaseURL, "/")
 	now := time.Now()
 	var out []notificationJSON
-	named := make([]uuid.UUID, 0, len(rows))
-	for _, n := range rows {
-		named = append(named, n.ProjectID)
+	if len(rows) == 0 {
+		return nil
 	}
-	readers.Load(ctx, c.actor, named)
+	words := a.mentionWords(ctx)
 	for _, n := range rows {
 		read := n.ReadAt.Valid
 		if read && !done || !readers.ShowsToToken(ctx, c.actor, n.Kind, &n.ProjectID, nil) {
@@ -58,7 +74,7 @@ func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, co
 		if isSnoozed && !snoozed {
 			continue
 		}
-		title, path := a.t.MentionText(n)
+		title, path := words(n)
 		if !read && !n.SavedAt.Valid && covered(esperapormi.Notice{Kind: n.Kind, Project: n.ProjectID, Href: path}) {
 			continue
 		}
@@ -74,7 +90,7 @@ func (a *API) mentions(ctx context.Context, c caller, readers *notify.Reader, co
 		}
 		out = append(out, j)
 	}
-	return out, nil
+	return out
 }
 
 // sortNotifications ordena como «Avisos»: de lo más nuevo a lo más viejo, con lo hecho al final. El id desempata para que
@@ -101,7 +117,12 @@ func (a *API) markMention(w http.ResponseWriter, r *http.Request, c caller, id u
 		return a.d.Q.GetNotice(ctx, store.GetNoticeParams{ID: id, RecipientUserID: &c.actor.ID})
 	}
 	n, err := get()
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !notify.NewReader(a.d.Q).ShowsToToken(ctx, c.actor, n.Kind, &n.ProjectID, nil) {
+	readers := notify.NewReader(a.d.Q)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !readers.ShowsToToken(ctx, c.actor, n.Kind, &n.ProjectID, nil) {
+		if readers.Unchecked() {
+			failUnchecked(w)
+			return
+		}
 		fail(w, http.StatusNotFound, "not_found", "No tienes ese aviso.")
 		return
 	}

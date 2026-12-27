@@ -53,8 +53,12 @@ func (s *Service) needAnalysis(ctx context.Context, p store.Project, pr Proposal
 			continue
 		}
 		n := MergeNeed{Key: "analysis-" + strconv.Itoa(i+1), State: NeedDone, Title: r.Name(), Detail: r.Detail}
+		n.say[0], n.say[1] = r.Label, r.DetailText // lo lee la web en su idioma (In)
 		if r.State != analysis.ThresholdPass {
 			n.State, n.Optional, n.Who = NeedMissing, !r.Blocks, "@"+pr.Author.Handle
+			if external(pr.Author.Handle) {
+				n.Who = whoLander
+			}
 			say := says(textos.RevisionAgentesUmbralEnviar)
 			if r.State == analysis.ThresholdFail {
 				say = says(textos.RevisionAgentesUmbralArreglar)

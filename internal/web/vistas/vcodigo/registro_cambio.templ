@@ -20,6 +20,22 @@ templ RunLogPanel(vm vbase.ChangeVM) {
 				}
 				{ textos.EntregaESoloMiembros.T(ctx) }
 			</p>
+			if len(vm.RunFailures) > 0 {
+				<h3 class="subtitulo">{ textos.OrgDFailedTests.T(ctx) }</h3>
+				<ul class="rutas" role="list">
+					for _, f := range vm.RunFailures[:min(len(vm.RunFailures), 20)] {
+						<li class="mono" title={ f.Test }>
+							{ f.Test }
+							if f.File != "" {
+								<span class="mut">{ f.File }:{ strconv.Itoa(f.Line) }</span>
+							}
+							if f.Flaky {
+								<span class="mut">{ textos.OrgDFlakyTag.T(ctx) }</span>
+							}
+						</li>
+					}
+				</ul>
+			}
 			<pre class="registro registro-cambio" tabindex="0" role="region" aria-label={ textos.EntregaERegistroCorrida.T(ctx) } hx-disable><code>@templ.Raw(LogHTMLIn(ctx, l.Text))</code></pre>
 		}
 	}

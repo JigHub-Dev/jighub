@@ -26,7 +26,7 @@ func (p *peticion) instalacionProbarCorreo() error {
 	}
 	if err := pintarRespuesta(p, datos, func(x prueba) {
 		for _, r := range x.Results {
-			p.di("%s %s: %s", enClaro(r.State), linea(r.Name), linea(r.Detail))
+			p.di("%s %s: %s", p.enClaro(r.State), linea(r.Name), linea(r.Detail))
 			if r.Remedy != "" {
 				p.di("  %s", linea(r.Remedy))
 			}

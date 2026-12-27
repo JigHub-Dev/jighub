@@ -30,16 +30,15 @@ func Shut(ctx context.Context, q store.Querier, org store.Organization, f *codeo
 	if err != nil {
 		return nil, err
 	}
+	users, err := accounts(ctx, q, names)
+	if err != nil {
+		return nil, err
+	}
 	var out []Unknown
 	for _, n := range names {
 		slug, team, cut := strings.Cut(strings.ToLower(n.Owner), "/")
 		if !cut {
-			u, err := antes.User(ctx, q, n.Owner)
-			switch {
-			case errors.Is(err, pgx.ErrNoRows):
-			case err != nil:
-				return nil, err
-			case !reads(ctx, u):
+			if u, found := users[slug]; found && !reads(ctx, u) {
 				out = append(out, n)
 			}
 			continue

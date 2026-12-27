@@ -67,7 +67,8 @@ func (c *Client) RequireReview(required ReviewRequired) { c.review.Store(&requir
 
 // exactRevert son los argumentos de la reversión que calcula jig sola. Con cualquier otro (una resolución puesta a mano) ya no
 // es solo deshacer.
-var exactRevert = map[string]bool{"project": true, "tx": true, "motive": true, "task": true, "notes": true, "agent": true, "human": true, "dry_run": true}
+// Confirmar un borrado grande no cambia lo que jig calcula: sigue siendo solo deshacer.
+var exactRevert = map[string]bool{"project": true, "tx": true, "motive": true, "task": true, "notes": true, "agent": true, "human": true, "dry_run": true, "allow_mass_delete": true}
 
 // entersPrincipal dice si la petición mete contenido nuevo en el tronco principal.
 func entersPrincipal(ctx context.Context, op string, args map[string]any) bool {

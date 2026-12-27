@@ -4,7 +4,12 @@
 mod common;
 
 use common::{Failing, Project, ask};
-use find_engine::{Answer, Cut, Engine, Limits, Query, Target};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use find_engine::{Answer, Cut, Engine, File, Limits, Query, Target, Total};
+use find_source::Hash;
 
 const SECRET: &str = "m/secret/";
 
@@ -72,7 +77,17 @@ fn history() -> Vec<Vec<(String, Option<Vec<u8>>)>> {
 struct Pair {
     full: Engine<Failing>,
     clean: Engine<Failing>,
-    _projects: (Project, Project),
+    projects: (Project, Project),
+    /// What `full` asked ahead.
+    asked: Arc<Mutex<HashSet<Hash>>>,
+}
+
+/// Every content that is only at hidden paths.
+fn only_hidden() -> HashSet<Hash> {
+    let visible: HashSet<Vec<u8>> =
+        history().into_iter().flatten().filter(|(p, _)| !hides(p)).filter_map(|(_, c)| c).collect();
+    let hidden = history().into_iter().flatten().filter_map(|(_, c)| c).filter(|c| !visible.contains(c));
+    hidden.map(|c| *blake3::hash(&c).as_bytes()).collect()
 }
 
 /// The same project twice, with and without the hidden files, indexed after change `indexed`.
@@ -99,29 +114,28 @@ fn pair(indexed: u32, bad: bool) -> Pair {
     let (clean, clean_index) = build(false);
     let mut source = full.source();
     if bad {
-        // Every content that is only at hidden paths.
-        let visible: std::collections::HashSet<Vec<u8>> = history()
-            .into_iter()
-            .flatten()
-            .filter(|(p, _)| !hides(p))
-            .filter_map(|(_, c)| c)
-            .collect();
-        source.bad = history()
-            .into_iter()
-            .flatten()
-            .filter_map(|(_, c)| c)
-            .filter(|c| !visible.contains(c))
-            .map(|c| *blake3::hash(&c).as_bytes())
-            .collect();
+        source.bad = only_hidden();
     }
+    let asked = source.asked.clone();
     Pair {
         full: Engine::new(full_index, source).unwrap(),
         clean: Engine::new(clean_index, clean.source()).unwrap(),
-        _projects: (full, clean),
+        projects: (full, clean),
+        asked,
     }
 }
 
 impl Pair {
+    /// The same projects, without an index.
+    fn direct(&self) -> Pair {
+        Pair {
+            full: Engine::direct(self.projects.0.source()),
+            clean: Engine::direct(self.projects.1.source()),
+            projects: (Project::new(), Project::new()),
+            asked: Default::default(),
+        }
+    }
+
     /// The answer of both, which must be the same.
     fn same(&self, query: &Query, limits: &Limits) -> Answer {
         let got = ask(&self.full, query, limits, Some(&hides)).unwrap();
@@ -169,6 +183,14 @@ fn paths(answer: &Answer) -> Vec<&str> {
 
 /// Indexed at the tip, and two changes behind.
 const INDEXED: [u32; 2] = [6, 4];
+
+#[test]
+fn nothing_hidden_is_asked_ahead() {
+    let pair = pair(6, false);
+    pair.same(&query("needle"), &Limits::default());
+    let asked = pair.asked.lock().unwrap();
+    assert!(!asked.is_empty() && asked.is_disjoint(&only_hidden()));
+}
 
 #[test]
 fn text_and_regex() {
@@ -229,7 +251,7 @@ fn renames_across_the_hidden_folder() {
         let pair = pair(indexed, false);
         let answer = pair.same(&query("needle_moves"), &Limits::default());
         assert_eq!(paths(&answer), ["n/moves.rs"]);
-        assert_eq!(answer.files[0].tx, 4);
+        assert_eq!(answer.files[0].tx, Some(4));
         assert!(pair.same(&Query { at: Some(3), ..query("needle_moves") }, &Limits::default()).files.is_empty());
         assert!(pair.same(&query("needle_leaves"), &Limits::default()).files.is_empty());
         assert_eq!(paths(&pair.same(&Query { at: Some(3), ..query("needle_leaves") }, &Limits::default())), ["z/leaves.rs"]);
@@ -302,6 +324,125 @@ fn a_hidden_content_that_cannot_be_read() {
                 pair.same(&Query { at: Some(at), ..q }, &Limits::default());
             }
         }
+    }
+}
+
+#[test]
+fn paths_all_and_none() {
+    let asked: Vec<String> = ["m/secret/key.rs", "m/secret/dup.txt", "z/dup.txt", "a/one.rs", "no/such"]
+        .map(String::from)
+        .to_vec();
+    let text = |t: &str| vec![t.to_string()];
+    for indexed in INDEXED {
+        let pair = pair(indexed, false);
+        let listed = Query { paths: asked.clone(), ..query("needle") };
+        assert_eq!(paths(&pair.same(&listed, &Limits::default())), ["a/one.rs", "z/dup.txt"]);
+        for q in [
+            listed,
+            Query { all: text("secret"), ..query("needle") },
+            Query { all: text("SHARED"), ..query("needle") },
+            Query { none: text("Secret"), ..query("needle") },
+            Query { paths: asked.clone(), all: text("fn "), ..definitions("needle") },
+        ] {
+            for limits in [
+                Limits::default(),
+                Limits { max_files: 1, ..Limits::default() },
+                Limits { max_read_bytes: 100, ..Limits::default() },
+            ] {
+                pair.pages(&q, &limits);
+            }
+        }
+    }
+}
+
+fn no_changes(files: Vec<File>) -> Vec<File> {
+    files.into_iter().map(|f| File { tx: None, ..f }).collect()
+}
+
+/// The same pages with an index or without one, but for the last changes, not told without one, and `next`: without
+/// it, more files are looked at.
+#[test]
+fn without_an_index() {
+    let d = Limits::default;
+    for indexed in INDEXED {
+        let pair = pair(indexed, false);
+        // Its projects stay with `pair`.
+        let direct = pair.direct();
+        for q in [
+            query("needle"),
+            Query { at: Some(3), ..query("needle") },
+            Query { regex: true, ..query(r"needle_\w+\(") },
+            Query { include: vec!["*.rs".into()], ..query("needle") },
+            Query { all: vec!["SHARED".into()], ..query("needle") },
+            definitions("needle"),
+            Query { word: true, case: true, at: Some(4), ..definitions("needle_moves") },
+        ] {
+            for limits in [d(), Limits { max_files: 1, ..d() }, Limits { max_lines: 2, per_file: 1, context: 1, ..d() }] {
+                let shown = |pair: &Pair| {
+                    let pages = pair.pages(&q, &limits).into_iter();
+                    pages.map(|a| (no_changes(a.files), a.cut)).collect::<Vec<_>>()
+                };
+                assert_eq!(shown(&direct), shown(&pair), "{q:?} {limits:?}");
+            }
+            // Where the read budget cuts depends on the index, not what the pages add up to.
+            let pages = direct.pages(&q, &Limits { max_read_bytes: 100, ..d() });
+            let files: Vec<_> = pages.into_iter().flat_map(|a| a.files).collect();
+            assert_eq!(files, no_changes(pair.same(&q, &d()).files), "{q:?}");
+        }
+    }
+}
+
+#[test]
+fn another_trunk() {
+    let mut project = Project::new();
+    project.land(&[
+        ("a.txt", text("needle one\n")),
+        ("b.txt", text("needle old\n")),
+        ("m/secret/key.txt", text("needle hidden\n")),
+    ]);
+    project.land(&[("c.txt", text("needle three\n"))]);
+    let index = project.index();
+    let mut trunk = project.branch("other");
+    trunk.land(&[("b.txt", text("needle new\n")), ("d.txt", text("needle four\n"))]);
+    project.land(&[("a.txt", text("needle of principal\n"))]);
+    let foreign = Engine::foreign(index, trunk.source());
+    let direct = Engine::direct(trunk.source());
+    let seen = |engine: &Engine<Failing>, at: Option<u32>| {
+        let answer = ask(engine, &Query { at, ..query("needle") }, &Limits::default(), Some(&hides)).unwrap();
+        let files = answer.files.into_iter();
+        files.map(|f| (f.path, f.tx, f.lines[0].text.clone())).collect::<Vec<_>>()
+    };
+    let file = |path: &str, line: &str| (path.to_string(), None, line.to_string());
+    let tip = [
+        file("a.txt", "needle one"),
+        file("b.txt", "needle new"),
+        file("c.txt", "needle three"),
+        file("d.txt", "needle four"),
+    ];
+    assert_eq!(seen(&foreign, None), tip);
+    assert_eq!(seen(&direct, None), tip);
+    assert_eq!(seen(&foreign, Some(1)), seen(&direct, Some(1)));
+    assert_eq!(seen(&foreign, Some(1))[1], file("b.txt", "needle old"));
+    // Out of time before looking at anything: partial, from the start.
+    let none = Limits { deadline: Duration::ZERO, ..Limits::default() };
+    let answer = ask(&direct, &query("needle"), &none, None).unwrap();
+    assert_eq!((answer.files.len(), answer.cut, answer.next), (0, Some(Cut::Time), Some(String::new())));
+}
+
+/// A file with more lines than are sent says how many it has.
+#[test]
+fn totals_of_a_long_file() {
+    let mut project = Project::new();
+    project.land(&[("long.txt", text(&"needle needle\nother\n".repeat(700)))]);
+    let index = project.index();
+    let limits = Limits { per_file: 500, max_lines: 1000, totals: true, ..Limits::default() };
+    for engine in [Engine::new(index, project.source()).unwrap(), Engine::direct(project.source())] {
+        let file = ask(&engine, &query("needle"), &limits, None).unwrap().files.remove(0);
+        assert_eq!((file.lines.len(), file.more), (500, true));
+        assert_eq!(file.total, Some(Total { lines: 700, matches: 1400 }));
+        // Cut by the page too: still the whole file.
+        let cut = ask(&engine, &query("needle"), &Limits { max_lines: 3, ..limits }, None).unwrap().files.remove(0);
+        assert_eq!((cut.lines.len(), cut.total), (3, file.total));
     }
 }
 

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"jighub/internal/terminalid"
 )
 
 func ordenesEsperaPorMi() []orden {
@@ -133,18 +135,18 @@ func (p *peticion) pintarEsperaPorMi(d esperaPorMiAPI) {
 	case p.marcas["pospuestas"]:
 		p.di("Para después: %d, con alguien parado %d.", d.Total, d.Stopped)
 	case d.Total == 0:
-		p.di("No hay nada esperando por ti.")
+		p.di("No hay nada esperando por ti. Lo dejado a medias (reparos, cambios que se piden): %s retomar (una persona añade --agente NOMBRE, el de su agente).", terminalid.Nombre)
 	default:
 		p.di("Esperan por ti: %d, con alguien parado %d.", d.Total, d.Stopped)
 	}
 	for _, it := range d.Items {
-		donde := "tu cuenta"
+		donde := p.tr("tu cuenta")
 		if it.Project != "" {
 			donde = linea(it.Org + "/" + it.Project)
 		}
 		parado := ""
 		if it.Stopped {
-			parado = "parado"
+			parado = p.tr("parado")
 		}
 		pedido := ""
 		if q := it.Request; q != nil {
@@ -156,9 +158,9 @@ func (p *peticion) pintarEsperaPorMi(d esperaPorMiAPI) {
 			if q.Project != it.Org+"/"+it.Project {
 				cual = linea(q.Project) + cual
 			}
-			pedido = "pedido " + cual + " " + linea(q.Title)
+			pedido = p.tr("pedido ") + cual + " " + linea(q.Title)
 		}
-		p.di("%s", partes(donde, parado, linea(it.Ask), pedido, desde(it.Since)))
+		p.di("%s", partes(donde, parado, linea(it.Ask), pedido, p.desdeCuando(it.Since)))
 		p.di("  Si no contestas: %s", linea(it.Unless))
 		p.di("  ref: %q", linea(it.Ref))
 		var ordenes []string
@@ -187,4 +189,12 @@ func (p *peticion) pintarEsperaPorMi(d esperaPorMiAPI) {
 	if d.Incomplete {
 		p.di("jig no contestó por algún proyecto: puede faltar algo.")
 	}
+}
+
+// desdeCuando es desde en el idioma de quien llama.
+func (p *peticion) desdeCuando(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return p.tr("desde ") + fecha(t)
 }

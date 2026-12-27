@@ -66,10 +66,10 @@ func (s *session) pinComment(ctx context.Context, in pinInput) (string, error) {
 		if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 			return "", err
 		}
-		return "Fijado quitado.", nil
+		return s.dice("Fijado quitado."), nil
 	}
 	if err := s.call(ctx, http.MethodPut, path, map[string]any{"comment_id": in.CommentID}, nil); err != nil {
 		return "", err
 	}
-	return "Fijado." + undoHint("pin_comment con remove=true lo quita"), nil
+	return s.dice("Fijado.") + s.deshacer(s.dice("pin_comment con remove=true lo quita")), nil
 }

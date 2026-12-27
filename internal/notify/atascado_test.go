@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -63,14 +64,14 @@ func TestStuckReachesTheResponsibleOfEveryAgentInTheBatch(t *testing.T) {
 		t.Fatal("publicar dos veces el mismo lote no avisa dos veces")
 	}
 	for i, want := range []int64{1, 0, 1} { // carmen administra; ana no tiene que ver; bea responde por «bea»
-		if n, _ := q.CountOpenNotifications(ctx, users[i].ID); n != want {
+		if n := dbtest.Avisos(t, q, users[i].ID); n != want {
 			t.Errorf("%s: %d avisos abiertos, quería %d", users[i].Handle, n, want)
 		}
 	}
 	// Al terminar el lote se cierra.
 	hub.Resolve(ctx, p, notify.KindStuck, "lote 9")
 	for _, u := range []store.User{users[0], users[2]} {
-		if n, _ := q.CountOpenNotifications(ctx, u.ID); n != 0 {
+		if n := dbtest.Avisos(t, q, u.ID); n != 0 {
 			t.Errorf("%s: el aviso del lote debe cerrarse al terminar", u.Handle)
 		}
 	}

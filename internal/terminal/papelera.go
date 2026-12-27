@@ -66,7 +66,7 @@ func (p *peticion) listarPapelera(ruta string) error {
 			p.di("La papelera está vacía.")
 		}
 		for _, e := range x.Data {
-			p.di("%s  %s  %s  (la quitó %s, %s)", linea(e.ID), papeleraTipos[e.Kind], linea(e.Name), linea(e.RemovedBy), linea(e.RemovedAt))
+			p.di("%s  %s  %s  (la quitó %s, %s)", linea(e.ID), p.tr(papeleraTipos[e.Kind]), linea(e.Name), linea(e.RemovedBy), linea(e.RemovedAt))
 		}
 		if x.Truncated {
 			p.di("Hay más: salen las 500 más recientes (el tope). Las anteriores salen al restaurar o eliminar alguna de estas.")
@@ -76,7 +76,7 @@ func (p *peticion) listarPapelera(ruta string) error {
 
 func (p *peticion) restaurarPapelera(ruta string) error {
 	return hecho(p, http.MethodPost, ruta, url.Values{}, map[string]any{}, func(e papeleraEntrada) {
-		p.di("Restaurado: %s %s.", papeleraTipos[e.Kind], linea(e.Name))
+		p.di("Restaurado: %s %s.", p.tr(papeleraTipos[e.Kind]), linea(e.Name))
 	})
 }
 

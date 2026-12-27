@@ -39,7 +39,7 @@ type historiaMarcador struct {
 var tipoMarcador = map[string]string{"fixed": "fijo", "moving": "móvil", "auto": "del servidor", "server": "del servidor"}
 
 func (p *peticion) marcadorLinea(m marcador) {
-	tipo := tipoMarcador[m.Kind]
+	tipo := p.tr(tipoMarcador[m.Kind])
 	if tipo == "" {
 		tipo = linea(m.Kind)
 	}
@@ -48,7 +48,7 @@ func (p *peticion) marcadorLinea(m marcador) {
 		protegido = "protegido"
 	}
 	if m.RevertedBy > 0 {
-		revertido = "revertido con @" + n10(m.RevertedBy)
+		revertido = p.tr("revertido con @") + n10(m.RevertedBy)
 	}
 	p.di("%s", partes("@"+linea(m.Name), tipo, "@"+n10(m.Tx), protegido, revertido, linea(m.CreatedBy), linea(m.Reason), linea(m.Warning)))
 }
@@ -125,7 +125,7 @@ func (p *peticion) marcadorCrear() error {
 		tipo = "moving"
 	}
 	return hecho(p, http.MethodPost, ruta, q, map[string]any{"name": nombre, "kind": tipo, "tx": tx, "reason": motivo}, func(m marcador) {
-		p.di("Creado @%s (%s) en @%s.", linea(m.Name), tipoMarcador[m.Kind], strconv.FormatUint(m.Tx, 10))
+		p.di("Creado @%s (%s) en @%s.", linea(m.Name), p.tr(tipoMarcador[m.Kind]), strconv.FormatUint(m.Tx, 10))
 	})
 }
 
@@ -182,10 +182,10 @@ func (p *peticion) marcadorHistoria() error {
 			p.di("No guarda historia.")
 		}
 		for _, e := range h.Events {
-			que := "creado en @" + n10(e.Tx)
+			que := p.tr("creado en @") + n10(e.Tx)
 			switch e.Op {
 			case "move":
-				que = "movido de @" + n10(e.From) + " a @" + n10(e.Tx)
+				que = p.tr("movido de @") + n10(e.From) + " a @" + n10(e.Tx)
 			case "delete":
 				que = "borrado"
 			}

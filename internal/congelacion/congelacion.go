@@ -264,7 +264,8 @@ func (s *Service) Freno() tokens.Freno {
 		for _, m := range found {
 			if m.stops(actor) {
 				m.noPass, m.proposals = s.PassUseless(ctx), s.ProposalsOpen(ctx)
-				return &tokens.Veto{Motivo: m.message(actor, ahora).ES(), Hasta: m.Ends, DejaPropuestas: m.proposals}, nil
+				said := m.message(actor, ahora)
+				return &tokens.Veto{Motivo: said.ES(), Dicho: said, Hasta: m.Ends, DejaPropuestas: m.proposals}, nil
 			}
 		}
 		return nil, nil

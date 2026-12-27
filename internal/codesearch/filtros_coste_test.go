@@ -34,9 +34,7 @@ func TestLanguageFiltersResolveOnce(t *testing.T) {
 		ext := []string{".h", ".go", ".c", ".md"}[i%4]
 		all[i] = File{Path: "src/pkg" + strconv.Itoa(i%100) + "/f" + strconv.Itoa(i) + ext}
 	}
-	for _, ext := range []string{".h", ".go", ".c", ".md"} {
-		Language("x" + ext) // la primera vez por extensión no es cosa de este filtro
-	}
+	Language("x.c") // armar la tabla de patrones no es cosa de este filtro
 	_, f := ParseQuery("x" + strings.Repeat(" lenguaje:h", 10))
 	if len(f.Langs) != 1 || f.TooBig {
 		t.Fatalf("sin repetidos: %+v", f)
@@ -55,6 +53,35 @@ func TestLanguageFiltersResolveOnce(t *testing.T) {
 	}
 	if n := after.Mallocs - before.Mallocs; n > 2*paths {
 		t.Errorf("filtrar %d rutas hizo %d asignaciones", paths, n)
+	}
+}
+
+// Un árbol con miles de extensiones y nombres que no se han visto nunca se filtra dentro del plazo.
+func TestLanguageFilterOnNewNamesFitsDeadline(t *testing.T) {
+	all := make([]File, 90_000)
+	for i := range all {
+		all[i] = File{Path: "d/f" + strconv.Itoa(i) + ".e" + strconv.Itoa(i%2000)}
+		if i%3 == 0 {
+			all[i] = File{Path: "d/n" + strconv.Itoa(i)}
+		}
+	}
+	all = append(all, File{Path: "d/a.c"})
+	files, _, err := Select(context.Background(), Filters{Langs: []string{"c"}}, all)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%d archivos, %v", len(files), err)
+	}
+}
+
+// El lenguaje es el de cada nombre: otro con la misma extensión visto antes no lo cambia.
+func TestLanguageDoesNotDependOnOrder(t *testing.T) {
+	all := []File{{Path: "a/notas.txt"}, {Path: "a/CMakeLists.txt"}, {Path: "a/x.c"}, {Path: "a/x.C"}}
+	files, _, err := Select(context.Background(), Filters{Langs: []string{"cmake", "c++"}}, all)
+	var got []string
+	for _, f := range files {
+		got = append(got, f.Path)
+	}
+	if err != nil || strings.Join(got, " ") != "a/CMakeLists.txt a/x.C" {
+		t.Fatalf("%q, %v", got, err)
 	}
 }
 
@@ -94,5 +121,17 @@ func TestFilterSharesSearchDeadline(t *testing.T) {
 	h.worked.Store(int64(maxSearchTime))
 	if _, _, err := Select(ctx, Filters{Langs: []string{"go"}}, []File{{Path: "a.go"}}); !errors.Is(err, ErrSlowFilter) {
 		t.Errorf("sin plazo no se filtra: %v", err)
+	}
+}
+
+// El ruido es por carpetas enteras, en la raíz o dentro; fixtures solo dentro de otra.
+func TestNoiseByWholeFolder(t *testing.T) {
+	for p, want := range map[string]bool{
+		"dist/a": true, "a/dist/b": true, "Vendor/x": true, "a/b/node_modules/c": true, "a/fixtures/b": true, "/fixtures/b": true,
+		"fixtures/b": false, "a/dist": false, "mydist/a": false, "a/vendors/b": false, "vendor": false, "": false, "go.sum": true,
+	} {
+		if IsNoise(p) != want {
+			t.Errorf("%q: %v", p, !want)
+		}
 	}
 }

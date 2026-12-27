@@ -13,6 +13,12 @@ import (
 	"jighub/internal/terminalid"
 )
 
+type relacionDelAutor struct {
+	Relation string `json:"relation"`
+	Label    string `json:"label"`
+	AgentOf  string `json:"agent_of"`
+}
+
 // quienEscribe no dice nada si no consta o no se pudo leer: la ficha sale igual. sujeto es issue o proposal.
 func (p *peticion) quienEscribe(cuenta, sujeto string, numero int) {
 	base, err := p.proyecto(0)
@@ -24,22 +30,24 @@ func (p *peticion) quienEscribe(cuenta, sujeto string, numero int) {
 		return
 	}
 	var v struct {
-		Data []struct {
-			Relation string `json:"relation"`
-			Label    string `json:"label"`
-			AgentOf  string `json:"agent_of"`
-		} `json:"data"`
+		Data []relacionDelAutor `json:"data"`
 	}
 	if json.Unmarshal(datos, &v) != nil || len(v.Data) == 0 {
 		return
 	}
-	r := v.Data[0]
+	p.diQuienEscribe(cuenta, &v.Data[0])
+}
+
+func (p *peticion) diQuienEscribe(cuenta string, r *relacionDelAutor) {
+	if cuenta == "" || r == nil {
+		return
+	}
 	var dicho []string
 	if r.Label != "" {
-		dicho = append(dicho, "en este proyecto: "+linea(r.Label))
+		dicho = append(dicho, p.tr("en este proyecto: ")+linea(p.tr(r.Label)))
 	}
 	if r.AgentOf != "" {
-		dicho = append(dicho, "agente de "+arroba(r.AgentOf))
+		dicho = append(dicho, p.tr("agente de ")+arroba(r.AgentOf))
 	}
 	if len(dicho) == 0 {
 		return

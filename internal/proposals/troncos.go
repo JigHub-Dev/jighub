@@ -540,7 +540,7 @@ func (s *Service) revisionNotes(pr Proposal) string {
 	var sb strings.Builder
 	// Sin el título: jig no se reescribe.
 	fmt.Fprintf(&sb, "Propuesta #%d de jighub\n\n", pr.Number)                                                       // idioma: no (queda en la historia de jig)
-	who := "@" + pr.Author.Handle                                                                                    // como en landNotes
+	who := mentionOf(pr.Author.Handle)                                                                               // como en landNotes
 	fmt.Fprintf(&sb, "- Autor original: %s.\n- Versión %d, hecha sobre @%d de principal.\n", who, pr.Rev, pr.BaseTx) // idioma: no (queda en la historia de jig)
 	return sb.String()
 }

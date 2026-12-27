@@ -34,7 +34,7 @@ func (p *peticion) pintarSolicitudes(s solicitudesAPI) {
 		p.di("Nadie tiene una revisión pedida en este cambio.")
 	}
 	for _, r := range s.Requests {
-		p.di("%s", partes(linea(r.ID), arroba(r.Reviewer), "pedida por "+linea(r.RequestedBy), fecha(r.RequestedAt)))
+		p.di("%s", partes(linea(r.ID), arroba(r.Reviewer), p.tr("pedida por ")+linea(r.RequestedBy), fecha(r.RequestedAt)))
 		p.cuerpo(r.Note)
 	}
 }

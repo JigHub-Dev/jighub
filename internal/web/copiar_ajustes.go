@@ -24,7 +24,7 @@ func init() {
 		g.HandleFunc("GET "+b, s.acct(s.copySettingsForm))
 		g.HandleFunc("POST "+b, s.acct(s.copySettingsRun))
 	})
-	vbase.AuditLabels[audit.ProjectSettingsCopied] = textos.ProyectoAjustesAuditCopiados.En(idioma.ES)
+	vbase.AuditText(audit.ProjectSettingsCopied, textos.ProyectoAjustesAuditCopiados)
 }
 
 func (s *Server) copier() *copiarajustes.Service {

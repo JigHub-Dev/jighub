@@ -196,7 +196,9 @@ var ProyectoBaseBEmoji = []idioma.Texto{
 	t("relief", "alivio"), t("crying", "llanto"), t("hundred", "cien"), t("alarm", "alarma"), t("recycle", "reciclar"),
 	t("wastebasket", "papelera"), t("magnifying glass", "lupa"), t("link", "enlace"), t("star", "estrella"), t("strength", "fuerza"),
 	t("handshake", "acuerdo"), t("broom", "escoba"), t("robot", "robot"), t("palette", "paleta"), t("snail", "caracol"),
-	t("turtle", "tortuga"),
+	t("turtle", "tortuga"), t("laughing", "risa"), t("shrug", "ni idea"),
+	t("pencil", "lápiz"), t("computer", "computadora"), t("cloud", "nube"), t("floppy disk", "disquete"), t("coffee", "café"),
+	t("gear", "engranaje"), t("book", "libro"), t("arrow", "flecha"), t("globe", "globo terráqueo"),
 }
 
 // mensaje
@@ -322,6 +324,7 @@ var (
 	ProyectoBaseBGlobLargo        = idioma.Nuevo2[int, int]("A path pattern allows at most %d bytes and %d folders.", "Un patrón de ruta admite hasta %d bytes y %d carpetas.")
 	ProyectoBaseBReemplazarPor    = idioma.Nuevo2[string, string]("Replace “%s” with “%s”", "Reemplazar «%s» por «%s»")
 	ProyectoBaseBQuitar           = idioma.Nuevo1[string]("Remove “%s”", "Quitar «%s»")
+	ProyectoBaseBReemplazarNota   = idioma.Nuevo3[int, int, uint64]("Find and replace: %d matches in %d files, computed on @%d.", "Buscar y reemplazar: %d coincidencias en %d archivos, calculado sobre @%d.")
 	ProyectoBaseBLoteSinTiempo    = t("There wasn’t time in this request: repeat it with the same key.", "No dio tiempo en esta petición: repítela con la misma clave.")
 	ProyectoBaseBLoteNoCabe       = t("It doesn’t fit in the number of files a batch allows: do it in another batch.", "No cabe en los archivos que admite un lote: hazlo en otro lote.")
 	ProyectoBaseBLoteMaxProyectos = t("The batch already has the maximum number of projects: do it in another batch.", "El lote ya tiene el máximo de proyectos: hazlo en otro lote.")
@@ -478,7 +481,7 @@ var (
 	ProyectoBaseBNombreProtegido    = idioma.Nuevo2[string, string]("The name @%s is protected by the pattern “%s”: only a project maintainer creates, moves or deletes it, and changes the notes and attachments of its published release. With a token, it also needs project.settings.", "El nombre @%s está protegido por el patrón «%s»: solo quien mantiene el proyecto lo crea, lo mueve o lo borra, y cambia las notas y los adjuntos de su versión publicada. Con un token, además tiene que llevar project.settings.")
 	ProyectoBaseBAgenteNoQuita      = idioma.Nuevo1[string]("An agent can add protected patterns or widen them, but not remove or narrow any, and this change drops “%s”: a person who maintains the project does that. Ask them, or send the list without relaxing any. Nothing changed.", "Un agente puede añadir patrones protegidos o ensancharlos, pero no quitar ni estrechar ninguno, y este cambio deja fuera «%s»: eso lo hace una persona que mantenga el proyecto. Pídeselo o envía la lista sin relajar ninguno. No se cambió nada.")
 	ProyectoBaseBListaCambio        = t("The list changed while you were saving it. Read it again and retry: nothing changed.", "La lista cambió mientras la guardabas. Vuelve a leerla e inténtalo otra vez: no se cambió nada.")
-	ProyectoBaseBPropositoPrincipal = t("What lands with land and what’s merged from proposals.", "Lo que entra con land y lo que se une de las propuestas.")
+	ProyectoBaseBPropositoPrincipal = t("Changes landed with jig land, plus merged proposals.", "Lo que entra con land y lo que se une de las propuestas.")
 	ProyectoBaseBCupoRango          = t("the allowance per responsible person goes from 1 to 64", "el cupo por responsable va de 1 a 64")
 	ProyectoBaseBPropositoLargo     = t("the purpose allows up to 300 characters", "el propósito admite hasta 300 caracteres")
 	ProyectoBaseBElProyecto         = t("the project", "el proyecto")

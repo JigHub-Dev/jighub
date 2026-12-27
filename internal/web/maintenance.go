@@ -8,7 +8,6 @@ import (
 	"jighub/internal/apiusage"
 	"jighub/internal/audit"
 	"jighub/internal/backoff"
-	"jighub/internal/idioma"
 	"jighub/internal/obs"
 	"jighub/internal/retencion"
 	"jighub/internal/textos"
@@ -166,5 +165,5 @@ const (
 )
 
 func init() {
-	vbase.AuditLabels[audit.RetentionChanged] = textos.ProyectoVariosAudRetencion.En(idioma.ES)
+	vbase.AuditText(audit.RetentionChanged, textos.ProyectoVariosAudRetencion)
 }

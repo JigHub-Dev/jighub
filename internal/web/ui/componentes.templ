@@ -247,8 +247,13 @@ templ Agent(agent string) {
 			// Un nombre de jig solo toma la foto de una cuenta de agente, nunca la de una persona que se llame igual.
 			@cara(agent, foto(ctx, agent, esAgente))
 		</span>
-		<span>{ NombreVisible(agent) }</span>
+		<span>{ Firma(ctx, agent) }</span>
 	</span>
+}
+
+// GitAuthor es el autor de git de un cambio importado. Sin foto: no es una cuenta de aquí, y el nombre lo dice el repositorio.
+templ GitAuthor(name string) {
+	<span title={ textos.RevisionAgentesAutoriaSegunGit.T(ctx) }>{ textos.RevisionAgentesAutoriaAutorGit.T(ctx, name) }</span>
 }
 
 // TimeEl es un <time datetime> con hora relativa y la fecha completa en el título.
@@ -274,6 +279,8 @@ type StatusProps struct {
 	Verifying  bool
 	Incident   string
 	Broken     bool // hay un incidente abierto y la franja lo dice con su frase
+	// IncidentHref lleva a la página del incidente abierto: qué cambio lo rompió, por qué se hizo y cómo deshacerlo.
+	IncidentHref string
 	Held       int  // cambios retenidos sin revertir; HeldHref lleva a donde se deciden
 	Back       int  // retenidos ya revertidos de los que volvió parte
 	HeldHref   string
@@ -281,6 +288,7 @@ type StatusProps struct {
 	SinRunner  bool // no hay ningún runner: lo que falta por probar no está en cola
 	// SinMaquinas: falta por probar y desde esta instalación no se puede conectar ninguna máquina; se explica bajo la franja.
 	SinMaquinas bool
+	SinVerde    bool // las pruebas fallan y nunca hubo verde: se explica bajo la franja
 	PollURL     string
 	Every       string
 	Events      string
@@ -363,6 +371,9 @@ templ StatusStrip(p StatusProps) {
 						} else {
 							{ p.Incident }
 						}
+						if p.IncidentHref != "" {
+							<a href={ templ.SafeURL(p.IncidentHref) }>{ textos.ProyectoVariosVerQueLoRompio.T(ctx) }</a>
+						}
 					</dd>
 				</div>
 			}
@@ -386,6 +397,9 @@ templ StatusStrip(p StatusProps) {
 		if p.Events != "" {
 			@LiveState()
 		}
+		if p.SinVerde {
+			<p class="fr-nota fr-sinverde" role="status">{ textos.SinVerdeTodavia.T(ctx) }</p>
+		}
 		if p.SinMaquinas {
 			<p class="fr-nota">{ textos.ProyectoVariosNotaSinMaquinas.T(ctx) }</p>
 		}
@@ -408,11 +422,16 @@ type TrunkRowProps struct {
 	Tx     int
 	Agent  string
 	Motive string
+	// GitAuthor, si no está vacío, va en el sitio de Agent: el autor en git de lo importado.
+	GitAuthor string
 	// Aparte va junto al autor: en un cambio unido desde una propuesta, quién la unió y quién más aportó.
 	Aparte string
 	// MotiveRich, si no es nil, pinta el motivo en lugar de Motive (con sus referencias automáticas).
 	MotiveRich templ.Component
-	Href       string
+	// Propuesta dice de qué propuesta viene un cambio unido; PropuestaHref vacío, sin enlace.
+	Propuesta     string
+	PropuestaHref string
+	Href          string
 	When       time.Time
 	Files      int
 	Declared   bool // subido con jig: sin archivos, se dice que no se publicaron
@@ -509,15 +528,24 @@ templ TrunkRow(r TrunkRowProps) {
 				</span>
 			</div>
 			<div class="via-sub">
-				@Agent(r.Agent)
+				if r.GitAuthor != "" {
+					@GitAuthor(r.GitAuthor)
+				} else {
+					@Agent(r.Agent)
+				}
 				if r.Aparte != "" {
 					<span class="mut">{ r.Aparte }</span>
 				}
+				if r.PropuestaHref != "" {
+					<a href={ templ.SafeURL(r.PropuestaHref) }>{ r.Propuesta }</a>
+				} else if r.Propuesta != "" {
+					<span class="mut">{ r.Propuesta }</span>
+				}
 				@TimeEl(r.When)
 				if r.Task != "" && r.Request != "" {
-					<a class="via-tarea" href={ templ.SafeURL(r.Request) } title={ textos.PedidoVer.T(ctx) }>{ r.Task }</a>
+					<a class="via-tarea" href={ templ.SafeURL(r.Request) } title={ textos.PedidoVer.T(ctx) }>{ textos.TareaGuardada(ctx, r.Task) }</a>
 				} else if r.Task != "" {
-					<span class="via-tarea" title={ textos.ComunTarea.T(ctx) }>{ r.Task }</span>
+					<span class="via-tarea" title={ textos.ComunTarea.T(ctx) }>{ textos.TareaGuardada(ctx, r.Task) }</span>
 				} else if r.Request != "" {
 					<a href={ templ.SafeURL(r.Request) }>{ textos.PedidoVer.T(ctx) }</a>
 				}
@@ -681,6 +709,12 @@ func flashEnlace(t string) string { _, l, _ := strings.Cut(t, FlashLinkSep); ret
 func flashEnlaceTexto(ctx context.Context, href string) string {
 	if strings.Contains(href, "/issues?q=") {
 		return textos.ProyectoVariosVerEsosIssues.T(ctx)
+	}
+	if href == "/ajustes/registro" {
+		return textos.CuentasEntrarVerRegistro.T(ctx)
+	}
+	if href == "/ajustes/dos-pasos" {
+		return textos.CuentasLlaveIrADosPasos.T(ctx)
 	}
 	if href == "/ajustes/espacio" {
 		return textos.ProyectoVariosIrAEspacio.T(ctx)

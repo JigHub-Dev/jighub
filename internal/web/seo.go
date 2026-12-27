@@ -123,7 +123,9 @@ func (s *Server) metaCode(ref vbase.ProjectRef, u *store.User, rel string, tx ui
 	version.Stats = []card.Stat{{Value: at}}
 	if social != nil {
 		version.Kind = social.GreenKind
-		version.Stats = append(version.Stats, card.Stat{Value: strconv.Itoa(social.Stars)})
+		if !social.CountsUnread {
+			version.Stats = append(version.Stats, card.Stat{Value: strconv.Itoa(social.Stars)})
+		}
 	}
 	m.Image = s.cardURL(ref.Base()+"/tarjeta.png", version)
 	return m
@@ -236,7 +238,7 @@ func (s *Server) robotsTxt(w http.ResponseWriter, r *http.Request) {
 	open, err := s.openToVisitors(r)
 	if err != nil { // sin saberlo no se invita a nadie: un 503 hace que el robot vuelva más tarde
 		s.logErr(r, err)
-		http.Error(w, "no pudimos comprobar la instalación", http.StatusServiceUnavailable)
+		http.Error(w, textos.ErrorWebNoInstalacion.T(r.Context()), http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -378,7 +380,7 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 	}
 	urls, err := s.sitemapURLs(r)
 	if err != nil {
-		http.Error(w, "no pudimos armar el mapa del sitio", http.StatusInternalServerError)
+		http.Error(w, textos.ErrorWebNoMapa.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	if len(urls) <= sitemapMax {
@@ -398,7 +400,7 @@ func (s *Server) sitemapOn(w http.ResponseWriter, r *http.Request) bool {
 	open, err := s.openToVisitors(r)
 	if err != nil {
 		s.logErr(r, err)
-		http.Error(w, "no pudimos armar el mapa del sitio", http.StatusServiceUnavailable)
+		http.Error(w, textos.ErrorWebNoMapa.T(r.Context()), http.StatusServiceUnavailable)
 		return false
 	}
 	if !open {
@@ -430,7 +432,7 @@ func (s *Server) sitemapPart(w http.ResponseWriter, r *http.Request) {
 	}
 	urls, err := s.sitemapURLs(r)
 	if err != nil {
-		http.Error(w, "no pudimos armar el mapa del sitio", http.StatusInternalServerError)
+		http.Error(w, textos.ErrorWebNoMapa.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	if (n-1)*sitemapMax >= len(urls) || len(urls) <= sitemapMax {

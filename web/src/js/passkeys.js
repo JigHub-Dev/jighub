@@ -58,6 +58,8 @@ import { tx } from './idioma.js'
     if (err && err.name === "NotAllowedError") return tx("Verification was canceled or timed out. Try again.", "Se canceló o venció la verificación. Vuelve a intentarlo.");
     if (err && err.name === "InvalidStateError") return tx("That passkey is already registered.", "Esa passkey ya está registrada.");
     if (err && err.name === "SecurityError") return tx("The browser doesn’t allow passkeys at this address: open jighub at the address set in JIGHUB_BASE_URL.", "El navegador no permite passkeys en esta dirección: abre jighub con la dirección configurada en JIGHUB_BASE_URL.");
+    // Lo que no es un Error nuestro lo escribe el navegador: en inglés y en sus términos.
+    if (err && err.name && err.name !== "Error") return tx("The browser couldn’t complete the passkey. Try again, or use another browser or device.", "El navegador no pudo completar la passkey. Vuelve a intentarlo o usa otro navegador o dispositivo.");
     const m = err && err.message ? err.message : tx("The passkey couldn’t be completed.", "No se pudo completar la passkey.");
     return m.charAt(0).toUpperCase() + m.slice(1) + (/[.!?…]$/.test(m) ? "" : ".");
   }
@@ -67,7 +69,7 @@ import { tx } from './idioma.js'
   async function registro(form) {
     const el = form.elements;
     const val = (n) => (el[n] ? el[n].value : "");
-    const opts = await post(form.dataset.inicio || "/registro/inicio", { handle: val("handle"), display_name: val("display_name") });
+    const opts = await post(form.dataset.inicio || "/registro/inicio", { handle: val("handle"), display_name: val("display_name"), codigo: val("codigo") });
     const cred = await navigator.credentials.create({ publicKey: prepareCreate(opts.publicKey) });
     let fin = form.dataset.fin || "/registro/fin";
     if (val("nombre")) fin += "?nombre=" + encodeURIComponent(val("nombre"));

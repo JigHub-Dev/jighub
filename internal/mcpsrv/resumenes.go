@@ -221,7 +221,7 @@ func (s *session) publishSummary(ctx context.Context, in summaryPublishInput) (s
 	if err := s.call(ctx, http.MethodPut, path, map[string]any{"body": in.Body, "read_at": in.ReadAt}, nil); err != nil {
 		return "", err
 	}
-	return "Publicado." + undoHint("delete_summary lo borra"), nil
+	return s.dice("Publicado.") + s.deshacer(s.dice("delete_summary lo borra")), nil
 }
 
 func (s *session) deleteSummary(ctx context.Context, in summaryRefInput) (string, error) {
@@ -232,7 +232,7 @@ func (s *session) deleteSummary(ctx context.Context, in summaryRefInput) (string
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Borrado.", nil
+	return s.dice("Borrado."), nil
 }
 
 func (s *session) requestSummary(ctx context.Context, in summaryAskInput) (string, error) {

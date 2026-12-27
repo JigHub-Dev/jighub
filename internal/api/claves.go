@@ -40,6 +40,13 @@ type secretJSON struct {
 	URL      string     `json:"url"`
 }
 
+type secretListJSON struct {
+	Data       []secretJSON `json:"data"`
+	NextCursor *string      `json:"next_cursor"`
+	// Truncated: hay más de las que se pueden listar; `state`, `path` o `tx` acotan la lista.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
 type secretStateIn struct {
 	State string `json:"state"` // open | false_positive | rotated
 }
@@ -117,19 +124,21 @@ func (a *API) secretList(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	rows, err := a.d.Q.ListLeakedSecrets(r.Context(), store.ListLeakedSecretsParams{ProjectID: p.ID, State: state, Path: path, Tx: int64(tx), MaxRows: claves.MaxList})
+	rows, err := a.d.Q.ListLeakedSecrets(r.Context(), store.ListLeakedSecretsParams{ProjectID: p.ID, State: state, Path: path, Tx: int64(tx), MaxRows: claves.MaxList + 1}) // una de más dice si se recorta
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer los hallazgos.")
 		return
 	}
 	base := a.d.BaseURL + "/" + org.Slug + "/" + p.Slug
+	truncated := len(rows) > claves.MaxList
+	rows = rows[:min(len(rows), claves.MaxList)]
 	out := make([]secretJSON, 0, len(rows))
 	for _, f := range rows {
 		out = append(out, secretView(base, store.LeakedSecret{ID: f.ID, Rule: f.Rule, Path: f.Path, Line: f.Line, Tx: f.Tx, Trunk: f.Trunk, Agent: f.Agent,
 			Human: f.Human, Hint: f.Hint, State: f.State, StateAt: f.StateAt, FoundAt: f.FoundAt}, f.StateByHandle))
 	}
 	if pg, good := paginate(w, r, out, func(s secretJSON) string { return s.ID }, seqKey); good {
-		ok(w, pg)
+		ok(w, secretListJSON{Data: pg.Data, NextCursor: pg.NextCursor, Truncated: truncated})
 	}
 }
 

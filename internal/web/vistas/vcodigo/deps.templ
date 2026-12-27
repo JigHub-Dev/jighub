@@ -31,7 +31,9 @@ templ DepsPageView(vm DepsVM) {
 				</div>
 			</header>
 			if len(vm.State.Files) == 0 && len(vm.Rows) == 0 && vm.Query == "" && vm.Ecosystem == "" && vm.File == "" && vm.License == "" {
-				if !vm.State.Computed {
+				if !vm.State.Computed && vm.State.Archived {
+					@ui.EmptyState(textos.CodigoAnalisisSinCalcularArch.T(ctx), textos.CodigoAnalisisArchSinDatos.T(ctx), nil)
+				} else if !vm.State.Computed {
 					@ui.EmptyState(textos.CodigoAnalisisSinCalcular.T(ctx), textos.CodigoAnalisisSegundoPlano.T(ctx), nil)
 				} else {
 					@ui.EmptyState(textos.CodigoAnalisisSinArchivosDeps.T(ctx), textos.CodigoAnalisisQueArchivos.T(ctx), nil)
@@ -76,17 +78,21 @@ templ depsSBOMAt(vm DepsVM) {
 // depsBase dice con qué base se comparó, o que no hay ninguna.
 templ depsBase(vm DepsVM) {
 	if len(vm.State.Missing) > 0 {
-		if vm.OSVOff {
+		if vm.State.Archived {
+			@ui.Flash("aviso", textos.CodigoAnalisisArchSinRevisar.T(ctx, strings.Join(vm.State.Missing, ", ")))
+		} else if vm.OSVOff {
 			@ui.Flash("aviso", textos.CodigoAnalisisSinBaseApagada.T(ctx, strings.Join(vm.State.Missing, ", ")))
 		} else {
 			@ui.Flash("aviso", textos.CodigoAnalisisAunSinRevisar.T(ctx, strings.Join(vm.State.Missing, ", ")))
 		}
-	} else if len(vm.State.Database) == 0 && vm.OSVOff {
+	} else if len(vm.State.Database) == 0 && vm.OSVOff && !vm.State.Archived {
 		@ui.Flash("aviso", textos.CodigoAnalisisSinBase.T(ctx))
 	}
 	if len(vm.State.Database) > 0 {
 		<p class="mut">
-			if vm.OSVOff {
+			if vm.State.Archived {
+				{ textos.CodigoAnalisisArchBaseDe.T(ctx) }{ " " }
+			} else if vm.OSVOff {
 				{ textos.CodigoAnalisisComparaCon.T(ctx) }{ " " }
 			} else {
 				{ textos.CodigoAnalisisBaseDe.T(ctx) }{ " " }
@@ -140,6 +146,7 @@ templ depsAlerts(vm DepsVM) {
 											<details class="editor">
 												<summary class="btn btn-fantasma btn-pequeno" aria-label={ textos.CodigoAnalisisDescartarDep.T(ctx, a.VulnID, a.Name) }><span>{ textos.CodigoAnalisisDescartar.T(ctx) }</span></summary>
 												<form class="form-com" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/dependencias/" + a.ID.String() + "/descartar") }>
+													<button type="submit" disabled hidden></button>
 													@ui.TextInput(ui.FieldProps{ID: "motivo-" + a.ID.String(), Name: "motivo", Label: textos.ComunMotivo.T(ctx), Required: true})
 													@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoAnalisisDescartarAviso.T(ctx), Type: "submit", Small: true})
 												</form>

@@ -32,8 +32,8 @@ import (
 )
 
 func init() {
-	flashTexts["adjunto-subido"] = [2]string{"ok", "Adjunto guardado."}
-	flashTexts["adjunto-borrado"] = [2]string{"ok", "Adjunto borrado."}
+	flashAdd("adjunto-subido", "ok", textos.EnjambreParteFlashAdjunto)
+	flashAdd("adjunto-borrado", "ok", textos.EnjambreParteFlashAdjuntoBorrado)
 }
 
 // uploadBodyKey guarda en el contexto el cuerpo de la subida con su tope propio: `writer` lo envuelve con el de 256 KiB, que nunca se

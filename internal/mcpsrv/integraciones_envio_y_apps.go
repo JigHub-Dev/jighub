@@ -33,7 +33,7 @@ type listAppsInput struct {
 }
 
 func registerPushMirrorAndApps(srv *mcp.Server, s *session) {
-	add(srv, "push_mirror", "Envío a un git externo", "Estado del envío del proyecto a un repositorio git externo: último cambio enviado y último error; con retry, lo envía ya. Pide project.settings.", false, s.pushMirror)
+	add(srv, "push_mirror", "Envío a un git externo", "Estado del envío del proyecto a un repositorio git externo: último cambio enviado, último error, próximo reintento y etiquetas de versión sin poner con su porqué; con retry, lo envía ya. Pide project.settings.", false, s.pushMirror)
 	add(srv, "list_apps", "Aplicaciones", "El directorio de aplicaciones, la ficha o el uso de una (app), las de tu cuenta (mine) o las de una organización (org). Instalarlas o quitarlas es en la web.", true, s.listApps)
 }
 
@@ -47,39 +47,78 @@ func (s *session) pushMirror(ctx context.Context, in pushMirrorInput) (string, e
 		if err := s.post(ctx, base+"/retry", nil, nil); err != nil {
 			return "", err
 		}
-		return "Pedido el envío. Mira cómo fue con push_mirror sin retry.", nil
+		return s.dice("Pedido el envío. Mira cómo fue con push_mirror sin retry."), nil
 	}
 	var m struct {
-		Configured bool       `json:"configured"`
-		Available  bool       `json:"available"`
-		URL        string     `json:"url"`
-		Branch     string     `json:"branch"`
-		Status     string     `json:"status"`
-		Reason     string     `json:"reason"`
-		LastChange int64      `json:"last_change"`
-		LastSentAt *time.Time `json:"last_sent_at"`
-		LastError  string     `json:"last_error"`
+		Configured        bool       `json:"configured"`
+		Available         bool       `json:"available"`
+		URL               string     `json:"url"`
+		Branch            string     `json:"branch"`
+		Status            string     `json:"status"`
+		Reason            string     `json:"reason"`
+		LastChange        int64      `json:"last_change"`
+		LastSentAt        *time.Time `json:"last_sent_at"`
+		LastError         string     `json:"last_error"`
+		UnavailableReason string     `json:"unavailable_reason"`
+		Sending           bool       `json:"sending"`
+		Notice            string     `json:"notice"`
+		NextRetryAt       *time.Time `json:"next_retry_at"`
+		LastCommit        string     `json:"last_commit"`
+		SkippedTags       []struct {
+			Tag     string `json:"tag"`
+			Message string `json:"message"`
+		} `json:"skipped_tags"`
+		SkippedTagsMore int `json:"skipped_tags_more"`
 	}
 	if err := s.get(ctx, base, &m); err != nil {
 		return "", err
 	}
+	t := newText(ctx, textInput{})
 	if !m.Configured {
 		if m.Available {
-			return "No hay envío a git. Lo configura una persona en la web, en los ajustes del proyecto.", nil
+			return s.dice("No hay envío a git. Lo configura una persona en la web, en los ajustes del proyecto."), nil
 		}
-		return "No hay envío a git, y aquí no se puede configurar.", nil
+		t.line("%s", s.dice("No hay envío a git, y aquí no se puede configurar."))
+		if m.UnavailableReason != "" {
+			t.line("%s", t.inline(m.UnavailableReason, 500))
+		}
+		return t.finish(), nil
 	}
-	t := newText(ctx, textInput{})
-	state := "activo"
-	if m.Status == "paused" {
-		state = "parado: " + t.inline(m.Reason, 300)
+	state := s.dice("activo")
+	switch {
+	case m.Status == "paused":
+		state = s.dice("parado: ") + t.inline(m.Reason, 300)
+	case m.Sending:
+		state = s.dice("enviando")
 	}
-	t.line("%s · rama %s · %s", t.inline(m.URL, 300), t.inline(m.Branch, 100), state)
+	t.line(s.dice("%s · rama %s · %s"), t.inline(m.URL, 300), t.inline(m.Branch, 100), state)
 	if m.LastSentAt != nil {
-		t.line("Último envío: @%d, %s.", m.LastChange, day(*m.LastSentAt))
+		t.line(s.dice("Último envío: @%d, %s."), m.LastChange, day(*m.LastSentAt))
+	} else {
+		t.line("%s", s.dice("Todavía no se ha enviado nada."))
+	}
+	for _, l := range []string{m.UnavailableReason, m.Notice} {
+		if l != "" {
+			t.line("%s", t.inline(l, 500))
+		}
 	}
 	if m.LastError != "" {
-		t.line("Último error: %s", t.inline(m.LastError, 500))
+		t.line(s.dice("Último error: %s"), t.inline(m.LastError, 500))
+	}
+	if m.NextRetryAt != nil {
+		t.line(s.dice("Próximo intento automático: %s."), day(*m.NextRetryAt))
+	}
+	if m.LastCommit != "" {
+		t.line(s.dice("Último commit enviado: %s"), t.inline(m.LastCommit, 80))
+	}
+	if len(m.SkippedTags) > 0 {
+		t.line("%s", s.dice("Etiquetas de versión sin poner en el destino:"))
+		for _, x := range m.SkippedTags {
+			t.line("- %s: %s", t.inline(x.Tag, 200), t.inline(x.Message, 500))
+		}
+		if m.SkippedTagsMore > 0 {
+			t.line(s.dice("Y %d más."), m.SkippedTagsMore)
+		}
 	}
 	return t.finish(), nil
 }

@@ -64,7 +64,7 @@ func (p *peticion) issueExportacion() error {
 		return err
 	}
 	return leer(p, ruta, nil, func(x exportacionIssues) {
-		p.di("%s  %s  %s  %d issues, %d comentarios, %d bytes %s", linea(x.ID), enClaraF(x.State), fecha(x.CreatedAt), x.Issues, x.Comments, x.Bytes, linea(x.Error))
+		p.di("%s  %s  %s  %d issues, %d comentarios, %d bytes %s", linea(x.ID), p.enClaraF(x.State), fecha(x.CreatedAt), x.Issues, x.Comments, x.Bytes, linea(x.Error))
 	})
 }
 
@@ -83,7 +83,7 @@ func (p *peticion) issueExportacionBajar() error {
 	var bajada error
 	err = leer(p, ruta, nil, func(x exportacionIssues) {
 		if x.State != "ready" {
-			bajada = fallo(salidaNoExiste, "Esa exportación no está lista: "+enClaraF(x.State)+" "+linea(x.Error))
+			bajada = fallo(salidaNoExiste, "Esa exportación no está lista: "+p.enClaraF(x.State)+" "+linea(x.Error))
 			return
 		}
 		// El nombre lo arma jh: el del servidor no decide dónde se escribe.

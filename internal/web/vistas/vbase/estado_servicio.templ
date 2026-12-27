@@ -23,10 +23,10 @@ templ statusIncident(in estado.Incident) {
 		if in.Part != "" {
 			{ statusPartName(ctx, in.Part) } ·
 		}
-		{ textos.ComunidadPortalEstadoIncidenteAbierto.T(ctx) }
+		{ textos.ComunidadPortalEstadoIncidenteAbierto.T(ctx) + " " }
 		@ui.TimeEl(in.Opened)
 		if !in.Closed.IsZero() {
-			{ textos.ComunidadPortalEstadoIncidenteCerrado.T(ctx) }
+			{ textos.ComunidadPortalEstadoIncidenteCerrado.T(ctx) + " " }
 			@ui.TimeEl(in.Closed)
 		}
 	</p>
@@ -52,7 +52,7 @@ templ StatusPage(vm ServiceStatusVM) {
 					<p>
 						@ui.Pill(kind, text)
 						<span class="mut">
-							{ textos.ComunidadPortalEstadoComprobado.T(ctx) }
+							{ textos.ComunidadPortalEstadoComprobado.T(ctx) + " " }
 							@ui.TimeEl(vm.Snap.At)
 						</span>
 					</p>
@@ -136,6 +136,7 @@ templ AdminStatusPage(vm ServiceStatusAdminVM) {
 				<h2 id="ea-abrir-t">{ textos.ComunidadPortalEstadoAbrirUno.T(ctx) }</h2>
 				<p class="mut">{ textos.ComunidadPortalEstadoCualquiera.T(ctx) }</p>
 				<form class="form" method="post" action={ templ.SafeURL(StatusAdminPath + "/incidentes") }>
+					<button type="submit" disabled hidden></button>
 					@ui.TextInput(ui.FieldProps{ID: "titulo", Label: textos.ComunTitulo.T(ctx), Required: true})
 					@ui.Field(ui.FieldProps{ID: "parte", Label: textos.ComunidadPortalEstadoParte.T(ctx)}) {
 						<select class="entrada" id="parte" name="parte">

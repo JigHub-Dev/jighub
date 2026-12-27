@@ -77,9 +77,9 @@ templ periodBody(vm PeriodVM) {
 					<li class="fila">
 						<div class="fila-id">
 							<div>
-								<b><a href={ templ.SafeURL(vm.Ref.Base() + "/cambio/" + strconv.FormatInt(c.Tx, 10)) }>{ AtTx(c.Tx) }</a> { c.Motive }</b>
+								<b><a href={ templ.SafeURL(vm.Ref.Base() + "/cambio/" + strconv.FormatInt(c.Tx, 10)) }>{ AtTx(c.Tx) }</a> { textos.MotivoGuardado(ctx, c.Motive) }</b>
 								if c.Task != "" {
-									<small>{ c.Task }</small>
+									<small>{ textos.TareaGuardada(ctx, c.Task) }</small>
 								}
 							</div>
 						</div>

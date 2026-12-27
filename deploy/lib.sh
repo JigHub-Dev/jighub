@@ -36,7 +36,10 @@ esperar_listo() {
   port="$(env_get JIGHUB_PORT 8080)"
   until curl -fsS --noproxy '*' -m 3 "http://${host}:${port}/listo" >/dev/null 2>&1; do
     tries=$((tries + 3))
-    if [ "$tries" -ge "$max" ]; then echo "jighub no quedó listo en ${max}s: mira «docker compose logs jighub jigd»" >&2; return 1; fi
+    if [ "$tries" -ge "$max" ]; then
+      echo "jighub no quedó listo en ${max}s: «curl http://${host}:${port}/listo» dice qué falta; mira «docker compose ps» y «docker compose logs db jighub jigd»" >&2
+      return 1
+    fi
     sleep 3
   done
 }
@@ -61,9 +64,111 @@ exigir_forma_de_entrar() {
   # Un SSO ya puesto en la base también vale; sin base en marcha no hay ninguno que contar.
   n="$(dc exec -T db psql -U jighub -d jighub -Atc "select count(*) from sso_connections where state = 'active'" 2>/dev/null || true)"
   [[ "$n" =~ ^[1-9][0-9]*$ ]] && return 0
-  echo "La dirección es una IP ($base) y no hay proveedor para entrar: sin passkeys nadie podría y jighub no arranca. No se cambió nada." >&2
+  echo "La dirección es una IP ($base) y no hay proveedor para entrar: sin passkeys nadie podría y jighub no arranca. No se construyó ni se arrancó nada." >&2
   echo "Dos salidas, en .env: un nombre en JIGHUB_BASE_URL (https://equipo.local o un dominio interno) o un proveedor, JIGHUB_GITHUB_CLIENT_ID y JIGHUB_GITHUB_CLIENT_SECRET (Google no admite direcciones IP)." >&2
   return 1
+}
+
+# Comprobaciones de antes de tocar nada: dicen qué pasa y qué hacer.
+
+exigir_docker() {
+  local version
+  docker_cmd version --format '{{.Server.Version}}' >/dev/null 2>&1 || {
+    docker_cmd version >/dev/null || true # que se vea su error
+    echo "Docker no contesta. Arráncalo (sudo systemctl start docker, Docker Desktop o limactl start docker); si dice «permission denied», mete tu usuario en el grupo docker y vuelve a entrar. No se cambió nada." >&2
+    return 1
+  }
+  version="$(dc version --short 2>/dev/null)" || {
+    echo "Falta Docker Compose v2 («docker compose», sin guion): instala docker-compose-plugin. No se cambió nada." >&2
+    return 1
+  }
+  case "${version#v}" in
+    1.* | 2.0.* | 2.1.0) echo "Docker Compose $version es viejo: hace falta 2.1.1 o posterior. Actualiza docker-compose-plugin. No se cambió nada." >&2; return 1 ;;
+  esac
+}
+
+exigir_curl() {
+  command -v curl >/dev/null 2>&1 || { echo "Falta curl, con el que se comprueba que jighub arrancó: instálalo y repite. No se cambió nada." >&2; return 1; }
+}
+
+# Para construir: Docker Engine 23 o posterior (17 a 22 son versiones viejas de Docker) y buildx.
+exigir_para_construir() {
+  local version
+  version="$(docker_cmd version --format '{{.Server.Version}}' 2>/dev/null)" || version=""
+  case "${version%%.*}" in
+    17 | 18 | 19 | 20 | 21 | 22) echo "Docker Engine $version es viejo: hace falta el 23 o posterior. Actualízalo. No se cambió nada." >&2; return 1 ;;
+  esac
+  docker_cmd buildx version >/dev/null 2>&1 ||
+    { echo "Falta buildx, con el que se construyen las imágenes: instala docker-buildx-plugin. No se cambió nada." >&2; return 1; }
+}
+
+# exigir_sitio <GB>: donde Docker guarda sus cosas. Si está dentro de una máquina virtual no se ve desde aquí y no se mira.
+exigir_sitio() {
+  local gb="${JIGHUB_MIN_LIBRE_GB:-$1}" dir libre
+  dir="$(docker_cmd info --format '{{.DockerRootDir}}' 2>/dev/null)" || return 0
+  [ -n "$dir" ] && [ -d "$dir" ] || return 0
+  libre="$(df -Pk "$dir" 2>/dev/null | awk 'NR == 2 { print $4 }')" || return 0
+  [[ "$libre" =~ ^[0-9]+$ && "$gb" =~ ^[0-9]+$ ]] || return 0
+  [ "$libre" -ge $((gb * 1024 * 1024)) ] && return 0
+  echo "Poco sitio en $dir: quedan $((libre / 1024 / 1024)) GB y hacen falta unos $gb. Libera («docker builder prune», «docker image prune») o amplía el disco. Con JIGHUB_MIN_LIBRE_GB=0 delante no se mira. No se cambió nada." >&2
+  return 1
+}
+
+# .env con los tres secretos que compose exige. No enseña ningún valor.
+exigir_env() {
+  local v faltan=""
+  for v in POSTGRES_PASSWORD S3_SECRET_KEY JIGHUB_SECRET_KEY; do [ -n "$(env_get "$v")" ] || faltan="$faltan $v"; done
+  [ -n "$faltan" ] || return 0
+  if [ ! -f "$ROOT/.env" ]; then
+    echo "No hay .env en $ROOT. Si jighub ya está instalado, copia aquí el .env (y docker-compose.override.yml) de esa instalación; si no, empieza con deploy/instalar.sh. No se cambió nada." >&2
+  else
+    echo "Al .env le falta:$faltan. Si jighub ya arrancó alguna vez, repón los valores de tu copia de .env (unos nuevos no abren la base ni las claves); si nunca arrancó, borra .env y corre deploy/instalar.sh. No se cambió nada." >&2
+  fi
+  return 1
+}
+
+# ¿Alguna imagen se construye aquí? ¿Falta una de las que se construyen aquí?
+construye_aqui() {
+  local s
+  for s in jighub jigd backup; do [[ "$(imagen "$s")" != localhost/* ]] || return 0; done
+  return 1
+}
+falta_imagen() { # jighub|jigd|backup
+  local img
+  img="$(imagen "$1")"
+  [[ "$img" == localhost/* ]] && ! docker_cmd image inspect "$img" >/dev/null 2>&1
+}
+
+# Para construir jigd hace falta su código: JIG_SRC o un jig en esta máquina (jighubd lo baja con git).
+exigir_codigo_de_jig() {
+  [ "${JIGHUB_MOTOR:-jigd}" = jigd ] || return 0
+  [ -z "${JIG_SRC:-}" ] || return 0
+  command -v "${JIG_BIN:-jig}" >/dev/null 2>&1 || [ -x "$HOME/.jig/bin/jig" ] || {
+    echo "Para construir jigd hace falta su código: pon delante JIG_SRC=/ruta/completa a una copia de https://github.com/jighub-dev/jig, o en JIGD_IMAGE una imagen ya hecha. No se cambió nada." >&2
+    return 1
+  }
+}
+
+# Los puertos que se publican, libres o ya de esta instalación.
+exigir_puertos() {
+  local fila servicio var puerto host
+  for fila in "jighub JIGHUB 8080" "jigd JIGD 7080" "s3 S3_CONSOLE 9001"; do
+    read -r servicio var puerto <<<"$fila"
+    puerto="$(env_get "${var}_PORT" "$puerto")"
+    host="$(env_get "${var}_BIND" 127.0.0.1)"
+    case "$host" in 0.0.0.0) host=127.0.0.1 ;; ::|'[::]') host=::1 ;; \[*\]) host="${host#?}"; host="${host%?}" ;; esac
+    (exec 3<>"/dev/tcp/$host/$puerto") 2>/dev/null || continue
+    [ -z "$(dc ps -q "$servicio" 2>/dev/null)" ] || continue
+    echo "El puerto $puerto (${servicio}) ya está ocupado por otro programa. No se cambió nada." >&2
+    if [ -f "$ROOT/.env" ]; then
+      echo "Cambia ${var}_PORT en .env (si es el de jighub, también el puerto de JIGHUB_BASE_URL) o para ese programa, y repite." >&2
+    elif [ "$servicio" = jighub ]; then
+      echo "Repite con otro puerto: deploy/instalar.sh --port 18080 --url http://localhost:18080" >&2
+    else
+      echo "Repite con otro puerto delante: ${var}_PORT=1$puerto deploy/instalar.sh" >&2
+    fi
+    return 1
+  done
 }
 
 # Imágenes de jighub, jigd y los respaldos. Las locales (`localhost/…`) se construyen aquí: ningún registro público sirve ese
@@ -89,6 +194,11 @@ preparar_imagenes() {
       *) if [ "${1:-}" = siempre ] || ! docker_cmd image inspect "$img" >/dev/null 2>&1; then docker_cmd pull "$img"; fi ;;
     esac
   done
+  # Lo que dirá `jighub version` si nadie puso JIGHUB_VERSION: la etiqueta de git de esta carpeta (dentro de la imagen no hay git).
+  if [ -e .git ]; then
+    JIGHUB_VERSION_ARBOL="$(git describe --tags --always --match 'v[0-9]*' 2>/dev/null || true)"
+    export JIGHUB_VERSION_ARBOL
+  fi
   [ ${#construir[@]} -eq 0 ] || dc build "${construir[@]}"
 }
 

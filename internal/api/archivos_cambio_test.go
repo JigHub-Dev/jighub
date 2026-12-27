@@ -70,3 +70,27 @@ func TestArchivosDeUnCambioGrandePaginados(t *testing.T) {
 		t.Fatalf("cursor ajeno: %d %v", code, obj)
 	}
 }
+
+// Un renombre es un archivo, como en `…/diff`: `show` de jig lo da como un alta y una baja.
+func TestRenombreDeUnCambioCuentaUnaVez(t *testing.T) {
+	f := setup(t)
+	f.a.SetTools(api.Tools{Conv: conv.New(f.pool, f.q), JD: fakeJigd(t, func(op string, args map[string]any) (any, string) {
+		switch op {
+		case "show":
+			return map[string]any{"tx": 1, "parent": 0, "agent": "claude-ana", "kind": map[string]any{"type": "land"}, "files": 3, "motive": "mueve",
+				"links":   map[string]any{"in": []any{}, "out": []any{}},
+				"changes": []any{map[string]any{"op": "delete", "path": "a.go"}, map[string]any{"op": "add", "path": "b.go", "size": 7}, map[string]any{"op": "modify", "path": "c.go", "size": 3}}}, ""
+		case "diff":
+			return map[string]any{"files": []any{map[string]any{"path": "b.go", "old_path": "a.go", "op": "rename"}, map[string]any{"path": "c.go", "op": "modify"}}, "stat_only": true}, ""
+		}
+		return nil, "InvalidArgument"
+	})})
+	code, obj, _, _ := f.get("/api/v1/projects/acme/abierto/changes/1", "")
+	files, _ := obj["changed_files"].([]any)
+	if code != 200 || obj["files"].(float64) != 2 || len(files) != 2 || obj["next_cursor"] != nil {
+		t.Fatalf("%d %v", code, obj)
+	}
+	if c := files[0].(map[string]any); c["op"] != "rename" || c["path"] != "b.go" || c["old_path"] != "a.go" || c["size"].(float64) != 7 {
+		t.Fatalf("renombre: %v", c)
+	}
+}

@@ -5,8 +5,11 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
@@ -59,9 +62,11 @@ func (a *API) standardsOf(ctx context.Context, c caller, com *community.Service,
 			return nil, err
 		}
 	}
-	if f, err := a.d.Q.GetProjectFacets(ctx, p.ID); err == nil {
-		in.License = f.License
+	f, err := a.d.Q.GetProjectFacets(ctx, p.ID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err // sin ella diría que falta la licencia
 	}
+	in.License = f.License
 	return community.StandardsOf(in), nil
 }
 
@@ -87,7 +92,7 @@ func (a *API) communityHealth(w http.ResponseWriter, r *http.Request, c caller) 
 	}
 	out := communityHealthJSON{Standards: []healthItemJSON{}}
 	for _, s := range list {
-		item := healthItemJSON{Key: s.Key, Label: s.Label, Help: s.Help, Done: s.Done, Inherited: s.Inherited, Detail: s.Detail}
+		item := healthItemJSON{Key: s.Key, Label: said(w, s.Label), Help: said(w, s.Help), Done: s.Done, Inherited: s.Inherited, Detail: said(w, s.Detail)}
 		if !s.Done {
 			item.AddAt, item.Setting = community.StandardPath(s.Key), s.Setting
 			item.Template, _ = community.StarterText(s.Key, p.Name)

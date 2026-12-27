@@ -149,27 +149,27 @@ func (s *session) updateRelease(ctx context.Context, in releaseUpdateInput) (str
 		if err := s.call(ctx, http.MethodPut, path+"/withdrawn", map[string]any{"reason": why}, nil); err != nil {
 			return "", err
 		}
-		return "Retirada la versión " + in.Tag + " de " + in.Project + ": se sigue pudiendo bajar, con su aviso.", nil
+		return s.dice("Retirada la versión ") + in.Tag + s.dice(" de ") + in.Project + s.dice(": se sigue pudiendo bajar, con su aviso."), nil
 	case in.Restore:
 		if err := s.call(ctx, http.MethodDelete, path+"/withdrawn", nil, nil); err != nil {
 			return "", err
 		}
-		return "La versión " + in.Tag + " de " + in.Project + " vuelve a ofrecerse.", nil
+		return s.dice("La versión ") + in.Tag + s.dice(" de ") + in.Project + s.dice(" vuelve a ofrecerse."), nil
 	case at != "":
 		if err := s.call(ctx, http.MethodPut, path+"/schedule", map[string]any{"publish_at": at, "close_milestone": in.CloseAtTime}, nil); err != nil {
 			return "", err
 		}
-		return "El borrador " + in.Tag + " de " + in.Project + " se publicará solo a las " + at + " si entonces todavía puedes publicarlo.", nil
+		return s.dice("El borrador ") + in.Tag + s.dice(" de ") + in.Project + s.dice(" se publicará solo a las ") + at + s.dice(" si entonces todavía puedes publicarlo."), nil
 	case in.Unschedule:
 		if err := s.call(ctx, http.MethodDelete, path+"/schedule", nil, nil); err != nil {
 			return "", err
 		}
-		return "Cancelada la publicación programada de " + in.Tag + " de " + in.Project + ".", nil
+		return s.dice("Cancelada la publicación programada de ") + in.Tag + s.dice(" de ") + in.Project + ".", nil
 	case in.Delete:
 		if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 			return "", err
 		}
-		return "Borrado el borrador " + in.Tag + " de " + in.Project + ".", nil
+		return s.dice("Borrado el borrador ") + in.Tag + s.dice(" de ") + in.Project + ".", nil
 	case asset != "":
 		if asset == "." || asset == ".." {
 			return "", errors.New("«remove_asset» es el nombre del archivo")
@@ -177,7 +177,7 @@ func (s *session) updateRelease(ctx context.Context, in releaseUpdateInput) (str
 		if err := s.call(ctx, http.MethodDelete, path+"/assets/"+url.PathEscape(asset), nil, nil); err != nil {
 			return "", err
 		}
-		return "Quitado el archivo " + asset + " de la versión " + in.Tag + " de " + in.Project + ".", nil
+		return s.dice("Quitado el archivo ") + asset + s.dice(" de la versión ") + in.Tag + s.dice(" de ") + in.Project + ".", nil
 	}
 	if in.Mark != "" {
 		body["text_version"] = in.Mark
@@ -186,7 +186,7 @@ func (s *session) updateRelease(ctx context.Context, in releaseUpdateInput) (str
 	if err := s.call(ctx, http.MethodPatch, path, body, &v); err != nil {
 		return "", err
 	}
-	return "Guardada la " + v.String(), nil
+	return s.dice("Guardada la ") + v.String(), nil
 }
 
 func (s *session) releaseNotes(ctx context.Context, in releaseNotesInput) (string, error) {
@@ -212,9 +212,9 @@ func (s *session) releaseNotes(ctx context.Context, in releaseNotesInput) (strin
 	if out.PreviousTag != "" {
 		since = "la versión " + t.inline(out.PreviousTag, 120)
 	}
-	t.line("Notas hasta %s desde %s: %d cambios, %d fuera por su etiqueta.", versionAt(out.Trunk, out.Tx), since, out.Changes, out.Excluded)
+	t.line(s.dice("Notas hasta %s desde %s: %d cambios, %d fuera por su etiqueta."), versionAt(out.Trunk, out.Tx), since, out.Changes, out.Excluded)
 	if out.Notes == "" {
-		t.line("Quedan vacías: no hay nada que escribir.")
+		t.line("%s", s.dice("Quedan vacías: no hay nada que escribir."))
 		return t.finish(), nil
 	}
 	t.open()
@@ -229,7 +229,7 @@ func (s *session) releaseNotes(ctx context.Context, in releaseNotesInput) (strin
 	t.longMarkdown(out.Notes, from, 20000, "notes")
 	t.close()
 	if out.Truncated {
-		t.line("No cupo todo: las notas están cortadas.")
+		t.line("%s", s.dice("No cupo todo: las notas están cortadas."))
 	}
 	return t.finish(), nil
 }

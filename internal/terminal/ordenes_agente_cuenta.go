@@ -46,7 +46,7 @@ func (p *peticion) agenteHorario() error {
 		} else {
 			dias := make([]string, len(x.Days))
 			for i, d := range x.Days {
-				if dias[i] = diasEnEspanol[d]; dias[i] == "" {
+				if dias[i] = p.tr(diasEnEspanol[d]); dias[i] == "" {
 					dias[i] = d
 				}
 			}
@@ -54,9 +54,9 @@ func (p *peticion) agenteHorario() error {
 		}
 		ahora := "Ahora puede entrar cambios."
 		if !x.CanWorkNow {
-			ahora = "Ahora no puede entrar cambios."
+			ahora = p.tr("Ahora no puede entrar cambios.")
 			if x.Until != nil {
-				ahora = "Ahora no puede entrar cambios; vuelve a poder " + fecha(*x.Until) + "."
+				ahora = p.tr("Ahora no puede entrar cambios; vuelve a poder ") + fecha(*x.Until) + "."
 			}
 		}
 		p.di("%s", ahora)
@@ -114,7 +114,7 @@ func (p *peticion) misTopes() error {
 	}) {
 		tope := func(n int) string {
 			if n <= 0 {
-				return "sin tope"
+				return p.tr("sin tope")
 			}
 			return n10(uint64(n))
 		}
@@ -123,7 +123,7 @@ func (p *peticion) misTopes() error {
 		if !x.Stopped {
 			return
 		}
-		vuelta := "hasta que te reanuden"
+		vuelta := p.tr("hasta que te reanuden")
 		if x.Until != nil {
 			vuelta = "vuelve " + fecha(*x.Until)
 		}

@@ -2,6 +2,7 @@ package vadmin
 
 import (
 	"context"
+	"net/url"
 	"strings"
 
 	"jighub/internal/authz"
@@ -176,7 +177,8 @@ templ AdminHomePage(vm AdminHomeVM) {
 	}
 }
 
-// adminHealth son las comprobaciones de internal/salud. La base y jigd ya salen en «Estado».
+// adminHealth son las comprobaciones de internal/salud. La base y jigd ya salen en «Estado»: aquí solo cuando fallan, con
+// qué hacer.
 templ adminHealth(checks []salud.Senal, channels []string) {
 	if len(checks) > 0 {
 		<section class="seccion" aria-labelledby="ad-salud-t">
@@ -185,7 +187,7 @@ templ adminHealth(checks []salud.Senal, channels []string) {
 			<p><a href="/admin/avisos">{ textos.OrgAChooseAlerts.T(ctx) }</a></p>
 			<dl class="datos">
 				for _, c := range checks {
-					if c.Clave != salud.Base && c.Clave != salud.Jigd {
+					if c.Estado == salud.Mal || (c.Clave != salud.Base && c.Clave != salud.Jigd) {
 						<div>
 							<dt>{ c.NombreIn(ctx) }</dt>
 							<dd>
@@ -200,6 +202,10 @@ templ adminHealth(checks []salud.Senal, channels []string) {
 								<span>{ " " + c.DetalleIn(ctx) }</span>
 								if c.Remedio != "" {
 									<span class="mut">{ " " + c.RemedioIn(ctx) }</span>
+								}
+								if href, label := adminHealthLink(ctx, c); href != "" {
+									{ " " }
+									<a href={ templ.SafeURL(href) }>{ label }</a>
 								}
 								if c.Silenciada != nil {
 									<span class="mut">{ " " + textos.OrgAMutedUntil.T(ctx, c.Silenciada.UTC().Format("2006-01-02 15:04")) }</span>
@@ -254,6 +260,24 @@ templ AdminAccountsPage(vm AdminAccountsVM) {
 					<a href="/admin/cuentas.csv" download>{ textos.OrgASignInList.T(ctx) }</a>
 				</div>
 			</form>
+			if len(vm.Limited) > 0 {
+				<section class="seccion" aria-labelledby="ad-topes-t">
+					<h2 id="ad-topes-t">{ textos.TopesTitulo.T(ctx) }</h2>
+					<p class="mut">{ textos.TopesQue.T(ctx, vm.LimitedDays) }</p>
+					<ul class="filas" role="list">
+						for _, l := range vm.Limited {
+							<li class="fila">
+								<div class="fila-id">
+									<div>
+										<b><a class="mono" href={ templ.SafeURL("/admin/cuentas?q=" + url.QueryEscape(l.Handle)) }>{ "@" + l.Handle }</a></b>
+										<small>{ textos.TopesVeces.T(ctx, l.Refused, l.Last) }</small>
+									</div>
+								</div>
+							</li>
+						}
+					</ul>
+				</section>
+			}
 			if len(vm.Rows) == 0 {
 				@ui.EmptyState(textos.OrgANoAccounts.T(ctx), textos.OrgANoAccountsHint.T(ctx), nil)
 			} else {

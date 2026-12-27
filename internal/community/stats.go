@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/autoria"
+	"jighub/internal/db"
 	"jighub/internal/tapado"
 )
 
@@ -67,7 +68,7 @@ func (s *Service) Stats(ctx context.Context, handles []string, projects []uuid.U
 	if len(projects) == 0 || len(handles) == 0 {
 		return st, nil
 	}
-	err := s.pool.QueryRow(ctx, `
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `
 		WITH g AS (SELECT project_id, max(tip) AS gt FROM verify_runs WHERE ok GROUP BY project_id),
 		mine AS (`+landsOf+`)
 		SELECT count(*), count(*) FILTER (WHERE NOT rv), count(*) FILTER (WHERE rv),
@@ -98,7 +99,7 @@ func (s *Service) Recent(ctx context.Context, handles []string, projects []uuid.
 	if len(projects) == 0 || len(handles) == 0 {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
 		WITH mine AS (`+landsOf+` AND t.landed_at > now() - make_interval(days => $3))
 		SELECT project_id, max(task), count(*), count(*) FILTER (WHERE NOT rv), count(*) FILTER (WHERE rv),
 		       min(landed_at), max(landed_at), array_agg(DISTINCT agent), max(tx), (array_agg(motive ORDER BY tx DESC))[1]
@@ -160,7 +161,7 @@ func (s *Service) Models(ctx context.Context, handle string, projects []uuid.UUI
 	if len(projects) == 0 {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
 		SELECT model, count(*), max(landed_at) FROM trunk_index t
 		WHERE `+mineSet+` AND coalesce(model, '') <> '' AND project_id = ANY($2)
 		GROUP BY model ORDER BY max(landed_at) DESC LIMIT 5`, []string{strings.ToLower(handle)}, projects)
@@ -192,7 +193,7 @@ func (s *Service) Projects(ctx context.Context, handles []string, projects []uui
 	if len(projects) == 0 || len(handles) == 0 {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
 		WITH mine AS (`+landsOf+`)
 		SELECT project_id, count(*), count(*) FILTER (WHERE NOT rv), max(landed_at) FROM mine
 		GROUP BY project_id ORDER BY max(landed_at) DESC LIMIT $3`, handles, projects, limit)
@@ -225,7 +226,7 @@ type Green struct {
 // GreenOf lee el estado del verde de un proyecto.
 func (s *Service) GreenOf(ctx context.Context, projectID uuid.UUID) (Green, error) {
 	var g Green
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
 		(SELECT run_ms + duration_ms, ok, tip FROM verify_runs WHERE project_id = $1 ORDER BY run_ms DESC LIMIT 1)
 		UNION ALL
 		(SELECT run_ms + duration_ms, true, tip FROM verify_runs WHERE project_id = $1 AND ok ORDER BY run_ms DESC LIMIT 1)`, projectID)

@@ -518,7 +518,7 @@ func (d *accessData) projectRow(ctx context.Context, u store.User, p store.Proje
 	var extraPerms []authz.Action
 	for _, s := range sources {
 		for _, perm := range s.Adds {
-			label := strings.ToLower(authz.ActionLabel(authz.Action(perm)))
+			label := strings.ToLower(authz.ActionLabelIn(ctx, authz.Action(perm)))
 			if row.Role == "" || authz.Role(row.Role).AtLeast(authz.NeedsOf(authz.Action(perm)).Role) || slices.Contains(extra, label) {
 				continue
 			}

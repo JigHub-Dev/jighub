@@ -200,7 +200,7 @@ func (s *Server) wikiSuggestionShow(w http.ResponseWriter, r *http.Request, ref 
 		vm.Maintains = false
 	}
 	if v.Body != "" {
-		vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, v.Current, v.Body)
+		vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, wiki.DiffText(v.Current), wiki.DiffText(v.Body))
 		if vm.HTML, err = s.wikiRender(ctx, ref, who, v.Body, "sug-", false); err != nil {
 			s.wikiSuggestionFail(w, r, err)
 			return

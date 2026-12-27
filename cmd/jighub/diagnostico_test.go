@@ -11,7 +11,7 @@ import (
 )
 
 func TestAjustesSinSecretos(t *testing.T) {
-	sale := ajustesSinSecretos([]string{"HOME=/root", "JIGHUB_SECRET_KEY=abc123", "JIGHUB_METRICS_TOKEN=12345", "JIGHUB_OSV=off",
+	sale := ajustesSinSecretos(enTerminal(), []string{"HOME=/root", "JIGHUB_SECRET_KEY=abc123", "JIGHUB_METRICS_TOKEN=12345", "JIGHUB_OSV=off",
 		"JIGHUB_MAX_INDEXING=4", "JIGHUB_SMTP_PASS=clave", "JIGHUB_SMTP_FROM=", "JIGHUB_DATABASE_URL=postgres://u:p@h/b",
 		"JIGHUB_MODE=cloud", "JIGHUB_ORG_NAME=Acme"})
 	quiere := []string{"JIGHUB_DATABASE_URL=(puesta)", "JIGHUB_MAX_INDEXING=4", "JIGHUB_METRICS_TOKEN=(puesta)", "JIGHUB_MODE=cloud",
@@ -45,12 +45,12 @@ func TestTaparLoQueRepitaUnError(t *testing.T) {
 
 func TestDiagnosticoRegistro(t *testing.T) {
 	var b strings.Builder
-	diagnosticoRegistro(&b, []obs.Reciente{{Level: slog.LevelWarn, Message: "no se pudo leer", Count: 3, Last: time.Unix(0, 0)}}, true)
+	diagnosticoRegistro(enTerminal(), &b, []obs.Reciente{{Level: slog.LevelWarn, Message: "no se pudo leer", Count: 3, Last: time.Unix(0, 0)}}, true)
 	if !strings.Contains(b.String(), "WARN ×3, el último 1970-01-01 00:00:00: no se pudo leer") {
 		t.Errorf("con servidor:\n%s", b.String())
 	}
 	b.Reset()
-	diagnosticoRegistro(&b, nil, false)
+	diagnosticoRegistro(enTerminal(), &b, nil, false)
 	if !strings.Contains(b.String(), "desde la terminal no se ven") {
 		t.Errorf("sin servidor:\n%s", b.String())
 	}

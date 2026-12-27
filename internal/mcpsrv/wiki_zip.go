@@ -57,9 +57,9 @@ func (s *session) wikiImport(ctx context.Context, in wikiImportInput) (string, e
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
-	t.line("Páginas nuevas: %d. Ya estaban (no se tocaron): %d. Imágenes y archivos nuevos: %d.", out.Created, out.Existing, out.Images)
+	t.line(s.dice("Páginas nuevas: %d. Ya estaban (no se tocaron): %d. Imágenes y archivos nuevos: %d."), out.Created, out.Existing, out.Images)
 	if len(out.Skipped) > 0 || len(out.Left) > 0 {
-		t.line("No entraron:")
+		t.line("%s", s.dice("No entraron:"))
 		t.open()
 		for _, p := range out.Skipped {
 			t.line("- %s: %s", t.inline(p.Title, 200), t.inline(p.Why, 200))
@@ -69,7 +69,7 @@ func (s *session) wikiImport(ctx context.Context, in wikiImportInput) (string, e
 		}
 		t.close()
 		if out.More > 0 {
-			t.line("Y %d archivos más.", out.More)
+			t.line(s.dice("Y %d archivos más."), out.More)
 		}
 		if out.Created+out.Existing+out.Images == 0 {
 			return "", errors.New(t.finish())

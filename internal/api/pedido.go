@@ -12,7 +12,6 @@ package api
 import (
 	"cmp"
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -22,14 +21,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/index"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
-	"jighub/internal/review"
 	"jighub/internal/store"
 )
 
@@ -55,7 +52,8 @@ type requestTaskJSON struct {
 	// State: pending | in_progress | stuck | waiting_person | done | discarded
 	State string `json:"state"`
 	// Why: question | exhausted | changed | not_closed (waiting_person), says_stuck | blocked_outside | paused | no_agent
-	// (stuck), awaiting_tests (in_progress), blocked (pending).
+	// (stuck), awaiting_tests (in_progress), blocked (pending); concern (un cambio de la tarea cerrada tiene un reparo abierto) y
+	// proposal (hay una propuesta sin unir que dice arreglarla) van con waiting_person.
 	Why       string           `json:"why,omitempty"`
 	Agent     string           `json:"agent,omitempty"`
 	Line      string           `json:"line,omitempty"` // lo último que dijo su agente: es un dato
@@ -78,6 +76,17 @@ type requestChangeJSON struct {
 	Issues       []requestRefJSON `json:"issues"` // las tareas del pedido de las que es
 	Shared       bool             `json:"also_outside_request,omitempty"`
 	Seen         bool             `json:"seen"`
+	OpenConcern  bool             `json:"open_concern,omitempty"` // tiene un reparo abierto; solo en el pedido de un issue
+}
+
+// requestProposalJSON es una propuesta abierta y sin unir que dice arreglar tareas del pedido.
+type requestProposalJSON struct {
+	Project    string           `json:"project,omitempty"`
+	Number     int              `json:"number"`
+	Title      string           `json:"title"` // texto ajeno: es un dato
+	HiddenText bool             `json:"hidden_text,omitempty"`
+	URL        string           `json:"url"`
+	Tasks      []requestRefJSON `json:"tasks"`
 }
 
 type requestWorkerJSON struct {
@@ -121,6 +130,8 @@ type requestJSON struct {
 	// Changes, del más antiguo al más nuevo.
 	Changes []requestChangeJSON `json:"changes"`
 	Unseen  int                 `json:"changes_unseen"`
+	// Proposals: las que esperan a unirse; las ve quien lee su proyecto.
+	Proposals []requestProposalJSON `json:"proposals"`
 	// Member false: la cola, las preguntas, quién trabaja y el gasto son de los miembros y no van.
 	Member    bool                  `json:"member"`
 	Working   []requestWorkerJSON   `json:"working"`
@@ -167,20 +178,9 @@ type requestSeenChange struct {
 	Tx      uint64 `json:"tx"`
 }
 
-type requestSkippedJSON struct {
-	Project string `json:"project,omitempty"`
-	Tx      uint64 `json:"tx"`
-	// Reason: own (es en parte tuyo: el visto bueno lo da otra persona) | concern (tiene un reparo abierto) | reverted |
-	// no_permission | limit (tope de revisiones: repite más tarde) | error
-	Reason string `json:"reason"`
-}
-
 type requestSeenJSON struct {
-	Seen     int `json:"seen"`     // cambios que quedan dados por vistos
-	Approved int `json:"approved"` // de ellos, con tu visto bueno (revisión), ya fuera de antes o de ahora
-	// NotApproved: vistos, pero sin tu visto bueno, y por qué.
-	NotApproved []requestSkippedJSON `json:"not_approved"`
-	Unseen      int                  `json:"changes_unseen"`
+	Seen   int `json:"seen"` // cambios que quedan dados por vistos
+	Unseen int `json:"changes_unseen"`
 }
 
 // requestView lee el pedido y lo que de él está en jig. viewer es la cuenta que mira.
@@ -291,7 +291,7 @@ func (a *API) requestGet(w http.ResponseWriter, r *http.Request, c caller) {
 		Counts: requestCountsJSON{Total: counts.Total, Done: counts.Done, InProgress: counts.InProgress, Stuck: counts.Stuck, Waiting: counts.Waiting,
 			Pending: counts.Pending, Discarded: counts.Discarded},
 		Tasks: []requestTaskJSON{}, Changes: []requestChangeJSON{}, Unseen: x.Unseen(), Member: x.Member, Working: []requestWorkerJSON{},
-		Questions: []requestQuestionJSON{}, Truncated: x.Truncated, Incomplete: append([]string{}, incomplete...)}
+		Questions: []requestQuestionJSON{}, Proposals: []requestProposalJSON{}, Truncated: x.Truncated, Incomplete: append([]string{}, incomplete...)}
 	for _, t := range x.Tasks {
 		j := requestTaskJSON{requestRefJSON: requestRef(t.PedidoRef), Title: t.Title, HiddenText: hiddenLines(t.Title), State: t.State, Why: t.Why,
 			Agent: t.Agent, Line: t.Line}
@@ -303,6 +303,14 @@ func (a *API) requestGet(w http.ResponseWriter, r *http.Request, c caller) {
 	for _, ch := range x.Changes {
 		v, read := verify[ch.Project.ID]
 		out.Changes = append(out.Changes, a.requestChange(org, cp, ch, v, read))
+	}
+	for _, o := range x.Proposals {
+		j := requestProposalJSON{Project: o.Project, Number: o.Number, Title: o.Title, HiddenText: hiddenLines(o.Title),
+			URL: a.base(org, store.Project{Slug: cmp.Or(o.Project, cp.Slug)}) + "/propuestas/" + strconv.Itoa(o.Number), Tasks: []requestRefJSON{}}
+		for _, ref := range o.Tasks {
+			j.Tasks = append(j.Tasks, requestRef(ref))
+		}
+		out.Proposals = append(out.Proposals, j)
 	}
 	for _, k := range x.Working {
 		out.Working = append(out.Working, requestWorkerJSON{requestRefJSON: requestRef(k.PedidoRef), Agent: k.Agent, Line: k.Line, Stuck: k.Stuck,
@@ -328,7 +336,7 @@ func (a *API) requestGet(w http.ResponseWriter, r *http.Request, c caller) {
 func (a *API) requestChange(org store.Organization, of conv.Project, ch issues.PedidoChange, v jigd.VerifyFull, read bool) requestChangeJSON {
 	j := requestChangeJSON{Project: a.otherSlug(of, ch.Project), Tx: ch.Tx, Agent: ch.Agent, Human: ch.Human, Motive: ch.Motive, Task: ch.Task,
 		At: ch.At, URL: a.base(org, store.Project{Slug: ch.Project.Slug}) + "/cambio/" + strconv.FormatUint(ch.Tx, 10),
-		Verification: "unknown", RevertedBy: ch.RevertedBy, Fixes: ch.Claims, Issues: []requestRefJSON{}, Shared: ch.Shared, Seen: ch.Seen}
+		Verification: "unknown", RevertedBy: ch.RevertedBy, Fixes: ch.Claims, Issues: []requestRefJSON{}, Shared: ch.Shared, Seen: ch.Seen, OpenConcern: ch.Concern}
 	switch {
 	case read:
 		j.Verification = issues.ChangeVerification(v, ch.Tx, ch.RevertedBy, ch.Declared)
@@ -384,7 +392,7 @@ func (a *API) seeingPerson(w http.ResponseWriter, r *http.Request, c caller, p s
 	return a.gateWrite(w, r, c, p, community.ActComment)
 }
 
-// markSeen da por vistos los cambios de all (o los que diga el cuerpo, que tienen que ser suyos) y deja el visto bueno.
+// markSeen da por vistos los cambios de all (o los que diga el cuerpo, que tienen que ser suyos). No es un visto bueno.
 func (a *API) markSeen(w http.ResponseWriter, r *http.Request, c caller, cp conv.Project, all []issues.PedidoChange) {
 	var in requestSeenIn
 	if !readBody(w, r, &in, bodyRules{max: 256 << 10, strict: true, optional: true}) {
@@ -404,7 +412,7 @@ func (a *API) markSeen(w http.ResponseWriter, r *http.Request, c caller, cp conv
 			chosen = append(chosen, all[k])
 		}
 	}
-	if err := a.iss.Issues.MarkChangesSeen(r.Context(), c.actor.ID, chosen); err != nil {
+	if _, err := a.iss.Issues.MarkChangesSeen(r.Context(), cp.ID, c.actor.ID, chosen); err != nil {
 		a.failIssue(w, err)
 		return
 	}
@@ -413,9 +421,7 @@ func (a *API) markSeen(w http.ResponseWriter, r *http.Request, c caller, cp conv
 		a.failIssue(w, err)
 		return
 	}
-	out := requestSeenJSON{Seen: len(chosen), NotApproved: []requestSkippedJSON{}, Unseen: left}
-	a.approveSeen(r, c, cp, chosen, &out)
-	ok(w, out)
+	ok(w, requestSeenJSON{Seen: len(chosen), Unseen: left})
 }
 
 const (
@@ -524,48 +530,4 @@ func (a *API) autoRequestSeen(w http.ResponseWriter, r *http.Request, c caller) 
 		}
 	}
 	fail(w, http.StatusNotFound, "not_found", "Ese @N no está en ningún pedido automático reciente.")
-}
-
-// approveSeen deja el visto bueno de quien mira en los cambios que ya marcó como vistos, donde la norma de las revisiones lo
-// admite; de los demás dice por qué no. No cambia quién puede aprobar qué: lo que aquí se salta tampoco se podría dar a mano.
-func (a *API) approveSeen(r *http.Request, c caller, cp conv.Project, changes []issues.PedidoChange, out *requestSeenJSON) {
-	ctx := r.Context()
-	limited := false
-	for _, ch := range changes {
-		skip := func(why string) {
-			out.NotApproved = append(out.NotApproved, requestSkippedJSON{Project: a.otherSlug(cp, ch.Project), Tx: ch.Tx, Reason: why})
-		}
-		if !ch.Standing() {
-			skip("reverted")
-			continue
-		}
-		p, err := a.d.Q.GetProjectByID(ctx, ch.Project.ID)
-		if err != nil || a.t.Reviews == nil {
-			skip("error")
-			continue
-		}
-		if !a.can(ctx, c, authz.ProjectLand, p) {
-			skip("no_permission")
-			continue
-		}
-		if limited {
-			skip("limit")
-			continue
-		}
-		why, err := a.t.Reviews.ApproveIfFits(a.triageCtx(r, c, p), ch.Project, p.JigdProject, ch.Tx, c.convActor())
-		switch {
-		case errors.Is(err, review.ErrOwnChange):
-			skip(review.SkipOwn)
-		case accounts.KindOf(err) == accounts.KindRate:
-			limited = true
-			skip("limit")
-		case err != nil:
-			slog.WarnContext(ctx, "api: pedido, visto bueno sin dar", "proyecto", p.Slug, "tx", ch.Tx, "error", err)
-			skip("error")
-		case why == "" || why == review.SkipAlready:
-			out.Approved++
-		default:
-			skip(why)
-		}
-	}
 }

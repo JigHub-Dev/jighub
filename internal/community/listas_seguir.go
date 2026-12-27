@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/db"
 )
 
 // FollowEntry es una línea de una de las dos listas.
@@ -58,7 +59,7 @@ func (s *Service) followAccounts(ctx context.Context, actor authz.Actor, query s
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, query, of, root, FollowListMax)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, query, of, root, FollowListMax)
 	if err != nil {
 		return nil, err
 	}
@@ -80,12 +81,25 @@ func (s *Service) followAccounts(ctx context.Context, actor authz.Actor, query s
 		return nil, err
 	}
 	rows.Close() // AgentListed consulta otra vez
-	out := []FollowEntry{}
-	for _, r := range all {
-		if r.e.Kind == "agent" && !s.AgentListed(ctx, r.agentPublic, r.responsibleOrg) || r.e.Kind != "agent" && r.hidden {
-			continue
+	// Lo que se pregunta por cada cuenta va junto (db.Juntas).
+	shown := make([]bool, len(all))
+	reads := make([]func(context.Context) error, len(all))
+	for i, r := range all {
+		reads[i] = func(ctx context.Context) error {
+			if r.e.Kind == "agent" {
+				shown[i] = s.AgentListed(ctx, r.agentPublic, r.responsibleOrg)
+			} else {
+				shown[i] = !r.hidden
+			}
+			return nil
 		}
-		out = append(out, r.e)
+	}
+	_ = db.Juntas(ctx, reads...)
+	out := []FollowEntry{}
+	for i, r := range all {
+		if shown[i] {
+			out = append(out, r.e)
+		}
 	}
 	return out, nil
 }
@@ -98,38 +112,54 @@ func (s *Service) Followers(ctx context.Context, actor authz.Actor, who uuid.UUI
 // Following son las cuentas y organizaciones que sigue who, las cuentas primero. Seguir algo privado no lo publica. Quien
 // llama ya comprobó que actor ve el perfil de who.
 func (s *Service) Following(ctx context.Context, actor authz.Actor, who uuid.UUID) ([]FollowEntry, error) {
-	out, err := s.followAccounts(ctx, actor, followingSQL, who)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.pool.Query(ctx, `SELECT o.id, o.slug, o.name FROM follows f JOIN organizations o ON o.id = f.followee_org_id
-		WHERE f.follower_id = $1 ORDER BY f.created_at DESC, o.slug LIMIT $2`, who, FollowListMax)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	var out []FollowEntry
 	type org struct {
 		id         uuid.UUID
 		slug, name string
+		private    bool
 	}
 	var orgs []org
-	for rows.Next() {
-		var o org
-		if err := rows.Scan(&o.id, &o.slug, &o.name); err != nil {
-			return nil, err
-		}
-		orgs = append(orgs, o)
-	}
-	if err := rows.Err(); err != nil {
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) {
+			out, err = s.followAccounts(ctx, actor, followingSQL, who)
+			return err
+		},
+		func(ctx context.Context) error {
+			rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT o.id, o.slug, o.name, o.private FROM follows f JOIN organizations o ON o.id = f.followee_org_id
+				WHERE f.follower_id = $1 ORDER BY f.created_at DESC, o.slug LIMIT $2`, who, FollowListMax)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var o org
+				if err := rows.Scan(&o.id, &o.slug, &o.name, &o.private); err != nil {
+					return err
+				}
+				orgs = append(orgs, o)
+			}
+			return rows.Err()
+		}); err != nil {
 		return nil, err
 	}
-	rows.Close()
-	for _, o := range orgs {
-		shown, err := s.OrgShown(ctx, actor, o.id)
-		if err != nil {
-			return nil, err
+	shown := make([]bool, len(orgs))
+	reads := make([]func(context.Context) error, len(orgs))
+	for i, o := range orgs {
+		reads[i] = func(ctx context.Context) (err error) {
+			if o.private { // lo que OrgShown preguntará después de una privada, en la misma ida que la organización
+				_ = db.Juntas(ctx,
+					func(ctx context.Context) error { _, _ = s.q.GetOrg(ctx, o.id); return nil },
+					func(ctx context.Context) error { s.authorizer().Adelantar(ctx, actor, o.id); return nil })
+			}
+			shown[i], err = s.OrgShown(ctx, actor, o.id)
+			return err
 		}
-		if shown {
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
+		return nil, err
+	}
+	for i, o := range orgs {
+		if shown[i] {
 			out = append(out, FollowEntry{Kind: "org", Handle: o.slug, DisplayName: o.name})
 		}
 	}

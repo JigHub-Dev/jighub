@@ -178,11 +178,11 @@ func (s *session) pullUpstream(ctx context.Context, in pullUpstreamInput) (strin
 	}
 	switch {
 	case v.Nothing:
-		return "El derivado ya tenía ese contenido." + left, nil
+		return s.dice("El derivado ya tenía ese contenido.") + left, nil
 	case v.Approval != "":
-		return "Toca una zona protegida: espera aprobación (" + v.Approval + ") y todavía no entró." + left, nil
+		return s.dice("Toca una zona protegida: espera aprobación (") + v.Approval + s.dice(") y todavía no entró.") + left, nil
 	}
-	return "Lo nuevo del original entró como @" + strconv.FormatUint(v.Tx, 10) + " en " + in.Project + "." + left, nil
+	return s.dice("Lo nuevo del original entró como @") + strconv.FormatUint(v.Tx, 10) + s.dice(" en ") + in.Project + "." + left, nil
 }
 
 // proposalSources es GET /api/v1/proposal-sources para un derivado: a qué original propondría, desde qué tronco y qué rango.

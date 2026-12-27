@@ -373,7 +373,7 @@ func TestProposalSaysWhatMergingCloses(t *testing.T) {
 		t.Fatalf("propuesta: %d %v", code, o)
 	}
 	closes, note, stored = merge(project+"/proposals/"+fmt.Sprint(o["number"]), "")
-	if closes["3"] || !strings.Contains(note, "close_fixes") || stored != "" {
+	if closes["3"] || !strings.Contains(note, "close_fixes") || !strings.Contains(note, "--cierra 3") || stored != "" {
 		t.Fatalf("sin lista: %v %q %q", closes, note, stored)
 	}
 }

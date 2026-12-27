@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"jighub/internal/campoerr"
 	"jighub/internal/db"
@@ -168,7 +169,7 @@ const liveStatus = `(ps.expires_at IS NULL OR ps.expires_at > now())`
 func (s *Service) StatusOf(ctx context.Context, userID uuid.UUID) (Status, error) {
 	var st Status
 	var until *time.Time
-	err := s.pool.QueryRow(ctx, `SELECT ps.message, ps.availability, ps.updated_at, ps.expires_at FROM profile_status ps WHERE ps.user_id = $1 AND `+liveStatus, userID).
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT ps.message, ps.availability, ps.updated_at, ps.expires_at FROM profile_status ps WHERE ps.user_id = $1 AND `+liveStatus, userID).
 		Scan(&st.Message, &st.Availability, &st.UpdatedAt, &until)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Status{}, nil
@@ -283,7 +284,7 @@ func CleanLinks(labels, urls []string) ([]Link, error) {
 
 // LinksOf devuelve los enlaces de una cuenta en su orden.
 func (s *Service) LinksOf(ctx context.Context, userID uuid.UUID) ([]Link, error) {
-	rows, err := s.pool.Query(ctx, `SELECT label, url FROM profile_links WHERE user_id = $1 ORDER BY position`, userID)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT label, url FROM profile_links WHERE user_id = $1 ORDER BY position`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -419,8 +420,9 @@ func (s *Service) ListBySlug(ctx context.Context, o Owner, slug string) (Project
 }
 
 // CreateList crea una lista (hasta 10 por cuenta u organización). La dirección sale del nombre; si ya existe, se le suma -2, -3…
-// Las de una organización son públicas pida lo que pida quien llama.
-func (s *Service) CreateList(ctx context.Context, o Owner, name, desc string, public bool) (ProjectList, error) {
+// Las de una organización son públicas pida lo que pida quien llama. Con add, la lista nace con esos proyectos en ese orden,
+// o no nace.
+func (s *Service) CreateList(ctx context.Context, o Owner, name, desc string, public bool, add ...uuid.UUID) (ProjectList, error) {
 	col, owner := listOwner(o)
 	public = public || o.Org != nil
 	name, desc, err := CleanList(name, desc)
@@ -462,6 +464,10 @@ func (s *Service) CreateList(ctx context.Context, o Owner, name, desc string, pu
 		if err != nil {
 			return ProjectList{}, err
 		}
+		if err := addToList(ctx, tx, l, add); err != nil {
+			return ProjectList{}, err
+		}
+		l.N = len(add)
 		return l, tx.Commit(ctx)
 	}
 	return ProjectList{}, userError{textos.ComunidadDominioListaSinDireccion}
@@ -473,12 +479,59 @@ func (s *Service) UpdateList(ctx context.Context, l ProjectList, name, desc stri
 	if err != nil {
 		return err
 	}
+	return updateList(ctx, s.pool, l, name, desc, public)
+}
+
+func updateList(ctx context.Context, q interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, l ProjectList, name, desc string, public bool) error {
 	public = public || l.OrgID != uuid.Nil
-	tag, err := s.pool.Exec(ctx, `UPDATE project_lists SET name = $2, description = $3, is_public = $4, updated_at = now() WHERE id = $1`, l.ID, name, desc, public)
+	tag, err := q.Exec(ctx, `UPDATE project_lists SET name = $2, description = $3, is_public = $4, updated_at = now() WHERE id = $1`, l.ID, name, desc, public)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
 	return err
+}
+
+// ListEdit es un cambio de una lista que ya existe: sus datos, lo que se quita, lo que se pone (queda al principio, en ese
+// orden) y, si Move no es cero, un proyecto que sube o baja un puesto.
+type ListEdit struct {
+	Name, Desc  string
+	Public      bool
+	Add, Remove []uuid.UUID
+	Move        uuid.UUID
+	Up          bool
+	Visible     func(uuid.UUID) bool // con qué vecinos se cambia Move (MoveInList)
+}
+
+// EditList aplica e entero o no aplica nada.
+func (s *Service) EditList(ctx context.Context, l ProjectList, e ListEdit) error {
+	name, desc, err := CleanList(e.Name, e.Desc)
+	if err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := updateList(ctx, tx, l, name, desc, e.Public); err != nil {
+		return err
+	}
+	if len(e.Remove) > 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM project_list_items WHERE list_id = $1 AND project_id = ANY($2)`, l.ID, e.Remove); err != nil {
+			return err
+		}
+	}
+	if err := addToList(ctx, tx, l, e.Add); err != nil {
+		return err
+	}
+	if e.Move != uuid.Nil {
+		if err := moveInList(ctx, tx, l, e.Move, e.Up, e.Visible); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // DeleteList borra la lista y sus elementos (no los proyectos).
@@ -492,11 +545,31 @@ const listOrder = ` ORDER BY position, created_at DESC, project_id`
 
 // ListItems devuelve los proyectos de la lista en su orden. No filtra por quién mira: la capa web lo hace al leer.
 func (s *Service) ListItems(ctx context.Context, listID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := s.pool.Query(ctx, `SELECT project_id FROM project_list_items WHERE list_id = $1`+listOrder, listID)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT project_id FROM project_list_items WHERE list_id = $1`+listOrder, listID)
 	if err != nil {
 		return nil, err
 	}
 	return collectIDs(rows)
+}
+
+// ItemsOfLists son los proyectos de cada lista, en una sola consulta y sin orden (para contarlos). Como ListItems, no filtra
+// por quién mira.
+func (s *Service) ItemsOfLists(ctx context.Context, lists []ProjectList) (map[uuid.UUID][]uuid.UUID, error) {
+	ids := make([]uuid.UUID, len(lists))
+	for i, l := range lists {
+		ids[i] = l.ID
+	}
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT list_id, project_id FROM project_list_items WHERE list_id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[uuid.UUID][]uuid.UUID{}
+	var list, project uuid.UUID
+	_, err = pgx.ForEachRow(rows, []any{&list, &project}, func() error {
+		out[list] = append(out[list], project)
+		return nil
+	})
+	return out, err
 }
 
 func collectIDs(rows pgx.Rows) ([]uuid.UUID, error) {
@@ -515,43 +588,54 @@ func collectIDs(rows pgx.Rows) ([]uuid.UUID, error) {
 // AddToList añade un proyecto al principio de la lista (hasta 100). A una lista de cuenta solo entra lo que la cuenta destacó; a una de
 // organización, sus proyectos públicos. Añadir uno que ya está no hace nada.
 func (s *Service) AddToList(ctx context.Context, l ProjectList, projectID uuid.UUID) error {
-	var allowed bool
-	if l.OrgID != uuid.Nil {
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2 AND visibility = 'public')`, projectID, l.OrgID).Scan(&allowed); err != nil {
-			return err
-		}
-		if !allowed {
-			return userError{textos.ComunidadDominioListaOrgPublicos}
-		}
-	} else {
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM stars WHERE user_id = $1 AND project_id = $2)`, l.UserID, projectID).Scan(&allowed); err != nil {
-			return err
-		}
-		if !allowed {
-			return userError{textos.ComunidadDominioListaSoloDestacados}
-		}
-	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// Un candado por lista: dos altas a la vez no se saltan el tope.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('project_list_items:' || $1::text, 0))`, l.ID.String()); err != nil {
-		return err
-	}
-	var n int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM project_list_items WHERE list_id = $1`, l.ID).Scan(&n); err != nil {
-		return err
-	}
-	if n >= MaxListItems {
-		return userError{textos.ComunidadDominioListaMaxProyectos}
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO project_list_items (list_id, project_id, position)
-		VALUES ($1, $2, coalesce((SELECT min(position) FROM project_list_items WHERE list_id = $1), 1) - 1) ON CONFLICT DO NOTHING`, l.ID, projectID); err != nil {
+	if err := addToList(ctx, tx, l, []uuid.UUID{projectID}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// addToList pone los proyectos al principio de la lista, en el orden dado, dentro de tx.
+func addToList(ctx context.Context, tx pgx.Tx, l ProjectList, ids []uuid.UUID) error {
+	// Del último al primero: cada uno entra delante del anterior.
+	for _, projectID := range slices.Backward(ids) {
+		var allowed bool
+		if l.OrgID != uuid.Nil {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND org_id = $2 AND visibility = 'public')`, projectID, l.OrgID).Scan(&allowed); err != nil {
+				return err
+			}
+			if !allowed {
+				return userError{textos.ComunidadDominioListaOrgPublicos}
+			}
+		} else {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM stars WHERE user_id = $1 AND project_id = $2)`, l.UserID, projectID).Scan(&allowed); err != nil {
+				return err
+			}
+			if !allowed {
+				return userError{textos.ComunidadDominioListaSoloDestacados}
+			}
+		}
+		// Un candado por lista: dos altas a la vez no se saltan el tope.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('project_list_items:' || $1::text, 0))`, l.ID.String()); err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM project_list_items WHERE list_id = $1`, l.ID).Scan(&n); err != nil {
+			return err
+		}
+		if n >= MaxListItems {
+			return userError{textos.ComunidadDominioListaMaxProyectos}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO project_list_items (list_id, project_id, position)
+			VALUES ($1, $2, coalesce((SELECT min(position) FROM project_list_items WHERE list_id = $1), 1) - 1) ON CONFLICT DO NOTHING`, l.ID, projectID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MoveInList sube o baja un proyecto un puesto. Se cambia con el vecino que quien administra ve (visible): los ocultos se quedan en
@@ -561,7 +645,14 @@ func (s *Service) MoveInList(ctx context.Context, l ProjectList, projectID uuid.
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := moveInList(ctx, tx, l, projectID, up, visible); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func moveInList(ctx context.Context, tx pgx.Tx, l ProjectList, projectID uuid.UUID, up bool, visible func(uuid.UUID) bool) error {
 	rows, err := tx.Query(ctx, `SELECT project_id FROM project_list_items WHERE list_id = $1`+listOrder+` FOR UPDATE`, l.ID)
 	if err != nil {
 		return err
@@ -578,10 +669,8 @@ func (s *Service) MoveInList(ctx context.Context, l ProjectList, projectID uuid.
 		FROM unnest($2::uuid[]) WITH ORDINALITY AS o (id, pos) WHERE i.list_id = $1 AND i.project_id = o.id`, l.ID, next); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE project_lists SET updated_at = now() WHERE id = $1`, l.ID); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	_, err = tx.Exec(ctx, `UPDATE project_lists SET updated_at = now() WHERE id = $1`, l.ID)
+	return err
 }
 
 // MoveID intercambia id con el vecino visible más cercano hacia arriba o hacia abajo. Devuelve false si no se mueve.

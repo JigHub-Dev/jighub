@@ -194,9 +194,9 @@ func (s *Server) restoreFolderPost(w http.ResponseWriter, r *http.Request, ref v
 		return
 	}
 	req := escritura.Request{Base: plan.Tip, Motive: f.Motive, Notes: f.Notes, Changes: changes,
-		Task: "Restaurar " + rel + " desde la web", Origin: "Restaurado desde la web de jighub."} // idioma: no
+		Task: textos.CodigoEditarTareaRestaurar.T(r.Context(), rel), Origin: textos.CodigoEditarNotaRestaurado.T(r.Context())}
 	if from != "" {
-		req.Origin = "Tomado de " + escritura.Point(from, de) + " desde la web de jighub." // idioma: no
+		req.Origin = textos.CodigoEditarNotaTomadoDe.T(r.Context(), escritura.Point(from, de))
 	}
 	// Las confirmadas llegan una a una: una ruta que aparezca después no queda confirmada.
 	req.AllowSecrets = r.PostForm["secreto"]

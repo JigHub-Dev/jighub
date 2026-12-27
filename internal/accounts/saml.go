@@ -123,7 +123,7 @@ func (s *Service) resolveIDP(ctx context.Context, d *SSODeps, in SAMLInput) (idp
 	case strings.TrimSpace(in.MetadataXML) != "":
 		md, err := sso.ParseIDPMetadata([]byte(in.MetadataXML))
 		if err != nil {
-			return out, invalid("%s", capitalize(err.Error())+".")
+			return out, invalidFrom(err)
 		}
 		if err := s.currentMetadata(md); err != nil {
 			return out, err
@@ -135,7 +135,7 @@ func (s *Service) resolveIDP(ctx context.Context, d *SSODeps, in SAMLInput) (idp
 		defer cancel()
 		md, err := d.Client.FetchIDPMetadata(fctx, raw)
 		if err != nil {
-			return out, invalid("%s", capitalize(err.Error())+".")
+			return out, invalidFrom(err)
 		}
 		if err := s.currentMetadata(md); err != nil {
 			return out, err
@@ -144,7 +144,7 @@ func (s *Service) resolveIDP(ctx context.Context, d *SSODeps, in SAMLInput) (idp
 	default:
 		certs, err := sso.ParseCerts(in.Certs)
 		if err != nil {
-			return out, invalid("%s", capitalize(err.Error())+".")
+			return out, invalidFrom(err)
 		}
 		out = idpData{EntityID: strings.TrimSpace(in.EntityID), SSOURL: strings.TrimSpace(in.SSOURL), Certs: certs}
 	}
@@ -159,7 +159,7 @@ func (s *Service) resolveIDP(ctx context.Context, d *SSODeps, in SAMLInput) (idp
 		return out, errFijo(KindInvalid, textos.OrgFSamlNeedCert)
 	}
 	if err := d.Client.CheckSSOURL(out.SSOURL); err != nil {
-		return out, invalid("%s", capitalize(err.Error())+".")
+		return out, invalidFrom(err)
 	}
 	return out, nil
 }
@@ -250,7 +250,7 @@ func (s *Service) SaveSAMLConnection(ctx context.Context, c Caller, org store.Or
 		for _, raw := range in.AllowedDomains {
 			dom, err := sso.NormalizeDomain(raw)
 			if err != nil {
-				return invalid("%s", capitalize(err.Error())+".")
+				return invalidFrom(err)
 			}
 			if !contains(verified, dom) {
 				return errCon1(KindInvalid, textos.OrgFSamlDomain, dom)

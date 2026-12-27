@@ -89,7 +89,7 @@ pub(crate) fn class_of(op: &str) -> Option<Class> {
         | "trunk_blobs" | "freezes" | "task_list" => Class::Read,
         "job_submit" | "job_status" | "job_cancel" => Class::Jobs,
         "blob_missing" | "blob_put" => Class::Land,
-        "runner_list" | "notices" | crate::enganche::BUSCAR => Class::Read,
+        "runner_list" | "notices" | crate::enganche::BUSCAR | crate::arbol::LISTA => Class::Read,
         "runner_claim" | "runner_heartbeat" | "job_tree" | "blob_get" | "runner_result" => {
             Class::Run
         }
@@ -188,7 +188,7 @@ pub(crate) fn anonymous_cost(op: &str, args: &serde_json::Value) -> Option<u32> 
     Some(match op {
         "show" if flag("diff") && flag("all") => 60,
         "show" if flag("diff") => 3,
-        "projects" | "show" | "tree" | "derivatives" | "markers" => 1,
+        "projects" | "show" | "tree" | crate::arbol::LISTA | "derivatives" | "markers" => 1,
         // A text search reads every record: what it costs a member.
         "log"
             if ["text", "task"]

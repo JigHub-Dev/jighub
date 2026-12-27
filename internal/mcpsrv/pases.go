@@ -43,13 +43,13 @@ func (s *session) passRequest(ctx context.Context, in passRequestInput) (string,
 	case in.Withdraw != "" && in.Window != "":
 		return "", errors.New("o window para pedir o withdraw para retirar, no los dos")
 	case in.Withdraw != "":
-		return "Petición retirada.", s.call(ctx, http.MethodDelete, base+"/pass-requests/"+url.PathEscape(in.Withdraw), nil, nil)
+		return s.dice("Petición retirada."), s.call(ctx, http.MethodDelete, base+"/pass-requests/"+url.PathEscape(in.Withdraw), nil, nil)
 	case in.Window != "":
 		var x passRequestOut
 		if err := s.call(ctx, http.MethodPost, base+"/"+url.PathEscape(in.Window)+"/pass-requests", map[string]any{"reason": in.Reason}, &x); err != nil {
 			return "", err
 		}
-		return "Pase pedido (" + x.ID + "). Lo decide una persona en la web; llega un aviso con la respuesta.", nil
+		return s.dice("Pase pedido (") + x.ID + s.dice("). Lo decide una persona en la web; llega un aviso con la respuesta."), nil
 	}
 	var d page[passRequestOut]
 	if err := s.get(ctx, withCursor(base+"/pass-requests?limit=100", in.Cursor), &d); err != nil {
@@ -57,12 +57,12 @@ func (s *session) passRequest(ctx context.Context, in passRequestInput) (string,
 	}
 	t := newText(ctx, in.textInput)
 	if len(d.Data) == 0 {
-		t.line("No hay pases pedidos sin decidir.")
+		t.line("%s", s.dice("No hay pases pedidos sin decidir."))
 		return t.finish(), nil
 	}
 	t.open()
 	for _, x := range d.Data {
-		t.line("- %s · @%s · ventana %s · %s · %s", x.ID, x.User, x.WindowID, x.CreatedAt.UTC().Format(time.RFC3339), t.inline(x.Reason, 500))
+		t.line(s.dice("- %s · @%s · ventana %s · %s · %s"), x.ID, x.User, x.WindowID, x.CreatedAt.UTC().Format(time.RFC3339), t.inline(x.Reason, 500))
 	}
 	t.close()
 	d.more(t)

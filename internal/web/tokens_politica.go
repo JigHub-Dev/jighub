@@ -8,7 +8,6 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -22,7 +21,7 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/seguridad/tokens-agente/{id}/quitar", s.acct(s.orgAgentTokenCut))
 		g.HandleFunc("POST /orgs/{org}/seguridad/tokens-agente/quitar-todos", s.acct(s.orgAgentTokensCutAll))
 	})
-	vbase.AuditLabels[audit.TokenOrgCut] = textos.CuentasTokensAuditCorte.En(idioma.ES)
+	vbase.AuditText(audit.TokenOrgCut, textos.CuentasTokensAuditCorte)
 }
 
 func agentTokensAnchor(org store.Organization) string {

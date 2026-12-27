@@ -35,7 +35,7 @@ func (p *peticion) enjambreListo() error {
 		for _, i := range x.Items {
 			marca := "Mirar"
 			if i.Level == "para" {
-				marca = "LO PARA"
+				marca = p.tr("LO PARA")
 			}
 			p.di("\n%s: %s", marca, linea(i.Title))
 			p.di("    %s", linea(i.Fix))

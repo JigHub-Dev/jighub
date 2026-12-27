@@ -2,7 +2,7 @@ package vcomunidad
 
 // withPage devuelve una copia de la documentación con esa página en el sitio de la que tiene su misma dirección.
 func (h *Help) WithPage(page *HelpPage) *Help {
-	out := &Help{BySlug: map[string]*HelpPage{}}
+	out := &Help{Lang: h.Lang, Only: h.Only, BySlug: map[string]*HelpPage{}}
 	swap := func(p *HelpPage) *HelpPage {
 		if p.Slug == page.Slug {
 			return page

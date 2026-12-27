@@ -40,7 +40,7 @@ def propose_next_issue(client: Client, org: str, project: str, solve: Solve) -> 
         def read(path: str) -> str:
             return client.code.file(org, project, path=path, ref=str(tip))["content"]
 
-        changed = solve(taken["brief"], read)
+        changed = solve(taken.get("brief", ""), read)
         if not changed:
             release("El agente no supo resolverlo.")
             return None
@@ -48,7 +48,7 @@ def propose_next_issue(client: Client, org: str, project: str, solve: Solve) -> 
             org,
             project,
             {
-                "title": taken["title"],
+                "title": taken.get("title") or f"Issue #{number}",
                 "body": f"fixes #{number}",  # al unirla, quien revisa puede cerrar el issue
                 "base_tx": tip,
                 "files": [{"path": path, "content": content} for path, content in changed.items()],

@@ -38,7 +38,7 @@ if [ "$src" = latest ]; then
   [ -n "$src" ] || { echo "no hay ningún respaldo con usuarios en $BACKUP_DIR: nómbralo" >&2; exit 1; }
   log "latest es $(basename "$src")"
 fi
-[ -d "$src" ] || { echo "no existe el respaldo: $src" >&2; exit 1; }
+[ -d "$src" ] || { echo "no existe el respaldo: $src (los que hay: backup.sh list)" >&2; exit 1; }
 only=" db jigd datos s3 descargas "
 salvar=""; por=""
 while [ $# -gt 0 ]; do
@@ -56,7 +56,18 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 if [ "$modo" != lista ]; then
   log "verificando $(basename "$src")"
   (cd "$src" && sha256sum --quiet -c MANIFEST.sha256) || { echo "el respaldo no pasa su verificación: no toco nada" >&2; exit 1; }
+  while IFS= read -r l; do log "OJO, proyectos que jig no pudo copiar aquel día, $l"; done < <(grep -s -e '^de la copia anterior: ' -e '^sin copia: ' "$src/INFO.txt")
 fi
+
+# sin_sitio <carpeta> <qué hacer>: 0 si en ella no cabe otra copia del almacén de jigd, y lo dice.
+sin_sitio() {
+  local hace libre
+  [ -d "$1" ] && [ -d "$src/jigd" ] || return 1
+  hace=$(du -sk "$src/jigd" 2>/dev/null | awk '{ print $1 }') || return 1
+  libre=$(df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $4 }') || return 1
+  [[ "$hace" =~ ^[0-9]+$ && "$libre" =~ ^[0-9]+$ ]] && [ "$libre" -lt "$hace" ] || return 1
+  echo "no hay sitio en $1 para jigd: hacen falta $((hace / 1024 + 1)) MB y quedan $((libre / 1024)) MB. $2. No toco nada" >&2
+}
 
 # Se restaura todo aparte y se tira: la base en una temporal del mismo PostgreSQL y el hogar de jigd en una carpeta temporal.
 # Hace falta sitio para otra copia de ambos. No mira S3.
@@ -68,6 +79,7 @@ if [ "$modo" = probar ]; then
     rm -rf "$tmp"
   }
   trap limpiar EXIT
+  if sin_sitio "$tmp" "Libera sitio en el disco y repite la prueba"; then exit 3; fi
   mal=0
   if [ -e "$src/jighub.pgdump" ]; then
     psql -d postgres -v ON_ERROR_STOP=1 -c "create database \"$prueba\"" >/dev/null
@@ -166,6 +178,11 @@ fi
 if [ "$modo" != probar ]; then avisar_borrados; fi
 [ "$modo" != lista ] || exit 0
 
+# El hogar de jigd de ahora se aparta, no se borra: tiene que caber otro. Se mira antes de preguntar y de parar nada.
+if want jigd && sin_sitio "$(dirname "$JIG_HOME")" "Libera sitio (por ejemplo, $(basename "$JIG_HOME").previo-* de restauraciones anteriores que ya no quieras)"; then
+  exit 1
+fi
+
 if [ "$modo" != confirmado ]; then
   [[ $(basename "$src") =~ ^jighub-([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2}) ]] ||
     { echo "no sé de cuándo es el respaldo $src (se espera jighub-AAAAMMDDTHHMMSSZ): no toco nada" >&2; exit 1; }
@@ -181,6 +198,8 @@ if [ "$modo" != confirmado ]; then
   [ "$r" = "$frase" ] || { printf '\ncancelado: no se cambió nada\n' >&2; exit 1; }
   [ "$modo" != preguntar ] || exit 0
 fi
+
+trap '[ $? = 0 ] || log "se cortó a medias: corrige la causa y repite la misma orden ANTES de arrancar jighub y jigd"' EXIT
 
 if want db && [ -e "$src/jighub.pgdump" ]; then
   db="${PGDATABASE:-jighub}"
@@ -205,7 +224,7 @@ if want jigd && [ -d "$src/jigd" ] && [ -n "$(ls -A "$src/jigd")" ]; then
   # existe desde jig @230, el que admite --revoked-from; a uno anterior no se le pasa. Sin seguir enlaces: esto corre como root
   # sobre carpetas de jigd.
   revocados=()
-  if jig help operacion 2>/dev/null | grep -q -- --revoked-from && [ -f "$previo/projects/.runners/denied" ] && [ ! -L "$previo/projects" ] && [ ! -L "$previo/projects/.runners" ] &&
+  if grep -q -- --revoked-from <<<"$(jig help operacion 2>/dev/null || true)" && [ -f "$previo/projects/.runners/denied" ] && [ ! -L "$previo/projects" ] && [ ! -L "$previo/projects/.runners" ] &&
     [ ! -L "$previo/projects/.runners/denied" ]; then
     log "jigd: se conservan las revocaciones de runners de $(basename "$previo")"
     revocados=(--revoked-from "$previo")

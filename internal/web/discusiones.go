@@ -82,6 +82,20 @@ func discussionKind() conv.Kind {
 			}
 			return d.Title
 		},
+		// Como Title, de muchas a la vez: la oculta existe, sin título.
+		Found: func(ctx context.Context, q store.Querier, projectID uuid.UUID, keys []string) (map[string]string, error) {
+			return conv.FoundByNumber(keys, func(key string) (int32, bool) {
+				n, err := strconv.ParseInt(key, 10, 32)
+				return int32(n), err == nil
+			}, func(numbers []int32) (map[int32]string, error) {
+				rows, err := q.DiscussionsFound(ctx, store.DiscussionsFoundParams{ProjectID: projectID, Numbers: numbers})
+				titles := make(map[int32]string, len(rows))
+				for _, r := range rows {
+					titles[r.Number] = r.Title
+				}
+				return titles, err
+			})
+		},
 		Locked: func(ctx context.Context, q store.Querier, projectID uuid.UUID, key string) (bool, error) {
 			n, err := strconv.Atoi(key)
 			if err != nil {
@@ -175,7 +189,7 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref vbas
 		if c.Archived && c.Slug != vm.Active { // una archivada solo sale en la barra mientras se mira
 			continue
 		}
-		vm.Cats = append(vm.Cats, vbase.CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
+		vm.Cats = append(vm.Cats, vbase.CatVM{Slug: c.Slug, Name: categoryText(ctx, c.Name), Help: categoryText(ctx, c.Description), Kind: c.Kind})
 	}
 	if !known[vm.Active] {
 		vm.Active = ""
@@ -249,7 +263,7 @@ func (s *Server) discussionList(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	for i, d := range rows {
-		vm.Rows = append(vm.Rows, vtrabajo.DiscRow{Number: d.Number, Title: d.Title, Href: ref.Base() + "/discusiones/" + keys[i], Category: d.CategoryName, Author: d.AuthorName, AuthorAgent: s.esAgente(ctx, d.AuthorName), AuthorID: d.AuthorID,
+		vm.Rows = append(vm.Rows, vtrabajo.DiscRow{Number: d.Number, Title: d.Title, Href: ref.Base() + "/discusiones/" + keys[i], Category: categoryText(ctx, d.CategoryName), Author: d.AuthorName, AuthorAgent: s.esAgente(ctx, d.AuthorName), AuthorID: d.AuthorID,
 			Comments: counts[keys[i]], Answered: d.Answered, Closed: d.State == "cerrada", Locked: d.Locked, Pinned: d.Pinned, Hidden: d.Hidden,
 			Question: d.CategoryKind == community.CatQuestion, Votes: int(d.Votes), Poll: d.Poll, At: d.LastActivityAt.Time, Labels: applied[keys[i]],
 			Reason: closeReasonOf(ctx, d.State, d.CloseReason), Snippet: d.Snippet})
@@ -353,7 +367,7 @@ func (s *Server) discussionFormVM(w http.ResponseWriter, r *http.Request, ref vb
 		if (c.Kind == community.CatAnnouncement && !mod) || c.Archived {
 			continue
 		}
-		vm.Cats = append(vm.Cats, vbase.CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
+		vm.Cats = append(vm.Cats, vbase.CatVM{Slug: c.Slug, Name: categoryText(ctx, c.Name), Help: categoryText(ctx, c.Description), Kind: c.Kind})
 	}
 	offered := func(slug string) bool {
 		return slices.ContainsFunc(vm.Cats, func(c vbase.CatVM) bool { return c.Slug == slug })
@@ -477,6 +491,7 @@ func (s *Server) discussionView(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	base := ref.Base() + "/discusiones/" + strconv.Itoa(int(n))
+	cat.Name, cat.Description = categoryText(ctx, cat.Name), categoryText(ctx, cat.Description)
 	sub, key := discussionSubject(ref, n), strconv.Itoa(int(n))
 	vm := vbase.DiscussionVM{Ref: ref, D: d, Cat: cat, Base: base, LoggedIn: u != nil, CanModerate: mod, IsQuestion: cat.Kind == community.CatQuestion, Locked: d.Locked, Closed: d.State == "cerrada", Back: base}
 	vm.Page = s.lite(w, r, ref, u, "discusiones", textos.IssuesDDiscNumero.T(ctx, int(n)), vbase.Crumb{Label: textos.IssuesDDiscTitulo.T(ctx), Href: ref.Base() + "/discusiones"}, vbase.Crumb{Label: "#" + key})

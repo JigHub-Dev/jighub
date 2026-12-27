@@ -29,9 +29,9 @@ func (s *session) publishRelease(ctx context.Context, in releasePublishInput) (s
 		return "", err
 	}
 	t := &text{}
-	t.line("Publicada la %s", v.releaseWritten.String())
+	t.line(s.dice("Publicada la %s"), v.releaseWritten.String())
 	if v.MilestoneClosed != "" {
-		t.line("Hito cerrado: %s", t.inline(v.MilestoneClosed, 120))
+		t.line(s.dice("Hito cerrado: %s"), t.inline(v.MilestoneClosed, 120))
 	}
 	if v.MilestoneError != "" {
 		t.line("%s", t.inline(v.MilestoneError, 300))

@@ -99,6 +99,7 @@ listen = %q
 tls_cert = %q
 tls_key = %q
 public_url = %q
+public_reads = true
 
 [auth]
 approvers = "human"

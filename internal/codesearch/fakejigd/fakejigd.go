@@ -39,6 +39,8 @@ type Repo struct {
 	Versions []Version
 	// CatDelay hace lenta cada lectura de contenido en línea (para probar el avance de la indexación).
 	CatDelay time.Duration
+	// ListPage, si no es 0, hace de `jighubd`: contesta `tree_files` con ese número de archivos por página.
+	ListPage int
 	// Answer, si no es nil y dice ok, contesta en lugar del juguete (para probar fallos y respuestas recortadas).
 	Answer func(op string, args map[string]any) (res any, err *jigd.Error, ok bool)
 }
@@ -265,6 +267,29 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 			blobs = append(blobs, map[string]any{"hash": h, "data": base64.StdEncoding.EncodeToString([]byte(c)), "next": nil})
 		}
 		return map[string]any{"blobs": blobs}, nil
+	case "tree_files":
+		if s.repo.ListPage == 0 {
+			break
+		}
+		cursor, _ := args["cursor"].(string)
+		var names []string
+		for p := range s.files(tx) {
+			if p > cursor {
+				names = append(names, p)
+			}
+		}
+		sort.Strings(names)
+		var next any
+		if len(names) > s.repo.ListPage {
+			names = names[:s.repo.ListPage]
+			next = names[len(names)-1]
+		}
+		files := [][]any{}
+		for _, p := range names {
+			content := s.files(tx)[p]
+			files = append(files, []any{p, Hash(content), len(content), s.lastTx(tx, p)})
+		}
+		return map[string]any{"tx": tx, "files": files, "next": next}, nil
 	case "tree":
 		if tx < 1 || tx > tip {
 			return notFound("no existe @N") // idioma: no

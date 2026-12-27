@@ -19,6 +19,7 @@ type DosPasosVM struct {
 	Account    string                // nombre de la cuenta en la app
 	Codes      []string              // códigos de recuperación recién generados: se muestran una sola vez
 	CodesTitle string
+	Seguir     string // adónde iba quien activó el factor porque una organización lo exige
 	Passkeys   int
 	PolicyOrgs []string // organizaciones que exigen un factor (impiden desactivarlo sin passkey)
 	SoloAlta   bool     // sesión de SSO: activa el TOTP y no lo cambia (web/sso_alcance.go)
@@ -49,6 +50,8 @@ type OrgSecurityVM struct {
 	Domain accounts.MemberDomainStatus
 	// AgentTokens son los tokens de agente que no cumplen; solo se miran con alguna política encendida.
 	AgentTokens []tokens.OrgAgentToken
+	// EnterpriseClosed, si no está vacío, es por qué quien mira no puede configurar el SSO ni SCIM: se dice en vez de enlazarlos.
+	EnterpriseClosed string
 }
 
 func claveAgrupada(secret string) string {

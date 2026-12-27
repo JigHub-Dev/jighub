@@ -70,9 +70,9 @@ func (p *peticion) pintaRepeticion(x repeticionJSON) {
 		}
 	}
 	p.di("%s  %s  %s", linea(x.ID), estado, linea(x.Title))
-	abre := "abre uno en cada fecha"
+	abre := p.tr("abre uno en cada fecha")
 	if x.SkipIfOpen {
-		abre = "no abre otro mientras el anterior siga abierto"
+		abre = p.tr("no abre otro mientras el anterior siga abierto")
 	} else if x.MaxOpen > 1 {
 		abre += ", hasta " + strconv.Itoa(x.MaxOpen) + " abiertas"
 	}
@@ -84,7 +84,7 @@ func (p *peticion) pintaRepeticion(x repeticionJSON) {
 			para = append(para, "talla "+x.Size)
 		}
 		if x.Level != "" {
-			para = append(para, "nivel "+x.Level+" o más")
+			para = append(para, "nivel "+x.Level+p.tr(" o más"))
 		}
 		if len(x.Folders) > 0 {
 			para = append(para, "carpetas "+strings.Join(x.Folders, ", "))

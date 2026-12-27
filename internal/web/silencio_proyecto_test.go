@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
@@ -15,8 +16,8 @@ import (
 	"jighub/internal/store"
 )
 
-// El silencio de un proyecto frena el correo y el teléfono (salvo las menciones) y lo que llega por seguir el proyecto en
-// general: anuncios y temas. Lo que la persona sigue a mano, sus respuestas y sus menciones llegan igual a la bandeja.
+// El silencio de un proyecto frena el correo y el teléfono (salvo las menciones) y ni escribe lo que llega por seguir el
+// proyecto en general: anuncios y temas. Lo demás se guarda, pero de la bandeja solo sale la mención (internal/callado).
 func TestSilencioDeProyectoYAvisos(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
@@ -94,7 +95,7 @@ func TestSilencioDeProyectoYAvisos(t *testing.T) {
 		t.Fatalf("temas y anuncios con el proyecto en silencio: %s", got)
 	}
 
-	// Seguido a mano (discusión e issue), respuesta y mención: a la bandeja.
+	// Seguido a mano (discusión e issue), respuesta y mención: quedan guardados.
 	post(deLuis, "/discusiones/1/suscripcion", url.Values{"accion": {"suscribir"}})
 	post(ana, "/discusiones/1/comentarios", url.Values{"body": {"Novedad"}})
 	post(ana, "/issues", url.Values{"titulo": {"Con ruido"}})
@@ -130,5 +131,75 @@ func TestSilencioDeProyectoYAvisos(t *testing.T) {
 	open("anuncios", "Otro aviso")
 	if got := notices(); !strings.Contains(got, "discussion#4") || !strings.Contains(got, "announcement:discussion#5") {
 		t.Fatalf("temas y anuncios sin silencio: %s", got)
+	}
+}
+
+// Los resúmenes no nombran nada de un proyecto silenciado, y lo que espera por la persona sigue en Inicio.
+func TestSilencioDeProyectoYResumenes(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.login(t)
+	e.srv.SetMail(true)
+	ana := mustUser(t, e, "ana")
+	p := proyectoJig(t, e)
+	project, err := e.q.GetProjectByID(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	robot, err := e.q.CreateAgent(ctx, store.CreateAgentParams{Handle: "robot", DisplayName: "robot", ResponsibleUserID: &ana.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sql(t, `UPDATE users SET agent_public = true WHERE id = $1`, robot.ID)
+	if err := e.q.FollowUser(ctx, store.FollowUserParams{FollowerID: ana.ID, FolloweeUserID: &robot.ID}); err != nil {
+		t.Fatal(err)
+	}
+	landAt(t, e, project, 10, "robot", "ana", "migrar", time.Hour)
+	e.sql(t, `INSERT INTO agent_questions (project_id, agent, owner, question, expires_at) VALUES ($1, 'robot', $2, 'Pregunta pendiente', now() + interval '1 day')`, p, ana.ID)
+	mute := func() {
+		e.sql(t, `INSERT INTO project_subscriptions (user_id, project_id, level) VALUES ($1, $2, 'silencio')
+			ON CONFLICT (user_id, project_id) DO UPDATE SET level = 'silencio'`, ana.ID, p)
+	}
+	daily := func() (string, bool) {
+		t.Helper()
+		detail, _ := json.Marshal(map[string]any{"hasta": time.Now()})
+		_, text, send, err := e.srv.RebuildSummary(ctx, ana.ID, detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text, send
+	}
+	weekly := func(now time.Time) int {
+		t.Helper()
+		n, err := e.srv.FollowDigestsForTest(ctx, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	home := func() string {
+		t.Helper()
+		return body(e.get(t, "/"))
+	}
+
+	if text, send := daily(); !send || !strings.Contains(text, "equipo/jig") {
+		t.Fatalf("resumen del día sin silencio: %v %q", send, text)
+	}
+	if !strings.Contains(home(), "Pregunta pendiente") {
+		t.Fatal("la pregunta no está en Inicio: la comprobación de abajo no diría nada")
+	}
+	mute()
+	if text, send := daily(); send || strings.Contains(text, "equipo/jig") {
+		t.Fatalf("resumen del día en silencio: %v %q", send, text)
+	}
+	if n := weekly(time.Now()); n != 0 {
+		t.Fatalf("resumen de seguidos en silencio: %d", n)
+	}
+	if !strings.Contains(home(), "Pregunta pendiente") {
+		t.Fatal("silenciar quitó de Inicio lo que espera por la persona")
+	}
+	e.sql(t, `DELETE FROM project_subscriptions WHERE user_id = $1`, ana.ID)
+	if n := weekly(time.Now().AddDate(0, 0, 7)); n != 1 {
+		t.Fatalf("resumen de seguidos sin silencio: %d", n)
 	}
 }

@@ -42,6 +42,9 @@ func (a *API) registerOrgMilestones() {
 func (a *API) orgOpenProjects(w http.ResponseWriter, r *http.Request, c caller) (store.Organization, []roadmap.Ref, bool) {
 	ctx := r.Context()
 	org, err := a.d.Q.GetOrgBySlug(ctx, r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return org, nil, false
+	}
 	if err != nil {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return org, nil, false

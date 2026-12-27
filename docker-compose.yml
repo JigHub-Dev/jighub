@@ -114,6 +114,7 @@ services:
       context: .
       args:
         VERSION: ${JIGHUB_VERSION:-dev}
+        VERSION_ARBOL: ${JIGHUB_VERSION_ARBOL:-} # de qué se construye, si VERSION es dev; la ponen los guiones de deploy/
         GO_BUILD_JOBS: ${GO_BUILD_JOBS:-}
     restart: unless-stopped
     depends_on:

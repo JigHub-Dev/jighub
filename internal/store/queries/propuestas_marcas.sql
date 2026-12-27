@@ -3,5 +3,5 @@
 -- las cerradas y las comprobaciones de versiones anteriores no cuentan.
 SELECT k.proposal_id, k.name, k.state
 FROM proposals p JOIN proposal_checks k ON k.proposal_id = p.id AND k.rev = p.rev
-WHERE p.project_id = sqlc.arg(project_id) AND p.id = ANY(sqlc.arg(ids)::uuid[])
+WHERE p.project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND p.id = ANY(sqlc.arg(ids)::uuid[])
   AND p.state = 'open' AND NOT p.draft AND k.name IN ('aplica', 'verde');

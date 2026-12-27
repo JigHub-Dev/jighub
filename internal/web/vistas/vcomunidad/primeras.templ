@@ -107,6 +107,8 @@ templ heldItem(vm FirstPostsVM, h HeldRow) {
 				</form>
 				if h.State == "pending" {
 					<form class="reporte-resolver" method="post" action={ templ.SafeURL(vm.Base + "/en-espera/" + h.ID + "/rechazar") }>
+						// Con el primer botón de envío apagado, Intro en el motivo no rechaza: se decide pulsando «Rechazar».
+						<button type="submit" disabled hidden></button>
 						<label class="campo">
 							<span class="campo-etiqueta">{ textos.ComunidadPortalEsperaMotivoCampo.T(ctx) }</span>
 							<input class="entrada" type="text" name="nota" maxlength="300"/>

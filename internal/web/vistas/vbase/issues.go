@@ -43,9 +43,11 @@ type IssueListVM struct {
 	Marked      map[int]bool         // issues que llegan marcados (los que un lote rechazó), para no perder la selección
 	Saved       []issues.SavedFilter // los filtros guardados que ve quien mira (filtros.go)
 	FiltersBase string
-	Report      *BulkReportVM    // qué pasó con cada issue en el último lote de Padre o Bloqueado por
+	Report      *BulkReportVM    // qué pasó con cada issue en el último lote
 	BulkDo      string           // la acción de ese lote, que vuelve elegida en la barra
 	Targets     []TransferTarget // a qué proyectos puede mover varios quien hace triaje
+	// TargetsUnread: no se pudieron leer los destinos.
+	TargetsUnread bool
 
 	Prueba jigd.Pruebas // quién prueba lo que entra: qué se dice de `fixes #N`
 }
@@ -59,10 +61,12 @@ type IssueVM struct {
 	ChangeVM
 	Welcome     *Welcome // a quien abrió este issue, si es lo primero que hace en el proyecto
 	Issue       issues.Issue
+	RequestHref string // su pedido, si allí dejaron una prueba o archivos
 	Perms       IssuePerms
 	CanEdit     bool   // título y descripción: triaje, o quien lo abrió si D36 le deja
 	CanClose    bool   // el botón de cerrar o reabrir: igual; D36 solo limita reabrir
 	AuthorNote  string // a quien lo abrió, por qué no puede reescribirlo o reabrirlo (D36)
+	GateNote    string // por qué los límites del proyecto le frenan escribir ahora
 	CanSplit    bool   // «Partir en tareas» (issues_plan.go)
 	NoReturn    bool   // quien lo abrió puede cerrarlo, pero no podrá reabrirlo: se le dice antes
 	NeedsReason bool   // quien lo abrió lo reabre solo diciendo qué sigue fallando (lo cerró un cambio)
@@ -92,9 +96,12 @@ type IssueVM struct {
 	// transferirlo (vacío: no hay a dónde).
 	Transfer issues.TransferInfo
 	Targets  []TransferTarget
-	Queue    IssueQueueState // la cola de agentes; solo con triaje
-	Claim    *ClaimBoxVM     // quién dijo «me encargo» (apartar.go); nil si no hay nada que enseñar
-	Original bool            // se pidió el original de un issue transferido (?original), no la redirección
+	// TargetsUnread: no se pudieron leer los destinos. UnreadCited: proyectos citados que no se pudieron consultar.
+	TargetsUnread bool
+	UnreadCited   map[uuid.UUID]bool
+	Queue         IssueQueueState // la cola de agentes; solo con triaje
+	Claim         *ClaimBoxVM     // quién dijo «me encargo» (apartar.go); nil si no hay nada que enseñar
+	Original      bool            // se pidió el original de un issue transferido (?original), no la redirección
 
 	// Espera dice, para cada proyecto con un `fixes` que espera @verde, cómo están sus pruebas ahora (clave: LandLink.Project;
 	// vacía, el propio). Un proyecto que quien mira no puede leer no se consulta.

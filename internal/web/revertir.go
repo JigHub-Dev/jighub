@@ -28,7 +28,7 @@ const maxRevertDiffs = 30
 
 func init() {
 	flashAdd("revertido-ok", "ok", textos.RevisionPropuestasAvisoRevertido)
-	vbase.AuditLabels["code.revert"] = "Revirtió un cambio" // idioma: no (AuditLabels se traduce en la auditoría)
+	vbase.AuditText("code.revert", textos.OrgAAudCodeRevert)
 }
 
 func (s *Server) registerRevertir(p *http.ServeMux) {

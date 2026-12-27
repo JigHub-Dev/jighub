@@ -34,8 +34,8 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/externos/{uid}/miembro", s.acct(s.outsideToMember))
 		g.HandleFunc("POST /orgs/{org}/externos/invitaciones/{id}/retirar", s.acct(s.outsideInviteRevoke))
 	})
-	vbase.AuditLabels[audit.OutsideRemoved] = textos.ProyectoAjustesAuditExtQuitado.En(idioma.ES)
-	vbase.AuditLabels[audit.OutsideExported] = textos.ProyectoAjustesAuditExtExportado.En(idioma.ES)
+	vbase.AuditText(audit.OutsideRemoved, textos.ProyectoAjustesAuditExtQuitado)
+	vbase.AuditText(audit.OutsideExported, textos.ProyectoAjustesAuditExtExportado)
 }
 
 // outsideOrg carga la organización y deja pasar solo a sus dueños.

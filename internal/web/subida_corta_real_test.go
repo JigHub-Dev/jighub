@@ -132,7 +132,7 @@ require_client_id = true
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	tokenFile := filepath.Join(home, "token")
 	env := []string{"HOME=" + home, "JIG_HOME=" + home + "/j", "PATH=" + filepath.Dir(cli) + ":" + os.Getenv("PATH"),
-		"JIG_CA_FILE=" + cert, "JIG_AGENT=prueba", "JIG_SEARCH=off", "JIG_TOKEN_FILE=" + tokenFile,
+		"JIG_CA_FILE=" + cert, "JIG_LANG=es", "JIG_AGENT=prueba", "JIG_SEARCH=off", "JIG_TOKEN_FILE=" + tokenFile,
 		fmt.Sprintf("JIG_DIE_WITH_PID=%d", os.Getpid())}
 	run := func(in string, args ...string) (string, error) {
 		t.Helper()

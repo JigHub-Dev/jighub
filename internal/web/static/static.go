@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"path"
 	"strings"
+
+	"jighub/internal/textos"
 )
 
 // FS es la salida compilada tal cual (con el prefijo dist/).
@@ -61,6 +63,9 @@ func URL(logical string) string {
 	return prefijo + logical
 }
 
+// Leer devuelve el contenido de un archivo lógico del manifest.
+func Leer(logical string) ([]byte, error) { return fs.ReadFile(dist, manifest[logical]) }
+
 // Has dice si el manifest conoce ese nombre lógico.
 func Has(logical string) bool {
 	_, ok := manifest[logical]
@@ -93,7 +98,7 @@ func servir(archivos fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "método no permitido", http.StatusMethodNotAllowed)
+			http.Error(w, textos.ErrorWebMetodo.T(r.Context()), http.StatusMethodNotAllowed)
 			return
 		}
 		nombre := path.Clean(strings.TrimPrefix(r.URL.Path, prefijo))

@@ -73,13 +73,13 @@ func init() {
 		p.HandleFunc("POST "+b+"/nombres/confirmar", s.project(s.writer(authz.ProjectRead, s.issueLoadAccept)))
 		p.HandleFunc("POST "+b+"/nombres/quitar", s.project(s.writer(authz.ProjectRead, s.issueLoadUnlink)))
 	})
-	vbase.AuditLabels[audit.IssueLoadUploaded] = "Subió un archivo de issues"
-	vbase.AuditLabels[audit.IssueLoadConfirmed] = "Confirmó importar un archivo de issues"
-	vbase.AuditLabels[audit.IssueLoadDone] = "Se importó un archivo de issues"
-	vbase.AuditLabels[audit.IssueLoadFailed] = "No se importó un archivo de issues"
-	vbase.AuditLabels[audit.IssueLoadDiscarded] = "Descartó un archivo de issues"
-	vbase.AuditLabels[audit.IssueLoadLinked] = "Confirmó que un autor importado es su cuenta"
-	vbase.AuditLabels[audit.IssueLoadUnlinked] = "Desenlazó un autor importado"
+	vbase.AuditText(audit.IssueLoadUploaded, textos.CuentasRegistroAudIssueLoadUploaded)
+	vbase.AuditText(audit.IssueLoadConfirmed, textos.CuentasRegistroAudIssueLoadConfirmed)
+	vbase.AuditText(audit.IssueLoadDone, textos.CuentasRegistroAudIssueLoadDone)
+	vbase.AuditText(audit.IssueLoadFailed, textos.CuentasRegistroAudIssueLoadFailed)
+	vbase.AuditText(audit.IssueLoadDiscarded, textos.CuentasRegistroAudIssueLoadDiscarded)
+	vbase.AuditText(audit.IssueLoadLinked, textos.CuentasRegistroAudIssueLoadLinked)
+	vbase.AuditText(audit.IssueLoadUnlinked, textos.CuentasRegistroAudIssueLoadUnlinked)
 }
 
 // IssueLoads es el servicio de importación de archivos de este servidor (lo usan las páginas y la cola).

@@ -25,6 +25,9 @@ INSERT INTO users (id, handle, display_name) VALUES ($1, $2, $3) RETURNING *;
 -- name: GetUser :one
 SELECT * FROM users WHERE id = $1;
 
+-- name: UsersByIDs :many
+SELECT * FROM users WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+
 -- name: GetUserByHandle :one
 SELECT * FROM users WHERE handle = $1;
 

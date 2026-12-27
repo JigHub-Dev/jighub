@@ -15,6 +15,7 @@ import (
 
 	"jighub/internal/aviso"
 	"jighub/internal/campoerr"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/textos"
 )
@@ -34,9 +35,11 @@ type ProjectNotice struct {
 
 // ProjectNotice es el anuncio a la vista; ok en false si no hay. Quien llama ya comprobó que se puede leer el proyecto.
 func (s *Service) ProjectNotice(ctx context.Context, projectID uuid.UUID) (ProjectNotice, bool, error) {
-	var n ProjectNotice
-	err := s.pool.QueryRow(ctx, `SELECT id, body, starts_at, ends_at FROM project_announcements
+	n, err := db.Once(ctx, "community.ProjectNotice", projectID, func() (n ProjectNotice, err error) {
+		err = db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT id, body, starts_at, ends_at FROM project_announcements
  WHERE project_id = $1 AND starts_at <= now() AND ends_at > now()`, projectID).Scan(&n.ID, &n.Text, &n.Starts, &n.Ends)
+		return n, err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ProjectNotice{}, false, nil
 	}

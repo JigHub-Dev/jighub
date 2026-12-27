@@ -101,6 +101,7 @@ func TestLaCompuertaVeLoQueHayQueHacer(t *testing.T) {
 	}{
 		{PushTickArgs{}.Kind(), true, []filaDe{{"project_push_mirrors", m{"status": "'activo'", "next_run_at": ya}}}},
 		{PushTickArgs{}.Kind(), false, []filaDe{{"project_push_mirrors", m{"status": "'activo'", "next_run_at": luego}}}},
+		{PushTickArgs{}.Kind(), true, []filaDe{{"project_push_mirrors", m{"status": "'pausado'", "failures": "-1"}}}},
 		{PublishReleasesArgs{}.Kind(), true, []filaDe{{"releases", m{"state": "'draft'", "publish_at": ya}}}},
 		{PublishReleasesArgs{}.Kind(), false, []filaDe{{"releases", m{"state": "'draft'", "publish_at": luego}}}},
 		{DeploymentTickArgs{}.Kind(), true, []filaDe{{"deployments", m{"state": "'pedido'"}}}},

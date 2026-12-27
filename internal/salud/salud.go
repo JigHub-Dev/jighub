@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/authz"
 	"jighub/internal/deps/osv"
 	"jighub/internal/idioma"
 	"jighub/internal/index"
@@ -55,6 +56,17 @@ func enEspanol() context.Context { return idioma.Con(context.Background(), strin
 
 func fija(t idioma.Texto) frase { return t.T }
 
+// juntas escribe varias frases seguidas.
+func juntas(fs ...frase) frase {
+	return func(ctx context.Context) string {
+		said := make([]string, len(fs))
+		for i, f := range fs {
+			said[i] = f(ctx)
+		}
+		return strings.Join(said, " ")
+	}
+}
+
 func con[A any](t idioma.Con1[A], a A) frase {
 	return func(ctx context.Context) string { return t.T(ctx, a) }
 }
@@ -65,8 +77,11 @@ func (s *Senal) arregla(f frase) { s.Remedio, s.remedio = f(enEspanol()), &f }
 
 // NombreIn es Nombre en el idioma de ctx.
 func (s Senal) NombreIn(ctx context.Context) string {
-	if s.Clave == FrenoDeJig {
+	switch s.Clave {
+	case FrenoDeJig:
 		return textos.OrgGSaludFrenoDisco.T(ctx)
+	case Buscador:
+		return textos.OrgGSaludBuscador.T(ctx)
 	}
 	if name := NombreIn(ctx, s.Clave); name != s.Clave {
 		return name
@@ -109,7 +124,9 @@ const (
 	Vulnerabilidades  = "vulnerabilidades"
 	Indice            = "indice"
 	RespaldoSitio     = "respaldo_sitio"
+	Danado            = "danado"
 	FrenoDeJig        = "freno_de_jig" // solo se enseña: no está en las que avisan
+	Buscador          = "buscador"     // también
 )
 
 // backupNever guarda desde cuándo no consta ningún respaldo: una instalación recién hecha aún no ha tenido ocasión.
@@ -118,10 +135,16 @@ const backupNever = "alerta:sin_respaldo_desde"
 const (
 	backupGrace  = 26 * time.Hour
 	diskFullAt   = 80
+	diskCritical = 95 // lleno o a punto
+	// Cuánto se enseña que PostgreSQL dijo no tener disco: respondiendo, se repite con cada escritura que falla; parado, es lo
+	// último que se supo de él.
+	noRoomRecent = 10 * time.Minute
+	noRoomDown   = 24 * time.Hour
 	memoryLowAt  = 5 // % de memoria del servidor disponible
 	certWarn     = 14 * 24 * time.Hour
 	queueStuck   = 30 * time.Minute
 	mailFailures = 3
+	damagedFor   = 24 * time.Hour // cuánto se enseña tras la última vez que jig dio con algo dañado
 	shortGrace   = 5 * time.Minute
 	longGrace    = 10 * time.Minute
 	checkEvery   = time.Minute
@@ -177,8 +200,14 @@ type Vigia struct {
 	ColaViva  func() bool // el supervisor de la cola
 	Respaldos func(now time.Time) Respaldo
 	Disco     func() (int, error) // % ocupado
+	// BaseSinSitio es la última vez que PostgreSQL contestó que no le queda disco (db.DiskFullAt). nil: no se sabe.
+	BaseSinSitio func() time.Time
 	// JigSinFreno: la instalación avisa de que jigd.toml no trae disk_full_file; nil: no se sabe.
 	JigSinFreno func() bool
+	// Buscador dice si el motor atiende la búsqueda de código que JIGHUB_CODE_SEARCH le pide. nil: no se le pide.
+	Buscador func(ctx context.Context) (bool, error)
+	// Danado es la última vez que jig encontró dañado algo guardado; cero, ninguna. nil: no se sabe.
+	Danado func() time.Time
 	// DiscoAjeno: el correo del disco lo manda internal/espacio; aquí se enseña y va solo al webhook.
 	DiscoAjeno  bool
 	Memoria     func() (int, error)                          // % disponible
@@ -291,7 +320,14 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 		// Sin base no se puede mirar lo demás que la usa ni anotar avisos.
 		h := hallazgo{Senal: Senal{Clave: Base, Nombre: "Base de datos", Estado: Mal}, grace: shortGrace, subject: fija(textos.OrgGSaludBaseAsunto)} // idioma: no (NombreIn lo traduce)
 		h.dice(fija(textos.OrgGSaludBaseMal))
-		h.arregla(fija(textos.OrgGSaludBaseRemedio))
+		// Con el disco lleno la base se para, y sin ella este es el único aviso que sale: tiene que decirlo.
+		var steps []frase
+		if at := v.sinSitio(now, noRoomDown); !at.IsZero() {
+			steps = append(steps, dijoSinSitio(at), fija(textos.OrgGSaludDiscoBaseRemedio))
+		} else if pct, err := v.ocupado(); err == nil && pct >= diskCritical {
+			steps = append(steps, con(textos.OrgGSaludDiscoCuerpo, pct), fija(textos.OrgGSaludDiscoLleno))
+		}
+		h.arregla(juntas(append(steps, fija(textos.OrgGSaludBaseRemedio))...))
 		add(h)
 		return found, nil
 	}
@@ -361,21 +397,22 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 		add(backupRoom(b))
 	}
 
-	if v.Disco != nil {
-		if pct, err := v.Disco(); err != nil {
+	if h, ok, err := v.disco(now); ok {
+		if err != nil {
 			failed = append(failed, fmt.Errorf("medir el disco: %w", err)) // idioma: no (error interno y registro)
-			add(unknown(Disco, "Disco"))                                   // idioma: no (NombreIn lo traduce)
-		} else {
-			h := hallazgo{Senal: Senal{Clave: Disco, Nombre: "Disco", Estado: Bien}, // idioma: no (NombreIn lo traduce)
-				subject: con(textos.OrgGSaludDiscoAsunto, pct), noMail: v.DiscoAjeno}
-			h.dice(con(textos.OrgGSaludDiscoOcupado, pct))
-			if pct >= diskFullAt {
-				h.Estado = Mal
-				h.arregla(fija(textos.OrgGSaludDiscoRemedio))
-				h.body = con(textos.OrgGSaludDiscoCuerpo, pct)
-			}
-			add(h)
 		}
+		add(h)
+	}
+
+	if v.Danado != nil {
+		h := hallazgo{Senal: Senal{Clave: Danado, Nombre: "Código guardado", Estado: Bien}, subject: fija(textos.OrgGSaludDanadoAsunto)} // idioma: no (NombreIn lo traduce)
+		h.dice(fija(textos.OrgGSaludDanadoBien))
+		if at := v.Danado(); !at.IsZero() && now.Sub(at) < damagedFor {
+			h.Estado = Mal
+			h.dice(fija(textos.OrgGSaludDanadoMal))
+			h.arregla(fija(textos.OrgGSaludDanadoRemedio))
+		}
+		add(h)
 	}
 
 	if v.JigSinFreno != nil && v.JigSinFreno() {
@@ -383,6 +420,16 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 		h.dice(fija(textos.OrgGSaludFrenoDetalle))
 		h.arregla(fija(textos.OrgGSaludFrenoRemedio))
 		add(h)
+	}
+
+	if v.Buscador != nil {
+		// Si el motor no contesta ya lo dice su comprobación.
+		if serves, err := v.Buscador(probe); err == nil && !serves {
+			h := hallazgo{Senal: Senal{Clave: Buscador, Nombre: textos.OrgGSaludBuscador.T(enEspanol()), Estado: Mal}, soloPanel: true}
+			h.dice(fija(textos.OrgGSaludBuscadorDetalle))
+			h.arregla(fija(textos.OrgGSaludBuscadorRemedio))
+			add(h)
+		}
 	}
 
 	if v.Memoria != nil {
@@ -420,6 +467,84 @@ func (v *Vigia) find(ctx context.Context, now time.Time, record bool) ([]hallazg
 	return found, errors.Join(failed...)
 }
 
+// ocupado es el % del disco de los datos; sin quien lo mida, 0.
+func (v *Vigia) ocupado() (int, error) {
+	if v.Disco == nil {
+		return 0, nil
+	}
+	return v.Disco()
+}
+
+// sinSitio es cuándo dijo PostgreSQL que no le queda disco, si fue hace menos de window; si no, cero.
+func (v *Vigia) sinSitio(now time.Time, window time.Duration) time.Time {
+	if v.BaseSinSitio != nil {
+		if at := v.BaseSinSitio(); !at.IsZero() && now.Sub(at) < window {
+			return at
+		}
+	}
+	return time.Time{}
+}
+
+func dijoSinSitio(at time.Time) frase {
+	return con(textos.OrgGSaludDiscoBaseMal, at.UTC().Format("2006-01-02 15:04"))
+}
+
+// disco es la comprobación del disco: el de los datos de jighub y, cuando PostgreSQL lo ha dicho, el suyo. No toca la base.
+// ok es falso si no hay nada que mirar.
+func (v *Vigia) disco(now time.Time) (h hallazgo, ok bool, err error) {
+	said := v.sinSitio(now, noRoomRecent)
+	if v.Disco == nil && said.IsZero() {
+		return h, false, nil
+	}
+	pct, err := v.ocupado()
+	if err != nil && said.IsZero() {
+		return unknown(Disco, "Disco"), true, err // idioma: no (NombreIn lo traduce)
+	}
+	h = hallazgo{Senal: Senal{Clave: Disco, Nombre: "Disco", Estado: Bien}, // idioma: no (NombreIn lo traduce)
+		subject: con(textos.OrgGSaludDiscoAsunto, pct), noMail: v.DiscoAjeno}
+	h.dice(con(textos.OrgGSaludDiscoOcupado, pct))
+	if !said.IsZero() {
+		h.Estado = Mal
+		// Del disco de PostgreSQL no avisa nadie más (DiscoAjeno solo mira el de los datos).
+		h.subject, h.noMail = fija(textos.OrgGSaludDiscoBaseAsunto), false
+		h.dice(dijoSinSitio(said))
+		h.arregla(fija(textos.OrgGSaludDiscoBaseRemedio))
+		return h, true, err
+	}
+	if pct >= diskFullAt {
+		h.Estado = Mal
+		h.arregla(fija(textos.OrgGSaludDiscoRemedio))
+		if pct >= diskCritical {
+			h.arregla(fija(textos.OrgGSaludDiscoLleno))
+		}
+		if authz.DiskFull() {
+			h.arregla(fija(textos.OrgGSaludDiscoFrenado))
+		}
+		h.body = con(textos.OrgGSaludDiscoCuerpo, pct)
+	}
+	return h, true, nil
+}
+
+// SondaDisco es lo que dicen /salud y /listo del disco: «ok», «casi lleno» o «lleno», y qué hacer. Vacío: no se puede saber.
+// No toca la base.
+func (v *Vigia) SondaDisco() (estado, queHacer string) {
+	now := v.now()
+	h, ok, err := v.disco(now)
+	if !ok || h.Estado == SinDato {
+		return "", ""
+	}
+	pct, _ := v.ocupado()
+	switch {
+	case !v.sinSitio(now, noRoomRecent).IsZero(), err == nil && pct >= diskCritical:
+		return "lleno", h.Remedio // idioma: no, lo leen programas
+	case authz.DiskFull():
+		return "casi lleno", textos.OrgGSaludDiscoFrenado.T(enEspanol()) // idioma: no, lo leen programas
+	case h.Estado == Mal:
+		return "casi lleno", h.Remedio // idioma: no, lo leen programas
+	}
+	return "ok", "" // idioma: no, lo leen programas
+}
+
 func unknown(key, name string) hallazgo {
 	h := hallazgo{Senal: Senal{Clave: key, Nombre: name, Estado: SinDato}}
 	h.dice(fija(textos.OrgGSaludSinComprobar))
@@ -436,7 +561,7 @@ func (v *Vigia) queue(ctx context.Context, now time.Time) (hallazgo, error) {
 	if v.ColaViva != nil && !v.ColaViva() {
 		h.Estado = Mal
 		h.dice(fija(textos.OrgGSaludColaParada))
-		h.arregla(remedy)
+		h.arregla(fija(textos.OrgGSaludColaParadaRemedio))
 		return h, nil
 	}
 	var n int64
@@ -488,23 +613,31 @@ func certificate(ctx context.Context, now time.Time, c OtroCertificado) hallazgo
 	h.subject = func(ctx context.Context) string {
 		return textos.OrgGSaludCertAsunto.T(ctx, minuscula(named.NombreIn(ctx)))
 	}
-	remedy := fija(textos.OrgGSaludCertRemedio)
+	setting := "JIGHUB_BASE_URL"
+	switch c.Clave {
+	case CertificadoJigd:
+		setting = "JIGHUB_JIGD_PUBLIC_URL"
+	case CertificadoSitios:
+		setting = "JIGHUB_SITES_DOMAIN"
+	}
+	step := con(textos.OrgGSaludCertRemedio, setting)
+	broken, expiring := juntas(fija(textos.OrgGSaludCertAfecta), step), juntas(fija(textos.OrgGSaludCertAunNo), step)
 	until, err := c.Vence(ctx)
 	switch {
 	case errors.Is(err, ErrCertificado):
 		h.Estado = Mal
 		h.dice(fija(textos.OrgGSaludCertOtroNombre))
-		h.arregla(remedy)
+		h.arregla(broken)
 	case err != nil:
 		h.Estado = SinDato
 		h.dice(fija(textos.OrgGSaludCertNoLlega))
 	case until.Before(now):
 		h.Estado = Mal
 		h.dice(con(textos.OrgGSaludCertVencio, until.UTC().Format("2006-01-02")))
-		h.arregla(remedy)
+		h.arregla(broken)
 	case until.Sub(now) < certWarn:
 		h.Estado = Mal
-		h.arregla(remedy)
+		h.arregla(expiring)
 		h.dice(con(textos.OrgGSaludCertQuedan, int(until.Sub(now).Hours()/24)))
 	default:
 		h.Estado = Bien
@@ -557,28 +690,26 @@ func (v *Vigia) backupLate(ctx context.Context, now time.Time, b Respaldo, recor
 
 func backupFailed(b Respaldo) hallazgo {
 	var what []frase
+	steps := []frase{fija(textos.OrgGSaludFallidoRemedio)}
 	if b.Failed {
 		what = append(what, fija(textos.OrgGSaludIntentoMal))
+		steps = append(steps, fija(textos.OrgGSaludFallidoIntento))
 	}
 	if b.RestoreFailed {
 		what = append(what, fija(textos.OrgGSaludRestauracionMal))
+		steps = append(steps, fija(textos.OrgGSaludFallidoEnsayo))
 	}
 	if b.OffsiteFailed {
 		what = append(what, fija(textos.OrgGSaludCopiaFueraMal))
+		steps = append(steps, fija(textos.OrgGSaludFallidoFuera))
 	}
 	h := hallazgo{Senal: Senal{Clave: RespaldoFallido, Nombre: "Último respaldo y restauración", Estado: Bien}, // idioma: no (NombreIn lo traduce)
 		subject: fija(textos.OrgGSaludFallidoAsunto)}
 	h.dice(fija(textos.OrgGSaludSinFallos))
 	if len(what) > 0 {
 		h.Estado = Mal
-		h.dice(func(ctx context.Context) string {
-			said := make([]string, len(what))
-			for i, w := range what {
-				said[i] = w(ctx)
-			}
-			return strings.Join(said, " ")
-		})
-		h.arregla(fija(textos.OrgGSaludFallidoRemedio))
+		h.dice(juntas(what...))
+		h.arregla(juntas(append(steps, fija(textos.OrgGSaludFallidoSolo))...))
 	}
 	return h
 }

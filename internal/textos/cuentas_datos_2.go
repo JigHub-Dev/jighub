@@ -65,7 +65,7 @@ var (
 	CuentasDatosLoQueUsan         = t("What your projects use", "Lo que usan tus proyectos")
 	CuentasDatosAvisarAfectados   = t("Notify me if a proposal from another project changes something used by one I maintain", "Avisarme si una propuesta de otro proyecto cambia algo que usa uno que mantengo")
 	CuentasDatosAfectadosExplica  = t("One notification per proposal and project, in Notifications and in summaries. It’s also silenced with “Muted” on the project.", "Un aviso por propuesta y proyecto, en Avisos y en los resúmenes. También se calla con «Silencio» en el proyecto.")
-	CuentasDatosNivelExplica      = t("“Exceptions” is the usual. “Everything” adds the per-task summary of what agents do. “Muted” leaves only mentions.", "«Excepciones» es lo normal. «Todo» añade el resumen por tarea de lo que hacen los agentes. «Silencio» deja solo las menciones.")
+	CuentasDatosNivelExplica      = t("“Exceptions” is the usual. “Everything” adds the per-task summary of what agents do. With “Muted”, only mentions of you notify; what waits for you is still in Home.", "«Excepciones» es lo normal. «Todo» añade el resumen por tarea de lo que hacen los agentes. Con «Silencio» solo te avisan las menciones; lo que espera por ti sigue en Inicio.")
 	CuentasDatosExcepciones       = t("Exceptions", "Excepciones")
 	CuentasDatosTodoConResumen    = t("Everything, with summary", "Todo, con resumen")
 	CuentasDatosSilencio          = t("Muted", "Silencio")

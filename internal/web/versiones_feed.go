@@ -76,7 +76,7 @@ func (s *Server) projectBearerFor(need authz.Action, h func(http.ResponseWriter,
 		}
 		if !good {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="jighub", error="invalid_token"`)
-			http.Error(w, "El token no es válido, venció o se revocó.", http.StatusUnauthorized) // idioma: no (lo recibe el lector del canal)
+			http.Error(w, textos.ErrorWebTokenNoVale.T(r.Context()), http.StatusUnauthorized)
 			return
 		}
 		org, err := s.q.GetOrgBySlug(r.Context(), r.PathValue("org"))

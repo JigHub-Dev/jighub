@@ -7,6 +7,7 @@ package community
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -137,6 +138,19 @@ HAVING bool_or(h.cuando >= $2 AND h.cuando < $3)
 ORDER BY lower(u.handle)
 LIMIT $8`
 
+// accountsByID son las cuentas de ids, en una sola lectura.
+func (s *Service) accountsByID(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]store.User, error) {
+	out := make(map[uuid.UUID]store.User, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	users, err := s.q.UsersByIDs(ctx, ids)
+	for _, u := range users {
+		out[u.ID] = u
+	}
+	return out, err
+}
+
 // Contributors dice quién ayudó en p entre from (incluido; cero: desde siempre, y entonces nadie es «nuevo») y to (excluido).
 // Quien llama ya comprobó que actor puede leer p.
 func (s *Service) Contributors(ctx context.Context, actor authz.Actor, p store.Project, from, to time.Time) (Contributors, error) {
@@ -178,12 +192,35 @@ func (s *Service) Contributors(ctx context.Context, actor authz.Actor, p store.P
 		list, out.Truncated = list[:MaxContributors], true
 	}
 
-	shown := map[uuid.UUID]bool{} // organizaciones que quien mira ve
-	people := map[uuid.UUID]store.User{}
+	// Las cuentas y quienes responden por los agentes, en dos lecturas para toda la lista.
+	ids := make([]uuid.UUID, len(list))
+	for i, f := range list {
+		ids[i] = f.id
+	}
+	people, err := s.accountsByID(ctx, ids)
+	if err != nil {
+		return out, err
+	}
+	ids = ids[:0]
 	for _, f := range list {
-		who, err := s.q.GetUser(ctx, f.id)
-		if err != nil {
-			return out, err
+		if who := people[f.id]; who.Kind == "agent" && who.ResponsibleUserID != nil {
+			if _, ok := people[*who.ResponsibleUserID]; !ok {
+				ids = append(ids, *who.ResponsibleUserID)
+			}
+		}
+	}
+	responsibles, err := s.accountsByID(ctx, ids)
+	if err != nil {
+		return out, err
+	}
+	maps.Copy(people, responsibles)
+
+	shown := map[uuid.UUID]bool{} // organizaciones que quien mira ve
+	slugs := map[uuid.UUID]string{}
+	for _, f := range list {
+		who, found := people[f.id]
+		if !found {
+			return out, pgx.ErrNoRows
 		}
 		profile := s.CanSeeProfile(ctx, actor, who)
 		// Los miembros ven a los agentes del proyecto aunque no tengan perfil público (como en el enjambre); un perfil de
@@ -215,10 +252,7 @@ func (s *Service) Contributors(ctx context.Context, actor authz.Actor, p store.P
 		case who.ResponsibleUserID != nil:
 			r, ok := people[*who.ResponsibleUserID]
 			if !ok {
-				if r, err = s.q.GetUser(ctx, *who.ResponsibleUserID); err != nil {
-					return out, err
-				}
-				people[r.ID] = r
+				return out, pgx.ErrNoRows
 			}
 			if s.CanSeeProfile(ctx, actor, r) {
 				c.Responsible, c.ResponsibleKind = r.Handle, "user"
@@ -236,11 +270,15 @@ func (s *Service) Contributors(ctx context.Context, actor authz.Actor, p store.P
 			}
 			c.ResponsibleKind, c.ResponsibleHidden = "org", !see
 			if see {
-				org, err := s.q.GetOrg(ctx, id)
-				if err != nil {
-					return out, err
+				slug, ok := slugs[id]
+				if !ok {
+					org, err := s.q.GetOrg(ctx, id)
+					if err != nil {
+						return out, err
+					}
+					slug, slugs[id] = org.Slug, org.Slug
 				}
-				c.Responsible = org.Slug
+				c.Responsible = slug
 			}
 		}
 		out.Agents = append(out.Agents, c)

@@ -1,10 +1,13 @@
 package terminal
 
 // Lo que no es una orden. Como en gh: el comienzo de varias («jh propuesta») las enseña, lo mal escrito dice la que se
-// parece y «--version» dice cuál es este programa. Lo escrito no se repite: puede ser una clave puesta donde no va.
+// parece y «--version» dice cuál es este programa. Lo escrito no se repite (puede ser una clave puesta donde no va), salvo el
+// nombre de una opción que no existe.
 
 import (
+	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -30,10 +33,13 @@ func (p *peticion) noEsOrden(args []string, pide bool) error {
 		return uso("Así se llama en gh. Aquí es «" + terminalid.Nombre + " " + suya + "».")
 	}
 	todas := ordenes()
+	if err := deOtraForma(todas, palabras); err != nil {
+		return err
+	}
 	grupo, dentro := comienzo(todas, palabras)
 	switch {
 	case grupo > 0 && grupo == len(palabras):
-		lista := listaDeGrupo(todas, strings.Join(palabras, " "))
+		lista := p.listaDeGrupo(todas, strings.Join(palabras, " "))
 		if pide {
 			p.di("%s", lista)
 			return nil
@@ -49,39 +55,58 @@ func (p *peticion) noEsOrden(args []string, pide bool) error {
 	antes := strings.Join(palabras[:grupo], " ")
 	if parecida := masParecida(palabras[grupo], dentro); parecida != "" {
 		escrita := strings.Join(strings.Fields(antes+" "+parecida), " ")
-		aviso := "No conozco esa orden. ¿Querías «" + terminalid.Nombre + " " + escrita + "»?"
+		aviso := p.tr("No conozco esa orden. ¿Querías «") + terminalid.Nombre + " " + escrita + "»?"
 		if suya, ok := buscarOrden(todas, escrita); ok {
 			return malLlamada(suya, aviso)
 		}
 		return uso(aviso)
 	}
 	if grupo > 0 {
-		return uso("No conozco esa orden.\n" + listaDeGrupo(todas, antes))
+		if len(dentro) == 0 { // «ayuda revisar otra-cosa»: antes es una orden entera, no un grupo
+			suya, _ := buscarOrden(todas, antes)
+			return malLlamada(suya, "No conozco esa orden.")
+		}
+		return uso("No conozco esa orden.\n" + p.listaDeGrupo(todas, antes))
 	}
 	return uso("No conozco esa orden. Mira: " + terminalid.Nombre + " ayuda")
 }
 
 // malLlamada es el fallo de una orden que existe y está mal escrita: qué pasó, su uso y su ayuda.
 func malLlamada(o orden, que string) error {
-	return uso(que + "\nUso: " + usoDe(o) + "\n\n" + o.ayuda)
+	f := uso(que + "\nUso: " + usoDe(o) + "\n\n" + o.ayuda)
+	f.de = &o
+	return f
 }
 
-// opcionDesconocida propone, de las que la orden sí tiene, la que se parece a la escrita.
+// nombreDeOpcion es lo que tiene pinta de opción. Solo eso se repite en el fallo: lo demás puede ser un secreto tecleado donde
+// no va.
+var nombreDeOpcion = regexp.MustCompile(`^[a-z]+(-[a-z]+)*$`)
+
+// opcionDesconocida dice cuál es y propone, de las que la orden sí tiene, la que se le parece.
 func opcionDesconocida(o orden, escrita string) error {
 	que := "Hay una opción que «" + o.ruta + "» no tiene."
+	if len(escrita) <= 24 && nombreDeOpcion.MatchString(escrita) {
+		que = "«" + o.ruta + "» no tiene la opción --" + escrita + "."
+	}
 	candidatas := slices.Concat(o.marcas, o.valores, []string{"servidor", "ayuda", "help"})
 	if !o.sinJSON {
 		candidatas = append(candidatas, "json", "campos")
 	}
-	if parecida := masParecida(escrita, candidatas); parecida != "" {
+	parecida := ""
+	if i := slices.IndexFunc(otrasOpciones[escrita], func(x string) bool { return slices.Contains(candidatas, x) }); i >= 0 {
+		parecida = otrasOpciones[escrita][i]
+	} else {
+		parecida = masParecida(escrita, candidatas)
+	}
+	if parecida != "" {
 		que += " ¿Querías «--" + parecida + "»?"
 	}
 	return malLlamada(o, que)
 }
 
 // argumentosMal dice si faltan o sobran; si lo que sigue a la orden se parece a una más larga, la propone.
-func argumentosMal(o orden, resto []string, faltan bool) error {
-	que := "Sobran argumentos."
+func argumentosMal(o orden, resto, sueltos []string, faltan bool) error {
+	que := "Sobran argumentos." + pistaDeSobra(o, sueltos)
 	if faltan {
 		que = "Faltan argumentos."
 	}
@@ -115,21 +140,22 @@ func comienzo(todas []orden, palabras []string) (int, []string) {
 }
 
 // listaDeGrupo es una línea por cada orden que empieza así.
-func listaDeGrupo(todas []orden, grupo string) string {
+func (p *peticion) listaDeGrupo(todas []orden, grupo string) string {
 	var b strings.Builder
-	b.WriteString("Órdenes de «" + grupo + "»:\n")
+	fmt.Fprintf(&b, p.tr("Órdenes de «%s»:\n"), grupo)
 	for _, o := range todas {
 		if strings.HasPrefix(o.ruta, grupo+" ") {
+			o = p.enSuIdioma(o)
 			b.WriteString("\n  " + strings.TrimSpace(terminalid.Nombre+" "+o.ruta+" "+o.args) + "\n      " + primeraFrase(o.ayuda))
 		}
 	}
-	b.WriteString("\n\nLas opciones de una: " + terminalid.Nombre + " ayuda <orden>.")
+	fmt.Fprintf(&b, p.tr("\n\nLas opciones de una: %s ayuda <orden>."), terminalid.Nombre)
 	return b.String()
 }
 
 // resumenDeGrupos es la ayuda corta: en una línea las órdenes de una sola palabra y, por cada primera palabra con más,
 // una línea con lo que le sigue. La lista con opciones son cientos de líneas, que un agente paga en tokens.
-func resumenDeGrupos(todas []orden) string {
+func (p *peticion) resumenDeGrupos(todas []orden) string {
 	var solas []string
 	siguen := map[string][]string{}
 	for _, o := range todas {
@@ -142,7 +168,7 @@ func resumenDeGrupos(todas []orden) string {
 	}
 	slices.Sort(solas)
 	var b strings.Builder
-	b.WriteString("Órdenes de una palabra: " + strings.Join(solas, ", ") + ".\n\nDe más palabras («grupo: lo que le sigue»):")
+	fmt.Fprintf(&b, p.tr("Órdenes de una palabra: %s.\n\nDe más palabras («grupo: lo que le sigue»):"), strings.Join(solas, ", "))
 	for _, grupo := range slices.Sorted(maps.Keys(siguen)) {
 		slices.Sort(siguen[grupo])
 		b.WriteString("\n  " + grupo + ": " + strings.Join(siguen[grupo], ", "))

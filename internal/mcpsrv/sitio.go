@@ -133,5 +133,5 @@ func (s *session) disableSite(ctx context.Context, in siteInput) (string, error)
 	if err := s.call(ctx, http.MethodDelete, base+"/site", nil, nil); err != nil {
 		return "", err
 	}
-	return "El sitio quedó apagado.", nil
+	return s.dice("El sitio quedó apagado."), nil
 }

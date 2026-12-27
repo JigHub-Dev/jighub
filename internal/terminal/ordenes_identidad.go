@@ -93,7 +93,7 @@ func (p *peticion) seguridadIdentidad() error {
 			}
 		}
 		p.di("SCIM: %s. Personas activas: %d, desactivadas: %d. Equipos: %d. Rechazos en 30 días: %d.",
-			estadoSCIM[r.SCIM.State], r.SCIM.Active, r.SCIM.Deactivated, r.SCIM.Groups, r.SCIM.Rejected)
+			p.tr(estadoSCIM[r.SCIM.State]), r.SCIM.Active, r.SCIM.Deactivated, r.SCIM.Groups, r.SCIM.Rejected)
 		if r.SCIM.LastSync != "" {
 			p.di("Última llamada del proveedor: %s", linea(r.SCIM.LastSync))
 		}

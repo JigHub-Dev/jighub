@@ -159,7 +159,7 @@ func (p *peticion) pintaOrg(v paginaOrg) {
 		p.di("Versión: %s %s  %s", linea(r.Project), linea(r.Tag), linea(r.Title))
 	}
 	for _, g := range v.People {
-		p.di("@%s  %s  (%s %s)", linea(g.Handle), linea(g.Name), linea(g.Kind), enClaroRol(g.Role))
+		p.di("@%s  %s  (%s %s)", linea(g.Handle), linea(g.Name), linea(g.Kind), p.enClaroRol(g.Role))
 	}
 	if v.ReadmeProject != "" {
 		p.di("Presentación: README.md de %s", linea(v.ReadmeProject))

@@ -36,7 +36,6 @@ import (
 	"jighub/internal/community"
 	"jighub/internal/conv"
 	"jighub/internal/db"
-	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -298,7 +297,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 	// Ni otra versión, ni un veredicto, ni una unión mientras se reparte.
 	ver := s.versionLock(cur.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return none, diTexto(textos.RevisionPropuestasSubiendoOUniendo)
+		return none, ver.ocupada(diTexto(textos.RevisionPropuestasSubiendoOUniendo))
 	}
 	locked := true
 	unlock := func() {
@@ -680,7 +679,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 		s.notifyOpened(ctx, p, made, parts[i])
 		s.kickTrunk(ctx, p, u, n, true)
 	}
-	s.autoOff(ctx, p, cur.ID, "se repartió", &u.ID) // idioma: no (se guarda en el evento)
+	s.autoOff(ctx, p, cur.ID, says(textos.UnionAutoMotivoSeRepartio), &u.ID)
 	s.tellHeirs(ctx, p, u, heirs, numbers)
 	told := s.notifyAuthorOfSplit(ctx, p, row, u, numbers)
 	if closing {
@@ -714,7 +713,9 @@ func (s *Service) notifyAuthorOfSplit(ctx context.Context, p store.Project, row 
 	if row.AuthorID == nil || *row.AuthorID == by.ID {
 		return nil
 	}
-	return s.notifyAuthor(ctx, p, row, &by.ID, "@"+by.Handle, textos.RevisionPropuestasRepartioTuPropuesta.T(idioma.Con(ctx, "es"), numberList(into)), "reparto")
+	return s.notifyAuthorIn(ctx, p, row, &by.ID, "@"+by.Handle, func(ctx context.Context) string {
+		return textos.RevisionPropuestasRepartioTuPropuesta.T(ctx, numberList(into))
+	}, "reparto")
 }
 
 // numberList es «#4, #5».

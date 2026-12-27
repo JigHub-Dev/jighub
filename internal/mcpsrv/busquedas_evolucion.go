@@ -109,9 +109,9 @@ func (s *session) setSearchGoal(ctx context.Context, in searchGoalInput) (string
 		return "", err
 	}
 	if in.Goal == nil {
-		return "Meta quitada.", nil
+		return s.dice("Meta quitada."), nil
 	}
-	return "Meta guardada: se avisará cuando las coincidencias de un proyecto suban.", nil
+	return s.dice("Meta guardada: se avisará cuando las coincidencias de un proyecto suban."), nil
 }
 
 func (s *session) sampleSearchHistory(ctx context.Context, in searchSampleInput) (string, error) {
@@ -126,6 +126,6 @@ func (s *session) sampleSearchHistory(ctx context.Context, in searchSampleInput)
 		return "", err
 	}
 	t := &text{}
-	t.line("Pedido: se contarán %d cambios anteriores en los próximos minutos. Míralos con search_evolution.", d.Points)
+	t.line(s.dice("Pedido: se contarán %d cambios anteriores en los próximos minutos. Míralos con search_evolution."), d.Points)
 	return t.finish(), nil
 }

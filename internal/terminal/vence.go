@@ -109,24 +109,24 @@ func (p *peticion) avisarPorVencer() {
 		return
 	}
 	queda := v.cuando.Sub(p.e.Ahora())
-	en := "menos de un día"
+	en := p.tr("menos de un día")
 	switch dias := int(queda / (24 * time.Hour)); {
 	case dias == 1:
-		en = "1 día"
+		en = p.tr("1 día")
 	case dias > 1:
-		en = strconv.Itoa(dias) + " días"
+		en = strconv.Itoa(dias) + p.tr(" días")
 	}
 	// «token rotar» no sirve aquí: cambia el secreto y conserva el plazo.
-	hacer := "Rótalo en la web (Ajustes → Máquinas y claves → Tokens), que le da otro plazo"
+	hacer := p.tr("Rótalo en la web (Ajustes → Máquinas y claves → Tokens), que le da otro plazo")
 	if v.agente {
-		hacer = "No lo puedes renovar tú: díselo a tu responsable, que lo renueva o te da otro"
+		hacer = p.tr("No lo puedes renovar tú: díselo a tu responsable, que lo renueva o te da otro")
 	}
-	cual := "el token con el que entraste en " + linea(v.servidor)
-	luego := "; con el nuevo, «" + terminalid.Nombre + " entrar " + linea(v.servidor) + " --con-token < archivo»."
+	cual := p.tr("el token con el que entraste en ") + linea(v.servidor)
+	luego := p.tr("; con el nuevo, «") + terminalid.Nombre + " entrar " + linea(v.servidor) + " --con-token < archivo»."
 	if p.fija != nil {
-		cual, luego = "el token de "+variableToken+" para "+linea(v.servidor), "; con el nuevo, cambia el secreto de "+variableToken+"."
+		cual, luego = p.tr("el token de ")+variableToken+" para "+linea(v.servidor), p.tr("; con el nuevo, cambia el secreto de ")+variableToken+"."
 	}
-	p.avisa(terminalid.Nombre + ": " + cual + " vence en " + en + " (el " + fecha(v.cuando) + "). " + hacer + luego)
+	p.avisa(terminalid.Nombre + ": " + cual + p.tr(" vence en ") + en + p.tr(" (el ") + fecha(v.cuando) + "). " + hacer + luego)
 }
 
 // archivoAvisados guarda, en la carpeta de la sesión, qué día se avisó del vencimiento de cada servidor. No lleva secretos.

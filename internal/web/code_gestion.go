@@ -591,7 +591,7 @@ func (s *Server) gestionPost(kind string) writeFn {
 			)
 			switch {
 			case conv.IsHeld(err): // primera contribución (primeras.go)
-				s.gestionRender(w, r, vm, http.StatusConflict, heldMessage(err))
+				s.gestionRender(w, r, vm, http.StatusConflict, heldMessageIn(ctx, err))
 			case errors.As(err, &mem): // sin sitio en la memoria: el formulario vuelve con lo escrito
 				mem.SetHeader(w.Header())
 				s.gestionRender(w, r, vm, mem.Status(), textos.CodigoEditarSigueEscrito.T(ctx, mem.UserMessage()))
@@ -706,8 +706,8 @@ func (s *Server) gestionLand(ctx context.Context, p store.Project, u store.User,
 	ctx, cancel := jigd.Uncut(ctx) // desde aquí jig puede entrar el cambio aunque se cierre la pestaña
 	defer cancel()
 	landed, err := s.jd.Land(ctx, jigd.LandInput{Project: p.JigdProject, Base: at, IfUnchangedSince: at, Files: files, AllowMassDelete: f.Mass,
-		Task:  f.What(dest, g.Dir) + " desde la web", // idioma: no
-		Agent: agent, Human: human, Motive: f.Motive, Notes: editNotes(editForm{Notes: f.Notes})})
+		Task:  textos.CodigoEditarTareaGestion.T(ctx, f.WhatIn(ctx, dest, g.Dir)),
+		Agent: agent, Human: human, Motive: f.Motive, Notes: editNotes(ctx, editForm{Notes: f.Notes})})
 	if err != nil {
 		var je *jigd.Error
 		var d struct {

@@ -1,6 +1,6 @@
 # 5. The engine: `jighubd`
 
-Written against jighub `@5540`, with the jig library pinned at tag `314`.
+Written against jighub `@5540`, with the jig library pinned at tag `315`.
 
 `jighubd` is the process that stores the projects of a jighub server and applies every change to their trunks. It is a
 Rust program in `motor/` ("engine" in Spanish). The rest of jighub is Go and talks to it only through jig's protocol.
@@ -220,12 +220,16 @@ Making a project private takes effect on the next request.
 
 ### Code search
 
-`code_search` is the one operation the jig library does not answer. A type that implements `Buscador`
-(`motor/jighubd/src/enganche.rs`) does, and without one the operation does not exist. The `jighubd` program in `motor/`
-starts without one.
+The jig library does not answer `code_search` nor `tree_files` (`motor/jighubd/src/arbol.rs`: every file of an `@N`
+in pages, under the rules of `tree`). A type that implements `Buscador` (`motor/jighubd/src/enganche.rs`) answers
+`code_search`; without one the operation does not exist, and the `jighubd` program in `motor/` starts without one.
 
 - The one that ships is `Indices` (`motor/jighubd/src/buscador.rs`, over the crates in `motor/buscador/`), off unless the
   environment says `JIGHUBD_CODE_SEARCH=true`. It keeps one index per project in `<home>/code-index/`.
+- It always answers, within the same caps of reading, time and memory, with `next` to go on. Without a usable index
+  (none yet, damaged, too big) it reads the files, and more than 200 changes behind it counts as without one: the
+  answer says `indexed: false`. Another trunk borrows the index of the main one, which answers by content. Without an
+  index of the trunk's own history, the last change of each file (`tx`) is `null`.
 - It is a read like `cat`: same class, same check, one project per request, and never without a token. The search engine
   is only called for a trunk the caller may read, so it holds no permission of its own.
 - The engine is told when the tip of a trunk moves. It is asked to look at every trunk when the server starts, when a
@@ -282,7 +286,7 @@ keeps part of the memory it freed.
 ### Measured
 
 Measured with jig `303`, in a Linux virtual machine with 4 CPUs and 3 GB. These measurements have not been repeated with
-jig `314`.
+jig `315`.
 
 | Situation | Resident memory | Peak |
 |---|---|---|
@@ -306,7 +310,7 @@ number of projects, and a way to release it when idle.
 From `motor/`, with the Rust version of `motor/rust-toolchain.toml`:
 
 ```sh
-JIGHUBD_JIG_N=314 cargo build -j 3 --release --locked
+JIGHUBD_JIG_N=315 cargo build -j 3 --release --locked
 cargo test -j 3 --locked -- --test-threads=3
 ./comprobar.sh
 ```

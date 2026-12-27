@@ -123,14 +123,8 @@ func WhoLifts(brake string) string {
 	return "" // idioma: no, solo lo recibe la API
 }
 
-// DeniedText es el «no» de quien solo sabe qué acción negó: qué pide y quién lo da. No mira el recurso, así que lo ajeno y lo
-// que no existe contestan igual.
-func DeniedText(act Action, agent bool) string {
-	return DeniedTextIn(idioma.Con(context.Background(), string(idioma.ES)), act, agent)
-}
-
-// DeniedTextIn es DeniedText en el idioma de ctx.
-func DeniedTextIn(ctx context.Context, act Action, agent bool) string {
+// namedIn es la acción como se nombra en un «no»: su etiqueta entre comillas y su nombre.
+func namedIn(ctx context.Context, act Action) string {
 	label := ActionLabelIn(ctx, act)
 	quoted := func(s string) string {
 		if idioma.Actual(ctx) == idioma.ES {
@@ -138,11 +132,26 @@ func DeniedTextIn(ctx context.Context, act Action, agent bool) string {
 		}
 		return "“" + s + "”"
 	}
-	name := quoted(label) + " (" + string(act) + ")"
 	if label == string(act) {
-		name = quoted(string(act))
+		return quoted(string(act))
 	}
-	msg := textos.OrgFDenied.T(ctx, name)
+	return quoted(label) + " (" + string(act) + ")"
+}
+
+// DeniedText es el «no» de quien solo sabe qué acción negó: qué pide y quién lo da. No mira el recurso, así que lo ajeno y lo
+// que no existe contestan igual.
+func DeniedText(act Action, agent bool) string {
+	return DeniedTextIn(idioma.Con(context.Background(), string(idioma.ES)), act, agent)
+}
+
+// MissingFromTokenTextIn es el «no» de cuando lo que falta lo pone el token y no la cuenta.
+func MissingFromTokenTextIn(ctx context.Context, act Action) string {
+	return textos.OrgFDenied.T(ctx, namedIn(ctx, act)) + textos.OrgFDeniedToken.T(ctx)
+}
+
+// DeniedTextIn es DeniedText en el idioma de ctx.
+func DeniedTextIn(ctx context.Context, act Action, agent bool) string {
+	msg := textos.OrgFDenied.T(ctx, namedIn(ctx, act))
 	switch n := NeedsOf(act); {
 	case agent && n.HumanOnly && !IsTokenMarked(TokenPermission(act)):
 		return msg + textos.OrgFDeniedPerson.T(ctx)

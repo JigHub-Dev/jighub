@@ -1337,6 +1337,42 @@ func (s *Service) count(ctx context.Context, p store.Project, from, to uint64) (
 	return s.q.CountTrunkRange(ctx, store.CountTrunkRangeParams{ProjectID: p.ID, Tx: int64(from), Tx_2: int64(to)})
 }
 
+// Summary es lo que de Overview se dice fuera de Entornos: cada entorno con lo desplegado, cuánto va detrás de la punta y si el
+// último intento falló, sin quién despliega ni aprueba ni lo abierto. Son dos idas a la base, sean cuantos sean los entornos.
+func (s *Service) Summary(ctx context.Context, p store.Project, tip uint64) ([]EnvStatus, error) {
+	var envs []store.Environment
+	var current map[uuid.UUID]store.Deployment
+	var last []store.Deployment
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { envs, err = s.q.ListEnvironments(ctx, p.ID); return },
+		func(ctx context.Context) (err error) { current, err = s.current(ctx, p); return },
+		func(ctx context.Context) (err error) { last, err = s.q.LastAttempts(ctx, p.ID); return },
+	); err != nil {
+		return nil, err
+	}
+	out := make([]EnvStatus, len(envs))
+	var behind []func(context.Context) error
+	for i, row := range envs {
+		env := envOf(row)
+		out[i] = EnvStatus{Environment: env}
+		for _, r := range last {
+			if r.EnvironmentID == env.ID && r.State == StateFailed {
+				d := deploymentOf(r, env)
+				out[i].Failed = &d
+			}
+		}
+		if r, ok := current[env.ID]; ok {
+			d := deploymentOf(r, env)
+			out[i].Current = &d
+			behind = append(behind, func(ctx context.Context) (err error) { out[i].Behind, err = s.count(ctx, p, d.Tx, tip); return })
+		}
+	}
+	if err := db.Juntas(ctx, behind...); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // Overview es qué hay en cada entorno frente a la punta (tip) y frente al anterior.
 func (s *Service) Overview(ctx context.Context, p store.Project, tip uint64) ([]EnvStatus, error) {
 	envs, err := s.Environments(ctx, p)

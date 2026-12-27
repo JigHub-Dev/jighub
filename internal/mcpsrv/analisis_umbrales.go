@@ -76,14 +76,14 @@ func (s *session) setAnalysisThreshold(ctx context.Context, in analysisThreshold
 		if err := s.call(ctx, http.MethodDelete, path+"?"+q.Encode(), nil, nil); err != nil {
 			return "", err
 		}
-		return "Umbral quitado.", nil
+		return s.dice("Umbral quitado."), nil
 	}
 	// Sin `blocks`: que una unión se bloquee lo enciende una persona, en los ajustes del proyecto.
 	body := analysisThreshold{Kind: in.Kind, Tool: in.Tool, Level: in.Level, Min: in.Min, Trunk: in.Trunk}
 	if err := s.call(ctx, http.MethodPut, path, body, nil); err != nil {
 		return "", err
 	}
-	return "Umbral guardado: se enseña en las propuestas y no bloquea. Encender que bloquee es cosa de una persona, en Ajustes → Cambios → Análisis.", nil
+	return s.dice("Umbral guardado: se enseña en las propuestas y no bloquea. Encender que bloquee es cosa de una persona, en Ajustes → Cambios → Análisis."), nil
 }
 
 type analysisFollowInput struct {
@@ -100,7 +100,7 @@ func (s *session) followAnalysis(ctx context.Context, in analysisFollowInput) (s
 		return "", err
 	}
 	if in.Follow {
-		return "Avisos encendidos para tu cuenta: salen en la bandeja.", nil
+		return s.dice("Avisos encendidos para tu cuenta: salen en la bandeja."), nil
 	}
-	return "Avisos apagados para tu cuenta.", nil
+	return s.dice("Avisos apagados para tu cuenta."), nil
 }

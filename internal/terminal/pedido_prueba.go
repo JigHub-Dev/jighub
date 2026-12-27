@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -20,7 +21,7 @@ func ordenesPedidoPrueba() []orden {
 	return []orden{
 		{ruta: "pedido probar", args: "<org/proyecto> <número|@N>", opts: "(--que TEXTO | --que-de ARCHIVO) [--antes A.png --despues B.png]... [--pie TEXTO]... [--enlace URL] [--cambios 12,13]", n: 2,
 			valores: []string{"que", "que-de", "antes", "despues", "pie", "enlace", "cambios"}, repetibles: []string{"antes", "despues", "pie"}, hacer: (*peticion).pedidoProbar,
-			ayuda: "Deja la prueba del pedido en una sola orden: qué cambia para quien usa el producto (--que, en Markdown; --que-de la lee de un archivo o,\ncon -, de la entrada), capturas, un enlace para probarlo y los @N que demuestra (sin --cambios, todos los que siguen puestos). Sustituye a\nla que hubiera. Hasta 10 capturas: cada --antes va con el --despues que le sigue; un --despues solo es algo nuevo. El primer --pie es de\nla primera captura, el segundo de la segunda («» si no lleva). Los archivos se dejan en el pedido como con «pedido dejar» (imágenes, 5 MB\ncada una; en un proyecto público, públicas); si dos se llaman igual, se distinguen con -antes y -despues. Con «@N», el pedido automático\nque tiene ese cambio. Pide poder entrar cambios.\nEjemplo: jh pedido probar acme/api 7 --que \"El botón de exportar baja un CSV\" --antes antes.png --despues despues.png"},
+			ayuda: "Deja la prueba del pedido en una sola orden: qué cambia para quien usa el producto (--que, en Markdown; --que-de la lee de un archivo o,\ncon -, de la entrada), capturas, un enlace para probarlo y los @N que demuestra (sin --cambios, todos los que siguen puestos). Sustituye a\nla que hubiera. Hasta 10 capturas: cada --antes va con el --despues que le sigue; un --despues solo es algo nuevo. El primer --pie es de\nla primera captura, el segundo de la segunda («» si no lleva). Los archivos se dejan en el pedido como con «pedido dejar» (imágenes, 5 MB\ncada una; en un proyecto público, públicas); si dos se llaman igual, se distinguen con -antes y -despues. Con «@N», el pedido automático\nque tiene ese cambio. Pide poder entrar cambios.\nEn un proyecto público, esto lo ve cualquiera.\nEjemplo: jh pedido probar acme/api 7 --que \"El botón de exportar baja un CSV\" --antes antes.png --despues despues.png"},
 		{ruta: "pedido prueba", args: "<org/proyecto> <número|@N>", n: 2, hacer: (*peticion).pedidoPrueba,
 			ayuda: "La prueba del pedido y cómo está: sin prueba, al día, desactualizada (entraron cambios después) o deshecha."},
 		{ruta: "pedido prueba-quitar", args: "<org/proyecto> <número|@N>", n: 2, hacer: (*peticion).pedidoPruebaQuitar,
@@ -70,7 +71,7 @@ func (p *peticion) capturas() ([]capturaEnviada, error) {
 	}
 	pies := p.repetidas["pie"]
 	if len(pies) > len(out) {
-		return nil, uso("Hay más --pie que capturas.")
+		return nil, uso("Hay más --pie que capturas: un --antes con su --despues es una sola captura y lleva un solo --pie.")
 	}
 	for i, pie := range pies {
 		out[i].Caption = pie
@@ -244,21 +245,44 @@ func (p *peticion) diCaptura(lado string, f *archivoDePrueba) {
 	}
 }
 
+func (p *peticion) estadoDePrueba(x pruebaDelPedido) string {
+	switch {
+	case x.State == "current" && len(x.Changes) == 0:
+		return p.tr("sin nada del pedido en el tronco")
+	case x.State == "current":
+		return p.tr("al día")
+	case x.State == "outdated":
+		return fmt.Sprintf(p.tr("desactualizada: entraron %s después"), arrobas(x.Missing))
+	case x.State == "reverted":
+		return p.tr("deshecha")
+	case x.State == "none":
+		return p.tr("sin prueba (se deja con «pedido probar»)")
+	}
+	return linea(x.State)
+}
+
+// diEstadoDePrueba dice en «pedido ver» cómo está la prueba. Si no se puede leer, el pedido sale sin esa línea.
+func (p *peticion) diEstadoDePrueba(ruta string) {
+	datos, err := p.api(http.MethodGet, ruta+"/proof", nil, nil)
+	var x pruebaDelPedido
+	if err != nil || json.Unmarshal(datos, &x) != nil || x.State == "" {
+		return
+	}
+	p.di("Prueba: %s", p.estadoDePrueba(x))
+}
+
 func (p *peticion) diPrueba(x pruebaDelPedido) {
 	if x.State == "none" {
 		p.di("Sin prueba. Se deja con «pedido probar».")
 		return
 	}
-	estado := map[string]string{"current": "al día", "outdated": "desactualizada: entraron " + arrobas(x.Missing) + " después", "reverted": "deshecha"}[x.State]
-	if estado == "" {
-		estado = linea(x.State)
-	}
+	estado := p.estadoDePrueba(x)
 	quien := linea(x.By)
 	if x.Agent {
-		quien += " (agente)"
+		quien += p.tr(" (agente)")
 	}
 	p.di("Prueba %s", estado)
-	p.di("%s", partes("versión "+strconv.Itoa(x.Rev), quien, linea(x.At)))
+	p.di("%s", partes(p.tr("versión ")+strconv.Itoa(x.Rev), quien, linea(x.At)))
 	p.cuerpo(x.What)
 	if len(x.Changes) > 0 {
 		p.di("Demuestra: %s", arrobas(x.Changes))
@@ -266,14 +290,18 @@ func (p *peticion) diPrueba(x pruebaDelPedido) {
 	if len(x.Reverted) > 0 {
 		p.di("Deshechos: %s", arrobas(x.Reverted))
 	}
+	antes, despues, nuevo := "antes", "después", "nuevo"
+	if p.ingles {
+		antes, despues, nuevo = "before", "after", "new"
+	}
 	for i, s := range x.Shots {
-		p.di("%s", partes("Captura "+strconv.Itoa(i+1), linea(s.Caption)))
+		p.di("%s", partes(p.tr("Captura ")+strconv.Itoa(i+1), linea(s.Caption)))
 		if s.Before == nil {
-			p.diCaptura("nuevo", s.After)
+			p.diCaptura(nuevo, s.After)
 			continue
 		}
-		p.diCaptura("antes", s.Before)
-		p.diCaptura("después", s.After)
+		p.diCaptura(antes, s.Before)
+		p.diCaptura(despues, s.After)
 		if s.Same {
 			p.di("  Las dos capturas son iguales.")
 		}

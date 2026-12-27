@@ -7,7 +7,17 @@ import (
 	"github.com/google/uuid"
 )
 
-// RedRun es un proyecto cuya última corrida observada del verificador falló.
+// La regla única de rojo o verde, la de Verificación: una corrida que falló sigue valiendo mientras el @verde de jig no cubra
+// su @N. @verde puede avanzar sin una corrida nueva (tras revertir queda un árbol ya probado). Está dos veces seguidas porque
+// unos la preguntan en Go y otros dentro de una consulta: se cambian juntas.
+
+// RedStands dice si esa corrida sigue en rojo. green es el @verde; 0 si no hay ninguno.
+func RedStands(ok bool, tip, green uint64) bool { return !ok && tip > green }
+
+// redStandsSQL es RedStands sobre la corrida v (verify_runs) y lo último que se leyó de jig, n (project_now, que puede faltar).
+const redStandsSQL = `(NOT v.ok AND v.tip > coalesce(n.green, 0))`
+
+// RedRun es un proyecto en rojo: su última corrida observada del verificador falló y @verde no la ha dejado atrás.
 type RedRun struct {
 	Project uuid.UUID
 	Since   time.Time // cuándo terminó la primera corrida roja que sigue al último verde
@@ -25,13 +35,14 @@ func (s *Service) RedRuns(ctx context.Context, projects []uuid.UUID) ([]RedRun, 
 		return nil, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id, f.since, l.run_ms + l.duration_ms, l.tip, g.run_ms + g.duration_ms, g.tip
+		SELECT p.id, f.since, v.run_ms + v.duration_ms, v.tip, g.run_ms + g.duration_ms, g.tip
 		FROM unnest($1::uuid[]) AS p(id)
-		CROSS JOIN LATERAL (SELECT ok, tip, run_ms, duration_ms FROM verify_runs WHERE project_id = p.id ORDER BY run_ms DESC LIMIT 1) l
+		LEFT JOIN project_now n ON n.project_id = p.id
+		CROSS JOIN LATERAL (SELECT ok, tip, run_ms, duration_ms FROM verify_runs WHERE project_id = p.id ORDER BY run_ms DESC LIMIT 1) v
 		LEFT JOIN LATERAL (SELECT tip, run_ms, duration_ms FROM verify_runs WHERE project_id = p.id AND ok ORDER BY run_ms DESC LIMIT 1) g ON true
-		LEFT JOIN LATERAL (SELECT run_ms + duration_ms AS since FROM verify_runs
-			WHERE project_id = p.id AND NOT ok AND run_ms > coalesce(g.run_ms, -1) ORDER BY run_ms LIMIT 1) f ON true
-		WHERE NOT l.ok
+		LEFT JOIN LATERAL (SELECT v.run_ms + v.duration_ms AS since FROM verify_runs v
+			WHERE v.project_id = p.id AND `+redStandsSQL+` AND v.run_ms > coalesce(g.run_ms, -1) ORDER BY v.run_ms LIMIT 1) f ON true
+		WHERE `+redStandsSQL+`
 		ORDER BY f.since, p.id`, projects)
 	if err != nil {
 		return nil, err

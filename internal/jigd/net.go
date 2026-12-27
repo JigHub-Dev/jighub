@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"jighub/internal/config"
 	"jighub/internal/netguard"
 	"jighub/internal/obs"
 	"jighub/internal/scope"
@@ -125,7 +126,7 @@ func NewNet(cfg NetConfig) (*Client, error) {
 	}
 	u, err := url.Parse(cfg.URL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return nil, fmt.Errorf("jigd por red: JIGHUB_JIGD_URL %q no es una dirección http(s)", cfg.URL) // idioma: no, registro del servidor
+		return nil, fmt.Errorf("jigd por red: JIGHUB_JIGD_URL %q no es una dirección http(s): se espera https://host[:puerto]", config.SinClave(cfg.URL)) // idioma: no, registro del servidor
 	}
 	pub := cfg.PublicURL
 	if pub == "" {
@@ -138,20 +139,26 @@ func NewNet(cfg NetConfig) (*Client, error) {
 	if cfg.CAFile != "" {
 		pem, err := os.ReadFile(cfg.CAFile)
 		if err != nil {
-			return nil, fmt.Errorf("jigd por red: no se pudo leer la CA: %w", err) // idioma: no, registro del servidor
+			return nil, fmt.Errorf("jigd por red: no se pudo leer la CA; pon en JIGHUB_JIGD_CA_FILE la ruta de un PEM que jighub pueda leer: %w", err) // idioma: no, registro del servidor
 		}
 		pool, _ := x509.SystemCertPool()
 		if pool == nil {
 			pool = x509.NewCertPool()
 		}
 		if !pool.AppendCertsFromPEM(pem) {
-			return nil, errors.New("jigd por red: el archivo de CA no trae certificados PEM") // idioma: no, registro del servidor
+			return nil, errors.New("jigd por red: JIGHUB_JIGD_CA_FILE no trae certificados PEM: pon el certificado de jigd o el de su CA") // idioma: no, registro del servidor
 		}
 		tlsCfg.RootCAs = pool
 	}
+	// jig corta la conexión que lleva un rato parada: a los 10 s por http y a los 60 por https (HTTP/2). Aquí se suelta antes: una
+	// petición que saliera por ella justo entonces se perdería, y aprobar o anotar no se puede repetir.
+	idle := 50 * time.Second
+	if u.Scheme == "http" {
+		idle = 8 * time.Second
+	}
 	// Plazos para llegar a jig; el de la respuesta lo pone cada operación.
 	tr := &http.Transport{TLSClientConfig: tlsCfg, ForceAttemptHTTP2: true,
-		DialContext: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 10 * time.Second, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second,
+		DialContext: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 10 * time.Second, MaxIdleConnsPerHost: 8, IdleConnTimeout: idle,
 		MaxResponseHeaderBytes: netguard.MaxResponseHeaderBytes}
 	timeout := cfg.Timeout
 	if timeout == 0 {

@@ -16,7 +16,7 @@ use crate::codec::{damaged, u64_at};
 
 const PAGE: usize = 4096;
 pub(crate) const FORMAT: u32 = 5;
-const MAGIC: &[u8; 8] = b"JFINDIX6";
+const MAGIC: &[u8; 8] = b"JFINDIX7";
 /// Footer: data length, checksum of the top table, checksum of those 16 bytes plus the magic, magic.
 const FOOTER: usize = 32;
 
@@ -103,21 +103,23 @@ impl Checked {
     }
 
     /// `len` bytes of data at `at`, verified.
+    #[inline]
     pub fn get(&self, at: usize, len: usize) -> Result<&[u8]> {
         let end = at.checked_add(len).filter(|&e| e <= self.data_len).ok_or_else(damaged)?;
         if len > 0 {
             for page in at / PAGE..=(end - 1) / PAGE {
-                self.check(page)?;
+                // Nearly every read is of a page already seen.
+                if self.seen_data[page / 64].load(Ordering::Relaxed) & (1 << (page % 64)) == 0 {
+                    self.check(page)?;
+                }
             }
         }
         Ok(&self.all()[at..end])
     }
 
+    #[cold]
     fn check(&self, page: usize) -> Result<()> {
         let (word, bit) = (page / 64, 1u64 << (page % 64));
-        if self.seen_data[word].load(Ordering::Relaxed) & bit != 0 {
-            return Ok(());
-        }
         let table_page = page * 8 / PAGE;
         let (tw, tb) = (table_page / 64, 1u64 << (table_page % 64));
         if self.seen_table[tw].load(Ordering::Relaxed) & tb == 0 {

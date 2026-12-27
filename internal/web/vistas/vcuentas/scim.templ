@@ -81,7 +81,7 @@ templ ScimPage(vm ScimVM) {
 					</ul>
 				}
 				<h3 class="scim-sub" id="scim-nuevo-t">{ textos.CuentasEmpresaScimCrearTitulo.T(ctx) }</h3>
-				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/tokens") } hx-boost="false" aria-labelledby="scim-nuevo-t" novalidate>
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/tokens") } hx-boost="false" aria-labelledby="scim-nuevo-t" novalidate data-conserva>
 					@ui.TextInput(ui.FieldProps{ID: "scim-nombre", Name: "nombre", Label: textos.ComunNombre.T(ctx), Required: true, Placeholder: textos.CuentasEmpresaScimNombreEjemplo.T(ctx), Hint: textos.CuentasEmpresaScimNombreNota.T(ctx)})
 					@ui.Field(ui.FieldProps{ID: "scim-dias", Label: textos.CuentasEmpresaScimVenceEn.T(ctx), Hint: textos.CuentasEmpresaScimVenceEnNota.T(ctx)}) {
 						<select class="entrada entrada-corta" id="scim-dias" name="dias">

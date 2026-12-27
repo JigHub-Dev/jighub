@@ -20,6 +20,8 @@ func queryWith(q issues.Query, f func(*issues.Query)) string {
 	return q.String()
 }
 
+func queryShown(ctx context.Context, q string) string { return vbase.QueryShown(ctx, q) }
+
 // hrefWith es el enlace a la lista con un filtro cambiado.
 func hrefWith(vm vbase.IssueListVM, what, val string) string {
 	return vbase.IssuesHref(vm.Base, queryWith(vm.Q, func(q *issues.Query) {

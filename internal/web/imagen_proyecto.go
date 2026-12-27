@@ -19,6 +19,7 @@ import (
 	"jighub/internal/imaging"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -120,7 +121,7 @@ func (s *Server) ownCard(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	}
 	if err != nil {
 		s.logErr(r, err)
-		http.Error(w, "no pudimos leer el proyecto", http.StatusInternalServerError) // idioma: no
+		http.Error(w, textos.ErrorWebNoProyecto.T(r.Context()), http.StatusInternalServerError)
 		return true
 	}
 	s.pictureCard(w, r, `"imagen-`+version+`"`, ref.Project.ID.String()+":"+version, func() ([]byte, error) {
@@ -181,11 +182,11 @@ func (s *Server) pictureCard(w http.ResponseWriter, r *http.Request, etag, key s
 		var full *tope.MemoryError
 		if errors.Is(err, imaging.ErrBusy) || errors.As(err, &full) {
 			h.Set("Retry-After", "10")
-			http.Error(w, "hay otras imágenes en proceso", http.StatusServiceUnavailable) // idioma: no
+			http.Error(w, textos.ErrorWebOtrasImagenes.T(r.Context()), http.StatusServiceUnavailable)
 			return
 		}
 		s.logErr(r, err)
-		http.Error(w, "no pudimos dibujar la tarjeta", http.StatusInternalServerError) // idioma: no
+		http.Error(w, textos.ErrorWebNoTarjeta.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	h.Set("Content-Type", "image/png")

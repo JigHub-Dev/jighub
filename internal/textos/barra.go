@@ -1,5 +1,7 @@
 package textos
 
+import "context"
+
 import "jighub/internal/idioma"
 
 // La barra: cabecera, pestañas, menús, paleta, atajos y selector de idioma (internal/web/ui).
@@ -25,6 +27,7 @@ var (
 	BarraAbiertos          = t("open", "abiertos")
 	BarraAbiertas          = t("open", "abiertas")
 	BarraAgentesTrabajando = t("agents working", "agentes trabajando")
+	BarraAgenteTrabajando  = t("agent working", "agente trabajando")
 	BarraPorModerar        = t("to moderate", "por moderar")
 	BarraTuEspacio         = t("Your space", "Tu espacio")
 
@@ -143,6 +146,8 @@ var (
 	BarraPaletaAgente             = t("agent", "agente")
 	BarraPaletaCerrado            = t("Closed", "Cerrado")
 	BarraPaletaAbierto            = t("Open", "Abierto")
+	BarraPaletaOtrosProyectos     = t("Other projects", "Otros proyectos")
+	BarraPaletaPersonas           = t("People and agents", "Personas")
 	BarraPaletaEnOtros            = idioma.Nuevo1[string]("%s in other projects", "%s en otros proyectos")
 	BarraPaletaAbreUnProyecto     = t("Open a project to go to one of its files.", "Abre un proyecto para ir a uno de sus archivos.")
 	BarraPaletaEscribeNombre      = t("Type part of the file name or path.", "Escribe parte del nombre o de la ruta del archivo.")
@@ -160,3 +165,11 @@ var (
 	BarraPaletaTextoLiteral       = t("Literal text or regular expression in the code", "Texto literal o expresión regular en el código")
 	BarraPaletaEnElContenido      = idioma.Nuevo1[string]("“%s” in file contents", "«%s» en el contenido de los archivos")
 )
+
+// BarraEnLaCifra rotula la cifra de la pestaña Enjambre.
+func BarraEnLaCifra(ctx context.Context, n string) string {
+	if n == "1" {
+		return BarraAgenteTrabajando.T(ctx)
+	}
+	return BarraAgentesTrabajando.T(ctx)
+}

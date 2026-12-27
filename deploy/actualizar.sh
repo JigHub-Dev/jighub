@@ -9,12 +9,51 @@
 # la niega, si falta el visto bueno o si no contesta y el entorno está protegido, no se actualiza.
 source "$(dirname "$0")/lib.sh"
 source "$ROOT/deploy/avisar-despliegue.sh"
+exigir_curl
+exigir_docker
+exigir_env
+if construye_aqui; then
+  exigir_para_construir
+  exigir_sitio 4
+else
+  exigir_sitio 2
+fi
+! falta_imagen jigd || { echo "Falta la imagen $(imagen jigd), que no se construye sola: deploy/construir-jigd.sh. No se cambió nada." >&2; exit 1; }
 exigir_forma_de_entrar
+[ -n "$(dc ps -q backup)" ] || {
+  echo "El contenedor backup no está en marcha y sin respaldo no se actualiza: «docker compose up -d backup» (si no se queda en pie, «docker compose logs backup»). Si jighub no está instalado, deploy/instalar.sh. No se cambió nada." >&2
+  exit 1
+}
 despliegue_empieza "${JIGHUB_DEPLOY_TX:-}"
-trap 'despliegue_termina $?' EXIT
+recreando=0 respaldo="" volver=""
+al_salir() { # código
+  if [ "$1" -ne 0 ]; then
+    if [ "$recreando" = 0 ]; then
+      echo "No se actualizó: jighub sigue corriendo como estaba. Corrige lo de arriba y repite." >&2
+    else
+      echo "La actualización no terminó: mira «docker compose ps» y «docker compose logs jighub jigd». Si la causa tiene arreglo, repite deploy/actualizar.sh." >&2
+      echo "Para volver a lo de antes (pierde lo escrito desde el respaldo; guarda estas órdenes, las de otra pasada ya no sirven):" >&2
+      printf '%s' "$volver" >&2
+      echo "   y desde la carpeta de la versión anterior: deploy/restaurar.sh ${respaldo:-<el respaldo del principio>}" >&2
+    fi
+  fi
+  despliegue_termina "$1"
+}
+trap 'al_salir $?' EXIT
 motor_antes="$(dc exec -T jigd sh -c "$PREGUNTA_MOTOR" 2>/dev/null || true)"
 echo "== respaldo previo"
-dc exec -T backup /usr/local/bin/backup.sh once
+rc=0
+dc exec -T backup /usr/local/bin/backup.sh once || rc=$?
+case "$rc" in
+  0) ;;
+  2) echo "El respaldo quedó en este servidor, pero falló la copia externa: revisa OFFSITE_* en .env (o vacíalas), «docker compose up -d backup» y repite." >&2 ;;
+  3) echo "No cabe otro respaldo: libera disco, baja BACKUP_KEEP o pon BACKUP_PATH en un disco mayor, «docker compose up -d backup» y repite." >&2 ;;
+  4) echo "jig no pudo copiar algún proyecto (arriba cuál): arréglalo antes de actualizar." >&2 ;;
+  *) echo "El respaldo falló (el error, arriba; «docker compose logs backup db»)." >&2 ;;
+esac
+[ "$rc" = 0 ] || exit "$rc"
+respaldo="$(dc exec -T backup /usr/local/bin/backup.sh list </dev/null | tail -1)" || respaldo=""
+respaldo="${respaldo##*/}"
 echo "== guardando las imágenes en marcha; para volver a ellas:"
 # Se toman de los contenedores, no de las etiquetas: construir-jigd.sh ya pudo mover la de jigd. Cada pasada usa su propia marca,
 # así repetir la actualización no pisa las imágenes guardadas antes.
@@ -30,9 +69,11 @@ for s in jighub jigd backup; do
   docker_cmd tag "$id" "localhost/jighub/$s:$marca"
   nombre="$(docker_cmd inspect -f '{{.Config.Image}}' "$cid")"
   case "$nombre" in
-    *@*) echo "   $s: pon otra vez en .env $nombre" ;;
-    *) echo "   docker tag localhost/jighub/$s:$marca $nombre" ;;
+    *@*) linea="   $s: pon otra vez en .env $nombre" ;;
+    *) linea="   docker tag localhost/jighub/$s:$marca $nombre" ;;
   esac
+  echo "$linea"
+  volver+="$linea"$'\n'
 done
 echo "   (si cambiaste nombres de imagen en .env, pon además los de antes)"
 echo "== imágenes"
@@ -47,6 +88,7 @@ if [[ $motor_antes = "jigd "* && $motor_llega = "jighubd "* ]]; then
     echo "Aviso: no pude guardar la imagen de jigd como localhost/jighub/jigd:vuelta" >&2
 fi
 echo "== recreando (jighub migra la base al arrancar; PostgreSQL, S3 y los volúmenes no se tocan)"
+recreando=1
 dc up -d --no-build
 esperar_listo 300
 echo "actualizado."

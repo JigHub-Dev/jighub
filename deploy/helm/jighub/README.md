@@ -26,7 +26,8 @@ Decisiones:
   `127.0.0.1:7080`. jigd escribe en disco y es de una réplica, de ahí el StatefulSet de 1.
 - PostgreSQL es **externo** (gestionado, o un chart aparte): su URL va en el Secret `JIGHUB_DATABASE_URL`. No hay S3 en el chart (jighub aún no guarda archivos de usuarios allí).
 - Seguridad: pod con `seccompProfile: RuntimeDefault` y `fsGroup: 10001`; jighub con raíz de solo lectura, sin root ni escalada; jigd sin escalada ni capacidades
-  (su raíz sigue escribible: no se ha comprobado que arranque con raíz de solo lectura). Sondas de jighub: `/listo` y `/salud`. Los valores por omisión de
+  (su raíz sigue escribible: no se ha comprobado que arranque con raíz de solo lectura). Sondas de jighub: `/listo`, `/salud/vivo` (vida) y, al arrancar, el puerto abierto
+  (una hora de margen para migrar la base: `docs/ACTUALIZAR.md`, «Mientras migra»). Los valores por omisión de
   NetworkPolicy y PodDisruptionBudget son «apagado», explicado en `values.yaml`.
 
 ## Instalar

@@ -118,7 +118,7 @@ templ porqueFuente(lineBase string, f PorqueFuente) {
 			}
 			<span>{ f.Titulo }</span>
 		</p>
-		if len(f.Texto) > 220 {
+		if !f.Entero && len(f.Texto) > 220 {
 			<details class="porque-mas">
 				<summary>{ textos.PorqueLeerEntero.T(ctx) }</summary>
 				<p class="porque-texto">{ f.Texto }</p>
@@ -126,9 +126,18 @@ templ porqueFuente(lineBase string, f PorqueFuente) {
 		} else if f.Texto != "" {
 			<p class="porque-texto">{ f.Texto }</p>
 		}
+		if f.Buscaba != "" {
+			<p class="porque-texto"><strong>{ textos.PorqueBuscaba.T(ctx) }:</strong> { f.Buscaba }</p>
+		}
+		if f.Notas != "" {
+			<details class="porque-mas">
+				<summary>{ textos.PorqueNotas.T(ctx) }</summary>
+				<p class="porque-texto">{ f.Notas }</p>
+			</details>
+		}
 		<p class="porque-meta">
 			if f.Autor != "" {
-				<span>{ ui.NombreVisible(f.Autor) }</span>
+				<span>{ ui.Firma(ctx, f.Autor) }</span>
 			}
 			if !f.Fecha.IsZero() {
 				<span>
@@ -136,7 +145,7 @@ templ porqueFuente(lineBase string, f PorqueFuente) {
 				</span>
 			}
 			if f.Tramos != "" {
-				<a href={ templ.SafeURL(lineBase + porqueAncla(f)) } data-porque-linea>{ textos.PorqueLineasEn.T(ctx, f.Tramos) }</a>
+				<a href={ templ.SafeURL(lineBase + porqueAncla(f)) } data-porque-linea>{ PorqueTramos(ctx, f) }</a>
 			}
 		</p>
 	</li>

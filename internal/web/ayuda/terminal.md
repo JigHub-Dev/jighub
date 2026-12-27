@@ -17,11 +17,12 @@ curl -fsSL https://jighub.ejemplo.com/jh/install.sh | sh
 
 Deja `{{terminal}}` en `~/.local/bin`, sin sudo; si esa carpeta no está en tu `PATH`, el instalador dice la línea que falta. Se actualiza con `{{terminal}} actualizar`. Es para macOS y Linux; en Windows, dentro de WSL2 (`wsl --install`).
 
-Si esa dirección contesta 404, tu instalación no lo reparte: se compila desde el código de jighub, que es público, con Go instalado:
+Si esa dirección contesta 404, tu instalación no lo reparte: se compila desde el código de jighub, que es público, con Go y un compilador de C:
 
 ```sh
 git clone https://github.com/jighub-dev/jighub
 cd jighub
+bash scripts/generar.sh go
 go build -o {{terminal}} ./cmd/terminal
 ```
 
@@ -59,6 +60,7 @@ Lo que escribas detrás del nombre se añade a la orden. Un alias no puede llama
 
 Enseña un código de 8 letras. Ábrelo en [la página de dispositivos](/dispositivo), comprueba la IP y el nombre de la máquina, y elige:
 
+- Si vienes a proponer un cambio, el botón «Para proponer cambios» (o «Para proponer desde un derivado») marca lo que hace falta. No aprueba nada: revisas lo marcado y pulsas Aprobar.
 - En qué proyectos: los que marques o todos los que puedes ver.
 - Qué podrá hacer. Leer va siempre. Si ya tienes un rol en algún proyecto, comentar y proponer salen marcados; si todavía no, no sale nada marcado. Entrar al tronco (unir, revisar, publicar) y aprobar zonas protegidas salen sin marcar, y «todos los que puedes ver» nunca viene elegido.
 
@@ -241,6 +243,8 @@ El parche de una propuesta es un diff unificado hecho sobre el cambio que digas 
 {{terminal}} gasto presupuesto equipo/proyecto
 ```
 
+Con el token de una persona, `retomar`, `cola tomar` y `preguntar` necesitan además saber con qué nombre trabajas: `--agente NOMBRE` o la variable `JIG_AGENT`. Con un token de agente sobra.
+
 ### Verde, rojo, tareas y despliegues
 
 ```sh
@@ -317,7 +321,9 @@ Sin terminal (un agente, un script) todo va por opciones: `--titulo`, `--texto` 
 
 El token necesita leer el derivado y proponer en el original, nada más.
 
-Si todavía no tienes derivado, `{{terminal}} proyecto derivar equipo/proyecto mi-organizacion/nombre` lo crea; ver [Derivados](/ayuda/derivados).
+Si todavía no tienes derivado, `{{terminal}} proyecto derivar equipo/proyecto mi-organizacion/nombre` lo crea; ver [Derivados](/ayuda/derivados). Para derivar, al aprobar `{{terminal}} entrar` pulsa «Para proponer desde un derivado»: marca «Todos los que puedes ver», «Crear proyectos nuevos vacíos» y lo de proponer y comentar (entrar al tronco no: los cambios del derivado se entran con `jig`).
+
+Para proponer en un proyecto ajeno, al aprobar `{{terminal}} entrar` pulsa «Para proponer cambios» y marca el proyecto: deja marcados «Abrir propuestas y subir versiones» y, para contestar la revisión, «Comentar y abrir issues».
 
 ## Probar una propuesta antes de unirla
 

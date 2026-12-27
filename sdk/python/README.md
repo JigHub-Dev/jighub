@@ -13,7 +13,7 @@ client = Client("https://hub.example.com", os.environ.get("JIGHUB_TOKEN"))
 
 try:
     # una página
-    page = client.issues.list("acme", "web", state="open", limit=20)
+    page = client.issues.list("acme", "web", q="is:open", limit=20)
     print(len(page.data), page.next_cursor)
 
     # todas, pidiendo páginas según se recorren
@@ -29,6 +29,8 @@ except JighubError as error:
   comentarios de un issue, y `client.code.search_code_pages`, `search_uses_pages` y `client.changes.search_changes_pages`
   siguen `next` en las búsquedas entre proyectos.
 - **Límites**: un 429 se reintenta hasta 3 veces respetando `Retry-After` (`max_retries`, `max_retry_wait`).
+- **Reinicios**: ante 502, 503 o una conexión cortada se repite hasta 30 s en total las lecturas y las creaciones; lo demás
+  que escribe, solo si consta que no llegó o no se hizo. Si no, el error dice que compruebes antes de repetirlo.
   `RequestOptions(on_response=...)` da `rate_limit` y `rate_remaining`.
 - **Sin duplicados**: los POST que crean algo llevan solos una `Idempotency-Key` (la tuya, con
   `RequestOptions(headers=...)`) y también se repiten una vez tras un corte de red.

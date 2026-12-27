@@ -53,7 +53,7 @@ func (p *peticion) organizacionResumen() error {
 		} `json:"releases"`
 	}) {
 		p.di("Se movieron %d de %d proyectos que puedes ver.", x.Active, x.Visible)
-		p.cifrasOrg("En total", x.Totals)
+		p.cifrasOrg(p.tr("En total"), x.Totals)
 		p.saludRespuesta(x.Responses)
 		for _, pr := range x.Projects {
 			p.cifrasOrg("  "+linea(pr.Project), pr.Counts)

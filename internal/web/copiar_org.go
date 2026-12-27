@@ -24,7 +24,7 @@ func init() {
 		g.HandleFunc("GET "+b, s.acct(s.orgConfigCompare))
 		g.HandleFunc("POST "+b, s.acct(s.fresh(s.orgConfigApply)))
 	})
-	vbase.AuditLabels[audit.OrgConfigCopied] = textos.OrgBAuditCopio.En(idioma.ES)
+	vbase.AuditText(audit.OrgConfigCopied, textos.OrgBAuditCopio)
 }
 
 func (s *Server) orgCopier(ctx context.Context) *copiarorg.Service {

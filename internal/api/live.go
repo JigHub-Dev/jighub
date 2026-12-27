@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"log/slog"
 	"math"
 	"net/http"
@@ -19,6 +21,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/esperapormi"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
@@ -531,6 +534,8 @@ type verifyJSON struct {
 	Untested *untestedJSON `json:"untested"`
 	// Held son las sospechas que el verificador no revierte solo: esperan a quien puede entrar cambios.
 	Held []heldRevertJSON `json:"held"`
+	// NoGreenYet solo viene cuando las pruebas fallan y nunca hubo verde: lo dice en el idioma de Accept-Language.
+	NoGreenYet string `json:"no_green_yet,omitempty"`
 }
 
 type runJSON struct {
@@ -590,6 +595,9 @@ func (a *API) verification(w http.ResponseWriter, r *http.Request, c caller) {
 	case v.Green != nil && v.Unverified == 0:
 		out.Status = "green"
 	}
+	if v.NeverGreen() {
+		out.NoGreenYet = a.noGreenYet(r, c)
+	}
 	if in := v.Incident; in != nil {
 		ij := &incidentJSON{ID: in.ID, Summary: in.Summary, Reason: in.Reason, OpenedAt: time.UnixMilli(in.OpenedMs).UTC(), Green: in.Green, Tip: in.Tip,
 			Suspects: append([]uint64{}, in.Suspects...), Tests: append([]string{}, in.Tests...)}
@@ -621,7 +629,12 @@ func (a *API) verifyRuns(w http.ResponseWriter, r *http.Request, c caller) {
 	// más vieja que jig da (o todas, si jig no contesta).
 	out := make([]runJSON, 0, len(rows))
 	before := int64(math.MaxInt64)
-	if rs, err := a.t.JD.Runs(r.Context(), p.JigdProject, jigRunsAsked, 0); err == nil {
+	rs, err := a.t.JD.Runs(r.Context(), p.JigdProject, jigRunsAsked, 0)
+	if err != nil && len(rows) == 0 && !jigd.IsNotFound(err) { // sin nada propio, una lista vacía diría que no se probó
+		a.failJD(w, err)
+		return
+	}
+	if err == nil {
 		for _, x := range rs.Runs {
 			before = min(before, x.StartedMs)
 			fail, flaky := x.Counts.Fail, x.Counts.Flaky
@@ -952,16 +965,28 @@ func (a *API) notifications(w http.ResponseWriter, r *http.Request, c caller) {
 	// «Guardados» tiene su consulta, como en la web: la lista principal está recortada y uno guardado hace tiempo caería fuera.
 	saved := r.URL.Query().Get("saved") == "true"
 	var rows []store.ListInboxRow
-	var err error
-	if saved {
-		var kept []store.ListSavedInboxRow
-		kept, err = a.d.Q.ListSavedInbox(r.Context(), c.actor.ID)
-		for _, row := range kept {
-			rows = append(rows, store.ListInboxRow(row))
-		}
-	} else {
-		rows, err = a.d.Q.ListInbox(r.Context(), store.ListInboxParams{UserID: c.actor.ID, IncluirHechas: r.URL.Query().Get("done") == "true", MaxFilas: 500})
-	}
+	var mentioned []store.ListNoticesForUserRow
+	var lang idioma.Lengua
+	err := db.Juntas(r.Context(), // avisos y menciones, en la misma ida
+		func(ctx context.Context) (err error) {
+			if !saved {
+				rows, err = a.d.Q.ListInbox(ctx, store.ListInboxParams{UserID: c.actor.ID, IncluirHechas: r.URL.Query().Get("done") == "true", MaxFilas: 500})
+				return err
+			}
+			kept, err := a.d.Q.ListSavedInbox(ctx, c.actor.ID)
+			for _, row := range kept {
+				rows = append(rows, store.ListInboxRow(row))
+			}
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			mentioned, err = a.mentionRows(ctx, c.actor.ID, saved)
+			return err
+		},
+		func(ctx context.Context) error { // el idioma en que se escriben, en la misma ida
+			lang = a.LanguageOf(ctx, c.actor.ID, r.Header.Get("Accept-Language"))
+			return nil
+		})
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las notificaciones.")
 		return
@@ -977,7 +1002,11 @@ func (a *API) notifications(w http.ResponseWriter, r *http.Request, c caller) {
 	for _, n := range rows {
 		named = append(named, notify.Named(n.Kind, n.ProjectID, n.Detail)...)
 	}
+	for _, m := range mentioned {
+		named = append(named, m.ProjectID)
+	}
 	readers.Load(r.Context(), c.actor, named)
+	in := idioma.Con(r.Context(), string(lang))
 	for _, n := range rows {
 		// El filtro va antes de paginar: lo que el token no alcanza no sale ni cuenta en la página ni en el cursor.
 		if !readers.ShowsToToken(r.Context(), c.actor, n.Kind, n.ProjectID, n.Detail) {
@@ -998,7 +1027,7 @@ func (a *API) notifications(w http.ResponseWriter, r *http.Request, c caller) {
 				continue
 			}
 		}
-		j := notificationJSON{HiddenText: hiddenLines(n.Title, n.Body), Saved: n.SavedAt.Valid, ID: strconv.FormatInt(n.ID, 10), Kind: n.Kind, Urgency: n.Urgency, State: n.State, Title: n.Title, Body: n.Body, Tx: n.Tx, Count: int(n.Count), UpdatedAt: n.UpdatedAt.Time}
+		j := notificationJSON{HiddenText: hiddenLines(n.Title, n.Body), Saved: n.SavedAt.Valid, ID: strconv.FormatInt(n.ID, 10), Kind: n.Kind, Urgency: n.Urgency, State: n.State, Title: textos.AvisoGuardado(in, n.Kind, n.Title), Body: textos.AvisoGuardado(in, n.Kind, n.Body), Tx: n.Tx, Count: int(n.Count), UpdatedAt: n.UpdatedAt.Time}
 		if n.Href != "" {
 			j.URL = base + n.Href
 		}
@@ -1011,12 +1040,13 @@ func (a *API) notifications(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		out = append(out, j)
 	}
-	mentions, err := a.mentions(r.Context(), c, readers, covered, r.URL.Query().Get("done") == "true", snoozed, saved)
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las notificaciones.")
+	// Un guardado leído sigue guardado.
+	mentions := a.mentions(in, c, readers, covered, mentioned, saved || r.URL.Query().Get("done") == "true", snoozed)
+	out = append(out, mentions...)
+	if readers.Unchecked() {
+		failUnchecked(w)
 		return
 	}
-	out = append(out, mentions...)
 	out = slices.DeleteFunc(out, func(n notificationJSON) bool { return unread && n.State != "nueva" || !filter.match(n.Kind, n.Project) })
 	if r.URL.Query().Get("summary") == "true" { // cuánto te espera, sin la lista (avisos_cuantos.go)
 		ok(w, summarizeNotices(out, len(rows) >= 500 || len(mentions) >= 500))

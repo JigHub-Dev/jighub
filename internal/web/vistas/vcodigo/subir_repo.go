@@ -12,4 +12,5 @@ type RepoUpload struct {
 	Caps     string                // los topes (uploadCaps)
 	Troubles []vbase.UploadTrouble // lo que puede salir mal y cómo se arregla
 	Blocked  string
+	Asked    bool // se llegó pidiendo subir: no se ofrece a la vez lo que dejaría de admitir la subida
 }

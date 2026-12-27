@@ -4,8 +4,10 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/dbtest"
 	"jighub/internal/store"
@@ -50,5 +52,19 @@ func TestSinSuBaseNoCuentaComoRevisado(t *testing.T) {
 	sql(`INSERT INTO osv_sync (ecosystem, entries, bytes) VALUES ('Go', 1, 1)`)
 	check([]string{"Go"}) // llegó la base, pero los avisos aún no se calcularon con ella
 	sql(`UPDATE deps_state SET osv_sync = 'Go=1;npm=1'`)
+	check([]string{"Go"}) // cruzado con una descarga de hace años
+	sql(`UPDATE deps_state SET osv_sync = 'Go=' || extract(epoch from now())::bigint`)
 	check(nil)
+
+	// Archivado ya no se recalcula: vale lo que se comparó, con su fecha y aunque esa base ya no esté; lo nunca comparado, no.
+	sql(`UPDATE projects SET archived_at = now()`)
+	p.ArchivedAt = pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	sql(`UPDATE deps_state SET osv_sync = 'Go=1000000'`)
+	sql(`DELETE FROM osv_sync`)
+	check(nil)
+	if st, err := s.Status(ctx, p); err != nil || !st.Archived || st.Database["Go"].Unix() != 1000000 || len(st.Database) != 1 {
+		t.Fatalf("archivado: %v, base %v (%v)", st.Archived, st.Database, err)
+	}
+	sql(`UPDATE deps_state SET osv_sync = 'npm=1000000'`)
+	check([]string{"Go"})
 }

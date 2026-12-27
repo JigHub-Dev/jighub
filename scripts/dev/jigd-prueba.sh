@@ -19,6 +19,9 @@ command -v jigd >/dev/null || { echo "no encuentro jigd en el PATH (~/.jig/bin)"
 command -v jig >/dev/null || { echo "no encuentro jig en el PATH (~/.jig/bin)" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "hace falta python3" >&2; exit 1; }
 
+# Dentro de una carpeta de jig, `jig` habla con el servidor de esa carpeta y no admite otro hogar: se trabaja desde fuera.
+cd "$PRUEBA_TMP"
+
 # Todas las llamadas a jig de este script hablan con el jigd de prueba y no lanzan otro por su cuenta.
 export JIG_HOME="$D/home" JIG_NO_AUTOSTART=1
 unset JIG_WORK || true
@@ -30,11 +33,11 @@ informe() {
 	echo "  socket: $D/home/jigd.sock"
 	echo "  hogar:  $D/home   (carpetas de trabajo en $D/work)"
 	echo "  pid:    $(cat "$D/jigd.pid")   (archivo $D/jigd.pid; se cierra solo si muere el pid $(cat "$D/duenio.pid"))"
-	echo "  usar jig contra él:  . $D/entorno.sh && jig log --project muestra"
+	echo "  usar jig contra él (fuera de una carpeta de jig):  . $D/entorno.sh && jig log --project muestra"
 	echo "  parar:  $DEV_DIR/parar-prueba.sh $NOMBRE"
 }
 
-if vivo "$D/jigd.pid" && [[ -S "$D/home/jigd.sock" && -f "$D/historia-completa" ]]; then
+if vivo "$D/jigd.pid" && [[ -S "$D/home/jigd.sock" && -f "$D/historia-completa" && -f "$D/home/jigd.toml" ]]; then
 	informe
 	exit 0
 fi
@@ -43,6 +46,8 @@ fi
 parar_pid "$D/jigd.pid"
 case "$D" in "$PRUEBA_TMP"/jighub-prueba-*) rm -rf "$D" ;; *) echo "ruta inesperada: $D" >&2; exit 1 ;; esac
 mkdir -p "$D/home" "$D/work" "$D/fuente"
+# Unir una propuesta declara el autor de un cambio ajeno (`act_as`): jigd lo admite a quien entra por el socket y está aquí.
+printf '[delegates]\nallow = ["%s"]\n' "$(id -un)" >"$D/home/jigd.toml"
 
 # ---- Árbol de la muestra: lo escrito a mano más lo generado -----------------------------------------------------
 cp -R "$MUESTRA/." "$D/fuente/"

@@ -18,6 +18,21 @@ func ConResponsables(ctx context.Context, de func(agente string, cuenta *uuid.UU
 	return context.WithValue(ctx, responsablesKey{}, de)
 }
 
+type adelantoKey struct{}
+
+// ConAdelanto deja en el contexto cómo se averiguan de una vez los responsables de varios agentes (AdelantarResponsables).
+func ConAdelanto(ctx context.Context, adelanta func(agentes []string)) context.Context {
+	return context.WithValue(ctx, adelantoKey{}, adelanta)
+}
+
+// AdelantarResponsables lee juntos los responsables de los agentes que se van a pintar en una lista, para no ir a la base una
+// vez por cada uno.
+func AdelantarResponsables(ctx context.Context, agentes []string) {
+	if adelanta, ok := ctx.Value(adelantoKey{}).(func([]string)); ok && len(agentes) > 1 {
+		adelanta(agentes)
+	}
+}
+
 // ResponsableDe es el responsable del agente para quien mira.
 func ResponsableDe(ctx context.Context, agente string) Responsable {
 	return ResponsableDeCuenta(ctx, agente, nil)

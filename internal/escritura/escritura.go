@@ -61,8 +61,10 @@ type Request struct {
 	// Replace son las rutas donde quien escribe confirmó reemplazar casi todo lo que había (jigd.ClobberOf).
 	Replace []string
 	Changes []Change
-	// Task y Origin son la tarea y la última línea de las notas en la ficha de jig; vacíos, los de la API.
+	// Task y Origin son la tarea y la última línea de las notas en la ficha de jig; vacíos, el motivo y la nota de la API.
 	Task, Origin string
+	// Lang es en qué idioma va esa nota cuando es la de la API; vacío, el de la instalación.
+	Lang idioma.Lengua
 	// Patch es el parche del que salieron Changes (parche.go): una propuesta se crea de él, para conservar sus renombres.
 	Patch string
 	// Rule es la regla de claves del proyecto (reglaclaves.For); sin ponerla, frena entero.
@@ -483,16 +485,13 @@ func (s Service) Land(ctx context.Context, p store.Project, u store.User, req Re
 	if key != "" {
 		ctx = jigd.WithRequestID(ctx, "jighub-commits-"+key)
 	}
-	noun := "archivos" // idioma: no (la tarea se guarda en jig)
-	if len(files) == 1 {
-		noun = "archivo" // idioma: no
-	}
+	say := idioma.Con(context.Background(), string(req.Lang)) // se guardan en jig tal como salen
 	task, notes := req.Task, req.Origin
-	if task == "" {
-		task = fmt.Sprintf("Escribir %d %s por la API", len(files), noun) // idioma: no (se guarda en jig)
+	if task == "" { // el motivo: cada cambio con su tarea, y en las palabras de quien escribe
+		task = req.Motive
 	}
 	if notes == "" {
-		notes = "Hecho por la API de jighub." // idioma: no (se guarda en jig)
+		notes = textos.CodigoEditarNotaPorAPI.T(say)
 	}
 	if req.Notes != "" {
 		notes = req.Notes + "\n\n" + notes
@@ -633,7 +632,11 @@ func explain(err error, tip uint64) error {
 			clashes = append(clashes, proposals.Clash{Path: c.Path, Txs: []uint64{c.Tx}}.Said(says1(textos.RevisionUnionEscCambioEn, c.Tx)))
 		}
 		for _, c := range d.Conflicts {
-			clashes = append(clashes, proposals.Clash{Path: c.Path, Txs: c.Txs}.Said(says(textos.RevisionUnionEscCambioTronco)))
+			x := proposals.Clash{Path: c.Path, Why: c.Reason(), Txs: c.Txs}
+			if x.Why == "" {
+				x = x.Said(says(textos.RevisionUnionEscCambioTronco))
+			}
+			clashes = append(clashes, x)
 		}
 		return conflict(tip, clashes)
 	case je.Code == "CheckFailed":

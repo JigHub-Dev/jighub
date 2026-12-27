@@ -67,5 +67,5 @@ func (s *session) todayEmail(ctx context.Context, in todayEmailInput) (string, e
 			which = "solo los elegidos, que este token no puede leer"
 		}
 	}
-	return fmt.Sprintf("Resumen por correo: %s, a partir de las %02d:00 (%s), %s.", every, out.Hour, out.Timezone, which), nil
+	return fmt.Sprintf(s.dice("Resumen por correo: %s, a partir de las %02d:00 (%s), %s."), every, out.Hour, out.Timezone, which), nil
 }

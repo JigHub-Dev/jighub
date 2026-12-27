@@ -117,23 +117,24 @@ func (m *Mailer) warnAdmins(ctx context.Context, day pgtype.Date) {
 		return
 	}
 	slog.Warn("correo: el cupo del día se está acabando", "tope", m.Cfg.DailyLimit, "día", day.Time.Format(time.DateOnly))
-	admins, err := m.Q.ListInstanceAdminMails(ctx)
+	admins, err := m.Q.ListInstanceAdminMailLanguages(ctx)
 	if err != nil {
 		slog.Warn("correo: no se pudo avisar a la administración", "error", err)
 		return
 	}
-	lang := idioma.Con(ctx, "") // a la administración, en el idioma de la instalación y no en el de quien disparó el aviso
-	body := textos.EnjambreAgentesCupoCuerpo.T(lang, m.Cfg.DailyLimit, m.ceiling(ClassActivity), m.Cfg.Reserve) + " " +
-		textos.EnjambreAgentesCupoCuerpoResto.T(lang, share[ClassInvite], share[ClassSecurity])
 	host := m.Cfg.BaseURL
 	if u, err := url.Parse(host); err == nil && u.Host != "" {
 		host = u.Host
 	}
 	for _, a := range admins {
-		if gone, err := m.Q.IsMailSuppressed(ctx, strings.ToLower(a)); err == nil && gone {
+		if gone, err := m.Q.IsMailSuppressed(ctx, strings.ToLower(a.Email)); err == nil && gone {
 			continue
 		}
-		if err := m.Deliver(ctx, ClassCode, a, textos.EnjambreAgentesCupoAsunto.T(lang, host), body); err != nil {
+		// Cada uno en el suyo (sin elegir, el de la instalación), y no en el de quien disparó el aviso.
+		lang := idioma.Con(ctx, a.Language)
+		body := textos.EnjambreAgentesCupoCuerpo.T(lang, m.Cfg.DailyLimit, m.ceiling(ClassActivity), m.Cfg.Reserve) + " " +
+			textos.EnjambreAgentesCupoCuerpoResto.T(lang, share[ClassInvite], share[ClassSecurity])
+		if err := m.Deliver(ctx, ClassCode, a.Email, textos.EnjambreAgentesCupoAsunto.T(lang, host), body); err != nil {
 			slog.Warn("correo: no se pudo avisar a la administración", "error", err)
 		}
 	}

@@ -4,8 +4,11 @@ package api
 // internal/web, que las lee del binario; aquí solo se sirven. Es pública, como en la web, y no lee nada de ningún proyecto.
 
 import (
+	"context"
 	"net/http"
 	"strings"
+
+	"jighub/internal/idioma"
 )
 
 const (
@@ -31,12 +34,13 @@ type HelpDoc struct {
 	Body string `json:"body,omitempty"`
 }
 
-// HelpSource da las páginas de la instalación. Search con texto vacío devuelve el índice entero, en su orden.
+// HelpSource da las páginas de la instalación, en el idioma de ctx. Search con texto vacío devuelve el índice entero, en su
+// orden.
 type HelpSource struct {
-	Search func(q string) []HelpDoc
-	Page   func(name string) (HelpDoc, bool)
+	Search func(ctx context.Context, q string) []HelpDoc
+	Page   func(ctx context.Context, name string) (HelpDoc, bool)
 	// Section es un solo apartado de una página, por su ancla.
-	Section func(name, anchor string) (HelpDoc, bool)
+	Section func(ctx context.Context, name, anchor string) (HelpDoc, bool)
 }
 
 // SetHelp lo conecta la web al montar /ayuda.
@@ -77,6 +81,15 @@ func (a *API) helpView(d HelpDoc) HelpDoc {
 	return d
 }
 
+// helpCtx: como el resto de la API, en español salvo que Accept-Language pida otro idioma. Sin ella, la petición trae el
+// idioma de quien no dice nada, que es el de las páginas web: un agente recibía la ayuda en inglés y todo lo demás no.
+func helpCtx(r *http.Request) context.Context {
+	if r.Header.Get("Accept-Language") == "" {
+		return idioma.Con(r.Context(), string(idioma.ES))
+	}
+	return r.Context()
+}
+
 func (a *API) helpIndex(w http.ResponseWriter, r *http.Request, _ caller) {
 	if !a.helpReady(w) {
 		return
@@ -86,7 +99,7 @@ func (a *API) helpIndex(w http.ResponseWriter, r *http.Request, _ caller) {
 		q = string(rs[:helpQueryMax])
 	}
 	out := helpListJSON{Query: q, Data: []HelpDoc{}}
-	for _, d := range a.help.Search(q) {
+	for _, d := range a.help.Search(helpCtx(r), q) {
 		out.Data = append(out.Data, a.helpView(d))
 	}
 	ok(w, out)
@@ -96,14 +109,15 @@ func (a *API) helpPage(w http.ResponseWriter, r *http.Request, _ caller) {
 	if !a.helpReady(w) {
 		return
 	}
-	d, found := a.help.Page(r.PathValue("page"))
+	ctx := helpCtx(r)
+	d, found := a.help.Page(ctx, r.PathValue("page"))
 	if !found {
-		fail(w, http.StatusNotFound, "not_found", "No hay ninguna página de ayuda con ese nombre. GET /api/v1/help las lista.")
+		fail(w, http.StatusNotFound, "not_found", "No hay ninguna página de ayuda con ese nombre. GET /api/v1/help las lista (en jh, «jh documentacion»).")
 		return
 	}
 	if anchor := strings.TrimSpace(r.URL.Query().Get("section")); anchor != "" {
 		if a.help.Section != nil {
-			d, found = a.help.Section(d.Page, anchor)
+			d, found = a.help.Section(ctx, d.Page, anchor)
 		}
 		if a.help.Section == nil || !found {
 			fail(w, http.StatusNotFound, "not_found", "Esa página no tiene ese apartado. Sin section se lee entera.")

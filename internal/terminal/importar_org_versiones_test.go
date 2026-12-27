@@ -89,7 +89,7 @@ func TestOrgImportarVersiones(t *testing.T) {
 	}
 	zipUno := mudanzaZipPrueba(t, map[string]string{
 		"historia.bundle": string(historia),
-		"indice.json":     `{"historia":{"hasta":2},"versiones":[{},{},{},{}]}`,
+		"indice.json":     `{"historia_del_codigo":{"hasta":2},"versiones":[{},{},{},{}]}`,
 		"versiones/v1.json": version("v1", `"tronco":"principal","cambio":2,"creada":"2025-01-02T03:04:05Z","publicada":"2025-01-02T03:04:05Z",
 			"marcada_como_ultima":true,"adjuntos":[{"nombre":"a.bin","bytes":7,"sha256":"`+sumaHex+`","ruta":"versiones/adjuntos/v1/a.bin"}]`),
 		"versiones/v1.md":             "Notas.",

@@ -1037,7 +1037,14 @@ func (a *API) trunkList(w http.ResponseWriter, r *http.Request, c caller) {
 	for _, t := range ts {
 		out = append(out, trunkView(t))
 	}
-	ok(w, map[string]any{"trunks": out, "open": ov.Open, "max": ov.Max, "tip": ps.Tip})
+	ok(w, trunkListJSON{Trunks: out, Open: ov.Open, Max: ov.Max, Tip: ps.Tip})
+}
+
+type trunkListJSON struct {
+	Trunks []trunkItemJSON `json:"trunks"`
+	Open   int             `json:"open"` // troncos abiertos
+	Max    int             `json:"max"`  // el cupo del proyecto
+	Tip    uint64          `json:"tip"`  // la punta de principal
 }
 
 type trunkIn struct {

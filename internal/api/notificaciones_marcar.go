@@ -166,7 +166,12 @@ func (a *API) markOne(w http.ResponseWriter, r *http.Request, c caller, raw stri
 		return
 	}
 	n, err := a.d.Q.GetNotification(ctx, store.GetNotificationParams{ID: id, UserID: c.actor.ID})
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !notify.NewReader(a.d.Q).ShowsToToken(ctx, c.actor, n.Kind, n.ProjectID, n.Detail) {
+	readers := notify.NewReader(a.d.Q)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !readers.ShowsToToken(ctx, c.actor, n.Kind, n.ProjectID, n.Detail) {
+		if readers.Unchecked() {
+			failUnchecked(w)
+			return
+		}
 		missing()
 		return
 	}

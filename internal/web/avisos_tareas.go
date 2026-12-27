@@ -214,7 +214,7 @@ func (s *Server) taskEnded(ctx context.Context, p store.Project, run store.TaskR
 	case tasks.RunLost:
 		title = textos.EntregaATareaPerdida.T(in, run.Task, run.Tx)
 	}
-	body := run.Detail
+	body := textos.AvisoGuardado(in, "ejecucion", run.Detail)
 	if run.ExitCode != nil && *run.ExitCode != 0 {
 		body = strings.TrimSpace(body + textos.EntregaASalioCon.T(in, int(*run.ExitCode)))
 	}

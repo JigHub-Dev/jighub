@@ -94,22 +94,34 @@ const orgDesignCookie = "jighub_diseno_org"
 
 // ---------- el documento del marco ----------
 
-func (s *Server) anonOrg(ctx context.Context, org store.Organization) vbase.OrgDesignDocVM {
-	vm := vbase.OrgDesignDocVM{Org: org, Intro: s.orgIntro(ctx, nil, org, false), Members: s.orgPeople(ctx, org)}
-	vm.Links, _ = s.com.OrgLinks(ctx, org.ID)
-	projects, _ := s.visibleProjects(ctx, nil)
+// Si algo no se puede leer no hay documento: se guarda para todos, y saldría como si la organización no lo tuviera.
+func (s *Server) anonOrg(ctx context.Context, org store.Organization) (vbase.OrgDesignDocVM, error) {
+	vm := vbase.OrgDesignDocVM{Org: org, Intro: s.orgIntro(ctx, nil, org)}
+	var err error
+	if vm.Members, err = s.orgPeople(ctx, org); err != nil {
+		return vm, err
+	}
+	if vm.Links, err = s.com.OrgLinks(ctx, org.ID); err != nil {
+		return vm, err
+	}
+	projects, _, err := s.readableProjects(ctx, nil)
+	if err != nil {
+		return vm, err
+	}
 	var ids []uuid.UUID
 	for _, p := range projects {
 		if p.OrgID == org.ID {
 			ids = append(ids, p.ID)
 		}
 	}
-	cards, _ := s.com.CardsOf(ctx, ids)
-	vm.Projects = cardVMsIn(ctx, cards)
-	if n, err := s.q.CountFollowersOfOrg(ctx, &org.ID); err == nil {
-		vm.Followers = int(n)
+	cards, err := s.com.CardsOf(ctx, ids)
+	if err != nil {
+		return vm, err
 	}
-	return vm
+	vm.Projects = cardVMsIn(ctx, cards)
+	n, err := s.q.CountFollowersOfOrg(ctx, &org.ID)
+	vm.Followers = int(n)
+	return vm, err
 }
 
 // orgDesignDocument arma el documento del marco. viewer es quien lo pide (uuid.Nil: nadie): las imágenes que no son de
@@ -128,7 +140,10 @@ func (s *Server) orgDesignDocument(ctx context.Context, org store.Organization, 
 	if err != nil {
 		return nil, err
 	}
-	vm := s.anonOrg(ctx, org)
+	vm, err := s.anonOrg(ctx, org)
+	if err != nil {
+		return nil, err
+	}
 	base := "/orgs/" + org.Slug
 	web := base + "/diseno-web?"
 	if org.Private && viewer != uuid.Nil { // el proxy ignora «k»; la ruta lo comprueba antes de pasarle la petición

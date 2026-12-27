@@ -28,6 +28,7 @@ import (
 	"jighub/internal/textos"
 	"jighub/internal/tope"
 	"jighub/internal/udiff"
+	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -48,12 +49,8 @@ import (
 var codigoEditarES = idioma.Con(context.Background(), "es")
 
 func init() {
-	for k, v := range map[string][2]string{
-		"edit-entro":   {"ok", textos.CodigoEditarFlashEntro.En(idioma.ES)},
-		"edit-borrado": {"ok", textos.CodigoEditarFlashBorrado.En(idioma.ES)},
-	} {
-		flashTexts[k] = v
-	}
+	flashAdd("edit-entro", "ok", textos.CodigoEditarFlashEntro)
+	flashAdd("edit-borrado", "ok", textos.CodigoEditarFlashBorrado)
 	for k, v := range map[string]idioma.Texto{
 		"code.edit": textos.CodigoEditarAudEditar, "code.create": textos.CodigoEditarAudCrear,
 		"code.rename": textos.CodigoEditarAudRenombrar, "code.delete": textos.CodigoEditarAudEliminar,
@@ -64,7 +61,7 @@ func init() {
 		"code.commit":  textos.CodigoEditarAudPorAPI,
 		"code.replace": textos.CodigoEditarAudReemplazar,
 	} {
-		vbase.AuditLabels[k] = v.En(idioma.ES)
+		vbase.AuditText(k, v)
 	}
 }
 
@@ -358,6 +355,9 @@ func editJigMessage(ctx context.Context, err error) (string, int) {
 	if !errors.As(err, &je) {
 		return "", 0
 	}
+	if errors.Is(je, authz.ErrDiskFull) {
+		return jigd.PlainIn(ctx, err), http.StatusServiceUnavailable
+	}
 	if msg, ok := filtro.RefusalIn(ctx, err); ok {
 		return msg, http.StatusUnprocessableEntity
 	}
@@ -458,18 +458,18 @@ func editOp(f editForm, rel string) string {
 	return "edit"
 }
 
-func editTask(op, rel, orig string) string {
+func editTask(ctx context.Context, op, rel, orig string) string {
 	switch op {
 	case "create":
-		return "Crear " + rel + " desde la web" // idioma: no
+		return textos.CodigoEditarTareaCrear.T(ctx, rel)
 	case "rename":
-		return "Renombrar " + orig + " a " + rel + " desde la web" // idioma: no
+		return textos.CodigoEditarTareaRenombrar.T(ctx, orig, rel)
 	}
-	return "Editar " + rel + " desde la web" // idioma: no
+	return textos.CodigoEditarTareaEditar.T(ctx, rel)
 }
 
-func editNotes(f editForm) string {
-	const pie = "Hecho desde el editor web de jighub." // idioma: no
+func editNotes(ctx context.Context, f editForm) string {
+	pie := textos.CodigoEditarNotaEditor.T(ctx)
 	if f.Notes == "" {
 		return pie
 	}
@@ -508,6 +508,11 @@ func (s *Server) editPage(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 	}
 	l := vbase.CodeLinks{Base: ref.Base(), Tx: tip, AtTip: true}
 	vm := vcodigo.EditVM{Page: pg, Tab: "editar", Action: ref.Base() + "/editar", RefBase: ref.Base(), Tip: tip, Base: tip, EOL: "lf", Direct: s.canDirect(ctx, u, ref), CancelHref: l.Tree("")}
+	if u != nil && ref.Trunk == "" && ref.Project.OriginProjectID != nil && vm.Direct {
+		if o, org := s.visibleOrigin(ctx, ref.Project, u); o != nil && s.proposeOriginHref(ctx, ref, u, *o, *org) != "" {
+			vm.ProposeTo = ui.FullName(org.Slug, o.Slug)
+		}
+	}
 	vm.MarkMissing = func(tx uint64, html string) string {
 		return s.markMissingImages(ctx, ref.Project, tx, l.RawBase(tx), html)
 	}
@@ -756,7 +761,7 @@ func (s *Server) editLand(ctx context.Context, p store.Project, u store.User, f 
 	defer cancel()
 	// `if_unchanged_since`: si alguien toca el archivo entre la comprobación y el land, jig lo rechaza en vez de unir a ciegas.
 	landed, err := s.jd.Land(ctx, jigd.LandInput{Project: p.JigdProject, Base: at, IfUnchangedSince: at, Files: files,
-		Task: editTask(editOp(f, rel), rel, f.Orig), Agent: agent, Human: human, Motive: f.Motive, Notes: editNotes(f), Replace: f.Replace, ClobberGuard: true})
+		Task: editTask(ctx, editOp(f, rel), rel, f.Orig), Agent: agent, Human: human, Motive: f.Motive, Notes: editNotes(ctx, f), Replace: f.Replace, ClobberGuard: true})
 	if err != nil {
 		var je *jigd.Error
 		if errors.As(err, &je) && je.Code == "Conflict" {
@@ -846,7 +851,7 @@ func (s *Server) writeProblem(w http.ResponseWriter, r *http.Request, ref vbase.
 	)
 	switch {
 	case conv.IsHeld(err): // primera contribución: queda en espera o no cabe en la cola
-		return http.StatusConflict, heldMessage(err), true
+		return http.StatusConflict, heldMessageIn(r.Context(), err), true
 	case errors.As(err, &mem): // sin sitio en la memoria al proponer
 		mem.SetHeader(w.Header())
 		return mem.Status(), textos.CodigoEditarSigueEscrito.T(r.Context(), mem.UserMessageIn(r.Context())), true

@@ -39,7 +39,7 @@ templ orgAgentTokens(vm OrgSecurityVM) {
 								if t.LastUsed.IsZero() {
 									{ textos.CuentasTokensSinUsar.T(ctx) }
 								} else {
-									{ textos.CuentasTokensUltimoUso.T(ctx) }
+									{ textos.CuentasTokensUltimoUso.T(ctx) + " " }
 									@ui.TimeEl(t.LastUsed)
 								}
 							</span>

@@ -22,14 +22,14 @@ func (p *peticion) cambiosDe(i issue) {
 		nota, donde := "", ""
 		switch {
 		case l.NotClosed != "":
-			nota = " · no lo cerró: «issue cerrar --por-cambio»"
+			nota = p.tr(" · no lo cerró: «issue cerrar --por-cambio»")
 		case l.WaitsGreen:
-			nota = " · espera verde"
+			nota = p.tr(" · espera verde")
 		}
 		if l.Project != "" {
 			donde = linea(l.Project)
 		}
-		p.di("Cambio: %s@%d (%s, %s)%s", donde, l.Tx, linea(l.Rel), enClaro(l.State), nota)
+		p.di("Cambio: %s@%d (%s, %s)%s", donde, l.Tx, linea(l.Rel), p.enClaro(l.State), nota)
 	}
 }
 

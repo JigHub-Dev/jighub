@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -44,7 +45,7 @@ func TestResumenDelDiaPorCorreo(t *testing.T) {
 	if n, err := e.srv.DayDigestsForTest(ctx, noon.Add(time.Hour)); err != nil || n != 0 {
 		t.Fatalf("una vez al día: %d %v", n, err)
 	}
-	if n, _ := e.q.CountOpenNotifications(ctx, ana.ID); n != 0 {
+	if n := dbtest.Avisos(t, e.q, ana.ID); n != 0 {
 		t.Errorf("el resumen del día no engorda el contador: %d", n)
 	}
 	expect(t, e.get(t, "/avisos"), 200, "Hoy: ")

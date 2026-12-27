@@ -164,6 +164,7 @@ func seedGL(f *fakeGitLab) {
 		note(100, "added ~1 label", "octo-cat", "2024-03-02T08:00:00.000Z", true, false),
 		note(101, "Yo también, ver #1 y @ana", "otra", "2024-03-02T09:00:00.000Z", false, false),
 		note(105, "nota interna", "maint", "2024-03-02T09:30:00.000Z", false, true),
+		{"id": 106, "body": "nota confidencial", "author": map[string]any{"username": "maint"}, "created_at": "2024-03-02T09:45:00.000Z", "updated_at": "2024-03-02T09:45:00.000Z", "system": false, "confidential": true},
 		note(102, "<script>alert(1)</script> hola", "octo-cat", "2024-03-03T09:00:00.000Z", false, false),
 	}
 	f.notes[4] = []map[string]any{note(401, "ok", "maint", "2024-03-05T09:00:00.000Z", false, false)}

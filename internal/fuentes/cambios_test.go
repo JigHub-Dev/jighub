@@ -54,6 +54,17 @@ func TestFuentesDeUnCambio(t *testing.T) {
 	}
 }
 
+// De lo subido desde git, la fuente es de quien escribió la confirmación, no de quien la subió.
+func TestLaFuenteDeLoSubidoDesdeGitEsDelAutorDeGit(t *testing.T) {
+	sha := "b435f64510a032528c42fc1cfc4eca15a4474a1b"
+	show := jigd.Show{Record: jigd.Record{Tx: 3, Agent: "nora", Task: jigd.UploadTask, Kind: jigd.Kind{Type: "land"}, OriginCommit: &sha,
+		Claimed: &jigd.Claimed{Author: "Ana Pérez <ana@example.com>"}, Motive: "Portada", TimeUnixMs: 1000}}
+	got := changeSources(hit{tx: 3, relation: EscribioLineas}, show, nil, changeURL("acme", "tienda", "", 3))
+	if len(got) != 1 || got[0].Autor != "Ana Pérez" {
+		t.Fatalf("%+v", got)
+	}
+}
+
 // copiasDeRevision contesta qué revisiones se copiaron a notas de jig.
 type copiasDeRevision struct {
 	store.Querier

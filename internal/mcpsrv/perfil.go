@@ -73,7 +73,7 @@ func (s *session) editProfile(ctx context.Context, in profileInput) (string, err
 	if err := s.call(ctx, http.MethodPatch, "/api/v1/user/profile", in, nil); err != nil {
 		return "", err
 	}
-	return "Perfil guardado.", nil
+	return s.dice("Perfil guardado."), nil
 }
 
 func (s *session) manageProfileList(ctx context.Context, in profileListInput) (string, error) {
@@ -112,7 +112,7 @@ func (s *session) manageProfileList(ctx context.Context, in profileListInput) (s
 		if err := s.post(ctx, "/api/v1/user/lists", body, &got); err != nil {
 			return "", err
 		}
-		return "Lista creada: " + got.URL + undoHint("manage_profile_list con action=delete y el slug de la lista (el final de su enlace)"), nil
+		return "Lista creada: " + got.URL + s.deshacer("manage_profile_list con action=delete y el slug de la lista (el final de su enlace)"), nil
 	case "edit":
 		if err := s.call(ctx, http.MethodPatch, path, body, &got); err != nil {
 			return "", err

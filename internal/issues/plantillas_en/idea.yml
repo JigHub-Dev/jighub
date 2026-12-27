@@ -1,0 +1,17 @@
+name: An idea
+about: Something the project could do and doesn’t do yet.
+kind: idea
+type: Función
+body:
+  - type: textarea
+    id: problema
+    label: What problem it solves
+    description: Who has it today and how.
+    required: true
+  - type: textarea
+    id: propuesta
+    label: How you picture it
+    required: true
+  - type: textarea
+    id: alternativas
+    label: Alternatives you considered

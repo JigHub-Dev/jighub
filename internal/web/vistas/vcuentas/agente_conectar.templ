@@ -1,0 +1,67 @@
+package vcuentas
+
+import (
+	"jighub/internal/authz"
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+)
+
+// altaProyecto son los campos del formulario de alta que dan acceso a un proyecto en el mismo envío.
+templ altaProyecto(vm vbase.AgentsVM) {
+	if len(vm.Projects) > 0 {
+		@ui.Field(ui.FieldProps{ID: "ag-proy", Label: textos.CuentasAltaProyecto.T(ctx), Hint: textos.CuentasAltaProyectoPista.T(ctx)}) {
+			<select class="entrada" id="ag-proy" name="proyecto_acceso">
+				<option value="">{ textos.CuentasAltaNinguno.T(ctx) }</option>
+				for _, p := range vm.Projects {
+					<option value={ p.ID.String() } selected?={ p.Checked }>{ p.Label }</option>
+				}
+			</select>
+		}
+		if vm.NoGrant != "" {
+			<p class="mut">{ textos.CuentasAltaSinDar.T(ctx, vm.NoGrant) }</p>
+		}
+		@ui.Field(ui.FieldProps{ID: "ag-rol-proy", Label: textos.CuentasAltaRol.T(ctx)}) {
+			<select class="entrada entrada-corta" id="ag-rol-proy" name="rol_proyecto">
+				for _, r := range vm.Roles {
+					<option value={ string(r) } selected?={ r == authz.RoleContributor }>{ roleName(ctx, r) }</option>
+				}
+			</select>
+		}
+	}
+}
+
+// agentConnect es «Conectarlo»: si ya se conectó, las órdenes con este servidor y el proyecto, y qué pedirle después.
+templ agentConnect(vm vbase.AgentVM) {
+	<section class="seccion" id="conectar" aria-labelledby="ag-con-t">
+		<h2 id="ag-con-t">{ textos.CuentasAltaConectarlo.T(ctx) }</h2>
+		if vm.Connect.Unread {
+			<p class="mut">{ textos.CuentasAltaSinLeer.T(ctx) }</p>
+		} else if vm.Connect.LastUsed.IsZero() {
+			<p>{ textos.CuentasAltaSinSenal.T(ctx) }</p>
+		} else {
+			<p>{ textos.CuentasAltaConectado.T(ctx) } @ui.TimeEl(vm.Connect.LastUsed)</p>
+		}
+		if vm.Connect.AccessHref != "" {
+			<p><a href={ templ.SafeURL(vm.Connect.AccessHref) }>{ textos.CuentasAltaIrAcceso.T(ctx, vm.Connect.Project) }</a></p>
+		} else if len(vm.Access) == 0 {
+			<p class="mut">{ textos.CuentasAltaSinProyecto.T(ctx) }</p>
+		}
+		<details open?={ vm.Tokens.Secret != "" || vm.Connect.LastUsed.IsZero() }>
+			<summary>{ textos.CuentasAltaOrdenes.T(ctx) }</summary>
+			if vm.Connect.Jig != "" {
+				@vbase.CopyExample("ag-con-jig", textos.CuentasAltaConJig.T(ctx, vm.Connect.Project), vm.Connect.Jig)
+				if vm.Connect.Approve != "" {
+					<p class="con-texto">{ textos.CuentasAltaAprueba.T(ctx, "@"+vm.Agent.Handle) } <a href="/dispositivo">{ vm.Connect.Approve }</a>.</p>
+				}
+				<p class="con-texto">{ textos.CuentasAltaDespues.T(ctx) }</p>
+			}
+			@vbase.CopyExample("ag-con-mcp", textos.CuentasAltaPorMCP.T(ctx), vm.Connect.Token)
+			<p class="con-texto">{ textos.CuentasAltaPegaToken.T(ctx) } <a href="/ajustes/conectar">{ textos.CuentasAltaOtrosClientes.T(ctx) }</a>.</p>
+			if vm.Connect.Project != "" && vm.Connect.AccessHref == "" {
+				<p class="con-texto">{ textos.CuentasAltaPideAlgo.T(ctx, vm.Connect.Project) }</p>
+			}
+			<p class="mut">{ textos.CuentasAltaRecarga.T(ctx) }</p>
+		</details>
+	</section>
+}

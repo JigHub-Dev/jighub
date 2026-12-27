@@ -29,6 +29,7 @@ import (
 	"jighub/internal/store"
 	"jighub/internal/tasks"
 	"jighub/internal/textos"
+	"jighub/internal/topesagente"
 )
 
 // Los motivos que solo salen en Waiting.
@@ -374,35 +375,54 @@ func (w *waiting) agents() error {
 	if w.actor.Token != nil && !w.Authz.Can(w.ctx, w.actor, authz.AccountSessions, authz.UserRes(w.actor.ID)) {
 		return nil
 	}
-	list, err := w.Q.ListAgentsOfUser(w.ctx, &w.actor.ID)
-	if err != nil {
-		return err
-	}
+	var orgs []uuid.UUID
 	seen := map[uuid.UUID]bool{}
 	for _, id := range w.ids {
-		org := w.byID[id].OrgID
-		if seen[org] {
-			continue
+		if org := w.byID[id].OrgID; !seen[org] {
+			seen[org] = true
+			orgs = append(orgs, org)
 		}
-		seen[org] = true
-		role, err := w.Q.GetOrgMemberRole(w.ctx, store.GetOrgMemberRoleParams{OrgID: org, UserID: w.actor.ID})
-		if err != nil || role != string(authz.RoleOwner) {
-			continue
-		}
-		ofOrg, err := w.Q.ListAgentsOfOrg(w.ctx, &org)
-		if err != nil {
-			return err
-		}
-		list = append(list, ofOrg...)
 	}
+	// Los suyos y los de cada organización no dependen entre sí: van juntos (db.Juntas) y se suman en ese orden.
+	found := make([][]store.User, 1+len(orgs))
+	reads := []func(context.Context) error{func(ctx context.Context) (err error) {
+		found[0], err = w.Q.ListAgentsOfUser(ctx, &w.actor.ID)
+		return
+	}}
+	for i, org := range orgs {
+		reads = append(reads, func(ctx context.Context) (err error) {
+			role, err := w.Q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org, UserID: w.actor.ID})
+			if err != nil || role != string(authz.RoleOwner) {
+				return nil
+			}
+			found[i+1], err = w.Q.ListAgentsOfOrg(ctx, &org)
+			return
+		})
+	}
+	if err := db.Juntas(w.ctx, reads...); err != nil {
+		return err
+	}
+	list := slices.Concat(found...)
 	capped, err := w.withFileLimit(list)
 	if err != nil {
 		return err
 	}
-	for _, a := range list {
-		if a.DisabledAt.Valid || a.DeletedAt.Valid || w.actor.Token == nil && !w.Authz.Can(w.ctx, w.actor, authz.AgentManage, authz.AgentRes(a)) {
-			continue
+	list = slices.DeleteFunc(list, func(a store.User) bool {
+		return a.DisabledAt.Valid || a.DeletedAt.Valid || w.actor.Token == nil && !w.Authz.Can(w.ctx, w.actor, authz.AgentManage, authz.AgentRes(a))
+	})
+	// El estado de los que tienen tope, todos a la vez.
+	states, failed := make([]topesagente.State, len(list)), make([]error, len(list))
+	var asks []func(context.Context) error
+	for i, a := range list {
+		if w.Limits != nil && capped[a.ID] {
+			asks = append(asks, func(ctx context.Context) error {
+				states[i], failed[i] = w.Limits.State(ctx, a.ID, a.Handle, w.Limits.Clock())
+				return nil
+			})
 		}
+	}
+	_ = db.Juntas(w.ctx, asks...) // cada error se mira abajo, en el orden de la lista
+	for i, a := range list {
 		brake := func(id, title string, since time.Time) {
 			w.add(Item{Kind: KindBrake, ID: id + " " + a.Handle, Title: title, Author: a.Handle, Since: since, Path: "/ajustes/agentes/" + a.Handle})
 		}
@@ -415,9 +435,9 @@ func (w *waiting) agents() error {
 		if w.Limits == nil || !capped[a.ID] {
 			continue
 		}
-		st, err := w.Limits.State(w.ctx, a.ID, a.Handle, w.Limits.Clock())
-		if err != nil {
-			return err
+		st := states[i]
+		if failed[i] != nil {
+			return failed[i]
 		}
 		if st.Big != nil { // el tope por hora se quita solo; el de un cambio grande espera a una persona
 			brake("tope", st.MotivoPara(w.ctx), time.Time{})

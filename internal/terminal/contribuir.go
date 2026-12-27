@@ -84,13 +84,13 @@ func (p *peticion) proyectoSalud() error {
 				archivos = true
 				hint := ""
 				if x.Template != "" {
-					hint = " (texto de partida: --plantilla " + linea(x.Key) + ")"
+					hint = p.tr(" (texto de partida: --plantilla ") + linea(x.Key) + ")"
 				} else if x.Key == "licencia" {
-					hint = " (su texto: --licencia mit, apache-2.0, bsd-3-clause o isc)"
+					hint = p.tr(" (su texto: --licencia mit, apache-2.0, bsd-3-clause o isc)")
 				}
 				p.di("FALTA  %s: se añade en %s%s", linea(x.Label), linea(x.AddAt), hint)
 			case x.Setting && saludArreglo[x.Key] != "":
-				p.di("FALTA  %s: %s %s", linea(x.Label), terminalid.Nombre, fmt.Sprintf(saludArreglo[x.Key], linea(p.args[0])))
+				p.di("FALTA  %s: %s %s", linea(x.Label), terminalid.Nombre, fmt.Sprintf(p.tr(saludArreglo[x.Key]), linea(p.args[0])))
 			case x.Setting:
 				p.di("FALTA  %s: se cambia en los ajustes del proyecto", linea(x.Label))
 			default:
@@ -109,8 +109,8 @@ func (p *peticion) comoProponer(proyecto string) {
 	yo := terminalid.Nombre
 	p.di("No entras cambios directos: tu cambio va como propuesta. Dos formas:")
 	p.di("  Pocos archivos: %s archivo cambiar %s <ruta> --buscar T --por T, o %s escribir %s (quedan como propuesta).", yo, proyecto, yo, proyecto)
-	p.di("  Un trabajo más largo: %s proyecto derivar %s <organización>/<nombre>, cambia esa copia y después %s proponer --derivado <organización>/<nombre>.", yo, proyecto, yo)
-	p.di("  Derivar pide una organización donde puedas crear proyectos. Sin ella: %s propuesta abrir %s --titulo T --base @N --parche ARCHIVO.", yo, proyecto)
+	p.di("  Un trabajo más largo: %s proyecto derivar %s <organización>/<nombre>, cambia esa copia con jig y después %s proponer --derivado <organización>/<nombre>.", yo, proyecto, yo)
+	p.di("  Derivar pide una organización donde puedas crear proyectos (vale tu espacio) y marcar «Crear proyectos nuevos vacíos» al aprobar «jh entrar» (lo hace el botón «Para proponer desde un derivado»). Sin ella: %s propuesta abrir %s --titulo T --base @N --parche ARCHIVO.", yo, proyecto)
 }
 
 // contribArchivos son los nombres de los archivos que contesta la API, en palabras.
@@ -168,7 +168,7 @@ func (p *peticion) contribuir() error {
 			} `json:"you"`
 		} `json:"participation"`
 	}) {
-		who := contribQuien[c.ProposalsWho]
+		who := p.tr(contribQuien[c.ProposalsWho])
 		if who == "" {
 			who = linea(c.ProposalsWho)
 		}
@@ -189,7 +189,7 @@ func (p *peticion) contribuir() error {
 		if w := c.Welcome; w != nil {
 			from := linea(w.Path)
 			if w.From != "" {
-				from += ", heredado de " + linea(w.From)
+				from += p.tr(", heredado de ") + linea(w.From)
 			}
 			p.di("\nSaludo del proyecto a quien llega (%s):", from)
 			p.di("%s", bloque(w.Text))
@@ -197,7 +197,7 @@ func (p *peticion) contribuir() error {
 		for _, l := range c.Participation.Limits {
 			donde := "del proyecto"
 			if l.Scope == "org" {
-				donde = "de la organización"
+				donde = p.tr("de la organización")
 			}
 			p.di("Límite de interacción %s (%s) hasta %s.", donde, linea(l.Kind), l.Until.UTC().Format("2006-01-02 15:04 UTC"))
 		}
@@ -225,13 +225,13 @@ func (p *peticion) contribuir() error {
 			p.di("No tiene guía ni política de agentes.")
 		}
 		for _, f := range c.Files {
-			name := contribArchivos[f.Key]
+			name := p.tr(contribArchivos[f.Key])
 			if name == "" {
 				name = linea(f.Key)
 			}
 			from := linea(f.Path)
 			if f.From != "" {
-				from += ", heredado de " + linea(f.From)
+				from += p.tr(", heredado de ") + linea(f.From)
 			}
 			p.di("\n%s (%s):", name, from)
 			p.di("%s", bloque(f.Text))
@@ -239,7 +239,7 @@ func (p *peticion) contribuir() error {
 		for _, t := range c.Templates {
 			heredada := ""
 			if t.From != "" {
-				heredada = " (heredada de " + linea(t.From) + ")"
+				heredada = p.tr(" (heredada de ") + linea(t.From) + ")"
 			}
 			p.di("Plantilla de propuesta --plantilla %s: %s. %s%s", linea(t.Template), linea(t.Name), linea(t.About), heredada)
 			p.di("  Su texto, para rellenarlo: %s propuesta plantilla %s --plantilla %s", terminalid.Nombre, linea(p.args[0]), linea(t.Template))

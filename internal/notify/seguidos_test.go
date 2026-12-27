@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"context"
+	"jighub/internal/dbtest"
 	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
@@ -84,10 +85,10 @@ func TestPublishFollowDigestIsIdempotent(t *testing.T) {
 	if err != nil || len(inbox) != 1 || inbox[0].Kind != "digest-seguidos" || inbox[0].ProjectID != nil || inbox[0].Href != "" {
 		t.Fatalf("inbox: %v %+v", err, inbox)
 	}
-	if n, _ := q.CountOpenNotifications(ctx, users[1].ID); n != 0 {
+	if n := dbtest.Avisos(t, q, users[1].ID); n != 0 {
 		t.Fatalf("el resumen semanal no cuenta como algo que espera: %d", n)
 	}
-	if n, _ := q.CountOpenNotifications(ctx, users[2].ID); n != 0 {
+	if n := dbtest.Avisos(t, q, users[2].ID); n != 0 {
 		t.Fatal("nadie más recibe nada")
 	}
 	if ok, _ := q.HubEventExists(ctx, ev.Key); !ok {

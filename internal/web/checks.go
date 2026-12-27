@@ -22,14 +22,14 @@ func (s *Server) wireChecks() {
 	s.api.SetChecks(api.CheckTools{Checks: s.checks})
 }
 
-// changeChecks lee los checks de un cambio para la página; un fallo de lectura no tumba la página.
-func (s *Server) changeChecks(ctx context.Context, p store.Project, tx uint64, see checks.Sight) []checks.Check {
+// changeChecks lee los checks de un cambio para la página; un fallo de lectura no tumba la página, pero se dice (unread).
+func (s *Server) changeChecks(ctx context.Context, p store.Project, tx uint64, see checks.Sight) (list []checks.Check, unread bool) {
 	list, err := s.checks.List(ctx, p.ID, tx, see)
 	if err != nil {
 		slog.Warn("checks: no se pudieron leer", "tx", tx, "error", err)
-		return nil
+		return nil, true
 	}
-	return list
+	return list, false
 }
 
 // ciTokenHref es el enlace a la pantalla de tokens ya rellenada para una CI externa: «CI de <proyecto>», `project.read`

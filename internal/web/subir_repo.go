@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/migrate"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
@@ -44,6 +45,7 @@ func (s *Server) repoUploadOf(ctx context.Context, ref vbase.ProjectRef, u *stor
 	}
 	// Instalar va primero: quien llega sube antes de leer «Trabajar con jig», y sin jig `jig login` no existe.
 	steps := onboarding.RemoteStepsIn(ctx, s.cfg.BaseURL, remote, "", "")
+	steps[2].Note = textos.EntregaDStepLoginUpload.T(ctx, ref.Org.Slug+"/"+p.Slug)
 	topes := s.gitUploadTopes(ctx)
 	upload := onboarding.UploadStep(remote, p.JigdProject) // lo de quien viene de Git
 
@@ -90,24 +92,27 @@ func cloneStep(r *http.Request) (onboarding.Step, bool) {
 }
 
 // helpUpload son las órdenes de la ayuda (ayuda/traer-repositorio.md) para un proyecto de jig, y helpGitUpload la de quien
-// viene de Git, con un nombre de proyecto de ejemplo.
-func helpUpload(site, remote string) string {
+// viene de Git. Son las mismas de los primeros pasos.
+func helpUpload(site, remote string, lang idioma.Lengua) string {
 	if remote == "" {
 		return ""
 	}
-	push := onboarding.PushSteps(remote, helpProject)
-	return helpBlock(append(onboarding.RemoteSteps(site, remote, "", ""), push[0])) +
-		"\n\nEl informe da un id. Con él, súbelo:\n\n" + helpBlock(push[1:]) // idioma: no, ayuda, en español
+	push := onboarding.PushSteps(remote, helpProject(lang))
+	return helpBlock(append(onboarding.RemoteStepsIn(helpCtx(lang), site, remote, "", ""), push[0])) +
+		helpText(lang, "\n\nEl informe da un id. Con él, súbelo:\n\n", "\n\nThe report gives an id. Use it to upload:\n\n") + helpBlock(push[1:]) // idioma: no
 }
 
-func helpGitUpload(remote string) string {
+func helpGitUpload(remote string, lang idioma.Lengua) string {
 	if remote == "" {
 		return ""
 	}
-	return helpBlock([]onboarding.Step{onboarding.UploadStep(remote, helpProject)})
+	return helpBlock([]onboarding.Step{onboarding.UploadStep(remote, helpProject(lang))})
 }
 
-const helpProject = "mi-organizacion.mi-proyecto"
+// helpProject es el nombre en jig del proyecto de ejemplo.
+func helpProject(lang idioma.Lengua) string {
+	return helpText(lang, "mi-organizacion.mi-proyecto", "my-org.my-project") // idioma: no
+}
 
 func helpBlock(steps []onboarding.Step) string {
 	out := "```sh\n"

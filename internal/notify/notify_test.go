@@ -118,7 +118,7 @@ func TestPublishIsIdempotentAndGroupsLandsByTask(t *testing.T) {
 	if len(inbox) != 1 || inbox[0].Count != 3 || !strings.Contains(inbox[0].Title, "3 lands de la tarea «migrar auth»") {
 		t.Fatalf("los tres lands de la tarea deben ser un solo resumen: %+v", inbox)
 	}
-	if n, _ := q.CountOpenNotifications(ctx, users[2].ID); n != 0 {
+	if n := dbtest.Avisos(t, q, users[2].ID); n != 0 {
 		t.Fatal("quien está en «excepciones» no recibe lands")
 	}
 }
@@ -131,7 +131,7 @@ func TestIncidentNotifiesOnceAndClosing(t *testing.T) {
 		_, _ = hub.Publish(ctx, ev)
 	}
 	for _, u := range users {
-		if n, _ := q.CountOpenNotifications(ctx, u.ID); n != 1 {
+		if n := dbtest.Avisos(t, q, u.ID); n != 1 {
 			t.Fatalf("%s debe tener 1 aviso del incidente, tiene %d", u.Handle, n)
 		}
 	}
@@ -139,7 +139,7 @@ func TestIncidentNotifiesOnceAndClosing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := q.CountOpenNotifications(ctx, users[0].ID); n != 0 {
+	if n := dbtest.Avisos(t, q, users[0].ID); n != 0 {
 		t.Fatal("cerrar el incidente cierra su aviso")
 	}
 }
@@ -243,7 +243,7 @@ func TestProposalNoticesExceptAndCoalesce(t *testing.T) {
 	if _, err := hub.Publish(ctx, ev("c:1", "primero", users[0].ID)); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := q.CountOpenNotifications(ctx, users[0].ID); n != 0 {
+	if n := dbtest.Avisos(t, q, users[0].ID); n != 0 {
 		t.Fatalf("quien causó el evento no recibe aviso, tiene %d", n)
 	}
 	// Dos comentarios seguidos suman a un mismo aviso abierto, con el texto más nuevo.
@@ -264,7 +264,7 @@ func TestProposalNoticesExceptAndCoalesce(t *testing.T) {
 	if _, err := hub.Publish(ctx, ev("c:4", "cuarto")); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := q.CountOpenNotifications(ctx, users[0].ID); n != 1 {
+	if n := dbtest.Avisos(t, q, users[0].ID); n != 1 {
 		t.Fatalf("tras cerrarlo, un aviso nuevo: %d", n)
 	}
 }

@@ -31,15 +31,20 @@ type changeCounts struct {
 	Commented int `json:"con_comentarios"`
 }
 
-// El correo de una firma traída de git no sale: ni el de «Nombre <correo>», ni un nombre que sea solo el correo, ni el de las
+// El correo de una firma traída de git no sale (tampoco en `autor_git`, el autor de lo subido desde git): ni el de «Nombre
+// <correo>», ni un nombre que sea solo el correo, ni el de las
 // firmas «<correo>» que un motivo o unas notas traigan escritas (Signed-off-by, Co-Authored-By).
 const changeLogQuery = `SELECT jsonb_strip_nulls(jsonb_build_object('cambio', t.tx, 'tipo', t.kind, 'deshace', t.of_tx, 'fecha', t.landed_at,
 	'agente', NULLIF(t.agent, ''), 'modelo', t.model,
 	'persona', NULLIF(CASE WHEN regexp_replace(COALESCE(t.human, ''), '\s*<[^>]*>', '', 'g') LIKE '%@%' THEN ''
 		ELSE regexp_replace(COALESCE(t.human, ''), '\s*<[^>]*>', '', 'g') END, ''),
+	'autor_git', NULLIF(CASE WHEN regexp_replace(t.git_author, '\s*<[^>]*>', '', 'g') LIKE '%@%' THEN ''
+		ELSE regexp_replace(t.git_author, '\s*<[^>]*>', '', 'g') END, ''),
 	'motivo', regexp_replace(t.motive, '\s*<[^<>[:space:]]+@[^<>[:space:]]+>', '', 'g'),
 	'tarea', regexp_replace(NULLIF(t.task, ''), '\s*<[^<>[:space:]]+@[^<>[:space:]]+>', '', 'g'), 'archivos', t.files,
-	'notas', regexp_replace(n.notes, '\s*<[^<>[:space:]]+@[^<>[:space:]]+>', '', 'g')))
+	'notas', regexp_replace(n.notes, '\s*<[^<>[:space:]]+@[^<>[:space:]]+>', '', 'g'),
+	'etiquetas', (SELECT jsonb_agg(l.name ORDER BY lower(l.name)) FROM label_applications a JOIN labels l ON l.id = a.label_id
+		WHERE a.project_id = t.project_id AND a.subject_kind = 'land' AND a.subject_key = t.tx::text)))
 	FROM trunk_index t LEFT JOIN trunk_notes n ON n.project_id = t.project_id AND n.tx = t.tx
 	WHERE t.project_id = $1 ORDER BY t.tx DESC LIMIT $2`
 
@@ -102,13 +107,25 @@ func (w *writing) changes(ctx context.Context) error {
 	}
 	q := store.New(tx)
 	var hidden int32
+	// Las imágenes y archivos que enlazan estos textos (los traídos al importar) tienen su propio tope.
+	w.talkBytes, w.talkLeft = 0, 0
 	for _, key := range keys {
+		w.talk = w.talk[:0]
 		n, err := w.comments(ctx, q, ChangesDir+"/"+key, "land", key)
 		if err != nil {
 			return err
 		}
 		hidden += n
+		if err := w.textFiles(ctx, q, ChangesDir+"/-/"); err != nil {
+			return err
+		}
 	}
+	if left := w.talkLeft; left > 0 {
+		w.noteT(func(ctx context.Context) string {
+			return textos.EntregaBCambiosImagenes.T(ctx, w.max.DiscussionFilesBytes>>20, left)
+		})
+	}
+	w.talkBytes, w.talkLeft = 0, 0
 	counts.Commented = len(keys)
 	if hidden > 0 {
 		w.noteT(func(ctx context.Context) string { return textos.EntregaACambiosOcultos.T(ctx, int(hidden)) })

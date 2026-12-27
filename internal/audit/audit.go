@@ -162,13 +162,25 @@ func (e Event) By(a authz.Actor) Event {
 		e.ActorKind = "person"
 	}
 	if a.Token != nil {
-		id := a.Token.ID
-		e.TokenID = &id
+		e.TokenID = Credential(a)
 		if e.OnBehalfOf == nil {
 			e.OnBehalfOf = a.Token.Responsible
 		}
 	}
 	return e
+}
+
+// Credential es con qué se hizo algo, para TokenID: el token de la API, o la autorización de una aplicación, jh o jig (su
+// token de acceso se renueva y después no se podría saber de quién era). nil sin token.
+func Credential(a authz.Actor) *uuid.UUID {
+	if a.Token == nil {
+		return nil
+	}
+	id := a.Token.ID
+	if a.Token.Grant != uuid.Nil {
+		id = a.Token.Grant
+	}
+	return &id
 }
 
 // Recorder escribe eventos.

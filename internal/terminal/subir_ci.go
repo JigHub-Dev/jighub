@@ -65,7 +65,11 @@ func (p *peticion) tokenDelEntorno() (string, error) {
 	token := strings.TrimSpace(texto)
 	p.ocultos.anota(token)
 	if !reTokenLargo.MatchString(token) {
-		return "", fallo(salidaSesion, "Lo que llegó por "+variableToken+" no es un token jh_agt_ o jh_pat_.")
+		por := variableToken
+		if archivo != "" {
+			por = variableTokenArchivo
+		}
+		return "", fallo(salidaSesion, "Lo que llegó por "+por+" no es un token jh_agt_ o jh_pat_.")
 	}
 	return token, nil
 }
@@ -153,7 +157,7 @@ func (c canje) pide(ctx context.Context) (tokenOAuth, *respuesta, error) {
 			return t, r, err
 		}
 		espera, porque := pideEsperar(r, true)
-		if porque == "" || esperado+espera > topeEsperaCanje {
+		if porque == "" || espera <= 0 || espera > esperaMaxima || esperado+espera > topeEsperaCanje {
 			return t, r, nil
 		}
 		esperado += espera

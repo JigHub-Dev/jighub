@@ -79,13 +79,15 @@ type PublicProfileVM struct {
 	CanFollow   bool
 	BlockedByMe bool
 	CanBlock    bool
-	Starred     []CardVM
-	StarText    string // lo que se busca entre los destacados
-	StarPrev    string
-	StarNext    string
-	People      []PersonRef   // pestaña de seguidores o seguidos
-	Topics      []string      // temas seguidos: solo se cargan para su dueño
-	AgentFilter AgentFilterVM // chip «Ocultar agentes» en esas pestañas (agentes_filtro.go)
+	// No se pudo leer si la sigue o si la bloqueó: no se ofrece el botón que daría por hecho un «no».
+	FollowUnread, BlockUnread bool
+	Starred                   []CardVM
+	StarText                  string // lo que se busca entre los destacados
+	StarPrev                  string
+	StarNext                  string
+	People                    []PersonRef   // pestaña de seguidores o seguidos
+	Topics                    []string      // temas seguidos: solo se cargan para su dueño
+	AgentFilter               AgentFilterVM // chip «Ocultar agentes» en esas pestañas (agentes_filtro.go)
 
 	PhotoHash      string
 	CanUploadPhoto bool   // JIGHUB_FOTO_SUBIDA
@@ -117,38 +119,41 @@ type PublicProfileVM struct {
 // OrgProfileVM es el perfil público de una organización.
 type OrgProfileVM struct {
 	Page
-	FeedHref       string // canal de actividad pública (canales.go); vacío si no lo hay
-	Org            store.Organization
-	Projects       []CardVM
-	Members        []PersonRef // personas y agentes de la organización, en una sola lista
-	HasAgents      bool        // hay algún agente que el filtro pueda ocultar
-	Followers      int
-	Follows        bool
-	LoggedIn       bool
-	IsMember       bool
-	Intro          ProfileIntroVM
-	Links          []community.Link // enlaces de la organización, además de su sitio (org_pagina.go)
-	Contact        community.OrgContact
-	Verified       string         // dominio verificado que cubre el sitio
-	Image          string         // dirección de su imagen; vacía, las iniciales (org_imagen.go)
-	Search         OrgSearchVM    // buscar y ordenar entre sus proyectos
-	Releases       []OrgReleaseVM // últimas versiones de sus proyectos
-	ForMembers     string         // HTML del texto que solo ven los miembros
-	Listing        *OrgListingVM  // solo para miembros: si salen en la lista
-	Topics         []string       // temas más repetidos en sus proyectos
-	Languages      []string       // lenguajes más repetidos en los proyectos que quien mira ve
-	Preview        bool           // un miembro mirando la página como alguien de fuera
-	PreviewHref    string         // el enlace para hacerlo
-	Lists          []ListRowVM    // listas de la organización (perfil_completo.go)
-	ListsHref      string         // gestionar las listas, para quien dirige la organización
-	Collections    []CollectionVM // colecciones que cura la organización (colecciones.go)
-	Sponsor        *SponsorBoxVM  // botón y lista de patrocinio simulado (patrocinio.go)
-	SponsorManage  string         // enlace a gestionar la página, para quien administra
-	AgentFilter    AgentFilterVM  // chip «Ocultar agentes»: quita los agentes de la lista de miembros
-	NewProjectHref string         // crear un proyecto aquí, para quien puede
-	DesignHref     string         // diseñar la página, para los dueños (diseno_org.go)
-	DesignSee      string         // volver al diseño propio, para quien eligió la página normal
-	MoreProjects   bool           // quien mira ve proyectos que el diseño no puede enseñar
+	// Lo que no se pudo leer: se dice, en vez de enseñarlo vacío.
+	FollowUnread, ProjectsUnread, InfoUnread bool
+	FollowersUnread, MembersUnread           bool
+	FeedHref                                 string // canal de actividad pública (canales.go); vacío si no lo hay
+	Org                                      store.Organization
+	Projects                                 []CardVM
+	Members                                  []PersonRef // personas y agentes de la organización, en una sola lista
+	HasAgents                                bool        // hay algún agente que el filtro pueda ocultar
+	Followers                                int
+	Follows                                  bool
+	LoggedIn                                 bool
+	IsMember                                 bool
+	Intro                                    ProfileIntroVM
+	Links                                    []community.Link // enlaces de la organización, además de su sitio (org_pagina.go)
+	Contact                                  community.OrgContact
+	Verified                                 string         // dominio verificado que cubre el sitio
+	Image                                    string         // dirección de su imagen; vacía, las iniciales (org_imagen.go)
+	Search                                   OrgSearchVM    // buscar y ordenar entre sus proyectos
+	Releases                                 []OrgReleaseVM // últimas versiones de sus proyectos
+	ForMembers                               string         // HTML del texto que solo ven los miembros
+	Listing                                  *OrgListingVM  // solo para miembros: si salen en la lista
+	Topics                                   []string       // temas más repetidos en sus proyectos
+	Languages                                []string       // lenguajes más repetidos en los proyectos que quien mira ve
+	Preview                                  bool           // un miembro mirando la página como alguien de fuera
+	PreviewHref                              string         // el enlace para hacerlo
+	Lists                                    []ListRowVM    // listas de la organización (perfil_completo.go)
+	ListsHref                                string         // gestionar las listas, para quien dirige la organización
+	Collections                              []CollectionVM // colecciones que cura la organización (colecciones.go)
+	Sponsor                                  *SponsorBoxVM  // botón y lista de patrocinio simulado (patrocinio.go)
+	SponsorManage                            string         // enlace a gestionar la página, para quien administra
+	AgentFilter                              AgentFilterVM  // chip «Ocultar agentes»: quita los agentes de la lista de miembros
+	NewProjectHref                           string         // crear un proyecto aquí, para quien puede
+	DesignHref                               string         // diseñar la página, para los dueños (diseno_org.go)
+	DesignSee                                string         // volver al diseño propio, para quien eligió la página normal
+	MoreProjects                             bool           // quien mira ve proyectos que el diseño no puede enseñar
 
 	Discussions *OrgDiscussionsVM // nil si quien mira no ve discusiones aquí (org_discusiones.go)
 	// AllDiscussions: algún proyecto que quien mira puede leer tiene las discusiones encendidas (org_discusiones_todas.go).

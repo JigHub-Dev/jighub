@@ -61,7 +61,7 @@ func (a *API) notificationsBulk(w http.ResponseWriter, r *http.Request, c caller
 		}
 		seen = append(seen, id)
 		if ctx.Err() != nil { // lo hecho queda dicho; lo que falta se repite
-			out.Failed = append(out.Failed, notificationBulkFailure{ID: id, Code: "not_done", Message: "No dio tiempo: repite con los que faltan."})
+			out.Failed = append(out.Failed, notificationBulkFailure{ID: id, Code: "not_done", Message: said(w, "No dio tiempo: repite con los que faltan.")})
 			continue
 		}
 		one := &errorCapture{header: http.Header{}}
@@ -75,9 +75,9 @@ func (a *API) notificationsBulk(w http.ResponseWriter, r *http.Request, c caller
 		}
 		switch err := json.Unmarshal(one.body.Bytes(), &got); {
 		case err != nil:
-			out.Failed = append(out.Failed, notificationBulkFailure{ID: id, Code: "server_error", Message: "No se pudo marcar el aviso."})
+			out.Failed = append(out.Failed, notificationBulkFailure{ID: id, Code: "server_error", Message: said(w, "No se pudo marcar el aviso.")})
 		case got.Error != nil:
-			out.Failed = append(out.Failed, notificationBulkFailure{ID: id, Code: got.Error.Code, Message: got.Error.Message})
+			out.Failed = append(out.Failed, notificationBulkFailure{ID: id, Code: got.Error.Code, Message: said(w, got.Error.Message)})
 		default:
 			out.Done = append(out.Done, got.notificationMarked)
 		}

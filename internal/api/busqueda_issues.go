@@ -32,7 +32,7 @@ type ticketJSON struct {
 
 func init() {
 	docs["GET /api/v1/search/issues"] = opDoc{Tag: tIssues, Summary: "Buscar issues y propuestas en todos los proyectos", Perm: authz.ProjectRead,
-		List: true, Resp: ticketJSON{},
+		List: true, Resp: ticketJSON{}, Page: ticketPageJSON{},
 		Query: paged(Param{Name: "q", In: "query", Type: "string", Desc: "Obligatorio, hasta 300 caracteres y 20 términos. Texto (en el título, el número o los comentarios; en propuestas, también la descripción y la conversación de la revisión), `is:issue`, `is:propuesta`, `is:open`, `is:closed`, `is:unida`, `is:borrador`, `is:lista`, `is:cambios-pedidos`, `is:aprobada`, `is:sin-revisar`, `is:desactualizada`, `is:esperando`, `is:bloqueada` (solo propuestas), `is:aceptado` (solo issues: los aceptados para contribuir), `autor:`, `is:agente`, `is:persona`, `asignado:`, `agente:`, `etiqueta:`, `no:etiqueta`, `tipo:`, `motivo:`, `org:`, `proyecto:`, `desde:`, `hasta:`, `actualizado-desde:`, `actualizado-hasta:` (AAAA-MM-DD, UTC), `creado:`/`actualizado:` con `>`, `<` o `A..B` y `orden:antiguos|actualizados|comentados`. `yo` es quien llama."}),
 		Desc:  "Solo proyectos que el token puede leer; los demás no se miran ni se cuentan. Cada resultado trae `type` (`issue` o `proposal`), `org`, `project` y el objeto del mismo nombre. Las propuestas unidas no cuentan como `is:closed`. `asignado:`, `agente:`, `tipo:` y `motivo:` dejan solo issues; los de revisión, solo propuestas (con `autor:yo is:cambios-pedidos`, las tuyas que hay que rehacer). `X-Total-Count` trae cuántos cumplen; se pagina hasta el resultado 10.000. Gasta un hueco y la cuota de una búsqueda."}
 }
@@ -107,10 +107,11 @@ func (a *API) ticketSearch(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 
 	// Lo hallado se lee con lo de siempre, por proyecto.
-	nums, props := map[uuid.UUID][]int{}, map[uuid.UUID][]string{}
+	nums, props, propNums := map[uuid.UUID][]int{}, map[uuid.UUID][]string{}, map[uuid.UUID][]int{}
 	for _, h := range hits {
 		if h.Proposal {
 			props[h.Project] = append(props[h.Project], strconv.Itoa(h.Number))
+			propNums[h.Project] = append(propNums[h.Project], h.Number)
 		} else {
 			nums[h.Project] = append(nums[h.Project], h.Number)
 		}
@@ -128,6 +129,17 @@ func (a *API) ticketSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		for _, i := range list {
 			found[key{id, i.Number}] = i
+		}
+	}
+	proposed := map[key]proposals.Proposal{}
+	for id, ns := range propNums {
+		list, err := a.prop.Props.Many(ctx, byID[id].p, ns)
+		if err != nil {
+			a.failProp(w, err)
+			return
+		}
+		for n, pr := range list {
+			proposed[key{id, n}] = pr
 		}
 	}
 	labelled := map[key][]labelJSON{}
@@ -151,13 +163,9 @@ func (a *API) ticketSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		x := byID[h.Project]
 		item := ticketJSON{Type: "issue", Org: x.org.Slug, Project: x.p.Slug}
 		if h.Proposal {
-			pr, err := a.prop.Props.Get(ctx, x.p, h.Number)
-			if errors.Is(err, proposals.ErrNotFound) { // se borró entre la búsqueda y ahora
+			pr, still := proposed[key{h.Project, h.Number}]
+			if !still { // se borró entre la búsqueda y ahora
 				continue
-			}
-			if err != nil {
-				a.failProp(w, err)
-				return
 			}
 			pr.PendingApproval = "" // es de la ficha, para miembros
 			view := a.propView(a.projectBase(x.org.Slug, x.p.Slug), pr)
@@ -180,20 +188,14 @@ func (a *API) ticketSearch(w http.ResponseWriter, r *http.Request, c caller) {
 	if total >= 0 {
 		w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	}
-	pg := Page[ticketJSON]{Data: out}
+	pg := ticketPageJSON{Page: Page[ticketJSON]{Data: out}}
 	if more && skip+limit < codesearch.MaxTicketDepth {
 		next := encodeCursor("o:" + strconv.Itoa(skip+limit))
 		pg.NextCursor = &next
 		setNextLink(w, r, next)
 	}
 	if len(out) == 0 && skip == 0 { // puede ser un filtro de otra plataforma, buscado como texto
-		if hint := codesearch.ForeignFilterHint(codesearch.HintTickets, r.URL.Query().Get("q")); hint != "" {
-			ok(w, struct {
-				Page[ticketJSON]
-				Hint string `json:"hint"`
-			}{pg, hint})
-			return
-		}
+		pg.Hint = codesearch.ForeignFilterHint(codesearch.HintTickets, r.URL.Query().Get("q"))
 	}
 	ok(w, pg)
 }

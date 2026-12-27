@@ -53,7 +53,13 @@ type Reader struct {
 	seen map[[2]uuid.UUID]bool
 
 	loaded map[uuid.UUID]store.Project // lo leído de una vez (Load)
+
+	unchecked bool
 }
+
+// Unchecked dice si Shows o ShowsToToken dejaron fuera algún aviso porque no se pudo comprobar su permiso: a quien lee la lista
+// hay que decírselo, que le puede faltar alguno.
+func (r *Reader) Unchecked() bool { return r.unchecked }
 
 // NewReader crea un Reader. No se guarda: los permisos cambian.
 func NewReader(q store.Querier) *Reader {
@@ -145,6 +151,7 @@ func (r *Reader) Shows(ctx context.Context, actor authz.Actor, kind string, proj
 	for _, p := range needs {
 		ok, err := r.Sees(ctx, actor, kind, p)
 		if err != nil {
+			r.unchecked = true
 			slog.Warn("notify: no se pudo comprobar el permiso de un aviso guardado; no se enseña", "error", err)
 		}
 		if !ok {
@@ -185,6 +192,7 @@ func (r *Reader) ShowsToToken(ctx context.Context, actor authz.Actor, kind strin
 	case project != nil:
 		ok, err := r.Sees(ctx, actor, kind, *project)
 		if err != nil {
+			r.unchecked = true
 			slog.Warn("notify: no se pudo comprobar el permiso de un aviso guardado; no se enseña", "error", err)
 		}
 		return ok && err == nil

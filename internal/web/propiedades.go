@@ -14,7 +14,6 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -31,10 +30,10 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}/ajustes/propiedades", s.project(s.projProperties))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/propiedades", s.project(s.projPropertiesSave))
 	})
-	vbase.AuditLabels[audit.OrgPropertyCreated] = textos.ProyectoAjustesAuditPropCreada.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgPropertyChanged] = textos.ProyectoAjustesAuditPropCambiada.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgPropertyDeleted] = textos.ProyectoAjustesAuditPropBorrada.En(idioma.ES)
-	vbase.AuditLabels[audit.ProjectPropertiesChanged] = textos.ProyectoAjustesAuditPropProyecto.En(idioma.ES)
+	vbase.AuditText(audit.OrgPropertyCreated, textos.ProyectoAjustesAuditPropCreada)
+	vbase.AuditText(audit.OrgPropertyChanged, textos.ProyectoAjustesAuditPropCambiada)
+	vbase.AuditText(audit.OrgPropertyDeleted, textos.ProyectoAjustesAuditPropBorrada)
+	vbase.AuditText(audit.ProjectPropertiesChanged, textos.ProyectoAjustesAuditPropProyecto)
 }
 
 func propertyField(d store.OrgProperty) vbase.PropertyField {

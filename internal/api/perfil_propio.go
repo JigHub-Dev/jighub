@@ -12,7 +12,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -598,21 +597,6 @@ func listFits(w http.ResponseWriter, have, add, remove []uuid.UUID) bool {
 	return false
 }
 
-func (a *API) applyList(ctx context.Context, com *community.Service, l community.ProjectList, add, remove []uuid.UUID) error {
-	for _, id := range remove {
-		if err := com.RemoveFromList(ctx, l, id); err != nil {
-			return err
-		}
-	}
-	// Cada uno entra al principio: del último al primero quedan en el orden pedido.
-	for i := len(add) - 1; i >= 0; i-- {
-		if err := com.AddToList(ctx, l, add[i]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (a *API) auditOwnList(r *http.Request, c caller, action string, l community.ProjectList) {
 	a.au.Log(context.WithoutCancel(r.Context()), audit.Event{Action: action, ResourceKind: "project_list", ResourceID: l.ID.String(), IP: c.ip,
 		Detail: map[string]any{"lista": l.Slug, "origen": "api"}}.By(c.actor))
@@ -641,16 +625,8 @@ func (a *API) ownListCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	if !listFits(w, nil, add, nil) {
 		return
 	}
-	l, err := com.CreateList(r.Context(), community.UserOwner(u.ID), name, desc, in.Private == nil || !*in.Private)
+	l, err := com.CreateList(r.Context(), community.UserOwner(u.ID), name, desc, in.Private == nil || !*in.Private, add...)
 	if err != nil {
-		a.failList(w, err)
-		return
-	}
-	if err := a.applyList(r.Context(), com, l, add, nil); err != nil {
-		// La lista es de esta petición: a medias no se queda, y repetirla no crea otra.
-		if derr := com.DeleteList(context.WithoutCancel(r.Context()), l); derr != nil {
-			slog.Warn("api: una lista quedó creada sin sus proyectos", "lista", l.ID, "error", derr)
-		}
 		a.failList(w, err)
 		return
 	}
@@ -701,12 +677,9 @@ func (a *API) ownListPatch(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
-	if err = com.UpdateList(ctx, l, name, desc, public); err == nil {
-		err = a.applyList(ctx, com, l, add, remove)
-	}
-	if err == nil && move != uuid.Nil { // lo que quien llama no ve se salta, como en la web
-		err = com.MoveInList(ctx, l, move, up, func(id uuid.UUID) bool { _, seen := names[id]; return seen })
-	}
+	// Entra todo o nada. Al mover, lo que quien llama no ve se salta, como en la web.
+	err = com.EditList(ctx, l, community.ListEdit{Name: name, Desc: desc, Public: public, Add: add, Remove: remove,
+		Move: move, Up: up, Visible: func(id uuid.UUID) bool { _, seen := names[id]; return seen }})
 	if err != nil {
 		a.failList(w, err)
 		return

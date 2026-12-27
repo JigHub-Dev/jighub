@@ -8,11 +8,11 @@ import (
 )
 
 func (p *peticion) paginaFijar() error {
-	return p.paginaPin(http.MethodPut, "Fijada al principio del índice.")
+	return p.paginaPin(http.MethodPut, p.tr("Fijada al principio del índice."))
 }
 
 func (p *peticion) paginaSoltar() error {
-	return p.paginaPin(http.MethodDelete, "Suelta: vuelve a su sitio en el índice.")
+	return p.paginaPin(http.MethodDelete, p.tr("Suelta: vuelve a su sitio en el índice."))
 }
 
 func (p *peticion) paginaPin(metodo, aviso string) error {

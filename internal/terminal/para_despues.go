@@ -24,19 +24,19 @@ func ordenesParaDespues() []orden {
 }
 
 func (p *peticion) paraDespuesDiscusion() error {
-	return p.paraDespuesDeDiscusion(http.MethodPut, "Guardada para después.")
+	return p.paraDespuesDeDiscusion(http.MethodPut, p.tr("Guardada para después."))
 }
 
 func (p *peticion) paraDespuesOlvidarDiscusion() error {
-	return p.paraDespuesDeDiscusion(http.MethodDelete, "Quitada de tu lista.")
+	return p.paraDespuesDeDiscusion(http.MethodDelete, p.tr("Quitada de tu lista."))
 }
 
 func (p *peticion) paraDespuesPagina() error {
-	return p.paraDespuesDePagina(http.MethodPut, "Guardada para después.")
+	return p.paraDespuesDePagina(http.MethodPut, p.tr("Guardada para después."))
 }
 
 func (p *peticion) paraDespuesOlvidarPagina() error {
-	return p.paraDespuesDePagina(http.MethodDelete, "Quitada de tu lista.")
+	return p.paraDespuesDePagina(http.MethodDelete, p.tr("Quitada de tu lista."))
 }
 
 func (p *peticion) paraDespuesDeDiscusion(metodo, dicho string) error {
@@ -77,7 +77,7 @@ func (p *peticion) paraDespues() error {
 			p.di("No tienes nada guardado para después.")
 		}
 		for _, x := range d.Data {
-			que := "discusión " + strconv.Itoa(x.Number)
+			que := p.tr("discusión ") + strconv.Itoa(x.Number)
 			if x.Kind == "wiki" {
 				que = "wiki " + linea(x.Page)
 			}

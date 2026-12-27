@@ -30,6 +30,9 @@ func TestEnlazadoNoOfreceRestaurarNiReemplazarEnLote(t *testing.T) {
 	// Primeros pasos no enseña un ciclo que ahí se rechaza.
 	expect(t, e.get(t, "/equipo/jig/primeros-pasos"), 200, "Este proyecto solo recibe")
 	notContain(t, "primeros pasos", body(e.get(t, "/equipo/jig/primeros-pasos")), "Trabajar con jig")
+	// Dice cómo entran los cambios en la máquina de origen, y «Cómo contribuir» no manda a unos pasos que aquí no están.
+	expect(t, e.get(t, "/equipo/jig/primeros-pasos"), 200, "jig start")
+	notContain(t, "cómo contribuir", body(e.get(t, "/equipo/jig/contribuir")), "Para traerlo a tu máquina")
 }
 
 // Desde jig 308 la dueña desenlaza el proyecto escribiendo su nombre, y vuelve a admitir cambios. Con un jigd anterior no se

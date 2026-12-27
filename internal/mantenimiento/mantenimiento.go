@@ -192,6 +192,7 @@ func (g *Gate) Wrap(next http.Handler) http.Handler {
 		h.Set("Retry-After", strconv.Itoa(retryAfter))
 		h.Set("Cache-Control", "no-store")
 		kind, body := refusal(r.URL.Path, message)
+		inCallerLanguage(body, r.Header.Get("Accept-Language"), message)
 		if body != nil {
 			h.Set("Content-Type", kind)
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -238,6 +239,29 @@ func sentence(s string) string {
 		return s
 	}
 	return s + "."
+}
+
+// inCallerLanguage pone en inglés el mensaje de la API si se pide con Accept-Language. El aviso que escribió quien
+// administra se queda como está.
+func inCallerLanguage(body any, accept, message string) {
+	m, ok := body.(map[string]any)
+	if !ok || accept == "" {
+		return
+	}
+	e, ok := m["error"].(apiRefusal)
+	if !ok {
+		return
+	}
+	l := idioma.DelNavegador("", accept)
+	say := func(s string) string {
+		out, ok := textos.MensajeAPI(l, 0, s)
+		if !ok {
+			return s
+		}
+		return out
+	}
+	e.Message = say(sentence(message)) + " " + say(apiNextStep)
+	m["error"] = e
 }
 
 // refusal es la negativa con la forma que entiende cada cliente, para que el aviso llegue a quien escribe: la de la API (jh,

@@ -10,6 +10,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -32,9 +33,9 @@ func welcomeGroups(ctx context.Context, w community.Welcome) []vcomunidad.Welcom
 		}},
 		{Title: textos.ComunidadPortalBienvenidaGrupoMirar.T(ctx), Steps: []vcomunidad.WelcomeStep{
 			{Title: textos.ComunidadPortalBienvenidaEstrellaTitulo.T(ctx), Body: textos.ComunidadPortalBienvenidaEstrellaTexto.T(ctx),
-				Check: textos.ComunidadPortalBienvenidaEstrellaMarca.T(ctx), Done: w.Stars > 0, Action: textos.ComunidadPortalBienvenidaBuscarProyecto.T(ctx), Href: "/"},
+				Check: textos.ComunidadPortalBienvenidaEstrellaMarca.T(ctx), Done: w.Stars > 0, Action: textos.ComunidadPortalBienvenidaBuscarProyecto.T(ctx), Href: vbase.GalleryAll},
 			{Title: textos.ComunidadPortalBienvenidaObservaTitulo.T(ctx), Body: textos.ComunidadPortalBienvenidaObservaTexto.T(ctx),
-				Check: textos.ComunidadPortalBienvenidaObservaMarca.T(ctx), Done: w.Watches > 0, Action: textos.ComunidadPortalBienvenidaBuscarProyecto.T(ctx), Href: "/"},
+				Check: textos.ComunidadPortalBienvenidaObservaMarca.T(ctx), Done: w.Watches > 0, Action: textos.ComunidadPortalBienvenidaBuscarProyecto.T(ctx), Href: vbase.GalleryAll},
 		}},
 		{Title: cliGroup(ctx), Steps: []vcomunidad.WelcomeStep{
 			{Title: textos.ComunidadPortalBienvenidaAgenteTitulo.T(ctx), Body: textos.ComunidadPortalBienvenidaAgenteTexto.T(ctx),
@@ -72,12 +73,15 @@ func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Wel
 		return kept
 	}
 	if s.jigFolders() {
+		// Detrás de «Tu cuenta»: sin passkey no hay cómo volver a entrar.
 		if owns {
-			gs = slices.Insert(gs, 1, team) // detrás de «Tu cuenta»: sin passkey no hay cómo volver a entrar
+			gs = slices.Insert(gs, 1, team)
+		} else if first, ok := s.firstProjectGroup(ctx, u); ok {
+			gs = slices.Insert(gs, 1, first)
 		}
 		return gs
 	}
-	s.ensureSpace(ctx, u)
+	s.ensureSpace(db.Sola(ctx), u) // escribe: fuera de lo que se lea junto
 	orgs, err := s.q.ListOrgsForUser(ctx, u.ID)
 	hasProject := false
 	for _, o := range orgs {
@@ -86,7 +90,7 @@ func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Wel
 		}
 	}
 	first := vcomunidad.WelcomeGroup{Title: textos.ComunidadPortalBienvenidaGrupoProyecto.T(ctx)}
-	if err == nil && len(orgs) == 0 { // una cuenta nueva ya trae su espacio personal
+	if err == nil && len(orgs) == 0 && s.canCreateOrg(u) { // sin permiso de crearlas, el paso no se ofrece
 		first.Steps = append(first.Steps, vcomunidad.WelcomeStep{Title: textos.ComunidadPortalBienvenidaOrgTitulo.T(ctx), Body: textos.ComunidadPortalBienvenidaOrgTexto.T(ctx),
 			Check: textos.ComunidadPortalBienvenidaOrgMarca.T(ctx), Action: textos.ComunidadPortalBienvenidaOrgAccion.T(ctx), Href: "/orgs"})
 	}
@@ -109,36 +113,69 @@ func (s *Server) welcomeSteps(ctx context.Context, u store.User, w community.Wel
 			Check: textos.ComunidadPortalBienvenidaUsarMarca.T(ctx), Done: w.TokensUsed > 0, Action: textos.ComunidadPortalBienvenidaConectaAccion.T(ctx), Href: "/ajustes/conectar"}}})
 }
 
+// firstProjectGroup es el paso del primer proyecto para quien puede crear sin ser dueño de ninguna organización: en su
+// espacio propio (con las organizaciones abiertas) o como mantenedor. Falso si no puede crear en ninguna.
+func (s *Server) firstProjectGroup(ctx context.Context, u store.User) (vcomunidad.WelcomeGroup, bool) {
+	orgs := s.derivableOrgs(db.Sola(ctx), u) // puede crear el espacio propio: fuera de lo que se lea junto
+	if len(orgs) == 0 {
+		return vcomunidad.WelcomeGroup{}, false
+	}
+	done := slices.ContainsFunc(orgs, func(o store.Organization) bool {
+		ps, err := s.q.ListProjects(ctx, o.ID)
+		return err == nil && len(ps) > 0
+	})
+	return vcomunidad.WelcomeGroup{Title: textos.ComunidadPortalBienvenidaGrupoProyecto.T(ctx),
+		Steps: []vcomunidad.WelcomeStep{projectStep(ctx, done, s.cfg.JigdRemoteURL() != "")}}, true
+}
+
 // teamGroup son los pasos de quien es dueño de una organización que no es su espacio personal (quien instala jighub lo es de la
 // de la instalación): sin nadie más, y sin un proyecto, todavía no sirve, y ningún otro paso lo dice. withProject añade el del
 // proyecto. Falso si no es dueño de ninguna o no se pudo saber.
 func (s *Server) teamGroup(ctx context.Context, u store.User, withProject bool) (vcomunidad.WelcomeGroup, bool) {
-	orgs, err := s.q.ListOrgsForUser(ctx, u.ID)
-	if err != nil {
+	var orgs []store.ListOrgsForUserRow
+	var own uuid.UUID
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) {
+			orgs, err = s.q.ListOrgsForUser(ctx, u.ID)
+			return
+		},
+		func(ctx context.Context) error {
+			id, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "primeros pasos: cuál es el espacio propio"), u.ID) // idioma: no
+			if err == nil {
+				own = id
+			}
+			return nil
+		}); err != nil {
 		return vcomunidad.WelcomeGroup{}, false
-	}
-	own, err := s.q.PersonalSpaceOf(rls.Maintenance(ctx, "primeros pasos: cuál es el espacio propio"), u.ID) // idioma: no
-	if err != nil {
-		own = uuid.Nil
 	}
 	for _, o := range orgs {
 		if o.Role != string(authz.RoleOwner) || o.ID == own {
 			continue
 		}
 		g := vcomunidad.WelcomeGroup{Title: textos.ComunidadPortalBienvenidaGrupoEquipo.T(ctx)}
-		if withProject {
-			ps, err := s.q.ListProjects(ctx, o.ID)
-			g.Steps = append(g.Steps, projectStep(ctx, err == nil && len(ps) > 0, s.cfg.JigdRemoteURL() != ""))
-		}
-		invited := false
-		if members, err := s.q.ListOrgMembers(ctx, o.ID); err == nil {
-			people := 0
-			for _, m := range members {
-				if m.Kind == "person" {
-					people++
+		invited, hasProject := false, false
+		_ = db.Juntas(ctx,
+			func(ctx context.Context) error {
+				if withProject {
+					ps, err := s.q.ListProjects(ctx, o.ID)
+					hasProject = err == nil && len(ps) > 0
 				}
-			}
-			invited = people > 1
+				return nil
+			},
+			func(ctx context.Context) error {
+				if members, err := s.q.ListOrgMembers(ctx, o.ID); err == nil {
+					people := 0
+					for _, m := range members {
+						if m.Kind == "person" {
+							people++
+						}
+					}
+					invited = people > 1
+				}
+				return nil
+			})
+		if withProject {
+			g.Steps = append(g.Steps, projectStep(ctx, hasProject, s.cfg.JigdRemoteURL() != ""))
 		}
 		if !invited {
 			pending, err := s.q.ListInvitations(ctx, store.ListInvitationsParams{OrgID: o.ID})

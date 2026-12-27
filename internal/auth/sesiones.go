@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -191,7 +192,9 @@ func (s *Service) Touch(ctx context.Context, token, ip string) {
 	}
 	s.touched[key] = touchMark{at: now, ip: ip}
 	s.touchMu.Unlock()
-	if err := s.q.TouchSession(ctx, store.TouchSessionParams{TokenHash: h, LastIp: ip}); err != nil {
+	// Sin olvidar lo ya leído en la petición: anotar el uso no cambia ninguna respuesta, y olvidarlo la mandaba a preguntarlo
+	// todo otra vez.
+	if err := s.q.TouchSession(db.Forgetful(ctx), store.TouchSessionParams{TokenHash: h, LastIp: ip}); err != nil {
 		slog.Warn("sesión: no se pudo anotar el último uso", "error", err)
 	}
 }

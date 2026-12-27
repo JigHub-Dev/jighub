@@ -47,10 +47,10 @@ func (p *peticion) instalacionSitios() error {
 			return
 		}
 		for _, s := range x.Sites {
-			como := "apagado por su proyecto"
+			como := p.tr("apagado por su proyecto")
 			switch {
 			case s.BlockedAt != "":
-				como = "APAGADO por la administración: " + s.BlockedReason
+				como = p.tr("APAGADO por la administración: ") + s.BlockedReason
 			case s.Enabled:
 				como = "publicado"
 			}

@@ -17,6 +17,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
@@ -226,7 +227,7 @@ type AccountCredit struct {
 // AccountCredits es lo anotado a who en los proyectos de visible (los que quien mira puede leer). declined: también lo que quitó,
 // que solo se enseña a quien decide sobre ello.
 func (s *Service) AccountCredits(ctx context.Context, who store.User, visible []uuid.UUID, declined bool) ([]AccountCredit, error) {
-	rows, err := s.pool.Query(ctx, `SELECT h.project_id, array_agg(h.kind), bool_and(h.declined_at IS NOT NULL)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT h.project_id, array_agg(h.kind), bool_and(h.declined_at IS NOT NULL)
 		FROM help_credits h JOIN projects p ON p.id = h.project_id
 		WHERE h.user_id = $1 AND h.project_id = ANY($2) AND (h.declined_at IS NULL OR $3)
 		  AND NOT EXISTS (SELECT 1 FROM project_blocks b WHERE b.project_id = h.project_id AND b.user_id IN ($1, $4) AND (b.expires_at IS NULL OR b.expires_at > now()))

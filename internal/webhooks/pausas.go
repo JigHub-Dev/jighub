@@ -70,16 +70,11 @@ func (s *Service) inboxPaused(ctx context.Context, w store.Webhook, reason strin
 		slog.Warn("webhooks: no se pudo saber a quién avisar de la pausa", "webhook", w.ID, "error", err)
 	}
 	for _, user := range to {
-		lang, body := ctx, reason // el aviso va en el idioma de quien lo recibe
+		lang := ctx // el aviso va en el idioma de quien lo recibe
 		if u, err := s.q.GetUser(ctx, user); err == nil {
 			lang = idioma.Con(ctx, u.Language)
 		}
-		switch reason {
-		case pausedGoneMsg:
-			body = textos.EnjambreParteDestinoYaNoExiste.T(lang)
-		case pausedAddressMsg:
-			body = textos.EnjambreParteDireccionNoValida.T(lang)
-		}
+		body := Explain(lang, reason)
 		if _, err := s.q.InsertNotification(ctx, store.InsertNotificationParams{UserID: user, ProjectID: w.ProjectID, Kind: "webhook-pausado", Urgency: "inmediata",
 			Subject: "webhook:" + w.ID.String(), Title: textos.EnjambreParteWebhookPausado.T(lang, w.Name), Body: body, Href: href, Detail: []byte("{}")}); err != nil {
 			slog.Warn("webhooks: no se pudo avisar de la pausa", "webhook", w.ID, "error", err)

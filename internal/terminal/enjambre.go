@@ -132,7 +132,7 @@ func (p *peticion) enjambreAlertas() error {
 		abiertas := 0
 		for _, a := range x.Alerts {
 			if a.ClosedAt != nil {
-				p.di("\n%s", partes(linea(a.Title), "pasó "+fecha(*a.ClosedAt)))
+				p.di("\n%s", partes(linea(a.Title), p.tr("pasó ")+fecha(*a.ClosedAt)))
 				continue
 			}
 			abiertas++

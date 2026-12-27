@@ -101,10 +101,11 @@ ORDER BY id;
 -- name: PageRefs :many
 -- Las columnas de ListRefsTo, en su orden.
 SELECT r.id, r.project_id, r.source_kind, r.source_key, r.comment_id, r.created_at, p.slug AS source_slug, p.name AS source_name,
-    p.org_id AS source_org_id, o.slug AS source_org
+    p.org_id AS source_org_id, o.slug AS source_org, COALESCE(c.role = 'description', false)::boolean AS in_description
 FROM conv_refs r
 JOIN projects p ON p.id = r.project_id
 JOIN organizations o ON o.id = p.org_id
+LEFT JOIN conv_comments c ON c.id = r.comment_id
 WHERE r.target_project_id = sqlc.arg(project_id)::uuid AND r.target_kind = sqlc.arg(subject_kind)::text AND r.target_key = sqlc.arg(subject_key)::text
   AND r.id = ANY(sqlc.arg(ids)::bigint[])
 ORDER BY r.created_at, r.id;

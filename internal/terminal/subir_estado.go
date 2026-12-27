@@ -192,7 +192,8 @@ func (p *peticion) situacion(r repoLocal, remoto, proyecto string) (situacionGit
 	return s, nil
 }
 
-var reSinComillas = regexp.MustCompile(`^[A-Za-z0-9_./:][A-Za-z0-9_./:-]*$`)
+// La «@» de dentro («git@github.com:…») no se cita: las comillas simples no valen en todas las consolas de Windows.
+var reSinComillas = regexp.MustCompile(`^[A-Za-z0-9_./:][A-Za-z0-9_./:@-]*$`)
 
 // citar deja v listo para pegarlo en una terminal.
 func citar(v string) string {
@@ -212,7 +213,7 @@ func (p *peticion) pasosParaJuntar(r repoLocal, s situacionGit) (string, []strin
 		case estadoPorSubir:
 			return rotulo, []string{"jh subir " + citar(r.raiz) + " --ci" + destino}
 		case estadoJigAvanzo, estadoDivergido:
-			return "Para seguir, en tu máquina y no en el CI:", []string{"git pull", "jh bajar . --git" + destino, "git push"}
+			return p.tr("Para seguir, en tu máquina y no en el CI:"), []string{"git pull", "jh bajar . --git" + destino, "git push"}
 		}
 		return rotulo, nil
 	}
@@ -270,7 +271,7 @@ func (c cambioJig) cual() string {
 // diEstado es --estado, y lo que dicen «subir» y «bajar» cuando no hay nada que mandar o traer. impide es lo que haría que
 // la subida no entrara (revisarTopes).
 func (p *peticion) diEstado(r repoLocal, ya *proyectoSubido, s situacionGit, avisos, impide []string) error {
-	donde := "El proyecto"
+	donde := p.tr("El proyecto")
 	if ya != nil {
 		donde = ya.Org + "/" + ya.Slug
 	}
@@ -298,9 +299,9 @@ func (p *peticion) diEstado(r repoLocal, ya *proyectoSubido, s situacionGit, avi
 		}
 		return escribeJSON(p.e.Salida, p.ocultos, crudo)
 	}
-	p.di("%s", informeDeSubida(donde, s))
+	p.di("%s", p.enIdioma(informeDeSubida(donde, s)))
 	for _, a := range avisos {
-		p.di("Aviso: %s", limpiar(a))
+		p.di("Aviso: %s", limpiar(p.enIdioma(a)))
 	}
 	switch {
 	case len(impide) > 0:

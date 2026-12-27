@@ -68,7 +68,7 @@ func (a *API) registerInstanceQuotas() {
 }
 
 // instanceOrgQuota pasa a quien opera la instalación y lee la organización de la ruta; con false ya respondió.
-func (a *API) instanceOrgQuota(w http.ResponseWriter, r *http.Request, c caller, write bool) (store.Organization, bool) {
+func (a *API) instanceOrgQuota(w http.ResponseWriter, r *http.Request, c caller) (store.Organization, bool) {
 	var org store.Organization
 	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "quotas")
@@ -79,6 +79,9 @@ func (a *API) instanceOrgQuota(w http.ResponseWriter, r *http.Request, c caller,
 		return org, false
 	}
 	org, err := a.d.Q.GetOrgBySlug(r.Context(), r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return org, false
+	}
 	if err != nil {
 		fail(w, http.StatusNotFound, "not_found", "Esa organización no existe.")
 		return org, false
@@ -127,13 +130,13 @@ func failQuotaChange(w http.ResponseWriter, err error) {
 }
 
 func (a *API) instanceQuotasGet(w http.ResponseWriter, r *http.Request, c caller) {
-	if org, ready := a.instanceOrgQuota(w, r, c, false); ready {
+	if org, ready := a.instanceOrgQuota(w, r, c); ready {
 		a.instanceQuotaView(w, r.Context(), org)
 	}
 }
 
 func (a *API) instanceQuotaPut(w http.ResponseWriter, r *http.Request, c caller) {
-	org, ready := a.instanceOrgQuota(w, r, c, true)
+	org, ready := a.instanceOrgQuota(w, r, c)
 	if !ready {
 		return
 	}
@@ -157,7 +160,7 @@ func (a *API) instanceQuotaPut(w http.ResponseWriter, r *http.Request, c caller)
 }
 
 func (a *API) instanceQuotaDelete(w http.ResponseWriter, r *http.Request, c caller) {
-	org, ready := a.instanceOrgQuota(w, r, c, true)
+	org, ready := a.instanceOrgQuota(w, r, c)
 	if !ready {
 		return
 	}
@@ -172,7 +175,7 @@ func (a *API) instanceQuotaDelete(w http.ResponseWriter, r *http.Request, c call
 }
 
 func (a *API) instanceOrgPlanPut(w http.ResponseWriter, r *http.Request, c caller) {
-	org, ready := a.instanceOrgQuota(w, r, c, true)
+	org, ready := a.instanceOrgQuota(w, r, c)
 	if !ready {
 		return
 	}

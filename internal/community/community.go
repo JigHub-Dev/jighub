@@ -21,6 +21,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/quota"
 	"jighub/internal/store"
@@ -115,12 +116,12 @@ func Root(u store.User) uuid.UUID {
 
 // Family son las cuentas de una raíz: ella misma y los agentes que cuelgan de ella.
 func (s *Service) Family(ctx context.Context, root uuid.UUID) ([]store.User, error) {
-	self, err := s.q.GetUser(ctx, root)
-	if err != nil {
-		return nil, err
-	}
-	agents, err := s.q.ListAgentsOfUser(ctx, &root)
-	if err != nil {
+	var self store.User
+	var agents []store.User
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { self, err = s.q.GetUser(ctx, root); return },
+		func(ctx context.Context) (err error) { agents, err = s.q.ListAgentsOfUser(ctx, &root); return },
+	); err != nil {
 		return nil, err
 	}
 	return append([]store.User{self}, agents...), nil
@@ -179,7 +180,7 @@ func (s *Service) Star(ctx context.Context, u store.User, p store.Project) error
 
 // StarredLists son los nombres de las listas de la cuenta donde está el proyecto: de ahí sale al quitar la estrella.
 func (s *Service) StarredLists(ctx context.Context, userID, projectID uuid.UUID) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT l.name FROM project_lists l JOIN project_list_items i ON i.list_id = l.id
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT l.name FROM project_lists l JOIN project_list_items i ON i.list_id = l.id
 		WHERE l.user_id = $1 AND i.project_id = $2 ORDER BY l.created_at, l.name`, userID, projectID)
 	if err != nil {
 		return nil, err

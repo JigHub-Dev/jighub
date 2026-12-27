@@ -9,7 +9,7 @@ Para quien lleva varias organizaciones (una agencia, una empresa con filiales). 
 
 ## Comparar
 
-En la organización que quieres dejar como la otra: **Entrar y seguridad > Seguridad**, **Comparar o copiar la configuración de otra organización tuya**, y escribe el nombre corto de la de origen. No cambia nada.
+En la organización que quieres dejar como la otra, en sus ajustes: **Seguridad > Seguridad**, **Comparar o copiar la configuración de otra organización tuya**, y escribe el nombre corto de la de origen. No cambia nada.
 
 Sin abrir la web: `jh org config comparar <organización> <origen>`, `compare_org_settings` por MCP o `GET /api/v1/orgs/{org}/config-compare?from=` en la API. Con un token hace falta `org.security.read` marcado.
 

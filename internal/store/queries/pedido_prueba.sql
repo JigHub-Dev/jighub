@@ -6,6 +6,13 @@ WHERE project_id = sqlc.arg(project_id) AND removed_at IS NULL
   AND (issue_number = ANY (sqlc.arg(numbers)::int[]) OR change_tx = ANY (sqlc.arg(txs)::bigint[]))
 ORDER BY created_at DESC, rev DESC LIMIT 1;
 
+-- name: ListRequestProofs :many
+-- La vigente primero y detrás las que reemplazó: sus capturas tampoco son «lo que te dejó».
+SELECT * FROM request_proofs
+WHERE project_id = sqlc.arg(project_id) AND removed_at IS NULL
+  AND (issue_number = ANY (sqlc.arg(numbers)::int[]) OR change_tx = ANY (sqlc.arg(txs)::bigint[]))
+ORDER BY created_at DESC, rev DESC;
+
 -- name: ListRequestProofsCovering :many
 -- De las versiones de cada ancla solo cuenta la última; de esas, la más nueva de cada @N pedido.
 SELECT p.* FROM request_proofs p

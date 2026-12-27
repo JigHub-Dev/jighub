@@ -9,7 +9,7 @@ class JighubError(Exception):
     """Una respuesta de error de la API: ``{"error": {"code", "message", "request_id"}}`` más el estado HTTP.
 
     ``code`` es el código estable de la API (``not_found``, ``rate_limited``…), vacío si la respuesta no era de la API;
-    ``retry_after`` son los segundos que pidió esperar el servidor en un 429.
+    ``retry_after`` son los segundos que pidió esperar el servidor en un 429, un 502 o un 503.
     """
 
     def __init__(

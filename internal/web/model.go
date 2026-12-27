@@ -7,23 +7,29 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/autoria"
+	"jighub/internal/db"
 	"jighub/internal/deployments"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
 	"jighub/internal/mensaje"
 	"jighub/internal/runners"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 // loadStatus pide `folders` y `verify_status` a jigd; se guarda unos segundos porque la franja se sondea.
 func (s *Server) loadStatus(ctx context.Context, p store.Project) (vbase.Status, error) {
 	return memo(s.cache, "status:"+s.ambito(ctx, p), 3*time.Second, func() (vbase.Status, error) {
+		ctx := db.Sola(ctx) // memo tiene un candado: lo que se pregunte aquí no espera a ningún lote
 		f, err := s.jd.Folders(ctx, p.JigdProject)
 		if err != nil {
 			return vbase.Status{}, err
@@ -39,12 +45,16 @@ func (s *Server) loadStatus(ctx context.Context, p store.Project) (vbase.Status,
 			st.GreenScope = *f.Trunk.GreenScope
 		}
 		st.Incident = len(f.Trunk.Incident) > 0 && string(f.Trunk.Incident) != "null"
+		if in := jigd.ParseIncident(f.Trunk.Incident); in != nil && jigd.TrunkOf(ctx) == "" {
+			st.IncidentID = in.ID
+		}
 		s.overlayTrunk(ctx, p, &st) // en otro tronco la punta y el verde son los suyos (code_troncos.go)
 		// El verificador puede no estar activo; sin él no hay reversiones que mostrar.
 		v, err := s.jd.VerifyStatus(ctx, p.JigdProject)
 		st.Prueba = jigd.QuienPrueba(ctx, v, err, runners.TestersOf(s.q), p.ID)
 		if err == nil {
 			st.VerifyOn = v.Enabled
+			st.SinVerde = v.NeverGreen()
 			for _, h := range v.Held {
 				if h.RevertedBy != 0 {
 					st.Back++
@@ -58,6 +68,9 @@ func (s *Server) loadStatus(ctx context.Context, p store.Project) (vbase.Status,
 			// Con la reversión automática apagada, o si el culpable no se puede deshacer, jig no retiene ni revierte nada: abre un
 			// incidente. Sus sospechosos están en rojo, como en la API, salvo los que el verde ya cubre.
 			if in := jigd.ParseIncident(v.Incident); in != nil {
+				if jigd.TrunkOf(ctx) == "" {
+					st.IncidentID = in.ID
+				}
 				for _, tx := range in.Suspects {
 					if tx > st.Green {
 						st.MarkRed(tx)
@@ -141,7 +154,7 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 		rows = rows[:trunkPageSize]
 	}
 	if aligned {
-		page.NextTo, page.Block = 0, fmt.Sprintf("@%d a @%d", from, to)
+		page.NextTo, page.Block = 0, textos.VisitaRango.T(ctx, from, to)
 		if from > 1 {
 			page.NextTo = from - 1
 		}
@@ -159,7 +172,7 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 		rec := indexRecord(r.Tx, r.Kind, r.OfTx, r.DeclaredAt)
 		row := vbase.TrunkRow{
 			Tx: rec.Tx, Agent: r.Agent, Motive: r.Motive, Task: r.Task, Files: int(r.Files), At: r.LandedAt.Time,
-			State: st.StateOfCtx(ctx, rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green,
+			State: st.StateOfCtx(ctx, rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green, GitAuthor: r.GitAuthor,
 		}
 		if r.Model != nil {
 			row.Model = *r.Model
@@ -169,7 +182,7 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 		}
 		page.Rows = append(page.Rows, row)
 	}
-	s.titleMotives(ctx, p.ID, motiveFields(page.Rows, trunkMotive)...)
+	s.titleTrunk(ctx, p.ID, page.Rows)
 	s.signTrunk(ctx, p.ID, page.Rows)
 	page.Total, _ = s.q.CountTrunk(ctx, p.ID)
 	return page, nil
@@ -177,14 +190,52 @@ func (s *Server) loadTrunkOnly(ctx context.Context, p store.Project, st vbase.St
 
 // refreshInline pone al día el índice si va detrás de la punta (las tandas son pequeñas). Devuelve si lo dejó al día.
 func (s *Server) refreshInline(ctx context.Context, p store.Project, tip uint64) bool {
-	state, err := s.q.GetIndexState(ctx, p.ID)
+	state, err := s.indexState(ctx, p.ID)
 	if err == nil && uint64(state.IndexedTip) >= tip {
 		return true
 	}
 	return s.refresh(ctx, p) == nil
 }
 
-// loadChange carga lo de un @N para quien lo abre: a quien no es miembro no le llega ningún correo.
+// indexKey y indexSeen son el estado del índice que una página ya leyó y deja en la petición (withIndex).
+type indexKey struct{ project uuid.UUID }
+
+type indexSeen struct {
+	state store.TrunkIndexState
+	err   error
+}
+
+// indexState es el estado del índice del proyecto: el que la petición ya leyó o, si no, el de ahora.
+func (s *Server) indexState(ctx context.Context, project uuid.UUID) (store.TrunkIndexState, error) {
+	if seen, ok := ctx.Value(indexKey{project}).(indexSeen); ok {
+		return seen.state, seen.err
+	}
+	return s.q.GetIndexState(ctx, project)
+}
+
+// withIndex pone el índice al día hasta tip y deja su estado en la petición, para quienes lo preguntan al pintar.
+func (s *Server) withIndex(r *http.Request, p store.Project, tip uint64) *http.Request {
+	ctx := r.Context()
+	state, err := s.indexState(ctx, p.ID)
+	if err != nil || uint64(state.IndexedTip) < tip {
+		_ = s.refresh(ctx, p)
+		state, err = s.q.GetIndexState(ctx, p.ID)
+	}
+	return r.WithContext(context.WithValue(ctx, indexKey{p.ID}, indexSeen{state, err}))
+}
+
+// pintarNotas pinta las notas del agente con las referencias automáticas, ya en c.
+func pintarNotas(ctx context.Context, c *vbase.Change) {
+	if c.NotesRaw == "" {
+		return
+	}
+	if html, err := md.RenderAutolinked(ctx, []byte(textos.NotasGuardadas(ctx, c.NotesRaw)), c.Autolinks); err == nil || errors.Is(err, md.ErrBusy) { // sin hueco llega en texto plano
+		c.Notes = html
+	}
+}
+
+// loadChange carga lo de un @N para quien lo abre: a quien no es miembro no le llega ningún correo. Las referencias
+// automáticas y las notas ya pintadas (pintarNotas) las pone quien llama.
 func (s *Server) loadChange(ctx context.Context, p store.Project, st vbase.Status, tx uint64, member bool) (vbase.Change, error) {
 	show, err := memo(s.cache, fmt.Sprintf("show:%s:%d", s.llave(ctx, p), tx), forever, func() (jigd.Show, error) {
 		return s.jd.Show(ctx, p.JigdProject, tx)
@@ -212,16 +263,16 @@ func (s *Server) loadChange(ctx context.Context, p store.Project, st vbase.Statu
 	c.LinksOut, c.LinksIn = slices.Clone(c.LinksOut), slices.Clone(c.LinksIn) // lo de jig está en la caché
 	c.LinksIn = sinLoteRepetido(c.LinksOut, c.LinksIn)
 	link := func(l *jigd.Link) *string { return &l.Motive }
-	c.Message = mensaje.Cuerpo(c.Show.Motive)
-	s.titleMotives(ctx, p.ID, append(append(motiveFields(c.LinksOut, link), motiveFields(c.LinksIn, link)...), &c.Show.Motive)...)
-	c.Autolinks = s.conv.Autolinks(ctx, p.ID)
+	c.Message = textos.CuerpoGuardado(ctx, mensaje.Cuerpo(c.Show.Motive))
+	titles := []motiveIn{{p.ID, &c.Show.Motive, &c.De}}
+	for _, m := range append(motiveFields(c.LinksOut, link), motiveFields(c.LinksIn, link)...) {
+		titles = append(titles, motiveIn{ProjectV: p.ID, text: m})
+	}
+	s.titleMotivesIn(ctx, titles)
 	if show.AgentSays.Notes != nil && show.AgentSays.Notes.Text != "" {
 		c.NotesRaw = show.AgentSays.Notes.Text
 		if !member {
 			c.NotesRaw = mensaje.SinCorreos(c.NotesRaw)
-		}
-		if html, err := md.RenderAutolinked(ctx, []byte(c.NotesRaw), c.Autolinks); err == nil || errors.Is(err, md.ErrBusy) { // sin hueco llega en texto plano
-			c.Notes = html
 		}
 	}
 	if r := st.Reverts[tx]; r != 0 {

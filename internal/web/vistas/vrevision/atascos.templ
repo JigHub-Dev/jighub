@@ -14,7 +14,7 @@ templ StallView(vm StallVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ textos.RevisionAgentesAtascoAjustesDe.T(ctx, vm.PS.Ref.Project.Name) }</h1>
-					<p>{ textos.RevisionAgentesAtascoTuRol.T(ctx, vm.PS.MyRole.Label()) }</p>
+					<p>{ textos.RevisionAgentesAtascoTuRol.T(ctx, vm.PS.MyRole.LabelIn(ctx)) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.PS)

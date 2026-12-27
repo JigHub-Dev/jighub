@@ -7,7 +7,6 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -17,8 +16,8 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("POST /orgs/{org}/seguridad/dominio-miembros", s.acct(s.memberDomainSave))
 	})
-	vbase.AuditLabels[audit.OrgMemberDomainOn] = textos.CuentasEmpresaAuditDominioSi.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgMemberDomainOff] = textos.CuentasEmpresaAuditDominioNo.En(idioma.ES)
+	vbase.AuditText(audit.OrgMemberDomainOn, textos.CuentasEmpresaAuditDominioSi)
+	vbase.AuditText(audit.OrgMemberDomainOff, textos.CuentasEmpresaAuditDominioNo)
 }
 
 func (s *Server) memberDomainSave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

@@ -50,6 +50,9 @@ func (m *memJigd) ProjectDelete(_ context.Context, project, _, _ string) (jigd.D
 }
 
 func (m *memJigd) AcceptsGitBundle(context.Context) (bool, error) { return true, nil }
+func (m *memJigd) GitCommits(context.Context, string, uint64, uint64) ([]jigd.GitCommit, error) {
+	return nil, nil
+}
 func (m *memJigd) GitBundle(context.Context, string, uint64, string, int64) (jigd.GitBundle, error) {
 	return jigd.GitBundle{}, nil
 }

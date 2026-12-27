@@ -368,7 +368,8 @@ func (s *Service) save(ctx context.Context, p store.Project, upTo int64, omitted
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	if s.Want != nil { // un ecosistema recién adoptado no espera a la pasada
+	// Un ecosistema recién adoptado no espera a la pasada. Por un archivado no se pide: el repaso no lo recalcularía.
+	if s.Want != nil && !p.ArchivedAt.Valid {
 		missing, err := s.Unchecked(ctx, []uuid.UUID{p.ID})
 		if err != nil {
 			return err

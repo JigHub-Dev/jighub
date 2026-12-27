@@ -95,18 +95,18 @@ func (p *peticion) paqueteComo() error {
 			p.di("%s:", titulo)
 			p.di("%s", strings.TrimSuffix(bloque(texto), "\n"))
 		}
-		trozo("npm, en .npmrc", x.NPMRC)
-		trozo("npm, en package.json", x.PackageJSON)
+		trozo(p.tr("npm, en .npmrc"), x.NPMRC)
+		trozo(p.tr("npm, en package.json"), x.PackageJSON)
 		trozo("npm, publicar e instalar", x.NPMPublish+"\n"+x.NPMInstall)
-		trozo("Archivo suelto, publicar (NOMBRE, VERSION y ARCHIVO son los tuyos)", x.GenericPublish)
+		trozo(p.tr("Archivo suelto, publicar (NOMBRE, VERSION y ARCHIVO son los tuyos)"), x.GenericPublish)
 		trozo("Archivo suelto, bajar", x.GenericDownload)
 		for _, f := range x.Formats {
 			if f.Config != "" {
-				trozo(linea(f.Format)+", en "+linea(f.ConfigName), f.Config)
+				trozo(linea(f.Format)+p.tr(", en ")+linea(f.ConfigName), f.Config)
 			}
 			trozo(linea(f.Format)+", publicar e instalar", f.Publish+"\n"+f.Install)
 		}
-		trozo("Desde CI, sin guardar ningún token", x.CICommand)
+		trozo(p.tr("Desde CI, sin guardar ningún token"), x.CICommand)
 		p.di("%s", linea(x.CINote))
 		p.di("Topes: %s", linea(x.Limits))
 	})
@@ -168,15 +168,15 @@ func (p *peticion) paqueteVer() error {
 			Command    string `json:"command"`
 		} `json:"install"`
 	}) {
-		conservar := "conserva todas las versiones"
+		conservar := p.tr("conserva todas las versiones")
 		if x.Keep > 0 {
-			conservar = "conserva " + strconv.Itoa(x.Keep) + " versiones (las que sobren al publicar van a «quitado»)"
+			conservar = "conserva " + strconv.Itoa(x.Keep) + p.tr(" versiones (las que sobren al publicar van a «quitado»)")
 		}
 		p.di("%s", partes(linea(x.Format), linea(x.Name), conservar))
 		for _, v := range x.Versions {
 			origen, retirada := "", ""
 			if v.Tx > 0 {
-				origen = "de @" + n10(v.Tx)
+				origen = p.tr("de @") + n10(v.Tx)
 				if v.Declared {
 					origen += " (declarado)"
 				}
@@ -184,7 +184,7 @@ func (p *peticion) paqueteVer() error {
 			if v.Retracted != nil {
 				retirada = "retirada"
 			} else if v.Trashed != nil {
-				retirada = "en la papelera"
+				retirada = p.tr("en la papelera")
 			}
 			p.di("  %s", partes(linea(v.Version), linea(strings.Join(v.Tags, ",")), origen, linea(v.By), fecha(v.At), retirada))
 			if v.File != "" {

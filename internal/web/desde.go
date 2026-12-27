@@ -97,7 +97,7 @@ func (s *Server) propCompareJSON(w http.ResponseWriter, r *http.Request, ref vba
 	cmp, err := s.props.Compare(ctx, ref.Project, pr, from, path)
 	switch {
 	case proposals.IsUserError(err):
-		s.writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		s.writeJSON(w, http.StatusConflict, map[string]string{"error": proposals.Mensaje(ctx, err)})
 		return
 	case err != nil:
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(ctx, textos.ProyectoVariosNoComparar.T(ctx), err)})

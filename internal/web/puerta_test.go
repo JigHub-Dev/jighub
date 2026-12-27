@@ -333,7 +333,7 @@ func TestPuertaAltaConCorreo(t *testing.T) {
 
 func TestPuertaDestinoSoloPropio(t *testing.T) {
 	p := newPuerta(t, "open", true, true)
-	for _, bad := range []string{"https://otro.example/equipo/jig/", origin + "/registro", origin + "/salir", ""} {
+	for _, bad := range []string{"https://otro.example/equipo/jig/", origin + "/registro", origin + "/salir", origin + "/avisos/baja?t=valorDePrueba", ""} {
 		p.visit(t, "/entrar", bad)
 		if c := p.jar["jighub_volver"]; c != nil {
 			t.Fatalf("%q no se recuerda: %s", bad, c.Value)

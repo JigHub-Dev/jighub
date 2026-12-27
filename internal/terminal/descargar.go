@@ -178,7 +178,7 @@ func (p *peticion) proyectoDescargar() error {
 	p.di("%s", linea(destino))
 	fmt.Fprintf(p.err, "SHA-256: %s\n", huella)
 	if leido != "" {
-		fmt.Fprintf(p.err, "Es el código en %s: es el --base de «escribir».\n", leido)
+		fmt.Fprintf(p.err, p.tr("Es el código en %s: es el --base de «escribir» y de «propuesta abrir».\n"), leido)
 	}
 	return nil
 }
@@ -222,15 +222,14 @@ func (p *peticion) pedirArchivo(ctx context.Context, ruta string) (*http.Respons
 		req.Header.Set("User-Agent", agenteHTTP())
 		cliente := clienteHTTP(s.Servidor, p.e.Transporte)
 		cliente.Timeout = 0 // manda el plazo del contexto: un archivo grande tarda más que una petición
-		res, err := cliente.Do(req)
+		r, err := mandar(ctx, cliente, claseLectura, req, p.tr("No se pudo hablar con ")+s.Servidor+".")
 		if err != nil {
-			return nil, fallo(salidaServidor, "No se pudo hablar con "+s.Servidor+"."+pistaRed(err))
+			return nil, err
 		}
+		res, datos := r.abierta, r.datos
 		if res.StatusCode == http.StatusOK {
 			return res, nil
 		}
-		datos, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
-		_ = res.Body.Close()
 		switch {
 		case res.StatusCode >= 300 && res.StatusCode < 400:
 			return nil, fallo(salidaServidor, "El servidor quiso mandarte a otra dirección y no se sigue. Comprueba el nombre del proyecto.")

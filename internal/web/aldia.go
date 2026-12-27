@@ -85,7 +85,7 @@ func (s *Server) pullForm(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		pull, err := s.props.PreviewPull(ctx, ref.Project, *o, until)
 		vm.Pull = pull
 		vm.MotiveRefs = s.conv.Autolinks(ctx, o.ID) // los motivos son del original
-		vm.Pull.Changes, vm.Signed = s.signPull(rls.WithOrg(ctx, o.OrgID), o.ID, pull.Changes)
+		vm.Pull.Changes, vm.De, vm.Signed = s.signPull(rls.WithOrg(ctx, o.OrgID), o.ID, pull.Changes)
 		switch {
 		case proposals.IsUserError(err):
 			vm.Problem, status = idioma.Mensaje(ctx, err), http.StatusUnprocessableEntity
@@ -181,6 +181,8 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		s.jigdFail(w, r, err)
 		return
 	}
+	// La punta se movió y se va a la página del cambio nuevo: con lo guardado diría que «todavía no existe».
+	s.cache.drop("status:"+jigKey(ref.Project), "refresh:"+jigKey(ref.Project))
 	left := ""
 	if len(out.Excluded) > 0 {
 		left = textos.ProyectoVariosTraerDejoFuera.T(ctx, strings.Join(out.Excluded, ", "))
@@ -197,13 +199,9 @@ func (s *Server) pullPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 
 // signPull titula lo que vendría del original y dice, de lo que allí se unió desde una propuesta, quién lo propuso y quién lo
 // unió. Devuelve una copia: lo que se trae no se toca.
-func (s *Server) signPull(ctx context.Context, origin uuid.UUID, changes []jigd.Record) ([]jigd.Record, map[uint64]string) {
+func (s *Server) signPull(ctx context.Context, origin uuid.UUID, changes []jigd.Record) ([]jigd.Record, map[uint64]vbase.DeLaPropuesta, map[uint64]string) {
 	changes = slices.Clone(changes)
-	motives := make([]*string, len(changes))
-	for i := range changes {
-		motives[i] = &changes[i].Motive
-	}
-	s.titleMotives(ctx, origin, motives...)
+	from := titleListed(ctx, s, origin, changes, recordTx, recordMotive)
 	signed := map[uint64]string{}
 	autoria.Firmar(ctx, s.q, origin, changes, func(c *jigd.Record) uint64 { return c.Tx }, func(c *jigd.Record, f autoria.Firma) {
 		signed[c.Tx] = f.Autor
@@ -211,5 +209,5 @@ func (s *Server) signPull(ctx context.Context, origin uuid.UUID, changes []jigd.
 			signed[c.Tx] += " (" + a + ")"
 		}
 	})
-	return changes, signed
+	return changes, from, signed
 }

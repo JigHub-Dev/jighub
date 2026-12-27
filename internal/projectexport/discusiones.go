@@ -136,7 +136,7 @@ func (w *writing) discussions(ctx context.Context) error {
 				return err
 			}
 			hidden += n
-			if err := w.discussionFiles(ctx, q); err != nil {
+			if err := w.textFiles(ctx, q, "discusiones/-/"); err != nil {
 				return err
 			}
 			w.idx.Discussions = append(w.idx.Discussions, indexEntry{Name: "#" + key, Title: r.Title, Path: dir + "/"})
@@ -171,10 +171,10 @@ type talkText struct {
 
 var talkRef = regexp.MustCompile(`-/(imagen|archivo)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
 
-// discussionFiles copia en `discusiones/-/` lo que enlazan los textos recién escritos, en la misma ruta relativa que usan.
+// textFiles copia en dir (`discusiones/-/` o `cambios/-/`) lo que enlazan los textos recién escritos, con la ruta que usan.
 // Solo lo que publicó ese mismo comentario: un texto que nombra algo de otro sitio no lo saca. Lo oculto y lo borrado van
 // sin texto, así que tampoco sus archivos.
-func (w *writing) discussionFiles(ctx context.Context, q *store.Queries) error {
+func (w *writing) textFiles(ctx context.Context, q *store.Queries, dir string) error {
 	for _, t := range w.talk {
 		for _, m := range talkRef.FindAllStringSubmatch(t.body, -1) {
 			id, err := uuid.Parse(m[2])
@@ -188,7 +188,7 @@ func (w *writing) discussionFiles(ctx context.Context, q *store.Queries) error {
 			if err != nil {
 				return err
 			}
-			path := "discusiones/-/" + m[1] + "/" + m[2]
+			path := dir + m[1] + "/" + m[2]
 			if f.CommentID == nil || *f.CommentID != t.comment || w.b.used[path] {
 				continue
 			}

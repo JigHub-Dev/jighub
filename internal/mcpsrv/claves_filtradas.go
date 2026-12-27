@@ -76,7 +76,7 @@ func (s *session) setSecretScanning(ctx context.Context, in secretScanningInput)
 	}
 	on := map[bool]string{true: "encendido", false: "apagado"}
 	t := newText(ctx, textInput{})
-	t.line("Buscar claves: %s. Retener lo que las traiga: %s.", on[v.Detect], on[v.Hold])
+	t.line(s.dice("Buscar claves: %s. Retener lo que las traiga: %s."), on[v.Detect], on[v.Hold])
 	return t.finish(), nil
 }
 
@@ -113,7 +113,9 @@ func (s *session) leakedSecrets(ctx context.Context, in leakedSecretsInput) (str
 		var set struct {
 			Detect bool `json:"detect"`
 		}
-		if err := s.get(ctx, base+"/settings", &set); err == nil && !set.Detect {
+		if err := s.get(ctx, base+"/settings", &set); err != nil {
+			t.line("No se pudo mirar si la revisión de claves está encendida en este proyecto: que no salga ninguna no quiere decir que no las haya.")
+		} else if !set.Detect {
 			t.line("La revisión de claves está apagada en este proyecto (viene así): que no salga ninguna no dice nada. La enciende quien tenga los ajustes del proyecto, persona o agente (set_secret_scanning con detect, o en la web).")
 		}
 		return t.finish(), nil

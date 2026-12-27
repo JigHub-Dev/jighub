@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -254,25 +255,42 @@ func PyPIIndex(base, org string, auth bool) string {
 const pypiWarning = "# --index-url, nunca --extra-index-url: con dos índices pip toma la versión más alta de cualquiera y alguien puede\n" + // idioma: no (la web lo traduce con HelpForIn y UsageIn)
 	"# publicar en pypi.org un paquete con tu nombre." // idioma: no (la web lo traduce con HelpForIn y UsageIn)
 
+// pypiTrust es lo que pip pide para un índice sin TLS: sin ello no encuentra nada y no dice por qué.
+func pypiTrust(base string) string {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" {
+		return ""
+	}
+	return "--trusted-host " + u.Host
+}
+
 func pypiHelp(p Place) Help {
+	trust, flag := pypiTrust(p.Base), ""
+	if trust != "" {
+		trust, flag = trust+"\n", trust+" "
+	}
 	upload := p.Base + PyPIPath + p.Org + "/"
 	index := PyPIIndex(p.Base, p.Org, p.Private)
 	return Help{Label: "PyPI", ConfigName: "requirements.txt",
-		Config: pypiWarning + "\n--index-url " + index + "\nNOMBRE==VERSION",
+		Config: pypiWarning + "\n--index-url " + index + "\n" + trust + "NOMBRE==VERSION",
 		Publish: `# en pyproject.toml: [project.urls] jighub = "` + p.Base + "/" + p.Org + "/" + p.Project + `"` + "\nuv build\n" + // idioma: no (la web lo traduce con HelpForIn y UsageIn)
 			`UV_PUBLISH_TOKEN="$JIGHUB_TOKEN" uv publish --publish-url '` + upload + "' dist/*\n" + // idioma: no (la web lo traduce con HelpForIn y UsageIn)
 			`# o con twine: TWINE_USERNAME=__token__ TWINE_PASSWORD="$JIGHUB_TOKEN" twine upload --repository-url '` + upload + "' dist/*", // idioma: no (la web lo traduce con HelpForIn y UsageIn)
-		Install: pypiWarning + "\n" + `pip install --index-url "` + index + `" NOMBRE` + "\n" +
+		Install: pypiWarning + "\n" + `pip install --index-url "` + index + `" ` + flag + `NOMBRE` + "\n" +
 			"# si depende de paquetes de pypi.org, con uv (cada nombre sale solo del primer índice que lo tiene):\n" + // idioma: no (la web lo traduce con HelpForIn y UsageIn)
 			`uv pip install --index "` + index + `" NOMBRE`}
 }
 
 func pypiUsage(p Place, pkg Package, v Version) (string, string, string) {
 	index := PyPIIndex(p.Base, p.Org, p.Private)
-	config, cmd := pypiWarning+"\n--index-url "+index+"\n"+pkg.Name, ""
+	trust, flag := pypiTrust(p.Base), ""
+	if trust != "" {
+		trust, flag = trust+"\n", trust+" "
+	}
+	config, cmd := pypiWarning+"\n--index-url "+index+"\n"+trust+pkg.Name, ""
 	if v.Version != "" {
 		config += "==" + v.Version
-		cmd = `pip install --index-url "` + index + `" ` + quote(pkg.Name+"=="+v.Version)
+		cmd = `pip install --index-url "` + index + `" ` + flag + quote(pkg.Name+"=="+v.Version)
 	}
 	return "requirements.txt", config, cmd
 }

@@ -55,6 +55,7 @@ type webhookVisto struct {
 	PausedReason string   `json:"paused_reason"`
 	Failures     int      `json:"failures"`
 	Secret       string   `json:"secret"`
+	SecretHint   string   `json:"secret_hint"`
 	WebURL       string   `json:"web_url"` // solo al crearlo
 	DailyReport  *struct {
 		Hour     int    `json:"hour"`
@@ -119,6 +120,9 @@ type entregaWebhook struct {
 	} `json:"attempt_log"`
 	Sent  map[string]string `json:"request_headers"`
 	Reply map[string]string `json:"response_headers"`
+	Left  int               `json:"attempts_left"`
+	Next  *time.Time        `json:"next_attempt_at"`
+	Hint  string            `json:"hint"`
 }
 
 func (d entregaWebhook) String() string {
@@ -129,7 +133,11 @@ func (d entregaWebhook) String() string {
 	if d.RedeliveryOf != "" {
 		reenvio = "reenvío de " + linea(d.RedeliveryOf)
 	}
-	return partes(linea(d.ID), linea(d.Event), enClaraF(d.State), "intentos "+n10(uint64(d.Attempts)), codigo, linea(d.Error), fecha(d.CreatedAt), reenvio)
+	sigue := ""
+	if d.Next != nil {
+		sigue = "siguiente intento no antes de " + fecha(*d.Next) + " (quedan " + n10(uint64(d.Left)) + ")"
+	}
+	return partes(linea(d.ID), linea(d.Event), enClaraF(d.State), "intentos "+n10(uint64(d.Attempts)), codigo, linea(d.Error), fecha(d.CreatedAt), reenvio, sigue)
 }
 
 // webhooksRuta es la ruta de los webhooks del proyecto o de la organización del primer argumento.
@@ -294,10 +302,17 @@ func (p *peticion) webhookEntrega() error {
 	return leer(p, ruta, nil, func(d entregaWebhook) {
 		p.di("%s", d)
 		for _, i := range d.Log {
-			p.di("Intento %d  %s  HTTP %d  %d ms  %s", i.N, fecha(i.At), i.Status, i.Ms, linea(i.Error))
+			codigo := p.tr("sin respuesta")
+			if i.Status != 0 {
+				codigo = "HTTP " + n10(uint64(i.Status))
+			}
+			p.di("Intento %d  %s  %s  %d ms  %s", i.N, fecha(i.At), codigo, i.Ms, linea(i.Error))
+		}
+		if d.Hint != "" {
+			p.di("Qué hacer: %s", linea(d.Hint))
 		}
 		p.cabeceras("Cabeceras enviadas:", d.Sent)
-		p.cabeceras("Cabeceras de la respuesta:", d.Reply)
+		p.cabeceras(p.tr("Cabeceras de la respuesta:"), d.Reply)
 		if len(d.Payload) > 0 {
 			p.di("Lo enviado:")
 			p.cuerpo(string(d.Payload))
@@ -353,7 +368,7 @@ func (p *peticion) webhookReenviarFallidas() error {
 		}
 		suelo := ""
 		if v.More {
-			suelo = " o más"
+			suelo = p.tr(" o más")
 		}
 		switch {
 		case simular && (v.Remaining > len(v.Data) || v.More):

@@ -30,14 +30,14 @@ func (s *session) instanceMailTest(ctx context.Context, _ instanceMailTestIn) (s
 	}
 	t := newText(ctx, textInput{})
 	if out.OK {
-		t.line("Enviado a la dirección de tu cuenta.")
+		t.line("%s", s.dice("Enviado a la dirección de tu cuenta."))
 	} else {
-		t.line("El correo no funciona.")
+		t.line("%s", s.dice("El correo no funciona."))
 	}
 	for _, r := range out.Results {
 		t.line("- %s %s: %s", enClaro(r.State), r.Name, r.Detail)
 		if r.Remedy != "" {
-			t.line("  Arreglo: %s", r.Remedy)
+			t.line(s.dice("  Arreglo: %s"), r.Remedy)
 		}
 	}
 	if !out.OK {

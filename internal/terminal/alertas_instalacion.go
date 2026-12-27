@@ -36,7 +36,7 @@ func (p *peticion) diAlertas(x alertasInstalacion) {
 	for _, a := range x.Alerts {
 		var by []string
 		if a.Email {
-			to := "todos los que administran"
+			to := p.tr("todos los que administran")
 			if len(a.Recipients) > 0 {
 				to = strings.Join(a.Recipients, ", ")
 			}
@@ -45,7 +45,7 @@ func (p *peticion) diAlertas(x alertasInstalacion) {
 		if a.Webhook {
 			by = append(by, "webhook")
 		}
-		how := "no avisa"
+		how := p.tr("no avisa")
 		if len(by) > 0 {
 			how = strings.Join(by, " y ")
 		}

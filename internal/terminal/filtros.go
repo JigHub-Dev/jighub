@@ -40,9 +40,9 @@ func (p *peticion) pintarFiltro(f filtroIssues) {
 	}
 	switch {
 	case f.Paused:
-		marcas += "  aviso en pausa: más de 500 resultados, estrecha la búsqueda"
+		marcas += p.tr("  aviso en pausa: más de 500 resultados, estrecha la búsqueda")
 	case f.Alert:
-		marcas += "  con aviso"
+		marcas += p.tr("  con aviso")
 	}
 	p.di("%s  %s  %s%s", linea(f.ID), linea(f.Name), linea(f.Query), marcas)
 }

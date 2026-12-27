@@ -150,6 +150,7 @@ func TestDetails(t *testing.T) {
 
 func TestEmoji(t *testing.T) {
 	checkHas(t, richOf(t, "Listo :tada: y :+1: :rocket:.", RichOptions{}), []string{`aria-label="celebración">🎉</span>`, ">👍</span>", ">🚀</span>"}, nil)
+	checkHas(t, richOf(t, "## :pencil2: Algoritmos :computer: :cloud: :floppy_disk: :coffee:", RichOptions{}), []string{">✏️</span>", ">💻</span>", ">☁️</span>", ">💾</span>", ">☕</span>"}, nil)
 	// No cambia: nombre desconocido, horas, pegado a una palabra, código y enlaces.
 	for _, src := range []string{":noexiste:", "a las 10:30:15 h", "ok:tada: y :tada:ok", "`:tada:`", "[:tada:](https://x.dev)", "```\n:tada:\n```"} {
 		checkHas(t, richOf(t, src, RichOptions{}), nil, []string{"🎉", `class="emoji"`})

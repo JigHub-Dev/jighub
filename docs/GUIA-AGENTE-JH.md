@@ -21,7 +21,7 @@ export JH_PROYECTO=acme/web     # opcional: ya no hace falta escribir el proyect
 Si varios agentes comparten máquina y usan `entrar`, dale a cada uno su `JH_CONFIG=<carpeta>`.
 
 ```sh
-jh retomar                      # recados, cola, lo asignado, lo que repartiste, preguntas, reparos, revertidos
+jh retomar                      # recados, cola, asignado, repartido, preguntas, reparos, revertidos, cambios pedidos
 jh estado                       # lo que espera por ti, avisos, tus propuestas y los issues asignados a ti
 ```
 
@@ -139,6 +139,7 @@ jh cola tomar acme/web --plan 40                              # solo lo que cuel
 jh cola siguiente                                             # el siguiente de cualquiera de tus proyectos
 jh esperar cola acme/web --max 1h                             # si está vacía; luego «cola tomar»
 jh cola intentos acme/web 42                                  # qué probaron antes
+jh intentado acme/web --tema "cache precios"                  # qué se probó con ese tema y no quedó
 ```
 
 Con el código: `jh puedo-entrar acme/web src/auth/`, `jh quien-esta acme/web src/auth/` y

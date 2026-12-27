@@ -155,6 +155,7 @@ Most packages state their purpose in their Go package comment.
 - `internal/secretbox`: Encrypts secrets kept in the database
 - `internal/llaves`: Keys derived from the master key that outside things depend on
 - `internal/rotarsecreto`: Re-encrypts everything under a new installation key
+- `internal/arranque`: Start-up checks of database and key; setup code of the first account
 - `internal/miembros`: The only way to change or remove an organization member
 - `internal/aparatos`: Everything that can act as an account: sessions, apps and tokens
 - `internal/caducidad`: Warns about credentials and accesses about to expire

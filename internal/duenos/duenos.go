@@ -54,6 +54,17 @@ func owners(f *codeowners.File) []Unknown {
 	return names
 }
 
+// accounts son las cuentas que names nombra, por el nombre en minúsculas, leídas a la vez y no una por responsable.
+func accounts(ctx context.Context, q store.Querier, names []Unknown) (map[string]store.User, error) {
+	var handles []string
+	for _, n := range names {
+		if !strings.Contains(n.Owner, "/") {
+			handles = append(handles, strings.ToLower(n.Owner))
+		}
+	}
+	return antes.Users(ctx, q, handles)
+}
+
 // Unknowns son los responsables de f que no existen, en orden de aparición.
 func Unknowns(ctx context.Context, q store.Querier, org store.Organization, f *codeowners.File) ([]Unknown, error) {
 	names := owners(f)
@@ -65,18 +76,24 @@ func Unknowns(ctx context.Context, q store.Querier, org store.Organization, f *c
 	if err != nil {
 		return nil, err
 	}
+	users, err := accounts(ctx, q, names)
+	if err != nil {
+		return nil, err
+	}
 	var out []Unknown
 	for _, n := range names {
-		var err error
-		if slug, team, cut := strings.Cut(strings.ToLower(n.Owner), "/"); cut {
-			if !slices.Contains(slugs, slug) {
+		slug, team, cut := strings.Cut(strings.ToLower(n.Owner), "/")
+		if !cut {
+			if _, found := users[slug]; !found {
 				out = append(out, n)
-				continue
 			}
-			_, err = q.GetTeamBySlug(ctx, store.GetTeamBySlugParams{OrgID: org.ID, Slug: team})
-		} else {
-			_, err = antes.User(ctx, q, n.Owner)
+			continue
 		}
+		if !slices.Contains(slugs, slug) {
+			out = append(out, n)
+			continue
+		}
+		_, err := q.GetTeamBySlug(ctx, store.GetTeamBySlugParams{OrgID: org.ID, Slug: team})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			out = append(out, n)

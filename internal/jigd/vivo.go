@@ -204,6 +204,7 @@ type VerifyFull struct {
 	UpdatedMs   int64             `json:"updated_ms"`
 	Untested    *Untested         `json:"untested"`
 	CanRun      *bool             `json:"can_run"`
+	Blocked     *Blocked          `json:"blocked"`
 }
 
 // Running dice si hay una corrida en marcha y, si el servidor lo da, desde cuándo (ms) y sobre qué punta.
@@ -229,7 +230,7 @@ func (v VerifyFull) Running() (on bool, sinceMs int64, tip uint64) {
 func (v VerifyFull) Status() VerifyStatus {
 	return VerifyStatus{
 		Enabled: v.Enabled, Mode: v.Mode, Green: v.Green, GreenFull: v.GreenFull, Incident: v.IncidentRaw, Running: v.RunningRaw,
-		Held: v.Held, Reverts: v.Reverts, Tip: v.Tip, Unfull: v.Unfull, Unverified: v.Unverified, CanRun: v.CanRun, Untested: v.Untested,
+		Held: v.Held, Reverts: v.Reverts, Tip: v.Tip, Unfull: v.Unfull, Unverified: v.Unverified, CanRun: v.CanRun, Blocked: v.Blocked, Untested: v.Untested,
 	}
 }
 

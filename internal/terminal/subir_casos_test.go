@@ -183,9 +183,9 @@ func TestAvisosDeLoQueNoSeSube(t *testing.T) {
 	if err != nil || !slices.Equal(a.submodulos, []string{"lib/otra"}) || !slices.Equal(a.lfs, []string{"logo.psd"}) || a.archivos != 2 {
 		t.Fatalf("%v %+v", err, a)
 	}
-	todo := strings.Join(avisosDelRepo(ctx, r, a), "\n")
+	todo := strings.Join(avisosDelRepo(ctx, r, a, 0), "\n")
 	for _, quiero := range []string{"ramas con trabajo propio: idea", "etiquetas", "no está confirmado", "Submódulos (1)", "submodule update --init",
-		"Git LFS (1)", "lfs untrack '*.psd'", "add --renormalize"} {
+		"Git LFS (1)", "lfs install --local", "lfs untrack '*.psd'", "add --renormalize"} {
 		if !strings.Contains(todo, quiero) {
 			t.Errorf("falta %q en %s", quiero, todo)
 		}
@@ -246,5 +246,77 @@ func TestLasOrdenesQueSeProponenGuardanElDestino(t *testing.T) {
 		if code != salidaRechazo || !strings.Contains(errs, quiero) {
 			t.Errorf("falta %q: %d %s %s", quiero, code, out, errs)
 		}
+	}
+}
+
+// Los enlaces que salen del proyecto se nombran todos antes de subir, aunque ya no estén en la punta, sin impedirlo.
+func TestSubirDiceAntesLosEnlacesQueSalen(t *testing.T) {
+	for ruta, casos := range map[string]map[string]bool{
+		"a":          {"b": false, "../x": true, "/etc/hosts": true, "d/../..": true},
+		"d/a":        {"../b": false, "../../x": true},
+		".gitignore": {"otro": true},
+	} {
+		for destino, quiero := range casos {
+			if noAdmiteEnlace(ruta, destino) != quiero {
+				t.Errorf("%s → %s: quería %v", ruta, destino, quiero)
+			}
+		}
+	}
+	repo := repoDeEjemplo(t)
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=Ana", "-c", "user.email=ana@example.com"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	for nombre, destino := range map[string]string{"viejo": "/etc/hosts", "fuera": "../otra", "dentro": "a.txt"} {
+		if err := os.Symlink(destino, filepath.Join(repo, nombre)); err != nil {
+			t.Skip("sin enlaces simbólicos")
+		}
+	}
+	git("add", "-A")
+	git("commit", "-qm", "enlaces")
+	git("rm", "-q", "viejo")
+	git("commit", "-qm", "sin el viejo")
+	code, out, errs, _, jig := subirCon(t, `{"jig_remote":"https://jig.example.com","personal_org":"ana","leaves_out":true}`, "subir", repo)
+	if code != 0 || !strings.Contains(out, "viejo → /etc/hosts") || !strings.Contains(out, "fuera → ../otra") || strings.Contains(out, "dentro →") {
+		t.Fatalf("salió %d: %s%s", code, out, errs)
+	}
+	contiene(t, out, "--path viejo", "--path fuera")
+	if !slices.ContainsFunc(jig, func(a string) bool { return strings.Contains(a, "upload") }) {
+		t.Errorf("debía subir: %v", jig)
+	}
+}
+
+// El puntero que pasa del tope no entra en la receta: sobre un proyecto con historia, uno solo rechazaría la subida.
+func TestAvisoDeLFSDejaFueraDeLaRecetaLoQueNoCabe(t *testing.T) {
+	ctx := context.Background()
+	dir, git := gitDePrueba(t)
+	puntero := func(peso string) string {
+		return "version https://git-lfs.github.com/spec/v1\noid sha256:" + strings.Repeat("a", 64) + "\nsize " + peso + "\n"
+	}
+	anota(t, dir, git, "100644", ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n")
+	anota(t, dir, git, "100644", "chico.bin", puntero("1000"))
+	anota(t, dir, git, "100644", "enorme.bin", puntero("30000000"))
+	git("commit", "-qm", "uno")
+	r, err := abrirRepo(ctx, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := mirarArbol(ctx, r)
+	if err != nil || !slices.Equal(a.lfsPesos, []int64{1000, 30000000}) {
+		t.Fatalf("%v %+v", err, a)
+	}
+	dicho := avisoDeLFS(ctx, r, a, 10<<20)
+	for _, quiero := range []string{"No caben", "enorme.bin (29 MiB)", "lfs track --filename enorme.bin", "lfs untrack '*.bin'"} {
+		if !strings.Contains(dicho, quiero) {
+			t.Errorf("falta %q en %s", quiero, dicho)
+		}
+	}
+	a.lfs, a.lfsPesos = a.lfs[1:], a.lfsPesos[1:]
+	if dicho := avisoDeLFS(ctx, r, a, 10<<20); strings.Contains(dicho, "lfs pull") {
+		t.Errorf("si no cabe ninguno no hay receta: %s", dicho)
 	}
 }

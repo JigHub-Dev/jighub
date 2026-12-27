@@ -108,5 +108,5 @@ func (s *session) wikiUploadImage(ctx context.Context, in wikiUploadInput) (stri
 	if err := s.post(ctx, base+"/images", map[string]string{"name": in.Name, "content_base64": in.ContentBase64}, &out); err != nil {
 		return "", err
 	}
-	return "Imagen subida. Para enseñarla, escribe esto en una página con wiki_write:\n" + out.Markdown, nil
+	return s.dice("Imagen subida. Para enseñarla, escribe esto en una página con wiki_write:\n") + out.Markdown, nil
 }

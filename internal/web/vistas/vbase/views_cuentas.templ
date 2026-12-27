@@ -22,7 +22,7 @@ func RoleName(ctx context.Context, r authz.Role) string {
 	case authz.RoleNone:
 		return textos.CuentasDatosRolSinAcceso.T(ctx)
 	}
-	return r.Label()
+	return r.LabelIn(ctx)
 }
 
 templ RoleSelect(id, name string, selected authz.Role, roles []authz.Role) {

@@ -132,5 +132,5 @@ func (s *session) endFreeze(ctx context.Context, in endFreezeInput) (string, err
 	if in.ID == "" {
 		return "", errors.New("falta el id de la ventana")
 	}
-	return "Congelación quitada.", s.call(ctx, http.MethodDelete, base+"/freezes/"+url.PathEscape(in.ID), nil, nil)
+	return s.dice("Congelación quitada."), s.call(ctx, http.MethodDelete, base+"/freezes/"+url.PathEscape(in.ID), nil, nil)
 }

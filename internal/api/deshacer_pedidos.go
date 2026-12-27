@@ -312,8 +312,14 @@ func (a *API) undoPreview(ctx context.Context, s undoScope, v revert.Survey) und
 	out := undoOut{Source: undoSource{v.Source.Kind, v.Source.Ref}, State: "preview", DryRun: true,
 		Changes: a.heldSteps(ctx, s.c, s.p, "", a.revertSteps(s.base, v.Batch)), Why: whyJSON(v.Why), Files: len(v.Files()),
 		Others: undoOthers(v), Outside: a.undoOutside(ctx, v.Outside), Omitted: v.Omitted, Shared: v.Shared, Blocker: v.Blocker(), Seen: v.Seen(),
-		Total: len(v.Batch.Steps), Left: v.Batch.Count(revert.StepRevert) + v.Batch.Count(revert.StepPending)}
-	out.Undone = out.Total - out.Left
+		Total: len(v.Batch.Steps), Undone: v.Batch.Count(revert.StepAlready) + v.Batch.Count(revert.StepCancels)}
+	out.Left = out.Total - out.Undone
+	// Con una congelación u otro freno de entrada, la vista previa ya lo dice: confirmar se negaría.
+	if out.Blocker == "" && a.gate != nil {
+		if shut := a.gate.PuedeEntrar(ctx, s.c.actor, s.p); shut != nil {
+			out.Blocker = shut.Motivo
+		}
+	}
 	if v.Open != nil {
 		out.ID = v.Open.Row.ID.String()
 	}
@@ -328,7 +334,11 @@ func (a *API) undoRecorded(ctx context.Context, s undoScope, u revert.Undo) undo
 			out.Omitted = append(out.Omitted, uint64(st.Tx))
 			continue
 		}
-		out.Steps = append(out.Steps, undoStepJSON{Tx: uint64(st.Tx), Why: st.Why, State: st.State, NewTx: uint64(st.NewTx), Approval: st.Approval})
+		step := undoStepJSON{Tx: uint64(st.Tx), Why: st.Why, State: st.State, NewTx: uint64(st.NewTx), Approval: st.Approval}
+		if st.State == "trying" && out.State == revert.UndoStopped { // ya no se intenta: es el que no entró
+			step.State = revert.StepFailed
+		}
+		out.Steps = append(out.Steps, step)
 		out.Total++
 		if st.State == "done" {
 			out.Undone++
@@ -346,7 +356,7 @@ func (a *API) undoRecorded(ctx context.Context, s undoScope, u revert.Undo) undo
 			why = "Se interrumpió a medias (se cortó el servidor)."
 		}
 		out.Stopped = &undoStopped{Tx: uint64(u.Row.StoppedTx), Why: why}
-		out.Retry = why == revert.OutOfTime
+		out.Retry = revert.TimedOut(why)
 		out.Next = "Sigue con POST …/undos/" + out.ID + "/continue; si dice preview_changed, pide otra vista previa y confírmala."
 	case revert.UndoWaiting:
 		out.Stopped = &undoStopped{Tx: uint64(u.Row.StoppedTx), Why: u.Row.StoppedWhy}

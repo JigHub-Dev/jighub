@@ -35,7 +35,8 @@ func (s Service) deploys(ctx context.Context, actor authz.Actor, byID map[uuid.U
 			continue
 		}
 		it := Item{Kind: KindDeploy, Project: p.ID, Deployment: r.ID.String(), Environment: r.Environment, Tx: uint64(r.Tx),
-			Title: DeployTitle(ctx, uint64(r.Tx), r.Environment), AskedBy: r.RequestedBy, Note: r.Note, Since: r.CreatedAt.Time}
+			Retires: r.Retires,
+			Title:   DeployTitle(ctx, uint64(r.Tx), r.Environment), AskedBy: r.RequestedBy, Note: r.Note, Since: r.CreatedAt.Time}
 		// Lo que jighub pidió solo, y lo de un entorno que lo pone, no lo puede aprobar quien escribió lo que entra.
 		switch {
 		case !r.AuthorsExcluded:

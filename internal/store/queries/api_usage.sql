@@ -56,3 +56,12 @@ SELECT id, name, revoked_at, expires_at FROM api_tokens WHERE id = ANY(@ids::uui
 
 -- name: ApiUsageAppNames :many
 SELECT id, name, client_id FROM oauth_apps WHERE id = ANY(@ids::uuid[]);
+
+-- name: ApiUsageLimited :many
+-- Las cuentas a las que la API o MCP contestó 429, de más a menos: solo para la administración de la instalación.
+SELECT u.handle, sum(a.limited)::bigint AS limited, max(a.day)::date AS last_day
+FROM api_usage a JOIN users u ON u.id = a.user_id
+WHERE a.limited > 0 AND a.day >= @since::date
+GROUP BY u.id, u.handle
+ORDER BY sum(a.limited) DESC, u.handle
+LIMIT @max_rows;

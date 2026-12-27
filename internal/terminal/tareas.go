@@ -71,8 +71,9 @@ var estadoEjecucion = map[string]string{"queued": "esperando máquina", "running
 func (p *peticion) ejecucionLinea(x ejecucion) {
 	estado, ok := estadoEjecucion[x.State]
 	if !ok {
-		estado = enClaraF(x.State)
+		estado = p.enClaraF(x.State)
 	}
+	estado = p.tr(estado)
 	p.di("%s", partes(linea(x.ID), linea(x.Task), "@"+n10(x.Tx), estado, arroba(x.By), fecha(x.Created)))
 }
 
@@ -301,10 +302,10 @@ func (p *peticion) tareaSeguir(ruta string) error {
 		if json.Unmarshal(datos, &x) != nil || x.Run.State == "" {
 			return vistazo{}, noSeEntiende()
 		}
-		v := vistazo{datos: datos, falta: "que termine la tarea", paso: pasoSeguir, pinta: func() { p.ejecucionLinea(x.Run) }}
+		v := vistazo{datos: datos, falta: p.tr("que termine la tarea"), paso: pasoSeguir, pinta: func() { p.ejecucionLinea(x.Run) }}
 		switch x.Run.State {
 		case "queued":
-			v.falta = "que haya una máquina"
+			v.falta = p.tr("que haya una máquina")
 			if x.Waiting != nil {
 				v.falta = linea(x.Waiting.Reason)
 			}
@@ -313,7 +314,7 @@ func (p *peticion) tareaSeguir(ruta string) error {
 		case "ok":
 			v.acabo = true
 		default:
-			v.acabo, v.err = true, fallo(salidaRechazo, "La tarea no salió bien: "+enClaraF(x.Run.State)+".")
+			v.acabo, v.err = true, fallo(salidaRechazo, "La tarea no salió bien: "+p.enClaraF(x.Run.State)+".")
 		}
 		registro, err := p.api(http.MethodGet, ruta+"/log", nil, nil)
 		if err != nil {
@@ -466,9 +467,9 @@ func (p *peticion) tareas() error {
 		p.di("Tareas en la punta, @%d.", x.Tx)
 		p.di("Se guardan: ejecuciones y registros %d días, archivos %d.", x.Retention.RunDays, x.Retention.FileDays)
 		for _, t := range x.Tasks {
-			puede := "no la puedes lanzar"
+			puede := p.tr("no la puedes lanzar")
 			if t.CanRun {
-				puede = "la puedes lanzar"
+				puede = p.tr("la puedes lanzar")
 			}
 			p.di("\n%s", partes(linea(t.Name), puede))
 			p.cuerpo(t.Run)
@@ -482,9 +483,9 @@ func (p *peticion) tareas() error {
 				p.di("  Antes tiene que salir bien en el mismo @N: %s", linea(strings.Join(t.Needs, ", ")))
 			}
 			if t.Group != "" {
-				then := "la segunda espera"
+				then := p.tr("la segunda espera")
 				if t.Replace {
-					then = "la nueva sustituye a la que espera"
+					then = p.tr("la nueva sustituye a la que espera")
 				}
 				p.di("  Una a la vez en el grupo %s: %s.", linea(t.Group), then)
 			}
@@ -498,7 +499,7 @@ func (p *peticion) tareas() error {
 				}
 			}
 			for _, a := range t.Params {
-				p.di("  %s", partes("Parámetro "+linea(a.Name), "por omisión «"+linea(a.Default)+"»", linea(strings.Join(a.Options, " | "))))
+				p.di("  %s", partes(p.tr("Parámetro ")+linea(a.Name), p.tr("por omisión «")+linea(a.Default)+"»", linea(strings.Join(a.Options, " | "))))
 			}
 			if t.CanRun {
 				p.di("  Lanzarla: jh tarea ejecutar %s %s", linea(p.args[0]), linea(t.Name))

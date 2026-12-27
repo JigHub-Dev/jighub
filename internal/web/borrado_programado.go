@@ -28,8 +28,8 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}"+deletionPath, s.project(s.deletionPage))
 		p.HandleFunc("POST /{org}/{proj}"+deletionPath, s.project(s.deletionPost))
 	})
-	vbase.AuditLabels[onboarding.ActDeletionScheduled] = "Programó el borrado del proyecto"              // idioma: no (AuditLabels es de otra zona; traducción en textos)
-	vbase.AuditLabels[onboarding.ActDeletionCancelled] = "Se canceló el borrado programado del proyecto" // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditText(onboarding.ActDeletionScheduled, textos.EnjambreAgentesAudBorrado)
+	vbase.AuditText(onboarding.ActDeletionCancelled, textos.EnjambreAgentesAudBorradoAnulado)
 }
 
 func (s *Server) deletionPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {

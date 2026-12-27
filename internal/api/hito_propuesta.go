@@ -46,16 +46,16 @@ type milestoneProposalsJSON struct {
 	Items  []milestoneProposalJSON `json:"items"` // las primeras 50, abiertas delante; las demás, con q=hito:<título>
 }
 
-// propMilestoneOf es el hito de una propuesta para la respuesta; nil sin hito, con los issues apagados o si no se lee.
-func (a *API) propMilestoneOf(ctx context.Context, p store.Project, cp conv.Project, number int) *propMilestoneJSON {
+// propMilestoneOf es el hito de una propuesta para la respuesta; nil sin hito o con los issues apagados.
+func (a *API) propMilestoneOf(ctx context.Context, p store.Project, cp conv.Project, number int) (*propMilestoneJSON, error) {
 	if a.iss.Issues == nil || p.IssuesOff {
-		return nil
+		return nil, nil
 	}
 	m, err := a.iss.Issues.ProposalMilestone(ctx, cp, number)
 	if err != nil || m == nil {
-		return nil
+		return nil, err
 	}
-	return &propMilestoneJSON{ID: m.ID.String(), Title: m.Title, State: m.State}
+	return &propMilestoneJSON{ID: m.ID.String(), Title: m.Title, State: m.State}, nil
 }
 
 // milestoneProposalsView son las propuestas de un hito para su detalle.

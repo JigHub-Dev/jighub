@@ -23,11 +23,11 @@ func ordenesDiscusionesSeguidas() []orden {
 }
 
 func (p *peticion) etiquetaDiscusionSeguir() error {
-	return p.etiquetaDiscusionAvisos(http.MethodPut, "Te avisaremos de las discusiones que lleven esa etiqueta.")
+	return p.etiquetaDiscusionAvisos(http.MethodPut, p.tr("Te avisaremos de las discusiones que lleven esa etiqueta."))
 }
 
 func (p *peticion) etiquetaDiscusionDejar() error {
-	return p.etiquetaDiscusionAvisos(http.MethodDelete, "Ya no sigues esa etiqueta.")
+	return p.etiquetaDiscusionAvisos(http.MethodDelete, p.tr("Ya no sigues esa etiqueta."))
 }
 
 func (p *peticion) etiquetaDiscusionAvisos(metodo, dicho string) error {
@@ -43,11 +43,11 @@ func (p *peticion) etiquetaDiscusionAvisos(metodo, dicho string) error {
 }
 
 func (p *peticion) categoriaSeguir() error {
-	return p.categoriaAvisos(http.MethodPut, "Te avisaremos de las discusiones nuevas de esa categoría.")
+	return p.categoriaAvisos(http.MethodPut, p.tr("Te avisaremos de las discusiones nuevas de esa categoría."))
 }
 
 func (p *peticion) categoriaDejar() error {
-	return p.categoriaAvisos(http.MethodDelete, "Ya no sigues esa categoría.")
+	return p.categoriaAvisos(http.MethodDelete, p.tr("Ya no sigues esa categoría."))
 }
 
 func (p *peticion) categoriaAvisos(metodo, dicho string) error {
@@ -78,7 +78,7 @@ func (p *peticion) discusionSiguiendo() error {
 			p.di("No sigues nada en las discusiones de ese proyecto.")
 		}
 		for _, f := range d.Data {
-			clase := "categoría"
+			clase := p.tr("categoría")
 			if f.Kind == "label" {
 				clase = "etiqueta"
 			}

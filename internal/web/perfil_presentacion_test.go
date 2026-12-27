@@ -155,7 +155,12 @@ func TestPerfilDeAgenteYOrganizacion(t *testing.T) {
 		t.Error("el botón de editar la organización es de sus dueños")
 	}
 	// «Editar perfil» es una sola página, con los fijados dentro, y se llega desde el menú de la cuenta.
-	expect(t, e.get(t, "/ajustes/perfil"), 200, "Fijado 1", "Tu perfil", "Guardar perfil")
+	page := expect(t, e.get(t, "/ajustes/perfil"), 200, "Fijado 1", "Tu perfil", "Guardar perfil")
+	// «Tu perfil» no es la página en la que se está.
+	_, link, found := strings.Cut(page, `<a class="cab-op" href="/u/`)
+	if opening, _, _ := strings.Cut(link, ">"); !found || strings.Contains(opening, "aria-current") {
+		t.Errorf("menú de la cuenta, «Tu perfil»: %v %q", found, opening)
+	}
 }
 
 func pinCount(t *testing.T, e *env, handle string) int {

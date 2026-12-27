@@ -20,12 +20,14 @@ import (
 
 	"jighub/internal/approvals"
 	"jighub/internal/backoff"
+	"jighub/internal/idioma"
 	"jighub/internal/index"
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
 	"jighub/internal/notify"
 	"jighub/internal/obs"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -547,6 +549,17 @@ func (w *Watcher) base(p store.Project) string {
 	return "/" + url.PathEscape(w.orgSlug(p)) + "/" + url.PathEscape(p.Slug)
 }
 
+// destinoDeReparo dice adónde lleva el aviso de un reparo y qué texto enseña. Lo que se revisa en jighub deja en jig solo el
+// resultado y el enlace a la revisión (review.jigNote): entonces el aviso abre la revisión, en vez de enseñar la dirección suelta.
+func destinoDeReparo(cambio, texto string) (href, cuerpo string) {
+	if enlace, ok := strings.CutPrefix(texto, "Con reparos: "); ok && !strings.ContainsAny(enlace, " \n") {
+		if _, id, ok := strings.Cut(enlace, cambio+"/revision#rev-"); ok {
+			return cambio + "/revision#rev-" + id, ""
+		}
+	}
+	return cambio, texto
+}
+
 // fullName es como nombran los avisos al proyecto: «organización/proyecto».
 func (w *Watcher) fullName(p store.Project) string { return ui.FullName(w.orgSlug(p), p.Slug) }
 
@@ -960,7 +973,7 @@ func (w *Watcher) verifyEvents(ctx context.Context, p store.Project, st *projSta
 		}
 		_, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncident, Tx: firstTx(in.Suspects), Actor: actor, Task: task, Subject: subject,
-			Title: title, Body: short(in.Summary, 280), Href: w.base(p) + "/verificacion",
+			Title: title, Body: short(in.Summary, 280), Href: w.base(p) + "/incidentes/" + strconv.FormatInt(in.ID, 10),
 			Data: map[string]any{"human": human, "tests": in.Tests, "suspects": in.Suspects}, Key: fmt.Sprintf("incidente:%s:%d", p.ID, in.ID),
 		})
 		failed = errors.Join(failed, err)
@@ -1005,16 +1018,23 @@ func (w *Watcher) boardEvents(ctx context.Context, p store.Project, st *projStat
 	for _, c := range b.Concerns {
 		now[c.ID] = true
 		actor, human := "", ""
-		if rec, err := w.Q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(c.Tx)}); err == nil {
+		rec, err := w.Q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(c.Tx)})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			// Publicado sin autor no se repite: quien responde de él no se enteraría. Se reintenta.
+			failed = errors.Join(failed, fmt.Errorf("de quién es @%d: %w", c.Tx, err)) // idioma: no: registro
+			continue
+		}
+		if err == nil {
 			actor = rec.Agent
 			if rec.Human != nil {
 				human = *rec.Human
 			}
 		}
-		_, err := w.Hub.Publish(ctx, notify.Event{
+		href, texto := destinoDeReparo(w.base(p)+"/cambio/"+strconv.FormatUint(c.Tx, 10), c.Text)
+		_, err = w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindConcern, Tx: c.Tx, Actor: actor, Subject: c.ID,
-			Title: c.By + " dejó reparos en @" + strconv.FormatUint(c.Tx, 10), Body: short(c.Text, 400),
-			Href: w.base(p) + "/cambio/" + strconv.FormatUint(c.Tx, 10), Data: map[string]any{"human": human, "by": c.By, "responsible": c.Responsible.VerifiedID()},
+			Title: c.By + " dejó reparos en @" + strconv.FormatUint(c.Tx, 10), Body: short(texto, 400),
+			Href: href, Data: map[string]any{"human": human, "by": c.By, "responsible": c.Responsible.VerifiedID()},
 			Key: fmt.Sprintf("reparo:%s:%s:%d", p.ID, c.ID, c.Tx),
 		})
 		failed = errors.Join(failed, err)
@@ -1063,15 +1083,20 @@ func (w *Watcher) approvalEvents(ctx context.Context, p store.Project, st *projS
 			continue
 		}
 		cur[subject] = true
-		title := a.ID + " espera aprobación en " + w.fullName(p)
+		id, trunk, project := a.ID, a.Trunk, w.fullName(p)
+		say := inEachLanguage(ctx, func(c context.Context) string {
+			if trunk != "" {
+				return textos.ZonaAvisoEsperaTronco.T(c, id, project, trunk)
+			}
+			return textos.ZonaAvisoEspera.T(c, id, project)
+		})
 		var data map[string]any
 		if a.Trunk != "" {
-			title += " (tronco " + a.Trunk + ")"
 			data = map[string]any{"tronco": a.Trunk, "aprobacion": a.ID}
 		}
 		_, err := w.Hub.Publish(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindApproval, Actor: a.Agent, Task: a.Task, Subject: subject,
-			Title: title, Body: short(mensaje.Titulo(a.Motive), 300), Href: w.base(p) + "/aprobaciones", Data: data, Key: pendingKey(p, a),
+			Title: say[idioma.ES].Title, Wordings: say, Body: short(mensaje.Titulo(a.Motive), 300), Href: w.base(p) + "/aprobaciones", Data: data, Key: pendingKey(p, a),
 		})
 		failed = errors.Join(failed, err)
 	}
@@ -1231,3 +1256,12 @@ func firstTx(l []uint64) uint64 {
 
 // short recorta por caracteres (no por bytes: partir un carácter dejaría texto inválido, que la base rechaza).
 func short(s string, n int) string { return clip(s, n) }
+
+// inEachLanguage es el título de un aviso que va a varias personas, dicho en cada idioma (notify.Event.Wordings).
+func inEachLanguage(ctx context.Context, title func(context.Context) string) map[idioma.Lengua]notify.Wording {
+	out := map[idioma.Lengua]notify.Wording{}
+	for _, l := range []idioma.Lengua{idioma.EN, idioma.ES} {
+		out[l] = notify.Wording{Title: title(idioma.Con(ctx, string(l)))}
+	}
+	return out
+}

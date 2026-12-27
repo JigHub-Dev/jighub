@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/md"
@@ -112,12 +113,16 @@ func (s *Server) relList(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	if len(rels) > relPerPage {
 		rels, vm.Next = rels[:relPerPage], relPageHref(vm.Base, vm.Order, page+1)
 	}
-	latest, _ := s.rels.Latest(ctx, ref.Project.ID)
+	latest, latestErr := s.rels.Latest(ctx, ref.Project.ID)
+	if latestErr != nil {
+		s.logErr(r, latestErr)
+		vm.LatestUnread = true
+	}
 	ids := make([]uuid.UUID, len(rels))
 	for i, rel := range rels {
 		ids[i] = rel.ID
 	}
-	assets, attached := s.rels.FilesOf(ctx, ids)
+	assets, attached, filesErr := s.rels.FilesOf(ctx, ids)
 	for _, rel := range rels {
 		row := vcodigo.RelRow{R: rel.Release, Changes: rel.Changes, Tasks: rel.Tasks, Href: vm.Base + "/" + rel.Tag, Latest: latest != nil && latest.ID == rel.ID}
 		row.Assets, row.Attachments = assets[rel.ID], attached[rel.ID]
@@ -125,6 +130,9 @@ func (s *Server) relList(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	}
 	if kind, text := s.takeFlash(w, r); text != "" {
 		vm.Flash, vm.FlashKind = text, kind
+	}
+	if filesErr != nil {
+		vm.Flash, vm.FlashKind = textos.ErroresRArchivosDeVersiones.T(ctx), "aviso"
 	}
 	s.render(w, r, http.StatusOK, vcodigo.RelListView(vm))
 }
@@ -408,15 +416,24 @@ func (s *Server) relRender(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	if html, err := md.RenderReadme([]byte(rel.NotesMD), md.HTMLOptions{Ctx: r.Context(), FileBase: links.FileBase(rel.Tx), RawBase: links.RawBase(rel.Tx), Autolinks: vm.Autolinks}); err == nil || errors.Is(err, md.ErrBusy) {
 		vm.NotesHTML = html
 	}
-	vm.Assets, _ = s.rels.Assets(ctx, rel.ID)
-	vm.Attach, _ = s.rels.Attachments(ctx, rel.ID)
-	if latest, _ := s.rels.Latest(ctx, ref.Project.ID); latest != nil {
+	var errAssets, errAttach error
+	vm.Assets, errAssets = s.rels.Assets(ctx, rel.ID)
+	vm.Attach, errAttach = s.rels.Attachments(ctx, rel.ID)
+	if err := errors.Join(errAssets, errAttach); err != nil {
+		s.logErr(r, err)
+		vm.FilesUnread = true
+	}
+	switch latest, err := s.rels.Latest(ctx, ref.Project.ID); {
+	case err != nil:
+		s.logErr(r, err)
+		vm.LatestUnread = true
+	case latest != nil:
 		vm.Latest = latest.ID == rel.ID
 	}
 	if vm.Latest {
 		vm.LastBase = strings.TrimRight(s.cfg.BaseURL, "/") + ref.Base() + "/versiones/ultima/descargar/"
 	}
-	s.titleSummary(ctx, ref.Project.ID, rel.Summary)
+	vm.Procede = s.titleSummary(ctx, ref.Project.ID, rel.Summary)
 	if canLand {
 		if heads, err := s.rels.Heads(ctx, ref.Project.ID, false); err == nil {
 			for _, h := range heads {
@@ -457,6 +474,9 @@ func (s *Server) relRender(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	if kind, text := s.avisoTake(w, r); text != "" { // «se publicó, pero la discusión no se abrió»
 		vm.Flash, vm.FlashKind = text, kind
+	}
+	if status >= http.StatusBadRequest && status != http.StatusUnprocessableEntity {
+		setNotice(w, r, alert)
 	}
 	s.render(w, r, status, vcodigo.RelPageView(vm))
 }
@@ -726,7 +746,7 @@ func (s *Server) relCompareRun(ctx context.Context, ref vbase.ProjectRef, vm *vc
 		return http.StatusBadGateway
 	}
 	vm.From, vm.To, vm.Sum = &a, &b, sum
-	s.titleSummary(ctx, ref.Project.ID, sum)
+	vm.Procede = s.titleSummary(ctx, ref.Project.ID, sum)
 	trunkOf := func(r releases.Release) string {
 		if r.OnPrincipal() {
 			return ""
@@ -744,17 +764,23 @@ func (s *Server) relCompareRun(ctx context.Context, ref vbase.ProjectRef, vm *vc
 // ---------- portada ----------
 
 func (s *Server) homeExtra(ctx context.Context, ref vbase.ProjectRef, u *store.User, st vbase.Status) *vbase.HomeExtra {
-	h := &vbase.HomeExtra{Base: ref.Base(), Envs: s.homeEnvs(ctx, ref, u, st)}
-	if rel, err := s.rels.Latest(ctx, ref.Project.ID); err == nil && rel != nil { // sin versiones, Latest devuelve (nil, nil)
-		h.Latest = rel
-		if as, err := s.rels.Assets(ctx, rel.ID); err == nil {
-			for _, a := range as {
-				if a.State == "ready" {
-					h.Files = append(h.Files, a)
+	h := &vbase.HomeExtra{Base: ref.Base()}
+	_ = db.Juntas(ctx, func(ctx context.Context) error {
+		h.Envs = s.homeEnvs(ctx, ref, u, st)
+		return nil
+	}, func(ctx context.Context) error {
+		if rel, err := s.rels.Latest(ctx, ref.Project.ID); err == nil && rel != nil { // sin versiones, Latest devuelve (nil, nil)
+			h.Latest = rel
+			if as, err := s.rels.Assets(ctx, rel.ID); err == nil {
+				for _, a := range as {
+					if a.State == "ready" {
+						h.Files = append(h.Files, a)
+					}
 				}
 			}
 		}
-	}
+		return nil
+	})
 	if h.Latest == nil && len(h.Envs) == 0 {
 		return nil
 	}

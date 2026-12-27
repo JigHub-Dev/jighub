@@ -143,6 +143,7 @@ func (s Service) gather(ctx context.Context, actor authz.Actor, visible []store.
 	// Lo de la cola, lo de fuera y lo propio no dependen entre sí: van juntos.
 	var (
 		got          porrevisar.Collected
+		mine         []porrevisar.Item
 		outside, own []porrevisar.Item
 		cut          bool
 		later        []store.ListWaitingSnoozesRow
@@ -153,6 +154,7 @@ func (s Service) gather(ctx context.Context, actor authz.Actor, visible []store.
 			return
 		},
 		func(ctx context.Context) (err error) { outside, cut, err = s.outside(ctx, actor, out.byID); return },
+		func(ctx context.Context) (err error) { mine, err = s.mine(ctx, actor, out.byID); return },
 		func(ctx context.Context) (err error) {
 			own, err = s.own(ctx, actor, out.byID, only == uuid.Nil)
 			return
@@ -171,7 +173,7 @@ func (s Service) gather(ctx context.Context, actor authz.Actor, visible []store.
 	if err != nil {
 		return out, err
 	}
-	items = append(withOutside(items, outside), own...)
+	items = append(append(withOutside(items, outside), own...), mine...)
 	if only != uuid.Nil {
 		items = slices.DeleteFunc(items, func(it porrevisar.Item) bool { return it.Project != only })
 	}
@@ -389,7 +391,7 @@ func (s Service) once(ctx context.Context, actor authz.Actor, byID map[uuid.UUID
 
 func isProposal(it porrevisar.Item) bool {
 	switch it.Kind {
-	case porrevisar.KindAsked, porrevisar.KindVeto, porrevisar.KindSince, porrevisar.KindFree, KindOutside:
+	case porrevisar.KindAsked, porrevisar.KindVeto, porrevisar.KindSince, porrevisar.KindFree, KindOutside, KindFix, KindClash, KindFailed:
 		return true
 	}
 	return false
@@ -535,6 +537,12 @@ func words(ctx context.Context, it porrevisar.Item) (ask, otherwise string) {
 	switch it.Kind {
 	case KindOutside:
 		return textos.EsperaFueraPide.T(ctx, who, it.Number, title), textos.EsperaFueraSi.T(ctx)
+	case KindFix:
+		return textos.EsperaCorregirPide.T(ctx, who, it.Number, title), textos.EsperaCorregirSi.T(ctx)
+	case KindClash:
+		return textos.EsperaChocaPide.T(ctx, it.Number, title), textos.EsperaChocaSi.T(ctx)
+	case KindFailed:
+		return textos.EsperaNoPasaPide.T(ctx, it.Number, title), textos.EsperaNoPasaSi.T(ctx)
 	case KindInvite:
 		ask = textos.EsperaInvitaSinQuien.T(ctx, title)
 		if who != "" {
@@ -611,7 +619,7 @@ func words(ctx context.Context, it porrevisar.Item) (ask, otherwise string) {
 	case porrevisar.KindCapped:
 		return textos.EsperaPasado.T(ctx, it.Number, title), textos.EsperaSiPasado.T(ctx)
 	case porrevisar.KindSaysStuck:
-		return textos.EsperaAyudar.T(ctx, who, title), textos.EsperaSiAtascado.T(ctx)
+		return title, textos.EsperaSiAtascado.T(ctx) // el título ya dice quién y que está atascado
 	case porrevisar.KindHelpOffer:
 		return textos.EsperaOfrece.T(ctx, who, title), textos.EsperaSiOfrece.T(ctx)
 	case porrevisar.KindSuggestion:
@@ -621,6 +629,9 @@ func words(ctx context.Context, it porrevisar.Item) (ask, otherwise string) {
 	case porrevisar.KindAppeal:
 		return textos.EsperaApelacion.T(ctx, who, title), textos.EsperaSiApelacion.T(ctx)
 	case porrevisar.KindIncident:
+		if it.More().Mine {
+			return textos.EsperaIncidenteTuyo.T(ctx, it.Number, title), textos.EsperaSiIncidenteTuyo.T(ctx)
+		}
 		return textos.EsperaIncidente.T(ctx, it.Number, title), textos.EsperaSiIncidente.T(ctx)
 	}
 	return title, ""

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"html"
 	"net/http"
 	"regexp"
@@ -8,7 +9,10 @@ import (
 
 	"github.com/a-h/templ"
 
+	"jighub/internal/authz"
+	"jighub/internal/db"
 	"jighub/internal/store"
+	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -34,7 +38,8 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 			s.jigdFail(w, r, err)
 			return
 		}
-		s.render(w, r, http.StatusOK, vbase.DocsPanel(s.readmePanel(ctx, ref, u, rf, name, row)))
+		edit := s.editAccess(ctx, ref, u, rf, name, vbase.KindMarkdown, false).EditHref
+		s.render(w, r, http.StatusOK, vbase.DocsPanel(s.readmePanel(ctx, ref, rf, name, row, edit)))
 		return
 	}
 	// A la portada llega quien no puede entrar en otra página (deny): sin esto el aviso salía en la siguiente que abriera.
@@ -55,22 +60,67 @@ func (s *Server) homePage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	if kind, text := s.avisoTake(w, r); text != "" {
 		pg.Flash, pg.FlashKind = text, kind
 	}
-	row, newHref, err := s.docsRow(ctx, ref, u, rf.Tx, entries, name, ref.Base()+"/")
+	// La fila de documentos y el estado del índice, que renderHome necesita, van juntos.
+	var row *vbase.DocsRow
+	var newHref string
+	var index indexSeen
+	err = db.Juntas(ctx, func(ctx context.Context) (err error) {
+		row, newHref, err = s.docsRow(ctx, ref, u, rf.Tx, entries, name, ref.Base()+"/")
+		return
+	}, func(ctx context.Context) error {
+		index.state, index.err = s.q.GetIndexState(ctx, ref.Project.ID)
+		return nil
+	})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
+	r = r.WithContext(context.WithValue(ctx, indexKey{ref.Project.ID}, index))
 	s.renderHome(w, r, ref, u, pg, rf, entries, name, row, newHref, nil)
 }
 
 // renderHome pinta la portada: con panel, ese documento en el sitio del README.
 func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, pg vbase.Page, rf vbase.RefInfo,
 	entries []vcodigo.Entry, name string, row *vbase.DocsRow, newHref string, panel templ.Component) {
-	ctx, p := r.Context(), ref.Project
-	_ = s.refreshInline(ctx, p, rf.Tx)
-	vm := vbase.HomeVM{Page: pg, Social: s.socialFor(ctx, ref, u, rf.Tx), Home: s.homeExtra(ctx, ref, u, *pg.Status), Acerca: s.acercaFor(ctx, ref, rf, entries),
-		Image: s.ownImageSrc(ctx, ref), Talk: s.homeTalk(r, ref), Clone: s.cloneWithoutAccount(ctx, ref), Row: row, Panel: panel}
-	vm.Health = s.codeHealth(ctx, ref, *pg.Status)
+	p := ref.Project
+	r = s.withIndex(r, p, rf.Tx)
+	ctx := r.Context()
+	// Lo que sale de jig y pasa por memo va antes del lote: nada puede quedarse con su candado mientras el lote espera.
+	nav := s.navStatus(ctx, p)
+	vm := vbase.HomeVM{Page: pg, Acerca: s.acercaFor(ctx, ref, rf, entries), Row: row, Panel: panel}
+	var freeze *ui.Banner
+	var closing map[string]bool
+	var editHref string
+	// Todo lo demás que la página pide a la base no depende entre sí (db.Juntas). Lo de la cabecera ya se leyó al entrar al
+	// proyecto (entrada.go).
+	reads := []func(context.Context) error{
+		func(ctx context.Context) error { vm.Social = s.socialFor(ctx, ref, u, rf.Tx); return nil },
+		func(ctx context.Context) error { vm.Home = s.homeExtra(ctx, ref, u, *pg.Status); return nil },
+		func(ctx context.Context) error { vm.Talk = s.homeTalk(r.WithContext(ctx), ref); return nil },
+		func(ctx context.Context) error { vm.Image = s.ownImageSrc(ctx, ref); return nil },
+		func(ctx context.Context) error { vm.Health = s.codeHealth(ctx, ref, *pg.Status); return nil },
+		func(ctx context.Context) error { vm.Clone = s.cloneWithoutAccount(ctx, ref); return nil },
+		func(ctx context.Context) error { s.navCounts(ctx, p, nav); return nil },
+	}
+	if read, ok := ctx.Value(vbase.CtxFreeze{}).(func(context.Context) *ui.Banner); ok {
+		reads = append(reads, func(ctx context.Context) error { freeze = read(ctx); return nil })
+	}
+	if p.Visibility != authz.VisPublic { // solo lo que no es público enseña si falta cerrarlo en jig
+		reads = append(reads, func(ctx context.Context) error { closing = s.pendingCloses(ctx); return nil })
+	}
+	if panel == nil {
+		reads = append(reads, func(ctx context.Context) error {
+			editHref = s.editAccess(ctx, ref, u, rf, name, vbase.KindMarkdown, false).EditHref
+			return nil
+		})
+	}
+	_ = db.Juntas(ctx, reads...)
+	ctx = context.WithValue(r.Context(), vbase.CtxNav{}, func(context.Context) map[string]string { return nav })
+	ctx = context.WithValue(ctx, vbase.CtxFreeze{}, func(context.Context) *ui.Banner { return freeze })
+	if p.Visibility != authz.VisPublic {
+		ctx = context.WithValue(ctx, vbase.ClosingKey{}, func() map[string]bool { return closing })
+	}
+	r = r.WithContext(ctx)
 	vm.Health.Personas = true
 	if row == nil {
 		vm.NewPageHref = newHref
@@ -80,13 +130,13 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		vm.Meta = s.metaCode(ref, u, "", rf.Tx, vm.Social, vm.Image, r)
 		switch {
 		case row != nil:
-			vm.Panel = vbase.DocsPanel(s.readmePanel(ctx, ref, u, rf, name, row))
+			vm.Panel = vbase.DocsPanel(s.readmePanel(ctx, ref, rf, name, row, editHref))
 		default:
 			l := vbase.CodeLinks{Base: ref.Base(), Tx: rf.Tx, AtTip: true}
 			vm.ReadmeHref = l.File(name)
 			vm.Readme = hideRepeatedTitle(s.readme(ctx, p, rf.Tx, name, "", l), p.Name)
 			vm.Index = readmeIndex(vm.Readme)
-			vm.EditHref = s.editAccess(ctx, ref, u, rf, name, vbase.KindMarkdown, false).EditHref
+			vm.EditHref = editHref
 		}
 	}
 	s.render(w, r, http.StatusOK, vbase.HomeView(vm))

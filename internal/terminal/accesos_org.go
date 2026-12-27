@@ -60,17 +60,17 @@ func (p *peticion) accesosTokens() error {
 		MaxRole   string          `json:"agent_max_role"`
 	}) {
 		if r.MaxRole != "" {
-			p.di("Los agentes llegan aquí como mucho al rol %s.", enClaroRol(r.MaxRole))
+			p.di("Los agentes llegan aquí como mucho al rol %s.", p.enClaroRol(r.MaxRole))
 		}
 		if len(r.Data) == 0 {
 			p.di("Ningún acceso vivo alcanza la organización.")
 		}
 		for _, x := range r.Data {
-			llega := "todos sus proyectos aquí"
+			llega := p.tr("todos sus proyectos aquí")
 			if !x.AllProjects {
 				llega = strings.Join(x.Projects, ", ")
 			}
-			visto, vence := "sin usar", ""
+			visto, vence := p.tr("sin usar"), ""
 			if x.LastUsedAt != "" {
 				visto = "usado " + dia(x.LastUsedAt)
 			}
@@ -79,7 +79,7 @@ func (p *peticion) accesosTokens() error {
 			}
 			espera := ""
 			if x.Pending {
-				espera = "ESPERA APROBACIÓN"
+				espera = p.tr("ESPERA APROBACIÓN")
 			}
 			p.di("%s", partes(linea(x.ID), "@"+linea(x.Account), linea(x.Kind), linea(x.Name), linea(llega), "dado "+dia(x.CreatedAt), visto, vence, espera))
 			if len(x.Permissions) > 0 {

@@ -63,15 +63,15 @@ func (p *peticion) cambiosDeAnalisis() ([]func(*ajustesAnalisis), error) {
 }
 
 func (p *peticion) pintaAjustesAnalisis(a ajustesAnalisis) {
-	gravedad, cobertura, cuenta, notifica := "sin umbral", "sin mínimo", "solo lo nuevo", "no"
+	gravedad, cobertura, cuenta, notifica := p.tr("sin umbral"), p.tr("sin mínimo"), p.tr("solo lo nuevo"), "no"
 	if a.GateSeverity != "" {
-		gravedad = linea(a.GateSeverity) + " o más"
+		gravedad = linea(a.GateSeverity) + p.tr(" o más")
 	}
 	if a.GateCoverage > 0 {
 		cobertura = strconv.Itoa(a.GateCoverage) + " %"
 	}
 	if a.GateAll {
-		cuenta = "todo lo abierto"
+		cuenta = p.tr("todo lo abierto")
 	}
 	if a.Notify {
 		notifica = "sí"

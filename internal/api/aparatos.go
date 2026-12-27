@@ -37,10 +37,10 @@ type accountSessionJSON struct {
 	ApprovedBy string     `json:"approved_by,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	IP         string     `json:"ip,omitempty"`      // desde donde se abrió
-	LastIP     string     `json:"last_ip,omitempty"` // desde donde se usó por última vez
-	Current    bool       `json:"current"`           // la credencial de esta petición
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"` // ya pasada: no puede actuar (jh, jig o aplicación sin usar)
+	IP         string     `json:"ip,omitempty"`         // desde donde se abrió
+	LastIP     string     `json:"last_ip,omitempty"`    // desde donde se usó por última vez
+	Current    bool       `json:"current"`              // la credencial de esta petición
 }
 
 type accountSessionListJSON struct {
@@ -138,7 +138,7 @@ func (a *API) accountSessionCloseAll(w http.ResponseWriter, r *http.Request, c c
 	out := accountClosedJSON{Closed: n}
 	// Una persona que cierra lo suyo no toca lo de sus agentes, y conviene que no crea lo contrario.
 	if who := strings.TrimPrefix(strings.TrimSpace(in.Account), "@"); c.actor.IsHuman() && (who == "" || strings.EqualFold(who, c.actor.Handle)) {
-		out.Note = "Tus agentes y sus tokens siguen activos. Para pararlos: " + strings.TrimRight(a.d.BaseURL, "/") + "/ajustes/agentes"
+		out.Note = said(w, "Tus agentes y sus tokens siguen activos. Para pararlos: "+strings.TrimRight(a.d.BaseURL, "/")+"/ajustes/agentes")
 	}
 	ok(w, out)
 }

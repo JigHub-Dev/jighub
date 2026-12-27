@@ -59,15 +59,15 @@ func (s *session) setProjectVisibility(ctx context.Context, in projectVisibility
 		return "", revealHint(err)
 	}
 	t := &text{}
-	t.line("%s/%s queda %s %s", out.Org, out.Slug, enclaro.Visibilidad(out.Visibility), out.URL)
+	t.line(s.dice("%s/%s queda %s %s"), out.Org, out.Slug, enclaro.Visibilidad(out.Visibility), out.URL)
 	if out.Visibility == authz.VisPublic {
 		t.line("%s", enclaro.AlHacerPublico)
 	}
 	if out.ClosingInJig {
-		t.line("En jig todavía se está cerrando; se reintenta solo.")
+		t.line("%s", s.dice("En jig todavía se está cerrando; se reintenta solo."))
 	}
 	if out.ClosedInJig {
-		t.line("En jig sigue cerrado: otra organización de esta instalación registró el mismo proyecto de jig y no lo tiene público.")
+		t.line("%s", s.dice("En jig sigue cerrado: otra organización de esta instalación registró el mismo proyecto de jig y no lo tiene público."))
 	}
 	return t.finish(), nil
 }

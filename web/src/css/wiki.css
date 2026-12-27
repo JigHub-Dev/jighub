@@ -1,6 +1,7 @@
 /* Wiki del proyecto (internal/web/wiki.templ). */
 .wiki-buscar { display: flex; flex-wrap: wrap; gap: var(--e2); margin-bottom: var(--e4) }
 .wiki-buscar .entrada { flex: 1 1 14rem; min-width: 0 }
+.wiki-buscar + .filas + .caja { margin-top: var(--e5) }
 .wiki-comparar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2); margin-bottom: var(--e4) }
 .wiki-comparar .entrada { flex: 1 1 12rem; min-width: 0 }
 .wiki-firma { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e3) }

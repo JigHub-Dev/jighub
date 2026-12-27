@@ -108,6 +108,6 @@ func (s *session) resolveCut(ctx context.Context, in resolveCutInput) (string, e
 		return "", err
 	}
 	t := &text{}
-	t.line("Tropiezo %s marcado como resuelto en @%d. Si vuelve a pasar con un jig más nuevo, se reabre solo.", out.ID, out.Change)
+	t.line(s.dice("Tropiezo %s marcado como resuelto en @%d. Si vuelve a pasar con un jig más nuevo, se reabre solo."), out.ID, out.Change)
 	return t.finish(), nil
 }

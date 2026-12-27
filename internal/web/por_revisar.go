@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/porrevisar"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -21,7 +22,7 @@ func (s *Server) porRevisarQuitarme(w http.ResponseWriter, r *http.Request, ref 
 	}
 	removed, err := porrevisar.Decline(r.Context(), s.q, s.props, s.reviews, ref.Project, convProject(ref), actorOf(&u), convActor(u), number, change)
 	if err == nil && !removed {
-		err = errString("No tenías una revisión pedida ahí.")
+		err = errString(textos.EsperaSinRevisionPedida.T(r.Context()))
 	}
-	s.finish(w, r, "/", err, "Ya no se te pide esa revisión.")
+	s.finish(w, r, "/", err, textos.EsperaRevisionQuitada.T(r.Context()))
 }

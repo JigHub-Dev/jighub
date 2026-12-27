@@ -26,6 +26,7 @@ type columna struct {
 	ids           string // columnas que entran en el dato asociado, separadas por coma
 	derivada      bool   // la clave de internal/onboarding en lugar de la maestra
 	aad           func(ids []string) (string, error)
+	donde         string // qué filas cuentan; vacío, todas
 }
 
 func con(prefijo string) func([]string) (string, error) {
@@ -50,7 +51,9 @@ func auditoria(que string) func([]string) (string, error) {
 }
 
 var columnas = []columna{
-	{tabla: "signing_keys", nombre: "private_wrapped", ids: "kid", aad: con("")},
+	// Las claves de firma que ya no se publican no se borran y nadie las vuelve a abrir: si alguna quedó cifrada con otra clave
+	// (un arranque con la que no era), no puede frenar la rotación para siempre.
+	{tabla: "signing_keys", nombre: "private_wrapped", ids: "kid", aad: con(""), donde: "(drop_at IS NULL OR drop_at > now())"},
 	{tabla: "installation_keys", nombre: "sealed", ids: "name", aad: con("instalacion:")},
 	{tabla: "api_idempotency_keys", nombre: "response_sealed", ids: "id", aad: con("idempotencia:")},
 	{tabla: "user_totp", nombre: "secret_sealed", ids: "user_id", aad: con("totp:")},
@@ -202,8 +205,12 @@ func (c columna) recorrer(ctx context.Context, tx pgx.Tx, vieja, nueva []byte) (
 	for i := range ids {
 		ids[i] += "::text"
 	}
-	rows, err := tx.Query(ctx, fmt.Sprintf("SELECT ctid::text, ARRAY[%s], %s FROM %s WHERE octet_length(%s) > 0 FOR UPDATE",
-		strings.Join(ids, ", "), c.nombre, c.tabla, c.nombre))
+	filtro := ""
+	if c.donde != "" {
+		filtro = " AND " + c.donde
+	}
+	rows, err := tx.Query(ctx, fmt.Sprintf("SELECT ctid::text, ARRAY[%s], %s FROM %s WHERE octet_length(%s) > 0%s FOR UPDATE",
+		strings.Join(ids, ", "), c.nombre, c.tabla, c.nombre, filtro))
 	if err != nil {
 		return 0, 0, err
 	}

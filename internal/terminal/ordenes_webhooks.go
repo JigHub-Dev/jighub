@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"jighub/internal/terminalid"
 )
 
 const argsWebhook = argsWebhooks + " <id>"
@@ -41,8 +43,15 @@ func (p *peticion) webhookVer() error {
 	}
 	return leer(p, ruta, nil, func(h webhookEntero) {
 		p.di("%s", h.webhookVisto)
+		if h.SecretHint != "" {
+			p.di("El secreto de firma termina en %s", linea(h.SecretHint))
+		}
 		if h.Failures > 0 {
 			p.di("Fallos seguidos: %d", h.Failures)
+		}
+		if h.Paused || !h.Active {
+			p.di("Para encenderlo, con el destino ya arreglado: %s webhook editar %s %s --encender", terminalid.Nombre, linea(p.args[0]), linea(h.ID))
+			p.di("Lo que pasa mientras no está encendido no se guarda para reenviarlo. Las fallidas: webhook reenviar-fallidas.")
 		}
 		if h.Plantilla != "" {
 			p.di("Plantilla del cuerpo:")

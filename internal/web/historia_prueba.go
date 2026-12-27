@@ -4,9 +4,12 @@ package web
 // los avisos de reparación, solo para miembros.
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
 	"jighub/internal/historiaprueba"
@@ -45,10 +48,14 @@ func (s *Server) testHistoryPage(w http.ResponseWriter, r *http.Request, ref vba
 	}
 	vm := vcodigo.TestHistoryVM{Page: pg, H: historiaprueba.Armar(name, v, racha)}
 	if list := vm.H.Incidentes; len(list) > 0 && list[0].Sigue {
-		if o, err := s.q.GetIncidentOwner(ctx, store.GetIncidentOwnerParams{ProjectID: p.ID, IncidentID: list[0].ID}); err == nil {
+		switch o, err := s.q.GetIncidentOwner(ctx, store.GetIncidentOwnerParams{ProjectID: p.ID, IncidentID: list[0].ID}); {
+		case err == nil:
 			vm.OwnerName = o.DisplayName
-		} else {
+		case errors.Is(err, pgx.ErrNoRows):
 			vm.CanClaim = u != nil && s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(p))
+		default: // sin saber quién lo lleva no se dice «nadie» ni se ofrece tomarlo
+			s.logErr(r, err)
+			vm.OwnerUnread = true
 		}
 	}
 	if s.isMember(ctx, p, u) {

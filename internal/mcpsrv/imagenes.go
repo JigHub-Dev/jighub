@@ -52,7 +52,7 @@ func (s *session) uploadIssueImage(ctx context.Context, in issueImageInput) (str
 	if err := s.post(ctx, base+"/issue-images", map[string]string{"content_base64": in.ContentBase64}, &out); err != nil {
 		return "", err
 	}
-	return "Imagen subida. Para publicarla, escribe esto en la descripción (open_issue) o en un comentario (comment) de un issue del mismo proyecto; sin publicar se borra en un día:\n" + out.Markdown, nil
+	return s.dice("Imagen subida. Para publicarla, escribe esto en la descripción (open_issue) o en un comentario (comment) de un issue del mismo proyecto; sin publicar se borra en un día:\n") + out.Markdown, nil
 }
 
 func (s *session) getIssueImage(ctx context.Context, in getIssueImageInput) ([]mcp.Content, error) {

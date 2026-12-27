@@ -332,7 +332,7 @@ func TestDecisionTitleSaysWhatHappened(t *testing.T) {
 		{jigd.Approval{ID: "A3", State: "blocked", Decision: by, Report: []byte(`{"message":"choca con @40"}`)}, "", "Cambio aprobado, pero no pudo entrar"},
 	}
 	for _, c := range cases {
-		if got := live.DecisionTitle(c.a, c.proposal); got != c.want {
+		if got := live.DecisionTitle(context.Background(), c.a, c.proposal, ""); got != c.want {
 			t.Errorf("%s: %q, esperaba %q", c.a.State, got, c.want)
 		}
 	}

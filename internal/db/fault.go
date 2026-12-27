@@ -35,7 +35,27 @@ func Busy(ctx context.Context) bool {
 // Tracer es el trazador de consultas y de conexiones del pool (Connect ya lo instala).
 func Tracer() pgx.QueryTracer { return queryTracer{} }
 
+// sinSitio es la última vez (Unix, ns) que PostgreSQL contestó que no le queda disco. Su disco no se ve desde jighub y puede
+// ser otro que el de los datos: esto es lo que lo delata.
+var sinSitio atomic.Int64
+
+// DiskFullAt es cuándo PostgreSQL dijo por última vez que no le queda disco; cero, nunca desde que arrancó este proceso.
+func DiskFullAt() time.Time {
+	if at := sinSitio.Load(); at != 0 {
+		return time.Unix(0, at)
+	}
+	return time.Time{}
+}
+
+func noteDiskFull(err error) {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "53100" { // disk_full
+		sinSitio.Store(time.Now().UnixNano())
+	}
+}
+
 func noteFault(ctx context.Context, err error) {
+	noteDiskFull(err)
 	if f, ok := ctx.Value(faultKey{}).(*faults); ok && isFault(err) {
 		f.any.Store(true)
 	}

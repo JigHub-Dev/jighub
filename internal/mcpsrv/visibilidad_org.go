@@ -33,16 +33,16 @@ func (s *session) setOrgVisibility(ctx context.Context, in orgVisibilityInput) (
 	t := newText(ctx, textInput{})
 	switch {
 	case len(v.Blockers) > 0:
-		t.line("No se ha cambiado nada. Antes hay que resolver:")
+		t.line("%s", s.dice("No se ha cambiado nada. Antes hay que resolver:"))
 		t.open()
 		for _, b := range v.Blockers {
 			t.line("%s", t.inline(b, 200))
 		}
 		t.close()
 	case v.Private:
-		t.line("La organización ahora es privada.")
+		t.line("%s", s.dice("La organización ahora es privada."))
 	default:
-		t.line("La organización ahora es pública.")
+		t.line("%s", s.dice("La organización ahora es pública."))
 	}
 	return t.finish(), nil
 }

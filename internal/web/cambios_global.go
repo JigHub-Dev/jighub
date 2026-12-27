@@ -77,7 +77,7 @@ func globalChangesResult(ctx context.Context, vm vbase.GlobalChangesVM, res code
 			p.OlderURL = trunk(b) + "&hasta=" + strconv.FormatInt(max(h.Older-1, 1), 10)
 		}
 		for _, c := range h.Changes {
-			row := vbase.GlobalChangeRow{Tx: uint64(c.Tx), Href: vbase.TxHref(b, uint64(c.Tx)), Agent: c.Agent, Motive: mensaje.EnIdioma(ctx, mensaje.Titulo(c.Motive)), Task: c.Task, At: c.At, Notes: c.InNotes}
+			row := vbase.GlobalChangeRow{Tx: uint64(c.Tx), Href: vbase.TxHref(b, uint64(c.Tx)), Agent: c.Agent, Motive: mensaje.EnIdioma(ctx, textos.MotivoGuardado(ctx, mensaje.Titulo(c.Motive))), Task: c.Task, At: c.At, Notes: c.InNotes}
 			switch c.Kind {
 			case "revert":
 				row.Kind = textos.RevisionAgentesCambiosReversion.T(ctx)

@@ -103,6 +103,24 @@ func adminChannels(ctx context.Context, channels []string) string {
 	return textos.OrgAChannels.T(ctx, strings.Join(channels, ", "))
 }
 
+// adminHealthLink es la página donde se arregla lo que está mal; vacía: se arregla fuera de la web.
+func adminHealthLink(ctx context.Context, c salud.Senal) (href, label string) {
+	if c.Estado != salud.Mal {
+		return "", ""
+	}
+	switch c.Clave {
+	case salud.Cola, salud.Trabajos:
+		return "/admin/trabajos", textos.OrgAJobs.T(ctx)
+	case salud.RespaldoAtrasado, salud.RespaldoFallido, salud.RespaldoSitio:
+		return "/admin/respaldos", textos.OrgATabBackups.T(ctx)
+	case salud.Disco:
+		return "/admin/diagnostico", textos.OrgASupportReport.T(ctx)
+	case salud.Correo:
+		return "#ad-soporte-t", textos.OrgATestMail.T(ctx) // el botón está más abajo en la misma página
+	}
+	return "", ""
+}
+
 // AdminAccountRow es una cuenta en la lista de administración.
 type AdminAccountRow struct {
 	Handle, Name, Kind     string
@@ -121,6 +139,16 @@ type AdminAccountsVM struct {
 	Prev, Next     string
 	Active         bool
 	MailOn         bool // hay correo saliente
+	// Limited son las cuentas a las que la API o MCP contestó 429 en los últimos LimitedDays días (sin filtros, primera página).
+	Limited     []AdminLimitedRow
+	LimitedDays int
+}
+
+// AdminLimitedRow es una cuenta que topó: cuántas veces y el último día.
+type AdminLimitedRow struct {
+	Handle  string
+	Refused int64
+	Last    string
 }
 
 // AdminOrgsVM es la lista de organizaciones.

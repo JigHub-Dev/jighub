@@ -32,6 +32,7 @@ import (
 	"jighub/internal/secciones"
 	"jighub/internal/store"
 	"jighub/internal/subidas"
+	"jighub/internal/terminalid"
 	"jighub/internal/tokens"
 	"jighub/internal/tope"
 	"jighub/internal/webhooks"
@@ -111,12 +112,23 @@ func (a *API) howToGet(c caller, p authz.Action) string {
 		return "Solo lo lleva un token personal que su titular crea para sí en " + web + "/ajustes/tokens."
 	case authz.IsTerminalOnly(p) && !authz.IsTokenMarked(p):
 		return "Solo lo lleva la sesión de «jh»: la persona lo marca al aprobar «jh entrar»."
+	case c.token != nil && c.token.App != uuid.Nil && a.isTerminalApp(context.Background(), c.token.App):
+		return "Repite «" + terminalid.Nombre + " entrar " + web + "» y márcalo al aprobarlo."
 	case c.token != nil && c.token.App != uuid.Nil:
 		return "Vuelve a autorizar la aplicación y marca ese permiso."
 	case c.actor.Kind == "agent":
-		return "Un token no gana permisos después de creado: quien responde por ti crea otro con ese permiso en " + a.agentTokensAt(c) + " (pídeselo; en MCP, ask_question; en jh, preguntar)."
+		return "Un token no gana permisos después de creado: quien responde por ti crea otro con ese permiso en " + a.agentTokensAt(c) + " (pídeselo; " + askWay(c) + ")."
 	}
 	return "Un token no gana permisos después de creado: crea otro con ese permiso en " + web + "/ajustes/tokens (con «jh», «jh entrar» otra vez y márcalo)."
+}
+
+// askWay es cómo pide algo un agente. Preguntar en jighub pide el permiso de comentar: sin él, decirle que use ask_question lo
+// devolvería al mismo «no».
+func askWay(c caller) string {
+	if !c.actor.Token.Carries(authz.ProjectComment) {
+		return "en tu conversación, a quien te lanzó: este token no deja preguntar en jighub"
+	}
+	return "en MCP, ask_question; en jh, preguntar"
 }
 
 // agentTokensAt es la pantalla donde quien responde por el agente le crea un token: al agente de una organización se le
@@ -167,7 +179,7 @@ func (a *API) denialOf(c caller, act authz.Action) (string, denial) {
 	d := denial{Permission: string(act), Role: string(needs.Role)}
 	switch {
 	case needs.HumanOnly && c.actor.Kind == "agent" && !authz.IsTokenMarked(perm):
-		d.Reason, d.How = "person_only", "Pídeselo a la persona que responde por ti (en MCP, ask_question; en jh, preguntar)."
+		d.Reason, d.How = "person_only", "Pídeselo a la persona que responde por ti ("+askWay(c)+")."
 		return name + " lo decide una persona: un agente no puede, tenga el permiso que tenga. " + d.How, d
 	case !c.actor.Token.Carries(act):
 		d.Reason, d.How = "token_permission", a.howToGet(c, perm)
@@ -176,7 +188,7 @@ func (a *API) denialOf(c caller, act authz.Action) (string, denial) {
 		d.Reason = "role"
 		msg := "Tu cuenta o el alcance de tu token no permiten " + name + " aquí."
 		if c.actor.Kind == "agent" {
-			msg += " Pídeselo a quien responde por ti (en MCP, ask_question; en jh, preguntar)."
+			msg += " Pídeselo a quien responde por ti (" + askWay(c) + ")."
 		}
 		return msg, d
 	}
@@ -195,7 +207,7 @@ func (a *API) denialOf(c caller, act authz.Action) (string, denial) {
 	d.How = "El rol lo cambia " + who + "."
 	msg += ". " + d.How
 	if c.actor.Kind == "agent" {
-		msg += " Un agente no pasa del rol de quien responde por él: pídeselo a esa persona (en MCP, ask_question; en jh, preguntar)."
+		msg += " Un agente no pasa del rol de quien responde por él: pídeselo a esa persona (" + askWay(c) + ")."
 	}
 	if c.actor.Token.ListsProjects() {
 		msg += " Tu token además está limitado a algunos proyectos (GET /api/v1/user los dice)."

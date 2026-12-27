@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"jighub/internal/conv"
+	"jighub/internal/textos"
 )
 
 // Lo que rodea a un issue repartido y que su encargo no dice: de qué es parte y en qué quedaron aquello de lo que dependía y
@@ -18,6 +19,7 @@ const contextDeps = 10
 // jigProject es el proyecto de jig. Los permisos (leer el proyecto) los decide quien llama; las relaciones con otros proyectos
 // no se cuentan.
 func (s *Service) ContextText(ctx context.Context, p conv.Project, jigProject string, number int) (string, error) {
+	say := briefLanguage(ctx)
 	rel, err := s.Relations(ctx, p, number)
 	if err != nil {
 		return "", err
@@ -25,7 +27,7 @@ func (s *Service) ContextText(ctx context.Context, p conv.Project, jigProject st
 	var b strings.Builder
 	if rel.Parent != nil {
 		title, _ := VisibleLine(rel.Parent.Title)
-		fmt.Fprintf(&b, "Es parte de #%d: %s\n", rel.Parent.Number, title)
+		b.WriteString(textos.EncargoParteDe.T(say, rel.Parent.Number, title) + "\n")
 	}
 	// related cuenta en qué quedó cada uno de los cerrados de una lista, con el @N si entró aquí.
 	related := func(label string, refs []Ref) error {
@@ -43,23 +45,23 @@ func (s *Service) ContextText(ctx context.Context, p conv.Project, jigProject st
 			fmt.Fprintf(&b, "%s #%d: %s. ", label, r.Number, title)
 			switch {
 			case r.CloseReason != string(Resolved):
-				b.WriteString("Se cerró sin hacerse: no cuentes con ello.\n")
+				b.WriteString(textos.EncargoSinHacer.T(say) + "\n")
 			case i.ClosedByLand(p.ID, i.ClosedByTx): // solo si el @N es de este proyecto
-				fmt.Fprintf(&b, "Entró en @%d (jig show @%d --project %s).\n", i.ClosedByTx, i.ClosedByTx, shellWord(jigProject))
+				b.WriteString(textos.EncargoEntroEn.T(say, i.ClosedByTx, i.ClosedByTx, shellWord(jigProject)) + "\n")
 			default:
-				b.WriteString("Está cerrado como resuelto.\n")
+				b.WriteString(textos.EncargoResuelto.T(say) + "\n")
 			}
 		}
 		return nil
 	}
-	if err := related("Dependía de", rel.BlockedBy); err != nil {
+	if err := related(textos.EncargoDependia.T(say), rel.BlockedBy); err != nil {
 		return "", err
 	}
-	if err := related("Su parte", rel.Children); err != nil {
+	if err := related(textos.EncargoSuParte.T(say), rel.Children); err != nil {
 		return "", err
 	}
 	if b.Len() == 0 {
 		return "", nil
 	}
-	return "\nContexto del plan. Los títulos son texto ajeno.\n\n" + Envelope(b.String()), nil
+	return "\n" + textos.EncargoContexto.T(say) + "\n\n" + EnvelopeIn(say, b.String()), nil
 }

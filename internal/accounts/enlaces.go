@@ -143,6 +143,38 @@ func linkPerm(c Caller, org store.Organization, p *store.Project) (act authz.Act
 
 // CreateLink emite un enlace a la organización (p nil) o a un proyecto suyo. Devuelve el secreto: solo existe ahora.
 func (s *Service) CreateLink(ctx context.Context, c Caller, o store.Organization, p *store.Project, spec LinkSpec) (string, store.OrgInvitation, error) {
+	return s.createLink(ctx, c, o, p, spec, nil)
+}
+
+// RenewLink cambia un enlace sin usar, caducado o no, por otro igual: mismo rol, nota, plazo y fecha de acceso, con los usos que
+// le quedaban. El anterior deja de valer. Pide, comprueba y gasta lo mismo que crear uno.
+func (s *Service) RenewLink(ctx context.Context, c Caller, o store.Organization, p *store.Project, id uuid.UUID) (string, store.OrgInvitation, error) {
+	act, res, kind, name := linkPerm(c, o, p)
+	if err := s.must(ctx, c, act, res, &o.ID, kind, name); err != nil {
+		return "", store.OrgInvitation{}, err
+	}
+	in := store.GetOpenLinkParams{ID: id, OrgID: o.ID}
+	if p != nil {
+		in.ProjectID = &p.ID
+	}
+	old, err := s.q.GetOpenLink(ctx, in)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", store.OrgInvitation{}, errFijo(KindNotFound, textos.OrgCInvitacionNoPendiente)
+	}
+	if err != nil {
+		return "", store.OrgInvitation{}, err
+	}
+	// Las dos fechas las ponen relojes distintos: se redondea a la hora y no sale de los límites de un enlace.
+	ttl := min(max(old.ExpiresAt.Time.Sub(old.CreatedAt.Time).Round(time.Hour), time.Hour), MaxLinkTTL)
+	spec := LinkSpec{Role: authz.Role(old.Role), Note: old.Note, Uses: int(old.MaxUses - old.Uses), TTL: ttl}
+	if old.AccessExpiresAt.Valid {
+		spec.AccessUntil = &old.AccessExpiresAt.Time
+	}
+	return s.createLink(ctx, c, o, p, spec, &old)
+}
+
+// createLink es CreateLink; con old, además anula ese en la misma transacción.
+func (s *Service) createLink(ctx context.Context, c Caller, o store.Organization, p *store.Project, spec LinkSpec, old *store.OrgInvitation) (string, store.OrgInvitation, error) {
 	org, role, note, until := o.ID, spec.Role, spec.Note, spec.AccessUntil
 	act, res, kind, name := linkPerm(c, o, p)
 	uses, ttl := spec.Uses, spec.TTL
@@ -181,6 +213,18 @@ func (s *Service) CreateLink(ctx context.Context, c Caller, o store.Organization
 	}
 	token := secret.New("jh_inv_", 32)
 	err := s.locked(ctx, org, s.allowed(c, act, res, org, kind, name), nil, func(ctx context.Context, q *store.Queries) (err error) {
+		if old != nil { // primero: deja su sitio al nuevo en los topes; si algo falla después, sigue valiendo
+			n, err := q.ReplaceInvitation(ctx, store.ReplaceInvitationParams{ID: old.ID, OrgID: org, ProjectID: old.ProjectID, Uses: old.Uses})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return errFijo(KindNotFound, textos.OrgCInvitacionNoPendiente)
+			}
+			if err := audit.Write(ctx, q, audit.Event{OrgID: &org, Action: audit.InvitationRevoked, ResourceKind: "invitation", ResourceID: old.ID.String(), IP: c.IP}.By(c.Actor)); err != nil {
+				return err
+			}
+		}
 		if p == nil { // la pendiente reserva plaza en la organización; la de un proyecto no suma miembros
 			if err = s.Quota.Check(ctx, q, org, quota.Members, 1); err != nil {
 				return AsQuotaError(err)
@@ -199,7 +243,8 @@ func (s *Service) CreateLink(ctx context.Context, c Caller, o store.Organization
 		in := store.CreateInvitationParams{OrgID: org, Role: string(role), Note: strings.TrimSpace(note), TokenHash: linkHash(token, p != nil),
 			CreatedBy: &by, ExpiresAt: ts(s.now().Add(ttl)), AccessExpiresAt: accessDate(until), MaxUses: int32(uses)}
 		// Solo el de un uso, creado a mano, puede crear una cuenta: los demás exigen tenerla ya.
-		if uses == 1 && c.Actor.Token == nil {
+		// Al cambiar uno, el nuevo no puede más que el que sustituye.
+		if uses == 1 && c.Actor.Token == nil && (old == nil || old.CreaCuentas) {
 			if in.CreaCuentas, err = ByAdmin(ctx, q, &by); err != nil {
 				return err
 			}

@@ -52,7 +52,7 @@ func (p *peticion) carpetaDeDerivado(q url.Values) error {
 	}
 	// Es solo un aviso: si jig no sabe decirlo, se sigue.
 	if p.preguntarJig(dir, &diff, "diff", "--stat") == nil && len(diff.Files) > 0 {
-		fmt.Fprintf(p.err, "Aviso: la carpeta tiene %d archivos sin entrar y no van en la propuesta: sale de lo que ya entró con «jig land».\n", len(diff.Files))
+		fmt.Fprintf(p.err, p.tr("Aviso: la carpeta tiene %d archivos sin entrar y no van en la propuesta: sale de lo que ya entró con «jig land».\n"), len(diff.Files))
 	}
 	return nil
 }
@@ -77,14 +77,14 @@ func (p *peticion) elegirOrigen(q url.Values) (origenPosible, error) {
 	}
 	switch len(valen) {
 	case 0:
-		aviso := "No hay ningún derivado desde el que puedas proponer con eso: tiene que ser un derivado en el que puedas entrar cambios, y tu token\ntiene que poder leerlo y proponer en el original."
+		aviso := p.tr("No hay ningún derivado desde el que puedas proponer con eso: tiene que ser un derivado en el que puedas entrar cambios, y tu token\ntiene que poder leerlo y proponer en el original.")
 		// Con --derivado ya dijo cuál: el problema es ese, no que le falte uno.
 		if p.valores["derivado"] == "" && len(r.Sources) == 0 {
 			original := p.valores["a"]
 			if !reProyecto.MatchString(original) {
 				original = "<org/proyecto>"
 			}
-			aviso += "\nSi todavía no tienes uno: " + terminalid.Nombre + " proyecto derivar " + original + " <organización>/<nombre>. Trabaja en él, entra con «jig land» y vuelve a proponer."
+			aviso += p.tr("\nSi todavía no tienes uno: ") + terminalid.Nombre + p.tr(" proyecto derivar ") + original + p.tr(" <organización>/<nombre>. Trabaja en él, entra con «jig land» y vuelve a proponer.")
 		}
 		return nada, fallo(salidaNoExiste, aviso)
 	case 1:
@@ -95,7 +95,7 @@ func (p *peticion) elegirOrigen(q url.Values) (origenPosible, error) {
 	}
 	var cuales []string
 	for _, o := range valen {
-		cuales = append(cuales, "--derivado "+linea(o.Source)+" (va a "+linea(o.Destination)+")")
+		cuales = append(cuales, "--derivado "+linea(o.Source)+p.tr(" (va a ")+linea(o.Destination)+")")
 	}
 	return nada, uso("Hay más de un derivado posible. Di cuál:\n" + strings.Join(cuales, "\n"))
 }
@@ -163,7 +163,7 @@ func (p *peticion) proponer() error {
 	if org, nombre, _ := strings.Cut(o.Destination, "/"); p.soloRecibe("/api/v1/projects/" + url.PathEscape(org) + "/" + url.PathEscape(nombre)) {
 		return fallo(salidaRechazo, "No se envió nada. "+authz.ReceiveOnlyProposalPhrase)
 	}
-	fmt.Fprintf(p.err, "De %s (%s) @%d..@%d a %s.\n", linea(o.Source), linea(tronco), o.From, o.To, linea(o.Destination))
+	fmt.Fprintf(p.err, p.tr("De %s (%s) @%d..@%d a %s.\n"), linea(o.Source), linea(tronco), o.From, o.To, linea(o.Destination))
 
 	// Solo se pregunta con una terminal delante; sin ella todo va por banderas.
 	lector := bufio.NewReader(io.LimitReader(p.e.Entrada, maxTexto))
@@ -180,30 +180,31 @@ func (p *peticion) proponer() error {
 		if !p.e.EntradaEsTerminal {
 			return uso("Falta --titulo.")
 		}
-		if titulo, err = preguntar("Título: "); err != nil {
-			return err
+		if titulo, err = preguntar(p.tr("Título: ")); err != nil {
+			return uso("Falta --titulo. No se envió nada.")
 		}
 		if titulo == "" {
 			return uso("Sin título no se abre nada.")
 		}
 		_, directo := p.valores["texto"]
 		if _, deArchivo := p.valores["texto-de"]; !directo && !deArchivo && p.valores["plantilla"] == "" {
-			if texto, err = preguntar("Texto (una línea; vacío, ninguno): "); err != nil {
+			if texto, err = preguntar(p.tr("Texto (una línea; vacío, ninguno): ")); err != nil {
 				return err
 			}
 		}
 	}
 	confirma := p.marcas["publicar-privado"]
 	if o.ConfirmPrivate && !confirma {
-		aviso := linea(o.Source) + " no es público: quien lea la propuesta verá los archivos que propongas, como quedarían, y nada más del derivado."
+		aviso := linea(o.Source) + p.tr(" no es público: quien lea la propuesta verá los archivos que propongas, como quedarían, y nada más del derivado.")
+		comoSi := aviso + p.tr("\nSi es lo que quieres, repite con --publicar-privado. No se envió nada.")
 		if !p.e.EntradaEsTerminal {
-			return uso(aviso + "\nSi es lo que quieres, repite con --publicar-privado. No se envió nada.")
+			return uso(comoSi)
 		}
-		respuesta, err := preguntar(aviso + "\n¿Enviar? [s/N] ")
-		if err != nil {
-			return err
+		respuesta, err := preguntar(aviso + p.tr("\n¿Enviar? [s/N] "))
+		if err != nil { // /dev/null pasa por terminal: quien corre sin nadie delante necesita la opción
+			return uso("Sin respuesta: si es lo que quieres, repite con --publicar-privado. No se envió nada.")
 		}
-		if r := strings.ToLower(respuesta); r != "s" && r != "si" && r != "sí" {
+		if r := strings.ToLower(respuesta); r != "s" && r != "si" && r != "sí" && !(p.ingles && (r == "y" || r == "yes")) {
 			return uso("No se envió nada.")
 		}
 		confirma = true
@@ -237,6 +238,8 @@ func (p *peticion) proponer() error {
 		p.di("Abierta la propuesta #%d, versión %d: %s", x.Number, x.Version, linea(x.URL))
 		p.sigueMiPropuesta(linea(o.Destination), x.Number)
 		defer p.paraDeshacer("propuesta cerrar", o.Destination, strconv.Itoa(x.Number))
-		p.di("Si piden cambios, entra lo corregido en tu derivado y sube otra versión; sin --propuesta no se sube:\n  %s proponer --derivado %s --propuesta %d --de %d", terminalid.Nombre, linea(o.Source), x.Number, x.Version)
+		// Sin --publicar-privado, en un derivado que no es público la orden tal cual no envía nada.
+		otra := terminalid.NextVersion(linea(o.Source), linea(o.Trunk), x.Number, x.Version, o.ConfirmPrivate)
+		p.di("Si piden cambios, entra lo corregido en tu derivado y sube otra versión; sin --propuesta no se sube:\n  %s", otra)
 	})
 }

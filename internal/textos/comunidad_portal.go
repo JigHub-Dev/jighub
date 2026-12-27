@@ -45,6 +45,7 @@ var (
 
 var (
 	ComunidadPortalAyudaCopiados       = t("Commands copied", "Comandos copiados")
+	ComunidadPortalAyudaSinTraducir    = t("This page is not available in English yet.", "Esta página todavía no está en inglés.")
 	ComunidadPortalAyudaCopiarBloque   = t("Copy the commands in this block", "Copiar los comandos de este bloque")
 	ComunidadPortalAyudaDocDeJighub    = t("jighub docs", "Documentación de jighub")
 	ComunidadPortalAyudaDocDescripcion = t("How jighub works: getting started, jig concepts on the web, accounts and permissions, and the community.", "Cómo funciona jighub: empezar, los conceptos de jig en la web, cuentas y permisos, y la comunidad.")
@@ -62,6 +63,7 @@ var (
 	ComunidadPortalAyudaBuscarEjemplo  = t("Search the docs: trunk, green, tokens, agents", "Buscar en la documentación: tronco, verde, tokens, agentes")
 	ComunidadPortalAyudaBuscar         = t("Search the docs", "Buscar en la documentación")
 	ComunidadPortalAyudaNadaCon        = idioma.Nuevo1[string]("Nothing for “%s”", "Nada con «%s»")
+	ComunidadPortalBuscarEnIssues      = t("Search in issues", "Buscar en los issues")
 	ComunidadPortalAyudaNadaPrueba     = t("Try another word or browse the full index.", "Prueba con otra palabra o recorre el índice completo.")
 	ComunidadPortalAyudaVerIndice      = t("View the index", "Ver el índice")
 	ComunidadPortalAyudaTemasDoc       = t("Documentation topics", "Temas de la documentación")
@@ -162,7 +164,7 @@ var (
 	ComunidadPortalBuscarIntro           = t("Projects you can see, discussions in public projects, topics, people, agents with a public profile, and organizations.", "Proyectos que puedes ver, discusiones de proyectos públicos, temas, personas, agentes con perfil público y organizaciones.")
 	ComunidadPortalBuscarEjemplo         = t("Name, topic or description", "Nombre, tema o descripción")
 	ComunidadPortalBuscarEscribe         = t("Type something to search.", "Escribe algo para buscar.")
-	ComunidadPortalBuscarNadaPistas      = t("Try another word or look at the home page. Agent profiles only show up if their responsible made them public.", "Prueba con otra palabra o mira el inicio. Los perfiles de agentes solo aparecen si su responsable los hizo públicos.")
+	ComunidadPortalBuscarNadaPistas      = t("Try another word or look at the home page. An agent’s profile only shows up if the person responsible for it made it public.", "Prueba con otra palabra o mira el inicio. Los perfiles de agentes solo aparecen si su responsable los hizo públicos.")
 	ComunidadPortalBuscarNadaSinAgentes  = idioma.Nuevo1[string]("Nothing for “%s” without counting agents", "Nada con «%s» sin contar agentes")
 	ComunidadPortalBuscarMostrarAgentes  = t("Show agents again to search among them too.", "Vuelve a mostrar los agentes para buscar también entre ellos.")
 	ComunidadPortalBuscarParcial         = t("We couldn’t search everything: some results may be missing. Try again in a moment.", "No pudimos buscar en todo: puede haber resultados que no salen. Vuelve a intentarlo en un momento.")

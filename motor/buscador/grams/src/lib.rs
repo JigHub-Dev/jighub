@@ -10,7 +10,7 @@ mod plan;
 mod shapes;
 mod windows;
 
-pub use extract::{Scratch, doc_grams, text_grams};
+pub use extract::{Scratch, doc_grams, gram_set, text_grams};
 pub use fold::fold;
 pub(crate) use plan::{and, or};
 pub use plan::{plan, union_plans};

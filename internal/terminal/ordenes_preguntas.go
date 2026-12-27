@@ -77,7 +77,7 @@ func (p *peticion) preguntar() error {
 		}
 		cuerpo["wait_minutes"] = n
 	}
-	if v := p.valores["agente"]; v != "" {
+	if v := p.nombreDeTrabajo(); v != "" {
 		cuerpo["agent"] = strings.TrimPrefix(v, "@")
 	}
 	return hecho(p, http.MethodPost, base+"/questions", nil, cuerpo, func(x preguntaDeAgente) {

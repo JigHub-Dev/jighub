@@ -45,6 +45,8 @@ type MoveInput struct {
 	Renamed []string // nombres anteriores del archivo
 	Lines   []string // el contenido, una entrada por línea de LineTx
 	LineTx  []uint64
+	// Reverted dice qué cambio revirtió tx, o 0 si no es una reversión (reversiones.go); nil: se quedan como las da jig.
+	Reverted func(ctx context.Context, tx uint64) (uint64, error)
 }
 
 // Origin dice de dónde vino una línea movida.
@@ -52,6 +54,8 @@ type Origin struct {
 	By   uint64 // el cambio más nuevo que la movió; 0: no se movió
 	Path string // el primer sitio donde estuvo, y su línea allí
 	Line int
+	// Undid: la línea no se movió, la devolvió la reversión By del cambio Undid.
+	Undid uint64
 }
 
 // MoveResult es la autoría después de seguir lo movido.
@@ -88,8 +92,8 @@ type source struct {
 }
 
 // FollowMoves pasa las líneas que un cambio movió tal cual a quien las escribió donde estaban, también si se movieron varias
-// veces. Lo que no se puede seguir se queda como lo dio jig. Si se acaba el plazo o el tope, devuelve lo seguido hasta ahí; con Cut si fue el plazo. El
-// tronco lo pone ctx.
+// veces; y las que una reversión devolvió, a quien las había escrito antes de lo revertido. Lo que no se puede seguir se queda
+// como lo dio jig. Si se acaba el plazo o el tope, devuelve lo seguido hasta ahí; con Cut si fue el plazo. El tronco lo pone ctx.
 func FollowMoves(ctx context.Context, src MoveSource, project string, in MoveInput) (MoveResult, error) {
 	out := MoveResult{LineTx: slices.Clone(in.LineTx), From: make([]Origin, len(in.LineTx)), Info: map[uint64]jigd.BlameRange{}}
 	text := make([]string, len(in.Lines))
@@ -116,14 +120,32 @@ func FollowMoves(ctx context.Context, src MoveSource, project string, in MoveInp
 		idx := pending[k]
 		delete(pending, k)
 		slices.Sort(idx)
-		segments := worthy(idx, text)
-		if len(segments) == 0 {
+		var undid uint64
+		var err error
+		if in.Reverted != nil {
+			undid, err = in.Reverted(bounded, k.tx)
+		}
+		// Lo movido se busca en el propio cambio y solo si dice bastante; lo devuelto, en lo que quitó el cambio revertido.
+		segments, before := worthy(idx, text), k.tx
+		if undid > 0 && undid < k.tx {
+			segments, before = runs(idx), undid
+		} else {
+			undid = 0
+		}
+		if err == nil && len(segments) == 0 {
 			continue
 		}
 		n++
-		from, err := s.origins(bounded, k, names[k.path], segments, text)
+		var from map[int]place
+		switch {
+		case err != nil: // no se supo si era una reversión: abajo
+		case undid > 0:
+			from, err = s.restored(bounded, undid, names[k.path], segments, text)
+		default:
+			from, err = s.origins(bounded, k, names[k.path], segments, text)
+		}
 		if err == nil {
-			err = s.assign(bounded, k, from, &out, pending, names)
+			err = s.assign(bounded, k, before, undid, from, &out, pending, names)
 		}
 		if err != nil {
 			if bounded.Err() != nil && ctx.Err() == nil { // se acabó el plazo: vale lo seguido
@@ -145,20 +167,78 @@ type follow struct {
 	blames  map[moveKey]jigd.BlameResult
 }
 
-// worthy parte los índices en tramos seguidos y deja los que dicen bastante como para buscarlos.
-func worthy(idx []int, text []string) (out [][]int) {
+// runs parte los índices en tramos seguidos.
+func runs(idx []int) (out [][]int) {
 	for i := 0; i < len(idx); {
-		j, n := i, 0
+		j := i
 		for j < len(idx) && idx[j] == idx[i]+(j-i) {
-			n += words(text[idx[j]])
 			j++
 		}
-		if n >= minMoved {
-			out = append(out, idx[i:j])
-		}
+		out = append(out, idx[i:j])
 		i = j
 	}
 	return out
+}
+
+// worthy deja los tramos seguidos que dicen bastante como para buscarlos.
+func worthy(idx []int, text []string) (out [][]int) {
+	for _, seg := range runs(idx) {
+		n := 0
+		for _, i := range seg {
+			n += words(text[i])
+		}
+		if n >= minMoved {
+			out = append(out, seg)
+		}
+	}
+	return out
+}
+
+// restored dice, para las líneas de una reversión, dónde estaban antes de lo revertido: en lo que el cambio undid quitó. Aquí
+// no hace falta un mínimo de letras: una reversión devuelve exactamente eso.
+func (s *follow) restored(ctx context.Context, undid uint64, names []string, segments [][]int, text []string) (map[int]place, error) {
+	own, _, found, err := s.ownFile(ctx, undid, names)
+	if err != nil || !found {
+		return nil, err
+	}
+	var old []line
+	starts := map[string][]int{}
+	for _, l := range own.lines {
+		if l.kind != '-' {
+			continue
+		}
+		l.text = strings.TrimSuffix(l.text, "\r")
+		starts[l.text] = append(starts[l.text], len(old))
+		old = append(old, l)
+	}
+	from := map[int]place{}
+	for _, seg := range segments {
+		for i := 0; i < len(seg) && s.work < moveWork; {
+			best, at := 0, 0
+			for _, j := range starts[text[seg[i]]] {
+				n := 0
+				for i+n < len(seg) && j+n < len(old) && old[j+n].old == old[j].old+n && old[j+n].text == text[seg[i+n]] {
+					n++
+				}
+				s.work += n + 1
+				if n > best {
+					best, at = n, j
+				}
+				if s.work >= moveWork {
+					break
+				}
+			}
+			if best == 0 {
+				i++
+				continue
+			}
+			for n := range best {
+				from[seg[i+n]] = place{own.prior, old[at].old + n}
+			}
+			i += best
+		}
+	}
+	return from, nil
 }
 
 type place struct {
@@ -343,18 +423,19 @@ func (s *follow) file(ctx context.Context, tx uint64, path string) (source, bool
 	return source{prior: prior, lines: lines}, ok, nil
 }
 
-// assign pasa cada línea con origen a quien la escribió allí antes de k.tx y la deja pendiente por si ese también la movió.
-func (s *follow) assign(ctx context.Context, k moveKey, from map[int]place, out *MoveResult, pending map[moveKey][]int, names map[string][]string) error {
+// assign pasa cada línea con origen a quien la escribió allí antes del cambio before y la deja pendiente por si ese también la
+// movió. before es k.tx, o el cambio que k.tx revirtió (undid).
+func (s *follow) assign(ctx context.Context, k moveKey, before, undid uint64, from map[int]place, out *MoveResult, pending map[moveKey][]int, names map[string][]string) error {
 	paths := map[string]bool{}
 	for _, p := range from {
 		paths[p.path] = true
 	}
 	for path := range paths {
-		key := moveKey{k.tx - 1, path}
+		key := moveKey{before - 1, path}
 		br, ok := s.blames[key]
 		if !ok {
 			var err error
-			br, err = s.src.Blame(ctx, s.project, path, k.tx-1)
+			br, err = s.src.Blame(ctx, s.project, path, before-1)
 			if jigd.IsUnsupportedFile(err) || jigd.IsNotFound(err) {
 				continue
 			}
@@ -372,13 +453,13 @@ func (s *follow) assign(ctx context.Context, k moveKey, from map[int]place, out 
 					continue
 				}
 				older := *r.Tx
-				if older == 0 || older >= k.tx {
+				if older == 0 || older >= before {
 					break
 				}
 				out.Info[older] = r
 				out.LineTx[i] = older
 				if out.From[i].By == 0 {
-					out.From[i].By = k.tx
+					out.From[i].By, out.From[i].Undid = k.tx, undid
 				}
 				out.From[i].Path, out.From[i].Line = p.path, p.line
 				names[path] = append([]string{path}, br.RenamedFrom...)

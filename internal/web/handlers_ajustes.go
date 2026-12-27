@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -152,6 +153,7 @@ func (s *Server) securityView(w http.ResponseWriter, r *http.Request, u store.Us
 		vm.LogHidden = true
 	case err != nil:
 		slog.ErrorContext(ctx, "seguridad: no se pudo leer la actividad de la cuenta", "error", err)
+		vm.LogUnread = true
 	}
 	for _, a := range rows {
 		row, _ := securityLogRow(ctx, u, a)
@@ -192,7 +194,11 @@ func (s *Server) passkeyFinish(w http.ResponseWriter, r *http.Request, u store.U
 		slog.ErrorContext(r.Context(), "confirmar: no se pudo anotar la passkey nueva", "error", err)
 	}
 	s.avisoSet(w, "ok", textos.CuentasEntrarPasskeyAnadida.T(r.Context()))
-	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": "/ajustes/seguridad"})
+	to := s.takeFactorReturn(w, r, u.ID) // venía del muro de dos pasos
+	if to == "" {
+		to = "/ajustes/seguridad"
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"redirect": to})
 }
 
 func (s *Server) passkeyRemove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -219,9 +225,21 @@ var ttlChoices = []int{7, 30, 60, 90}
 
 // projectOpts son los proyectos que la cuenta que pide puede leer (para limitar un token a algunos).
 func (s *Server) projectOpts(r *http.Request, u store.User) ([]vbase.ProjectOpt, map[uuid.UUID]string) {
+	opts, names, err := s.readProjectOpts(r, u)
+	if err != nil {
+		s.logErr(r, err)
+	}
+	return opts, names
+}
+
+// readProjectOpts es projectOpts para quien ofrece elegir: sin la lista no se puede limitar a un proyecto.
+func (s *Server) readProjectOpts(r *http.Request, u store.User) ([]vbase.ProjectOpt, map[uuid.UUID]string, error) {
 	names := map[uuid.UUID]string{}
 	var opts []vbase.ProjectOpt
-	visible, _ := s.authz.VisibleProjects(r.Context(), authz.ActorOf(u))
+	visible, err := s.authz.VisibleProjects(r.Context(), authz.ActorOf(u))
+	if err != nil {
+		return nil, names, err
+	}
 	orgs := map[uuid.UUID]string{}
 	for _, p := range visible {
 		slug, ok := orgs[p.OrgID]
@@ -235,19 +253,33 @@ func (s *Server) projectOpts(r *http.Request, u store.User) ([]vbase.ProjectOpt,
 		names[p.ID] = label
 		opts = append(opts, vbase.ProjectOpt{ID: p.ID, Label: label})
 	}
-	return opts, names
+	return opts, names, nil
+}
+
+// projectChoices son los proyectos que un formulario ofrece elegir. Si al abrirlo no se pueden leer ya respondió: sin opciones
+// se toma por «no tienes ninguno». Un envío sigue su camino.
+func (s *Server) projectChoices(w http.ResponseWriter, r *http.Request, u store.User) ([]vbase.ProjectOpt, bool) {
+	opts, _, err := s.readProjectOpts(r, u)
+	if err != nil {
+		s.logErr(r, err)
+		if r.Method == http.MethodGet {
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerProyectos.T(r.Context()), textos.ErroresR2Recarga.T(r.Context()))
+			return nil, false
+		}
+	}
+	return opts, true
 }
 
 // permOpts son las casillas del formulario de un token. personal: es el token que la persona crea para sí, el único que admite
 // los permisos de authz.PersonalOnly.
-func permOpts(checked map[string]bool, personal bool) []vbase.PermOpt {
+func permOpts(ctx context.Context, checked map[string]bool, personal bool) []vbase.PermOpt {
 	var out []vbase.PermOpt
 	offered := slices.Concat(authz.TokenGrantable, authz.TokenMarked)
 	if personal {
 		offered = slices.Concat(offered, authz.PersonalOnly)
 	}
 	for _, a := range offered {
-		out = append(out, vbase.PermOpt{Action: string(a), Label: authz.ActionLabel(a), Checked: checked[string(a)]})
+		out = append(out, vbase.PermOpt{Action: string(a), Label: authz.ActionLabelIn(ctx, a), Checked: checked[string(a)]})
 	}
 	return out
 }
@@ -258,16 +290,22 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 	if err != nil {
 		return vbase.TokensVM{}, err
 	}
-	opts, names := s.projectOpts(r, u)
-	vm := vbase.TokensVM{Page: pg, Owner: owner, Base: base, Perms: permOpts(map[string]bool{string(authz.ProjectRead): true}, owner.ID == u.ID), Projects: opts, TTLDays: ttlChoices}
+	opts, names, err := s.readProjectOpts(r, u)
+	if err != nil {
+		return vbase.TokensVM{}, err
+	}
+	vm := vbase.TokensVM{Page: pg, Owner: owner, Base: base, Perms: permOpts(r.Context(), map[string]bool{string(authz.ProjectRead): true}, owner.ID == u.ID), Projects: opts, TTLDays: ttlChoices}
 	replaced := map[uuid.UUID]bool{} // los que ya tienen sucesor y solo esperan a apagarse
 	for _, t := range rows {
 		if t.RotatedFrom != nil {
 			replaced[*t.RotatedFrom] = true
 		}
 	}
+	now := time.Now()
 	for _, t := range rows {
 		row := vbase.TokenRow{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Created: t.CreatedAt.Time, Expires: t.ExpiresAt.Time, LastUsed: t.LastUsedAt.Time, Replaced: replaced[t.ID], Environments: t.DeployEnvironments}
+		row.Expired = !row.Expires.After(now)
+		row.Soon = !row.Expired && !row.Replaced && row.Expires.Sub(now) < agentTokenSoon
 		have := map[string]bool{}
 		for _, p := range t.Permissions {
 			have[p] = true
@@ -275,7 +313,7 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 		row.Admin = have[string(authz.InstanceManage)]
 		for _, a := range slices.Concat(authz.TokenGrantable, authz.TokenMarked, authz.PersonalOnly) { // en el orden del formulario, no el alfabético
 			if have[string(a)] {
-				row.Perms = append(row.Perms, authz.ActionLabel(a))
+				row.Perms = append(row.Perms, authz.ActionLabelIn(r.Context(), a))
 			}
 		}
 		for _, id := range t.ProjectIds {
@@ -287,6 +325,8 @@ func (s *Server) tokensVM(w http.ResponseWriter, r *http.Request, u store.User, 
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
+	// Los caducados, al final: siguen en la lista hasta que se revocan.
+	slices.SortStableFunc(vm.Rows, func(a, b vbase.TokenRow) int { return expiredLast(a.Expired, b.Expired) })
 	return vm, nil
 }
 
@@ -317,7 +357,7 @@ func preloadTokenForm(vm *vbase.TokensVM, r *http.Request) {
 			}
 		}
 		if len(set) > 0 {
-			vm.Perms = permOpts(set, true) // los de PersonalOnly nunca llegan marcados por una dirección
+			vm.Perms = permOpts(r.Context(), set, true) // los de PersonalOnly nunca llegan marcados por una dirección
 		}
 	}
 	for _, label := range q["proyecto"] {
@@ -392,6 +432,9 @@ func (s *Server) tokenRotate(w http.ResponseWriter, r *http.Request, u store.Use
 // showTokenSecret muestra el secreto una sola vez (nunca se guarda en claro ni queda en caché).
 func (s *Server) showTokenSecret(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, owner store.User, raw, name, base string) {
 	noStore(w)
+	if conservado(r) {
+		entered(w, "si")
+	}
 	if owner.ID == u.ID {
 		pg := vbase.Page{Title: textos.CuentasEntrarTokenNuevo.T(r.Context()), User: &u, Active: "ajustes", Crumbs: []vbase.Crumb{{Label: textos.ComunAjustes.T(r.Context()), Href: "/ajustes/perfil"}, {Label: "Tokens", Href: base}, {Label: textos.CuentasEntrarTokenNuevo.T(r.Context())}}}
 		vm, err := s.tokensVM(w, r, u, c, owner, base, pg)
@@ -427,13 +470,15 @@ func (s *Server) agentsView(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	s.summarizeAgents(r, c, vm.Agents)
 	vm.Needs, vm.OnlyNeeds = s.agentsDay(r, u, vm.Agents), r.URL.Query().Get("ver") == "atencion"
-	vm.Incoming = s.incomingAgents(r, u)
+	vm.Incoming, vm.IncomingUnread = s.incomingAgents(r, u)
 	orgs, _ := s.q.ListOrgsForUser(ctx, u.ID)
-	for _, o := range orgs {
-		if s.authz.Can(ctx, c.Actor, authz.OrgAgentCreate, authz.OrgRes(o.ID)) {
+	for _, o := range orgs { // el espacio propio ya es «Yo»
+		if s.authz.Can(ctx, c.Actor, authz.OrgAgentCreate, authz.OrgRes(o.ID)) && !s.isOwnSpace(ctx, u, o.ID) {
 			vm.Orgs = append(vm.Orgs, store.Organization{ID: o.ID, Slug: o.Slug, Name: o.Name})
 		}
 	}
+	s.proyectosDeAlta(r, u, c, &vm)
+	vm.Usage = s.usoCuenta(ctx, c, "agent_creations", textos.TopesUsoAgentes, true)
 	s.render(w, r, http.StatusOK, vcuentas.AgentsPage(vm))
 }
 
@@ -453,12 +498,20 @@ func (s *Server) agentCreate(w http.ResponseWriter, r *http.Request, u store.Use
 		in.OrgRole = authz.Role(formVal(r, "rol"))
 		next = "/orgs/" + org.Slug + "/agentes/"
 	}
+	x, why, ok := s.pedidoDeAlta(w, r, u, c, in.Org)
+	if !ok {
+		return
+	}
+	if why != "" {
+		s.finish(w, r, back, &accounts.Error{Kind: accounts.KindForbidden, Msg: why}, "")
+		return
+	}
 	a, err := s.accounts.CreateAgent(r.Context(), c, in)
 	if err != nil {
 		s.finish(w, r, back, err, "")
 		return
 	}
-	s.finish(w, r, next+a.Handle, nil, textos.CuentasEntrarAgenteCreado.T(r.Context()))
+	s.terminarAlta(w, r, u, c, a, next+a.Handle, x, textos.CuentasEntrarAgenteCreado.T(r.Context()))
 }
 
 // loadAgent resuelve el agente de la ruta (de /ajustes/agentes/{handle} o /orgs/{org}/agentes/{handle}) y comprueba que
@@ -531,6 +584,7 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	vm.Tokens = tv
 	vm.Limits = s.agentLimitsVM(ctx, a)
+	s.conexionDeAgente(r, u, c, a, &vm)
 	return vm, true
 }
 
@@ -614,6 +668,37 @@ func (s *Server) agentTokenRotate(w http.ResponseWriter, r *http.Request, u stor
 
 // ---- entrada social ----
 
+// linkState marca el state de una ceremonia de «Vincular». Solo decide adónde se vuelve y qué se dice si no sale, también con
+// la ceremonia ya vencida; a qué cuenta se vincula lo dice la ceremonia. El punto no sale en un state al azar (base64url).
+const linkState = "v."
+
+// linkReturn dice si este retorno viene de «Vincular» y hay sesión abierta.
+func (s *Server) linkReturn(r *http.Request) (store.User, bool) {
+	if !strings.HasPrefix(r.URL.Query().Get("state"), linkState) {
+		return store.User{}, false
+	}
+	return s.currentUser(r)
+}
+
+// returnedAgain atiende el retorno que llega sin ceremonia y ya había salido bien (recargado o pedido dos veces).
+func (s *Server) returnedAgain(w http.ResponseWriter, r *http.Request, p social.Provider) bool {
+	if r.URL.Query().Get("code") == "" {
+		return false
+	}
+	u, linking := s.linkReturn(r)
+	if !linking {
+		return s.alreadyIn(w, r)
+	}
+	ids, err := s.q.ListIdentities(r.Context(), u.ID)
+	if err != nil || !slices.ContainsFunc(ids, func(i store.Identity) bool { return i.Provider == p.Name() }) {
+		return false
+	}
+	noStore(w)
+	s.auth.SetCookie(w, auth.CeremonyCookie, "", -1)
+	http.Redirect(w, r, "/ajustes/seguridad", http.StatusSeeOther)
+	return true
+}
+
 func (s *Server) providerOr404(w http.ResponseWriter, r *http.Request) (social.Provider, bool) {
 	p, ok := s.social.Get(r.PathValue("provider"))
 	if !ok {
@@ -624,6 +709,10 @@ func (s *Server) providerOr404(w http.ResponseWriter, r *http.Request) (social.P
 
 func (s *Server) beginSocial(w http.ResponseWriter, r *http.Request, p social.Provider, link *uuid.UUID, invitation string) {
 	st := social.NewState()
+	if link != nil {
+		st.State = linkState + st.State
+		st.Reauth = true // que el proveedor pregunte qué cuenta vincular, no que tome la que tenga abierta
+	}
 	id, err := s.auth.BeginOAuth(r.Context(), auth.OAuthData{Provider: p.Name(), State: st.State, Nonce: st.Nonce, Verifier: st.Verifier, LinkUser: link, Invitation: invitation})
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinEmpezar.T(r.Context()), auth.Mensaje(r.Context(), err))
@@ -679,16 +768,20 @@ func (s *Server) socialLink(w http.ResponseWriter, r *http.Request, u store.User
 	s.beginSocial(w, r, p, &u.ID, "")
 }
 
-// loginFailed registra una entrada fallida y vuelve a la pantalla de entrada con el motivo.
+// loginFailed registra una entrada fallida y vuelve, con el motivo, a la pantalla desde la que se empezó: entryPage, o
+// Entrar y seguridad si se estaba vinculando.
 func (s *Server) loginFailed(w http.ResponseWriter, r *http.Request, provider string, why error) {
 	s.audit.Log(r.Context(), audit.Event{Action: audit.LoginFailed, ResourceKind: "auth", ResourceID: provider, Result: audit.Denied, IP: clientIP(r), ActorKind: "person",
 		Detail: map[string]any{"motivo": why.Error()}})
-	msg := auth.Mensaje(r.Context(), why)
+	to, msg, generic := entryPage(r), auth.Mensaje(r.Context(), why), textos.CuentasEntrarSinCompletarCon
+	if _, linking := s.linkReturn(r); linking {
+		to, generic = "/ajustes/seguridad", textos.CuentasEntrarSinVincular
+	}
 	if !isUserFacing(why) {
-		msg = textos.CuentasEntrarSinCompletarCon.T(r.Context(), provider)
+		msg = generic.T(r.Context(), provider)
 	}
 	s.avisoSet(w, "peligro", msg)
-	http.Redirect(w, r, "/entrar", http.StatusSeeOther)
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
@@ -702,7 +795,7 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id, err := s.ceremonyID(r)
 	if err != nil {
-		if r.URL.Query().Get("code") == "" || !s.alreadyIn(w, r) {
+		if !s.returnedAgain(w, r, p) {
 			s.loginFailed(w, r, p.Label(), err)
 		}
 		return
@@ -714,7 +807,7 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	if err != nil && q.Get("code") != "" && s.alreadyIn(w, r) {
+	if err != nil && s.returnedAgain(w, r, p) {
 		return
 	}
 	switch {
@@ -725,8 +818,12 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 		s.loginFailed(w, r, p.Label(), errString(textos.CuentasEntrarState.T(r.Context())))
 		return
 	case q.Get("error") != "":
-		s.avisoSet(w, "aviso", textos.CuentasEntrarNoAutorizo.T(r.Context(), p.Label()))
-		http.Redirect(w, r, "/entrar", http.StatusSeeOther)
+		to, msg := entryPage(r), textos.CuentasEntrarNoAutorizo
+		if d.LinkUser != nil {
+			to, msg = "/ajustes/seguridad", textos.CuentasEntrarNoSeVinculo
+		}
+		s.avisoSet(w, "aviso", msg.T(r.Context(), p.Label()))
+		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	case q.Get("code") == "":
 		s.loginFailed(w, r, p.Label(), errString(textos.CuentasEntrarFaltaCodigo.T(r.Context())))
@@ -754,6 +851,9 @@ func (s *Server) socialCallback(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if d.LinkUser != nil {
+			if errors.Is(err, auth.ErrIdentityTaken) { // dice cómo resolverlo
+				err = errString(textos.CuentasEntrarEnOtraCuenta.T(r.Context(), p.Label(), prof.Login))
+			}
 			s.finish(w, r, "/ajustes/seguridad", err, "")
 			return
 		}

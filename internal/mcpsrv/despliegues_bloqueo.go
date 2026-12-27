@@ -37,7 +37,7 @@ func (s *session) lockEnvironment(ctx context.Context, in lockEnvironmentInput) 
 	if err := s.post(ctx, path+"/lock", map[string]any{"reason": in.Reason}, nil); err != nil {
 		return "", err
 	}
-	return "Bloqueado: en ese entorno no empieza ningún despliegue, salvo la vuelta atrás. Desbloquéalo (unlock_environment) cuando termine lo que te hizo bloquearlo.", nil
+	return s.dice("Bloqueado: en ese entorno no empieza ningún despliegue, salvo la vuelta atrás. Desbloquéalo (unlock_environment) cuando termine lo que te hizo bloquearlo."), nil
 }
 
 func (s *session) unlockEnvironment(ctx context.Context, in rollbackInput) (string, error) {
@@ -48,5 +48,5 @@ func (s *session) unlockEnvironment(ctx context.Context, in rollbackInput) (stri
 	if err := s.post(ctx, path+"/unlock", nil, nil); err != nil {
 		return "", err
 	}
-	return "Desbloqueado.", nil
+	return s.dice("Desbloqueado."), nil
 }

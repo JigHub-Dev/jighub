@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/config"
+	"jighub/internal/db"
 	"jighub/internal/deps/osv"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
@@ -24,8 +26,9 @@ func newHealth(cfg config.Config, pool *pgxpool.Pool, q store.Querier, jd *jigd.
 	watched := os.Getenv("JIGHUB_ALERT_EMAIL") != ""
 	disk := func() (int, error) { return diskUsed(cfg.DataDir) }
 	v := &salud.Vigia{Pool: pool, Q: q, BaseURL: cfg.BaseURL, ColaViva: queueUp, Disco: disk, Memoria: salud.MemoriaLibre,
-		Certificado: salud.CertificadoDe(cfg.BaseURL), Vigilante: watched,
-		Jigd: func(ctx context.Context) error { return jd.Call(ctx, "ping", nil, nil) },
+		BaseSinSitio: db.DiskFullAt,
+		Certificado:  salud.CertificadoDe(cfg.BaseURL), Vigilante: watched,
+		Jigd: func(ctx context.Context) error { return jd.Call(ctx, "ping", nil, nil) }, Danado: jd.DamagedAt,
 		Respaldos: func(now time.Time) salud.Respaldo {
 			vm := web.ReadBackups(now)
 			return salud.Respaldo{Known: vm.Known, Last: vm.Last, Late: vm.Late, Failed: vm.Failed, RestoreFailed: vm.RestoreFailed,
@@ -38,6 +41,9 @@ func newHealth(cfg config.Config, pool *pgxpool.Pool, q store.Querier, jd *jigd.
 	if cfg.DiskFullFile != "" {
 		marca := filepath.Join(filepath.Dir(cfg.DiskFullFile), "jigd-sin-freno")
 		v.JigSinFreno = func() bool { _, err := os.Stat(marca); return err == nil }
+	}
+	if cfg.CodeSearch != "postgres" {
+		v.Buscador = jd.ServesCodeSearch
 	}
 	// Con tope de instalación el correo del disco lo manda internal/espacio, una vez y aunque no haya correo («Avisos»).
 	if srv.Space().Total > 0 && !watched {
@@ -67,6 +73,27 @@ func newHealth(cfg config.Config, pool *pgxpool.Pool, q store.Querier, jd *jigd.
 		v.Latido = salud.Latido(cfg.HeartbeatURL)
 	}
 	return v
+}
+
+// avisarBuscador deja en el registro que el motor no atiende la búsqueda que se le pide. Por red el motor comprueba los tokens
+// con las claves que publica jighub: hasta que atiende, no se sabe.
+func avisarBuscador(ctx context.Context, serves func(context.Context) (bool, error), every time.Duration) {
+	for {
+		probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+		ok, err := serves(probe)
+		cancel()
+		if err == nil {
+			if !ok {
+				slog.Warn("JIGHUB_CODE_SEARCH pide el buscador del motor y el motor no lo atiende: contesta PostgreSQL. Hace falta jighubd con JIGHUBD_CODE_SEARCH=true y JIGHUB_JIGD_URL; por JIGHUB_JIGD_SOCKET no se atiende") // idioma: no (registro)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
 }
 
 // diskUsed es el porcentaje ocupado del disco donde está path, como lo cuenta `df`.

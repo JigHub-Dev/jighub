@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -25,6 +26,13 @@ func (s *Server) withNav(r *http.Request, p store.Project) *http.Request {
 
 // navData son las cifras de las pestañas. Lo que no se puede leer no sale.
 func (s *Server) navData(ctx context.Context, p store.Project) map[string]string {
+	d := s.navStatus(ctx, p)
+	s.navCounts(ctx, p, d)
+	return d
+}
+
+// navStatus es lo de las pestañas que sale de jig.
+func (s *Server) navStatus(ctx context.Context, p store.Project) map[string]string {
 	d := map[string]string{}
 	if st, err := s.loadStatus(ctx, p); err == nil {
 		d["tronco"] = "@" + strconv.FormatUint(st.Tip, 10)
@@ -38,23 +46,32 @@ func (s *Server) navData(ctx context.Context, p store.Project) map[string]string
 	if s.codeIsFront(jigd.WithTrunk(ctx, ""), p) {
 		d["portada"] = "codigo"
 	}
-	if rows, err := s.q.CountIssues(ctx, p.ID); err == nil {
-		d["issues"] = "0"
-		for _, c := range rows {
-			if c.State == "open" {
-				d["issues"] = strconv.FormatInt(c.N, 10)
-			}
-		}
-	}
-	if rows, err := s.q.CountProposals(ctx, p.ID); err == nil {
-		d["propuestas"] = "0"
-		for _, c := range rows {
-			if c.State == "open" {
-				d["propuestas"] = strconv.FormatInt(c.N, 10)
-			}
-		}
-	}
 	return d
+}
+
+// navCounts pone en d las cifras que salen de la base.
+func (s *Server) navCounts(ctx context.Context, p store.Project, d map[string]string) {
+	_ = db.Juntas(ctx, func(ctx context.Context) error {
+		if rows, err := s.q.CountIssues(ctx, p.ID); err == nil {
+			d["issues"] = "0"
+			for _, c := range rows {
+				if c.State == "open" {
+					d["issues"] = strconv.FormatInt(c.N, 10)
+				}
+			}
+		}
+		return nil
+	}, func(ctx context.Context) error {
+		if rows, err := s.q.CountProposals(ctx, p.ID); err == nil {
+			d["propuestas"] = "0"
+			for _, c := range rows {
+				if c.State == "open" {
+					d["propuestas"] = strconv.FormatInt(c.N, 10)
+				}
+			}
+		}
+		return nil
+	})
 }
 
 // codeIsFront dice si la portada del proyecto es el código: no hay README en la raíz de la punta de `principal`. Se lee de la
@@ -159,7 +176,7 @@ func (s *Server) projectSwitcher(w http.ResponseWriter, r *http.Request) {
 // redNow dice si la última corrida que falló sigue valiendo: si el @verde de jig ya cubre su @N (se revirtió al culpable, o
 // era una corrida de búsqueda sobre un punto anterior), ese rojo es historia.
 func redNow(g community.Green, green uint64) bool {
-	return g.Known && !g.OK && uint64(g.Tip) > green
+	return g.Known && community.RedStands(g.OK, uint64(g.Tip), green)
 }
 
 // codeHealth es el estado de las pruebas que la página de Código dice junto al selector.

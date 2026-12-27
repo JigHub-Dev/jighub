@@ -228,7 +228,7 @@ func TestSubirOtraVezMandaLoNuevo(t *testing.T) {
 	contiene(t, j.corre(0, "subir", j.repo), "al día")
 	j.confirma("c.txt", "c\n", "tercera")
 	contiene(t, j.corre(0, "subir", j.repo, "--estado"), "faltan 1", "tercera", "jh subir ")
-	contiene(t, j.corre(0, "subir", j.repo), "1 confirmaciones nuevas")
+	contiene(t, j.corre(0, "subir", j.repo), "1 confirmación nueva")
 	j.mismoContenido()
 	contiene(t, j.corre(0, "subir", j.repo), "al día")
 }
@@ -250,7 +250,7 @@ func TestBajarSinReescribirYVolverASubir(t *testing.T) {
 	contiene(t, j.corre(0, "bajar", j.repo, "--git"), "al día")
 	contiene(t, j.corre(0, "subir", j.repo), "al día")
 	j.confirma("c.txt", "c\n", "después de bajar")
-	contiene(t, j.corre(0, "subir", j.repo), "1 confirmaciones nuevas")
+	contiene(t, j.corre(0, "subir", j.repo), "1 confirmación nueva")
 	j.mismoContenido()
 	contiene(t, j.corre(0, "subir", j.repo), "al día")
 }
@@ -389,7 +389,7 @@ func TestTopeDelTotalSoloSobreCambiosDeJighub(t *testing.T) {
 	j := nuevoJighubDePrueba(t)
 	j.topes = `,"max_upload_bytes":10`
 	j.confirma("c.txt", "c\n", "tercera")
-	contiene(t, j.corre(0, "subir", j.repo), "1 confirmaciones nuevas")
+	contiene(t, j.corre(0, "subir", j.repo), "1 confirmación nueva")
 	j.cambioEnJighub("web.txt", "w\n", "cambio de la web")
 	j.corre(0, "bajar", j.repo, "--git")
 	j.confirma("d.txt", "d\n", "cuarta")

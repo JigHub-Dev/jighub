@@ -42,7 +42,7 @@ func (p *peticion) encuesta(e *encuestaJSON) {
 	for _, o := range e.Options {
 		tuyo := ""
 		if o.Mine {
-			tuyo = " (tu voto)"
+			tuyo = p.tr(" (tu voto)")
 		}
 		p.di("  %d. %s: %d%s", o.Number, linea(o.Label), o.Votes, tuyo)
 	}

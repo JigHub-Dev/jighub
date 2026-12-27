@@ -176,7 +176,7 @@ func (p *peticion) agentes() error {
 			p.di("No hay agentes.")
 		}
 		for _, x := range d.Agents {
-			estado, uso := "", "sin usar"
+			estado, uso := "", p.tr("sin usar")
 			switch {
 			case x.Disabled:
 				estado = "desactivado"
@@ -186,7 +186,7 @@ func (p *peticion) agentes() error {
 					estado += " (" + linea(x.HaltReason) + ")"
 				}
 			case x.PausedAt != nil:
-				estado = "en pausa"
+				estado = p.tr("en pausa")
 			}
 			if x.LastUsedAt != nil {
 				uso = "usado " + fecha(*x.LastUsedAt)
@@ -196,7 +196,7 @@ func (p *peticion) agentes() error {
 				p.di("  frenado: %s", linea(l))
 			}
 			if c := x.LastChange; c != nil {
-				p.di("  último cambio: %s", partes(fmt.Sprintf("@%d en %s", c.Tx, linea(c.Project)), fecha(c.At)))
+				p.di("  último cambio: %s", partes(fmt.Sprintf(p.tr("@%d en %s"), c.Tx, linea(c.Project)), fecha(c.At)))
 			}
 			if x.Changes24h > 0 || x.Reverted24h > 0 || x.TokensToday > 0 {
 				p.di("  24 h: %d entrados, %d revertidos; tokens hoy: %d", x.Changes24h, x.Reverted24h, x.TokensToday)
@@ -205,7 +205,7 @@ func (p *peticion) agentes() error {
 				marca := ""
 				switch {
 				case w.NoSignal:
-					marca = "sin latido"
+					marca = p.tr("sin latido")
 				case w.Stalled:
 					marca = "atascado"
 				}
@@ -214,7 +214,7 @@ func (p *peticion) agentes() error {
 			for _, a := range x.Asking {
 				parada := ""
 				if a.Blocked {
-					parada = "(está parado)"
+					parada = p.tr("(está parado)")
 				}
 				p.di("  pregunta: %s", partes(linea(a.Project), linea(a.ID), parada, linea(a.Question)))
 				p.di("    la contesta una persona en %s", linea(a.URL))
@@ -227,7 +227,7 @@ func (p *peticion) agentes() error {
 			}
 			var llega []string
 			for _, a := range append(x.Organizations, x.Projects...) {
-				llega = append(llega, linea(a.Name)+" ("+enClaroRol(a.Role)+")")
+				llega = append(llega, linea(a.Name)+" ("+p.enClaroRol(a.Role)+")")
 			}
 			if len(llega) > 0 {
 				p.di("  llega a: %s", strings.Join(llega, ", "))
@@ -236,8 +236,8 @@ func (p *peticion) agentes() error {
 			for _, c := range []struct {
 				n   int
 				que string
-			}{{x.Pending.Issues, "issues asignados"}, {x.Pending.Queue, "tomados de la cola"}, {x.Pending.Proposals, "propuestas abiertas"},
-				{x.Pending.Reviews, "revisiones pedidas"}, {x.Pending.Questions, "preguntas sin contestar"}} {
+			}{{x.Pending.Issues, "issues asignados"}, {x.Pending.Queue, p.tr("tomados de la cola")}, {x.Pending.Proposals, "propuestas abiertas"},
+				{x.Pending.Reviews, "revisiones pedidas"}, {x.Pending.Questions, p.tr("preguntas sin contestar")}} {
 				if c.n > 0 {
 					falta = append(falta, fmt.Sprintf("%s: %d", c.que, c.n))
 				}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,7 +19,13 @@ var estadoDeshacer = map[string]string{
 var porqueDelPedido = map[string]string{"fixes": "lo arregla", "task": "su tarea de jig lo nombra", "redo": "deshecho", "auto": "de la misma conversación"}
 
 type pedidoRespuesta struct {
-	ID      string            `json:"id"`
+	ID     string `json:"id"`
+	Source struct {
+		Kind string `json:"kind"`
+		Ref  string `json:"ref"`
+	} `json:"source"`
+	Motive  string            `json:"motive"`
+	Omitted []uint64          `json:"omitted"`
 	State   string            `json:"state"`
 	Total   int               `json:"total"`
 	Undone  int               `json:"undone"`
@@ -52,19 +59,59 @@ type pedidoRespuesta struct {
 	} `json:"stopped"`
 }
 
+// origenPedido dice qué pedido es: «pedido #3», «tarea "…"».
+func origenPedido(kind, ref string) string {
+	switch kind {
+	case "issue":
+		return "pedido #" + linea(ref)
+	case "task":
+		return "tarea «" + linea(ref) + "»"
+	case "redo":
+		return "rehacer de " + linea(ref)
+	}
+	return "pedido " + linea(ref)
+}
+
+// atascados son los @N de la vista previa que no dejan confirmar: los que chocan y los que desde aquí no se revierten.
+func atascados(x pedidoRespuesta) []uint64 {
+	var out []uint64
+	for _, c := range x.Changes {
+		if c.State == "refused" || c.State == "revert" && len(c.Conflicts) > 0 {
+			out = append(out, c.Tx)
+		}
+	}
+	return out
+}
+
+// paraOmitir escribe los @N como los lee --omitir, sin espacios.
+func paraOmitir(txs []uint64) string {
+	out := make([]string, len(txs))
+	for i, tx := range txs {
+		out[i] = "@" + n10(tx)
+	}
+	return strings.Join(out, ",")
+}
+
 func (p *peticion) pintaPedido(x pedidoRespuesta) {
-	p.di("%s: %d cambios, %d deshechos, %d por deshacer.", estadoDeshacer[x.State], x.Total, x.Undone, x.Left)
+	p.di("%s. Cambios: %d, deshechos: %d, por deshacer: %d.", p.tr(estadoDeshacer[x.State]), x.Total, x.Undone, x.Left)
 	if x.Files > 0 {
 		p.di("Archivos que se tocan: %d.", x.Files)
 	}
 	if x.ID != "" {
-		p.di("id: %s", linea(x.ID))
+		p.di("id: %s (%s)", linea(x.ID), origenPedido(x.Source.Kind, x.Source.Ref))
 	}
 	if x.Stopped != nil {
-		p.di("Se paró en @%d: %s", x.Stopped.Tx, linea(x.Stopped.Why))
+		en := ""
+		if x.Stopped.Tx != 0 {
+			en = p.tr(" en @") + n10(x.Stopped.Tx)
+		}
+		p.di("Se paró%s: %s", en, linea(x.Stopped.Why))
+	}
+	if len(x.Omitted) > 0 {
+		p.di("Se dejan como están (--omitir): %s", paraOmitir(x.Omitted))
 	}
 	for _, c := range x.Changes {
-		if w := porqueDelPedido[x.Why[n10(c.Tx)]]; w != "" {
+		if w := p.tr(porqueDelPedido[x.Why[n10(c.Tx)]]); w != "" {
 			c.Motive += " (" + w + ")"
 		}
 		c.Later = nil // lo de otros va junto, abajo
@@ -74,15 +121,15 @@ func (p *peticion) pintaPedido(x pedidoRespuesta) {
 		for _, c := range x.Steps {
 			nuevo := ""
 			if c.NewTx != 0 {
-				nuevo = " revertido con @" + n10(c.NewTx)
+				nuevo = p.tr(" revertido con @") + n10(c.NewTx)
 			}
-			p.di("@%d [%s]%s", c.Tx, enClaro(c.State), nuevo)
+			p.di("@%d [%s]%s", c.Tx, p.enClaro(c.State), nuevo)
 		}
 	}
 	if len(x.Others) > 0 {
 		p.di("Cambios posteriores de otros en los mismos archivos (se conservan): %d", len(x.Others))
 		for _, l := range x.Others {
-			p.di("  @%d de %s: %s (%s)", l.Tx, linea(l.Agent), linea(l.Motive), linea(strings.Join(l.Paths, ", ")))
+			p.di("  @%d de %s: %s (%s)", l.Tx, linea(l.Agent), p.motivoCorto(l.Motive), linea(strings.Join(l.Paths, ", ")))
 		}
 	}
 	if len(x.Shared) > 0 {
@@ -126,9 +173,12 @@ func (p *peticion) pedidoCorre(base string, x pedidoRespuesta, datos []byte) err
 		p.pintaPedido(last)
 		switch last.State {
 		case "done":
-			p.di("Para devolver lo quitado: jh pedido rehacer … %s", linea(last.ID))
+			// Rehacer un rehacer no se puede: ahí no se ofrece.
+			if last.Source.Kind != "redo" {
+				p.di("Para devolver lo quitado: jh pedido rehacer %s %s", linea(p.args[0]), linea(last.ID))
+			}
 		case "stopped", "waiting":
-			p.di("No está hecho. Cuando se arregle lo que lo paró: jh pedido seguir … %s", linea(last.ID))
+			p.di("No está hecho. Cuando se arregle lo que lo paró: jh pedido seguir %s %s", linea(p.args[0]), linea(last.ID))
 		}
 	}); err != nil {
 		return err
@@ -139,8 +189,12 @@ func (p *peticion) pedidoCorre(base string, x pedidoRespuesta, datos []byte) err
 	return nil
 }
 
-// pedidoEnsayoOConfirmar es lo común de deshacer y rehacer.
-func (p *peticion) pedidoEnsayoOConfirmar(base, ruta string, cuerpo map[string]any, orden string) error {
+// pedidoEnsayoOConfirmar es lo común de deshacer y rehacer. orden es la orden sin --omitir; omit, lo que ya se deja fuera.
+func (p *peticion) pedidoEnsayoOConfirmar(base, ruta string, cuerpo map[string]any, orden string, omit []uint64) error {
+	completa := orden
+	if len(omit) > 0 {
+		completa += " --omitir " + paraOmitir(omit)
+	}
 	confirmar, motivo, visto := p.marcas["confirmar"], strings.TrimSpace(p.valores["motivo"]), strings.TrimSpace(p.valores["visto"])
 	if confirmar && (motivo == "" || visto == "") {
 		return uso("Con --confirmar van --motivo y --visto: corre antes la orden sin --confirmar y lee qué pasaría.")
@@ -165,6 +219,9 @@ func (p *peticion) pedidoEnsayoOConfirmar(base, ruta string, cuerpo map[string]a
 	}
 	return pintarRespuesta(p, datos, func(x pedidoRespuesta) {
 		p.pintaPedido(x)
+		if x.ID != "" {
+			p.di("Hay un deshacer a medias: para seguir con lo confirmado, jh pedido seguir %s %s. Confirmar esta vista lo retoma.", linea(p.args[0]), linea(x.ID))
+		}
 		frenados := 0
 		for _, c := range x.Changes {
 			frenados += c.MassDeleteFiles
@@ -172,10 +229,14 @@ func (p *peticion) pedidoEnsayoOConfirmar(base, ruta string, cuerpo map[string]a
 		switch {
 		case x.Blocker != "":
 			p.di("No se puede confirmar: %s", linea(x.Blocker))
+			// Dejar fuera lo que choca solo sirve si queda algo más que deshacer, y rehacer no deja nada fuera.
+			if stuck := atascados(x); len(stuck) > 0 && x.Left > len(stuck) && x.Source.Kind != "redo" {
+				p.di("Para verlo sin eso: %s --omitir %s", orden, paraOmitir(append(slices.Clone(omit), stuck...)))
+			}
 		case frenados > 0:
-			p.di("Borra %d archivos y jig lo frena por grande. Si es a propósito: %s --confirmar --motivo \"…\" --visto %s --borrado-masivo", frenados, orden, linea(x.Seen))
+			p.di("Borra %d archivos y jig lo frena por grande. Si es a propósito: %s --confirmar --motivo \"…\" --visto %s --borrado-masivo", frenados, completa, linea(x.Seen))
 		default:
-			p.di("Para confirmar: %s --confirmar --motivo \"…\" --visto %s", orden, linea(x.Seen))
+			p.di("Para confirmar: %s --confirmar --motivo \"…\" --visto %s", completa, linea(x.Seen))
 		}
 	})
 }
@@ -200,8 +261,8 @@ func (p *peticion) pedidoDeshacer() error {
 		}
 		cuerpo["issue"], orden = n, orden+" "+strconv.Itoa(n)
 	}
+	var omit []uint64
 	if fuera := p.valores["omitir"]; fuera != "" {
-		var omit []uint64
 		for _, f := range strings.FieldsFunc(fuera, func(r rune) bool { return r == ' ' || r == ',' }) {
 			n, err := strconv.ParseUint(strings.TrimPrefix(f, "@"), 10, 64)
 			if err != nil {
@@ -209,9 +270,9 @@ func (p *peticion) pedidoDeshacer() error {
 			}
 			omit = append(omit, n)
 		}
-		cuerpo["omit"], orden = omit, orden+" --omitir "+linea(fuera)
+		cuerpo["omit"] = omit
 	}
-	return p.pedidoEnsayoOConfirmar(base, base+"/undos", cuerpo, orden)
+	return p.pedidoEnsayoOConfirmar(base, base+"/undos", cuerpo, orden, omit)
 }
 
 func (p *peticion) pedidoRehacer() error {
@@ -220,7 +281,7 @@ func (p *peticion) pedidoRehacer() error {
 		return err
 	}
 	ruta := base + "/undos/" + url.PathEscape(p.args[1]) + "/redo"
-	return p.pedidoEnsayoOConfirmar(base, ruta, map[string]any{}, "jh pedido rehacer "+linea(p.args[0])+" "+linea(p.args[1]))
+	return p.pedidoEnsayoOConfirmar(base, ruta, map[string]any{}, "jh pedido rehacer "+linea(p.args[0])+" "+linea(p.args[1]), nil)
 }
 
 func (p *peticion) pedidoSeguir() error {
@@ -245,7 +306,12 @@ func (p *peticion) pedidoEstado() error {
 		if err != nil {
 			return err
 		}
-		return pintarRespuesta(p, datos, p.pintaPedido)
+		return pintarRespuesta(p, datos, func(x pedidoRespuesta) {
+			p.pintaPedido(x)
+			if x.State == "stopped" || x.State == "waiting" {
+				p.di("Cuando se arregle lo que lo paró: jh pedido seguir %s %s", linea(p.args[0]), linea(x.ID))
+			}
+		})
 	}
 	datos, err := p.api(http.MethodGet, base+"/undos", nil, nil)
 	if err != nil {
@@ -255,7 +321,7 @@ func (p *peticion) pedidoEstado() error {
 		Undos []pedidoRespuesta `json:"undos"`
 	}) {
 		for _, u := range x.Undos {
-			p.di("%s  %s: %d de %d deshechos", linea(u.ID), estadoDeshacer[u.State], u.Undone, u.Total)
+			p.di("%s  %s: %d de %d deshechos, %s: %s", linea(u.ID), p.tr(estadoDeshacer[u.State]), u.Undone, u.Total, origenPedido(u.Source.Kind, u.Source.Ref), p.motivoCorto(u.Motive))
 		}
 		if len(x.Undos) == 0 {
 			p.di("No se ha deshecho ningún pedido.")

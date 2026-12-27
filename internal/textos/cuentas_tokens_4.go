@@ -130,7 +130,7 @@ var (
 	CuentasTokensTodosHooks     = t("← All webhooks", "← Todos los webhooks")
 	CuentasTokensSecretoFirma   = t("Signing secret", "Secreto de firma")
 	CuentasTokensSecretoGuarda  = t("Save it on your server to verify the Jighub-Signature header. This is the only time it’s shown; a previous one, if there was one, keeps signing deliveries for 24 hours.", "Guárdalo en tu servidor para verificar la cabecera Jighub-Signature. Es la única vez que se muestra; uno anterior, si lo había, sigue firmando las entregas durante 24 horas.")
-	CuentasTokensPausadoPorQue  = idioma.Nuevo1[string]("Paused: %s Fix the destination and resume it; nothing is sent in the meantime.", "Pausado: %s Arregla el destino y reanúdalo; no se envía nada mientras tanto.")
+	CuentasTokensPausadoPorQue  = idioma.Nuevo1[string]("Paused: %s Fix the destination and resume it. Nothing is sent in the meantime, and what happens meanwhile is not kept to be resent.", "Pausado: %s Arregla el destino y reanúdalo. Mientras tanto no se envía nada, y lo que pase no se guarda para reenviarlo.")
 	CuentasTokensReanudar       = t("Resume", "Reanudar")
 	CuentasTokensSecretoFin     = idioma.Nuevo1[string]("secret …%s", "secreto …%s")
 	CuentasTokensFallos         = idioma.Nuevo2[int, int]("%d of %d failures in a row", "%d de %d fallos seguidos")

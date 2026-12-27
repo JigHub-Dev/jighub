@@ -39,9 +39,9 @@ func (p *peticion) apartada(c apartadaJSON) {
 	if c.Responsible != "" {
 		by += " (responde @" + linea(c.Responsible) + ")"
 	}
-	until := "hasta " + c.ExpiresAt.UTC().Format("2006-01-02 15:04") + " UTC si no avanza"
+	until := "hasta " + c.ExpiresAt.UTC().Format("2006-01-02 15:04") + p.tr(" UTC si no avanza")
 	if c.InProposal {
-		until = "con propuesta abierta"
+		until = p.tr("con propuesta abierta")
 	}
 	p.di("%s/%s#%d  %s", linea(c.Org), linea(c.Project), c.Number, linea(c.Title))
 	p.di("  la lleva %s, %s", by, until)

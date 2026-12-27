@@ -29,7 +29,7 @@ templ LabelMergeView(vm LabelMergeVM) {
 							<label for="fusion-en">{ textos.IssuesIEtqFusionarEn.T(ctx) }</label>
 							<select class="entrada" id="fusion-en" name="en" required>
 								for _, l := range vm.Targets {
-									<option value={ l.ID.String() }>{ l.Name }</option>
+									<option value={ l.ID.String() }>{ textos.NombreEtiqueta(ctx, l.Name) }</option>
 								}
 							</select>
 						</div>

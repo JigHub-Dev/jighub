@@ -52,9 +52,9 @@ type ensayoParche struct {
 }
 
 func (p *peticion) ensayoDeParche(x escrito) {
-	como := "entraría directo al tronco"
+	como := p.tr("entraría directo al tronco")
 	if x.Via != "land" {
-		como = "quedaría como propuesta"
+		como = p.tr("quedaría como propuesta")
 	}
 	p.di("No se escribió nada. Sobre @%d: %s.", x.BaseTx, como)
 	for _, f := range x.Preview {

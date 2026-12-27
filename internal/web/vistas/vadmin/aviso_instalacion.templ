@@ -40,6 +40,7 @@ templ AdminAnnouncementPage(vm AnnouncementAdminVM) {
 				<p class="mut">{ textos.OrgBLoVeCualquiera.T(ctx) }</p>
 				<p class="mut">{ textos.OrgBPuedeCerrarlo.T(ctx) }</p>
 				<form class="form" method="post" action={ templ.SafeURL(vbase.AnnounceAdminPath) }>
+					<button type="submit" disabled hidden></button>
 					@ui.TextArea(ui.FieldProps{ID: "texto", Label: textos.OrgBAviso.T(ctx), Rows: 3, Required: true, Value: vm.Text, Hint: textos.OrgBAvisoPista.T(ctx, idioma.Numero(ctx, aviso.MaxText))})
 					@ui.TextInput(ui.FieldProps{ID: "desde", Label: textos.OrgBDesde.T(ctx), Type: "datetime-local", Optional: true, Value: vm.Starts, Hint: textos.OrgBDesdePista.T(ctx)})
 					@ui.TextInput(ui.FieldProps{ID: "hasta", Label: textos.OrgBHasta.T(ctx), Type: "datetime-local", Required: true, Value: vm.Ends, Hint: textos.OrgBHoraUTC.T(ctx)})

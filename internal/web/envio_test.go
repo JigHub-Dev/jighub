@@ -40,6 +40,34 @@ func TestUnEnvioRechazadoNoRedirigeAHtmx(t *testing.T) {
 	}
 }
 
+// htmx no pinta un 400: un formulario devuelto con su motivo tiene que salir como 422 para que se vea.
+func TestElFormularioRechazadoSeVeConHtmx(t *testing.T) {
+	for _, c := range []struct {
+		name, method, header string
+		notice               string
+		status, want         int
+	}{
+		{"envío", http.MethodPost, "HX-Request", "", 400, 422},
+		{"conflicto", http.MethodPost, "HX-Request", "", 409, 422},
+		{"formulario de consulta", http.MethodGet, "HX-Boosted", "", 400, 422},
+		{"sin htmx", http.MethodPost, "", "", 400, 400},
+		{"página de error", http.MethodPost, "HX-Request", "motivo", 400, 400},
+		{"sin permiso", http.MethodPost, "HX-Request", "", 403, 403},
+	} {
+		r := httptest.NewRequest(c.method, "http://localhost:8080/x", nil)
+		if c.header != "" {
+			r.Header.Set(c.header, "true")
+		}
+		h := http.Header{}
+		if c.notice != "" {
+			h.Set(noticeHeader, c.notice)
+		}
+		if got := seMuestra(h, r, c.status); got != c.want {
+			t.Errorf("%s: %d, quería %d", c.name, got, c.want)
+		}
+	}
+}
+
 func TestSoloLosRechazosSeRetienen(t *testing.T) {
 	s := &Server{}
 	for code, want := range map[string]int{"vacio": 400, "nopuedes": 400, "no-guardado": 400, "guardado": 303, "prop-pendiente": 303} {

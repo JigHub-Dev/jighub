@@ -55,5 +55,5 @@ func (s *session) forgetImportLeftover(ctx context.Context, in forgetImportLefto
 	if err := s.call(ctx, http.MethodDelete, "/api/v1/instance/import-leftovers/"+url.PathEscape(in.ID), nil, &out); err != nil {
 		return "", err
 	}
-	return "Apunte quitado. En jig no se ha borrado nada de «" + out.JigProject + "».", nil
+	return s.dice("Apunte quitado. En jig no se ha borrado nada de «") + out.JigProject + "».", nil
 }

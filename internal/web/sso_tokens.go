@@ -16,7 +16,6 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
-	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -31,11 +30,11 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/autorizaciones", s.acct(s.ssoTokenAuthorize))
 		g.HandleFunc("POST /orgs/{org}/autorizaciones/retirar", s.acct(s.ssoTokenWithdraw))
 	})
-	vbase.AuditLabels[audit.SSOTokenAuthorized] = textos.CuentasEmpresaTokSSOAuditAutorizo.En(idioma.ES)
-	vbase.AuditLabels[audit.SSOTokenWithdrawn] = textos.CuentasEmpresaTokSSOAuditRetiro.En(idioma.ES)
-	vbase.AuditLabels[audit.SSOTokenAnnulled] = textos.CuentasEmpresaTokSSOAuditAnulada.En(idioma.ES)
-	vbase.AuditLabels[audit.SSOTokenRequired] = textos.CuentasEmpresaTokSSOAuditNecesitan.En(idioma.ES)
-	vbase.AuditLabels[audit.SSOTokenRejected] = textos.CuentasEmpresaTokSSOAuditRechazado.En(idioma.ES)
+	vbase.AuditText(audit.SSOTokenAuthorized, textos.CuentasEmpresaTokSSOAuditAutorizo)
+	vbase.AuditText(audit.SSOTokenWithdrawn, textos.CuentasEmpresaTokSSOAuditRetiro)
+	vbase.AuditText(audit.SSOTokenAnnulled, textos.CuentasEmpresaTokSSOAuditAnulada)
+	vbase.AuditText(audit.SSOTokenRequired, textos.CuentasEmpresaTokSSOAuditNecesitan)
+	vbase.AuditText(audit.SSOTokenRejected, textos.CuentasEmpresaTokSSOAuditRechazado)
 }
 
 // ssoCredentials son las credenciales vivas que actúan por la persona: las suyas y las de sus agentes.

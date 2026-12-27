@@ -14,6 +14,13 @@ func modLabel(ctx context.Context, n int) string {
 	return textos.ComunidadGenteModeracion.T(ctx)
 }
 
+func moderationLabel(ctx context.Context, vm CommunityVM) string {
+	if vm.ReportsUnread {
+		return textos.ErrAModeracionSinLeer.T(ctx)
+	}
+	return modLabel(ctx, vm.OpenReports)
+}
+
 templ CommunityPageView(vm CommunityVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
 		<div class="pagina">
@@ -25,7 +32,7 @@ templ CommunityPageView(vm CommunityVM) {
 				</div>
 				<div class="pagina-acciones">
 					if vm.CanModerate {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: modLabel(ctx, vm.OpenReports), Href: vm.Ref.Base() + "/moderacion", Icon: "shield-check"})
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: moderationLabel(ctx, vm), Href: vm.Ref.Base() + "/moderacion", Icon: "shield-check"})
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteEsperanRespuesta.T(ctx), Href: vm.Ref.Base() + "/esperan", Icon: "message-square"})
 					}
 					if vm.User != nil {
@@ -46,11 +53,13 @@ templ CommunityPageView(vm CommunityVM) {
 				<h2 id="std-t">{ textos.ComunidadGenteEstandares.T(ctx) }</h2>
 				<p class="mut">
 					{ textos.ComunidadGenteEstandaresIntro.T(ctx) }
-					if vm.ShowSummary && !vm.PathsPending {
+					if vm.ShowSummary && !vm.PathsPending && !vm.FilesUnread {
 						<b>{ textos.ComunidadGenteEstandaresCumple.T(ctx, vbase.ItoaC(vm.StdDone), vbase.ItoaC(vm.StdTotal)) }</b> { textos.ComunidadGenteEstandaresSoloTu.T(ctx) }
 					}
 				</p>
-				if vm.PathsPending {
+				if vm.FilesUnread {
+					@ui.Flash("aviso", textos.ErrAArchivosSinLeer.T(ctx))
+				} else if vm.PathsPending {
 					@ui.Flash("aviso", textos.ComunidadGenteIndiceArmando.T(ctx))
 				}
 				<ul class="filas std-lista" role="list">
@@ -82,6 +91,8 @@ templ CommunityPageView(vm CommunityVM) {
 									} else {
 										<span>{ textos.ComunidadGenteHecho.T(ctx) }</span>
 									}
+								} else if vm.FilesUnread {
+									@ui.Pill("neutro", textos.ErrASinLeer.T(ctx))
 								} else if vm.PathsPending {
 									@ui.Pill("neutro", textos.ComunidadGenteComprobando.T(ctx))
 								} else {
@@ -131,10 +142,13 @@ templ CommunityPageView(vm CommunityVM) {
 					if vm.ProfileHref != "" {
 						{ textos.ComunidadGenteArchivosSeToman.T(ctx) } <a class="mono" href={ templ.SafeURL(vm.ProfileHref) }>{ vm.ProfileName }</a>{ textos.ComunidadGenteSinCopiarse.T(ctx) }
 					}
-					if vm.Missing > 0 && !vm.PathsPending {
+					if vm.Missing > 0 && !vm.PathsPending && !vm.FilesUnread {
 						{ textos.ComunidadGenteFaltan.T(ctx, vm.Missing) }
 					}
 				</p>
+				if vm.FilesUnread && len(vm.Files) == 0 {
+					<p class="mut">{ textos.ErrAGenteSinLeer.T(ctx) }</p>
+				}
 				<ul class="filas" role="list">
 					for _, f := range vm.Files {
 						<li class="fila">
@@ -161,6 +175,8 @@ templ CommunityPageView(vm CommunityVM) {
 										<span>{ textos.ComunidadGenteHeredadoDe.T(ctx) } <a href={ templ.SafeURL(f.FromHref) } class="mono">{ f.From }</a></span>
 									}
 									<a href={ templ.SafeURL(f.Raw) } class="mono">{ textos.ComunidadGenteVerArchivo.T(ctx) }</a>
+								} else if vm.FilesUnread {
+									@ui.Pill("neutro", textos.ErrASinLeer.T(ctx))
 								} else if vm.PathsPending {
 									@ui.Pill("neutro", textos.ComunidadGenteComprobando.T(ctx))
 								} else {
@@ -175,22 +191,44 @@ templ CommunityPageView(vm CommunityVM) {
 			if vm.AgentFilter.On || vbase.HasAgent(vm.Stargazers) || vbase.HasAgent(vm.Watching) {
 				@vbase.AgentFilterChip(vm.AgentFilter)
 			}
+			if vm.countsUnread() {
+				@ui.Flash("aviso", textos.ErroresR2Cifras.T(ctx))
+			}
 			<div class="perfil-cols">
 				<section class="seccion" aria-labelledby="est-t">
-					<h2 id="est-t">{ textos.ComunidadGenteEstrellas.T(ctx) } <span class="mut">{ vbase.ItoaC(vm.Stars) }</span></h2>
-					@peopleList(vm.Stargazers, vbase.EmptyPeople(ctx, vm.Stars, vm.AgentFilter.On, textos.ComunidadGenteNadieDestaco.T(ctx)))
+					<h2 id="est-t">{ textos.ComunidadGenteEstrellas.T(ctx) } @communityCount(vm, vm.Stars)</h2>
+					if vm.StarsUnread {
+						<p class="mut">{ textos.ErrAGenteSinLeer.T(ctx) }</p>
+					} else {
+						@peopleList(vm.Stargazers, vbase.EmptyPeople(ctx, vm.Stars, vm.AgentFilter.On, textos.ComunidadGenteNadieDestaco.T(ctx)))
+					}
 				</section>
 				<section class="seccion" aria-labelledby="obs-t">
-					<h2 id="obs-t">{ textos.ComunidadGenteObservadores.T(ctx) } <span class="mut">{ vbase.ItoaC(vm.Watchers) }</span></h2>
-					@peopleList(vm.Watching, vbase.EmptyPeople(ctx, vm.Watchers, vm.AgentFilter.On, textos.ComunidadGenteNadieObserva.T(ctx)))
+					<h2 id="obs-t">{ textos.ComunidadGenteObservadores.T(ctx) } @communityCount(vm, vm.Watchers)</h2>
+					if vm.WatchingUnread {
+						<p class="mut">{ textos.ErrAGenteSinLeer.T(ctx) }</p>
+					} else {
+						@peopleList(vm.Watching, vbase.EmptyPeople(ctx, vm.Watchers, vm.AgentFilter.On, textos.ComunidadGenteNadieObserva.T(ctx)))
+					}
 				</section>
 			</div>
 			<section class="seccion" aria-labelledby="der-t">
-				<h2 id="der-t">{ textos.ComunidadGenteDerivados.T(ctx) } <span class="mut">{ vbase.ItoaC(vm.Forks) }</span></h2>
+				<h2 id="der-t">{ textos.ComunidadGenteDerivados.T(ctx) } @communityCount(vm, vm.Forks)</h2>
 				<p class="mut">{ textos.ComunidadGenteDerivadoAyuda.T(ctx) }</p>
 				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteVerDerivados.T(ctx), Href: vm.Ref.Base() + "/derivados", Icon: "git-fork"})
 			</section>
 		</div>
+	}
+}
+
+func (vm CommunityVM) countsUnread() bool {
+	return vm.Social != nil && vm.Social.CountsUnread
+}
+
+// communityCount es la cifra de un apartado; si no se pudo leer, el título va sin número.
+templ communityCount(vm CommunityVM, n int) {
+	if !vm.countsUnread() {
+		<span class="mut">{ vbase.ItoaC(n) }</span>
 	}
 }
 

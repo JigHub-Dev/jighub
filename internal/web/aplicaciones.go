@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
@@ -61,17 +63,17 @@ func init() {
 		g.HandleFunc("POST /admin/aplicaciones/{id}/rechazar", s.adminOnly(s.adminAppReject))
 		g.HandleFunc("POST /admin/aplicaciones/{id}/restaurar", s.adminOnly(s.adminAppRestore))
 	})
-	for k, v := range map[string]string{
-		audit.AppListingSubmitted: textos.CuentasOauthAuditPidioPublicar.En(idioma.ES),
-		audit.AppListingApproved:  textos.CuentasOauthAuditAproboFicha.En(idioma.ES),
-		audit.AppListingRejected:  textos.CuentasOauthAuditRechazoFicha.En(idioma.ES),
-		audit.AppListingHidden:    textos.CuentasOauthAuditSacoDelDirectorio.En(idioma.ES),
-		audit.AppWithdrawn:        textos.CuentasOauthAuditRetiroDeInstalacion.En(idioma.ES),
-		audit.AppRestored:         textos.CuentasOauthAuditLevantoRetirada.En(idioma.ES),
-		audit.AppInstalled:        textos.CuentasOauthAuditInstalo.En(idioma.ES),
-		audit.AppUninstalled:      textos.CuentasOauthAuditQuito.En(idioma.ES),
+	for k, v := range map[string]idioma.Texto{
+		audit.AppListingSubmitted: textos.CuentasOauthAuditPidioPublicar,
+		audit.AppListingApproved:  textos.CuentasOauthAuditAproboFicha,
+		audit.AppListingRejected:  textos.CuentasOauthAuditRechazoFicha,
+		audit.AppListingHidden:    textos.CuentasOauthAuditSacoDelDirectorio,
+		audit.AppWithdrawn:        textos.CuentasOauthAuditRetiroDeInstalacion,
+		audit.AppRestored:         textos.CuentasOauthAuditLevantoRetirada,
+		audit.AppInstalled:        textos.CuentasOauthAuditInstalo,
+		audit.AppUninstalled:      textos.CuentasOauthAuditQuito,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 
@@ -247,8 +249,13 @@ func (s *Server) ownedOrgs(r *http.Request, actor authz.Actor) ([]vcuentas.Insta
 
 func (s *Server) installVM(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, orgSlug string) (vcuentas.InstallVM, bool) {
 	card, err := s.oauth.Card(r.Context(), r.PathValue("client"))
-	if err != nil {
+	switch {
+	case accounts.KindOf(err) == accounts.KindNotFound:
 		s.notFound(w, r)
+		return vcuentas.InstallVM{}, false
+	case err != nil:
+		s.logErr(r, err)
+		s.fail(w, r, http.StatusInternalServerError, textos.ErroresR2Aplicacion.T(r.Context()), textos.ErroresR2Recarga.T(r.Context()))
 		return vcuentas.InstallVM{}, false
 	}
 	orgs, err := s.ownedOrgs(r, c.Actor)
@@ -271,10 +278,18 @@ func (s *Server) installVM(w http.ResponseWriter, r *http.Request, u store.User,
 		s.notFound(w, r)
 		return vcuentas.InstallVM{}, false
 	}
-	projects, _ := s.projectOpts(r, u)
+	projects, ok := s.projectChoices(w, r, u)
+	if !ok {
+		return vcuentas.InstallVM{}, false
+	}
 	for _, p := range projects {
 		if vm.Org != nil {
 			row, err := s.q.GetProjectByID(r.Context(), p.ID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) && r.Method == http.MethodGet {
+				s.logErr(r, err)
+				s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerProyectos.T(ctx), textos.ErroresR2Recarga.T(ctx))
+				return vcuentas.InstallVM{}, false
+			}
 			if err != nil || row.OrgID != vm.Org.ID {
 				continue
 			}

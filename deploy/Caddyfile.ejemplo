@@ -1,6 +1,20 @@
 # Proxy con TLS (Caddy) para jighub y jigd en el mismo servidor y bajo el mismo nombre, como pide `jig clone`.
 # Cambia jighub.ejemplo.com por el tuyo. Copia todo lo demás tal cual: a jigd solo llegan las operaciones de la lista.
 # Con un certificado de tu propia autoridad, añade dentro `tls <certificado> <clave>` y entra con `jig login … --ca <pem>`.
+# Cuando algo falla, Caddy anota la petición: este filtro tapa los mismos valores que jighub tapa en su registro.
+{
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(?i)((?:/|%(?:25)*2f)invitacion(?:/|%(?:25)*2f)+|(?:[?&]|%(?:25)*(?:3f|26))(?:t|token|access_token|clave|invitacion|code|state|codigo|user_code|secret|pase|k)(?:=|%(?:25)*3d)|jh_(?:pat|agt|oat|ort|oac|ocs|scim|inv|dvc)_)[^?#&]+" "${1}***"
+				request>headers>Referer delete
+				request>headers>Hx-Current-Url delete
+			}
+		}
+	}
+}
+
 jighub.ejemplo.com {
 	@abierto {
 		method GET

@@ -22,9 +22,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/idioma"
 	"jighub/internal/netguard"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 // Cabeceras de cada entrega.
@@ -115,6 +117,54 @@ func Backoff(failed int) time.Duration {
 	return d
 }
 
+// nextWait es cuánto esperar tras fallar el intento `attempt` de `tries`, habiendo esperado ya `spent`: su escalón, o lo que
+// pidió el destino (`asked`) si es más, hasta el escalón más largo. La vida de la entrega, la suma de los escalones, no se
+// alarga: lo esperado de más se descuenta de las esperas que siguen, así que ningún intento sale antes que sin pedirlo. Cero:
+// ya no queda plazo para otro.
+func nextWait(spent time.Duration, attempt, tries int, asked time.Duration) time.Duration {
+	var life time.Duration
+	for i := 1; i < tries; i++ {
+		life += Backoff(i)
+	}
+	wait := min(max(Backoff(attempt), min(asked, Backoff(tries-1))), life-spent)
+	if wait < Backoff(1) {
+		return 0
+	}
+	return wait
+}
+
+// paced es un intento tal como se guarda: con los segundos que se esperan tras él cuando no son los de su escalón.
+type paced struct {
+	Attempt
+	Wait int `json:"wait,omitempty"`
+}
+
+// waited es lo que se espera entre el primer intento y el que sigue al número `attempts`.
+func waited(log []paced, attempts int) (total, last time.Duration) {
+	for n := 1; n <= attempts; n++ {
+		last = Backoff(n)
+		for _, a := range log {
+			if a.N == n && a.Wait > 0 {
+				last = time.Duration(a.Wait) * time.Second
+			}
+		}
+		total += last
+	}
+	return total, last
+}
+
+// retryAfter es lo que pide la cabecera Retry-After, en segundos o como fecha HTTP. Cero si falta, ya pasó o no se entiende.
+func retryAfter(header string, now time.Time) time.Duration {
+	header = strings.TrimSpace(header)
+	if n, err := strconv.ParseUint(header, 10, 64); err == nil {
+		return time.Duration(min(n, 1<<30)) * time.Second
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		return (max(at.Sub(now), 0) + time.Second - 1).Truncate(time.Second)
+	}
+	return 0
+}
+
 // deliverClient es el cliente HTTP de las entregas: el común de salida (netguard), sin seguir redirecciones.
 type deliverClient struct {
 	http         *http.Client
@@ -154,12 +204,12 @@ type Result struct {
 	Retry     bool // volver a intentar más tarde
 	Status    int
 	Err       string
-	After     time.Duration // espera mínima que pidió el destino antes de reintentar (429)
+	After     time.Duration // espera hasta el reintento cuando no es la de su escalón (nextWait); cero: la del escalón
 }
 
-// Deliver hace un intento de entrega. `attempt` es el número de este intento (desde 1) y `max` el último permitido. Cuando el
+// Deliver hace un intento de entrega. `attempt` es el número de este intento (desde 1) y `tries` el último permitido. Cuando el
 // intento falla y no quedan más, cuenta el fallo del webhook y lo pausa al llegar a MaxFailures.
-func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (Result, error) {
+func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, tries int) (Result, error) {
 	d, err := s.q.GetDelivery(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Result{}, nil
@@ -177,7 +227,10 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	}
 	// Un reenvío manual sale aunque el webhook esté pausado; lo automático no.
 	if d.RedeliveryOf == nil && d.EventType != Ping && (!w.Active || w.PausedAt.Valid) {
-		s.record(ctx, d.ID, "failed", 0, "el webhook estaba pausado", "", 0, attempt) // idioma: no
+		// No hubo intento que anotar: lo que contestó el receptor antes, y su código, se quedan.
+		if err := s.q.FailDelivery(ctx, store.FailDeliveryParams{ID: d.ID, Error: "el webhook estaba pausado"}); err != nil { // idioma: no
+			return Result{Retry: true}, err
+		}
 		return Result{}, nil
 	}
 	// El agente que creó o redirigió el webhook pudo perder el acceso, o el proyecto volverse privado, mientras esto esperaba.
@@ -256,7 +309,7 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	}
 	if err := s.client.checkURL(address); err != nil {
 		s.record(ctx, d.ID, "failed", 0, "la dirección ya no es válida: "+err.Error(), "", 0, attempt) // idioma: no
-		s.fail(ctx, w, pausedAddressMsg, true)
+		s.fail(ctx, w, pausedAddressMsg, "", true)
 		return Result{}, nil
 	}
 
@@ -285,15 +338,15 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 			err = ue.Err // sin la dirección, que puede llevar un secreto en la ruta
 		}
 		slog.Info("webhooks: la entrega no salió", "entrega", d.ID, "error", scrub(err.Error(), address, token))
-		s.keepHeaders(ctx, d.ID, Headers{Request: sentHeaders(req.Header)})
-		return s.afterFailure(ctx, w, d, attempt, max, 0, msg, "", ms), nil
+		s.keepHeaders(ctx, d.ID, Headers{Request: sentWith(req.Header, len(body))})
+		return s.afterFailure(ctx, w, d, attempt, tries, 0, msg, "", ms, 0), nil
 	}
 	defer resp.Body.Close()
 	var previous string
 	if len(w.PreviousSecretSealed) > 0 {
 		previous, _ = open(s.master, w.PreviousSecretSealed)
 	}
-	s.keepHeaders(ctx, d.ID, Headers{Request: sentHeaders(req.Header), Response: replyHeaders(resp.Header, address, token, sec, previous)})
+	s.keepHeaders(ctx, d.ID, Headers{Request: sentWith(req.Header, len(body)), Response: replyHeaders(resp.Header, address, token, sec, previous)})
 	// Se lee de más para que el corte no deje media dirección sin tapar.
 	excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, int64(excerptMaxBytes+3*len(address))))
 	var after time.Duration
@@ -315,38 +368,48 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, attempt, max int) (
 	msg := "respondió " + strconv.Itoa(resp.StatusCode) // idioma: no
 	if resp.StatusCode == http.StatusGone {
 		s.record(ctx, d.ID, "failed", resp.StatusCode, msg, ex, ms, attempt)
-		s.fail(ctx, w, pausedGoneMsg, true)
+		s.fail(ctx, w, pausedGoneMsg, "", true)
 		return Result{Status: resp.StatusCode, Err: msg}, nil
 	}
-	res := s.afterFailure(ctx, w, d, attempt, max, resp.StatusCode, msg, ex, ms)
-	if resp.StatusCode == http.StatusTooManyRequests {
-		res.After = after
+	var asked time.Duration
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+		asked = max(after, retryAfter(resp.Header.Get("Retry-After"), s.now()))
 	}
-	return res, nil
+	return s.afterFailure(ctx, w, d, attempt, tries, resp.StatusCode, msg, ex, ms, asked), nil
 }
 
-func (s *Service) afterFailure(ctx context.Context, w store.Webhook, d store.WebhookDelivery, attempt, max, status int, msg, excerpt string, ms int) Result {
-	last := attempt >= max
+func (s *Service) afterFailure(ctx context.Context, w store.Webhook, d store.WebhookDelivery, attempt, tries, status int, msg, excerpt string, ms int, asked time.Duration) Result {
+	var wait, other time.Duration // other: la espera, si no es la del escalón
+	if attempt < tries {
+		var log []paced
+		_ = json.Unmarshal(d.AttemptLog, &log)
+		spent, _ := waited(log, attempt-1)
+		if wait = nextWait(spent, attempt, tries, asked); wait != Backoff(attempt) {
+			other = wait
+		}
+	}
+	last := wait == 0
 	state := "pending"
 	if last {
 		state = "failed"
 	}
-	s.record(ctx, d.ID, state, status, msg, excerpt, ms, attempt)
+	s.recordWait(ctx, d.ID, state, status, msg, excerpt, ms, attempt, other)
 	if last {
-		s.fail(ctx, w, "", false)
+		s.fail(ctx, w, "", msg, false)
 	}
-	return Result{Retry: !last, Status: status, Err: msg}
+	return Result{Retry: !last, Status: status, Err: msg, After: other}
 }
 
-// fail cuenta una entrega agotada y pausa el webhook al llegar al tope (o de inmediato con `now`).
-func (s *Service) fail(ctx context.Context, w store.Webhook, reason string, now bool) {
+// fail cuenta una entrega agotada y pausa el webhook al llegar al tope (o de inmediato con `now`). Sin reason, el motivo
+// dice cuántas fueron y la causa de esta, `last`.
+func (s *Service) fail(ctx context.Context, w store.Webhook, reason, last string, now bool) {
 	n, err := s.q.BumpWebhookFailures(ctx, w.ID)
 	if err != nil {
 		return
 	}
 	if now || int(n) >= MaxFailures {
 		if reason == "" {
-			reason = fmt.Sprintf("%d entregas seguidas fallaron.", n)
+			reason = pauseText(int(n), last)
 		}
 		// Varias entregas pueden agotarse a la vez: avisa solo quien de verdad lo pausó.
 		if paused, err := s.q.PauseWebhook(ctx, store.PauseWebhookParams{ID: w.ID, PausedReason: reason}); err == nil && paused > 0 {
@@ -357,7 +420,11 @@ func (s *Service) fail(ctx context.Context, w store.Webhook, reason string, now 
 }
 
 func (s *Service) record(ctx context.Context, id uuid.UUID, state string, status int, errMsg, excerpt string, ms, attempt int) {
-	entry, _ := json.Marshal([]Attempt{{N: attempt, At: s.now().UTC(), Status: status, Ms: ms, Error: errMsg}})
+	s.recordWait(ctx, id, state, status, errMsg, excerpt, ms, attempt, 0)
+}
+
+func (s *Service) recordWait(ctx context.Context, id uuid.UUID, state string, status int, errMsg, excerpt string, ms, attempt int, wait time.Duration) {
+	entry, _ := json.Marshal([]paced{{Attempt: Attempt{N: attempt, At: s.now().UTC(), Status: status, Ms: ms, Error: errMsg}, Wait: int(wait / time.Second)}})
 	p := store.RecordDeliveryAttemptParams{ID: id, State: state, Error: errMsg, ResponseExcerpt: excerpt, Entry: entry}
 	if status > 0 {
 		v := int32(status)
@@ -371,14 +438,15 @@ func (s *Service) record(ctx context.Context, id uuid.UUID, state string, status
 }
 
 // Lo que ve la persona cuando la petición no sale. Son textos fijos: el error de red lleva direcciones internas y del
-// resolutor. Un nombre que no existe y uno que apunta a una red interna se dicen igual.
-const (
-	errAddress = "no se pudo usar la dirección: el nombre no existe o apunta a una red que no se permite" // idioma: no
-	errTimeout = "no respondió a tiempo (10 s)"                                                           // idioma: no
-	errTLS     = "falló la conexión segura (certificado o TLS)"                                           // idioma: no
-	errConnect = "no se pudo conectar con el destino"                                                     // idioma: no
-	errCut     = "la conexión se cortó antes de recibir la respuesta"                                     // idioma: no
-	errOther   = "no se pudo completar la petición"                                                       // idioma: no
+// resolutor. Un nombre que no existe y uno que apunta a una red interna se dicen igual. Se guardan en español; Explain los
+// pone en el idioma de quien lee.
+var (
+	errAddress = textos.WebhookCausaDireccion.En(idioma.ES)
+	errTimeout = textos.WebhookCausaPlazo.En(idioma.ES)
+	errTLS     = textos.WebhookCausaTLS.En(idioma.ES)
+	errConnect = textos.WebhookCausaConexion.En(idioma.ES)
+	errCut     = textos.WebhookCausaCorte.En(idioma.ES)
+	errOther   = textos.WebhookCausaOtra.En(idioma.ES)
 )
 
 func cleanErr(err error) string {
@@ -396,7 +464,7 @@ func cleanErr(err error) string {
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &slow) && slow.Timeout():
 		return errTimeout
 	case errors.As(err, &cert), strings.Contains(m, "tls:"), strings.Contains(m, "x509:"), strings.Contains(m, "HTTP response to HTTPS client"):
-		return errTLS
+		return tlsCause(err)
 	case errors.As(err, &op) && op.Op == "dial":
 		return errConnect
 	case errors.As(err, &op), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):

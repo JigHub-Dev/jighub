@@ -65,7 +65,7 @@ func generate(sp api.Spec) (map[string][]byte, error) {
 func typeName(n string) string { return camel(n) }
 
 func (g *generator) wantComponent(name string, s *api.Schema) bool {
-	if name == "ErrorBody" || name == "Error" || s.Kind != "object" || s.Map || isPage(s) {
+	if name == "ErrorBody" || name == "Error" || s.Kind != "object" || s.Map || isPage(s) && !hasExtras(s) {
 		return false
 	}
 	return true
@@ -90,6 +90,12 @@ func (g *generator) genTypes() {
 			g.failf("los esquemas %q y %q dan el mismo tipo %q", prev, n, tn)
 		}
 		seen[tn] = n
+		if s := g.sp.Components[n]; hasExtras(s) {
+			rest := g.structBody(&api.Schema{Kind: "object", Fields: s.Fields[2:]}, tn)
+			fmt.Fprintf(&body, "// %s es una página de la lista con lo que la ruta añade a data y next_cursor.\ntype %s struct {\nPage[%s]\n%s\n\n",
+				tn, tn, g.goType(s.Fields[0].Schema.Elem, true, tn), strings.TrimPrefix(rest, "struct {\n"))
+			continue
+		}
 		fmt.Fprintf(&body, "// %s es el esquema `%s` de la API.\ntype %s %s\n\n", tn, n, tn, g.structBody(g.sp.Components[n], tn))
 	}
 	g.types.WriteString(header + "package jighub\n\n")
@@ -372,6 +378,8 @@ func (g *generator) genMethod(b *bytes.Buffer, m *method) {
 	// Tipo de retorno.
 	ret, pointer := "", false
 	switch {
+	case m.page != nil && hasExtras(op.Resp):
+		ret, pointer = "*"+typeName(op.Resp.Name), true
 	case m.page != nil:
 		ret = "*Page[" + g.goType(m.page, true, where) + "]"
 	case op.NoContent:
@@ -491,9 +499,13 @@ func (g *generator) genMethod(b *bytes.Buffer, m *method) {
 			call = append(call, strings.Fields(a)[0])
 		}
 		call = append(call, "&o", "ro...")
+		fetch := fmt.Sprintf("return s.%s(%s)", m.name, strings.Join(call, ", "))
+		if hasExtras(op.Resp) {
+			fetch = fmt.Sprintf("p, err := s.%s(%s)\nif err != nil {\nreturn nil, err\n}\nreturn &p.Page, nil", m.name, strings.Join(call, ", "))
+		}
 		comment(b, fmt.Sprintf("%sAll recorre todas las páginas de %s con un iterador: pide la siguiente cuando se acaba la anterior y se detiene en el primer error (que entrega como segundo valor) o al llegar al final. `opts.Cursor` fija desde dónde empezar.", m.name, m.name))
-		fmt.Fprintf(b, "func (%s) %sAll(%s) iter.Seq2[%s, error] {\nvar o %s\nif opts != nil {\no = *opts\n}\nreturn listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[%s], error) {\no.Cursor = cursor\nreturn s.%s(%s)\n})\n}\n\n",
-			recv, m.name, strings.Join(all, ", "), elem, m.opts, elem, m.name, strings.Join(call, ", "))
+		fmt.Fprintf(b, "func (%s) %sAll(%s) iter.Seq2[%s, error] {\nvar o %s\nif opts != nil {\no = *opts\n}\nreturn listAll(ctx, o.Cursor, func(ctx context.Context, cursor string) (*Page[%s], error) {\no.Cursor = cursor\n%s\n})\n}\n\n",
+			recv, m.name, strings.Join(all, ", "), elem, m.opts, elem, fetch)
 	}
 }
 

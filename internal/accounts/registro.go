@@ -5,6 +5,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/idioma"
@@ -64,6 +66,9 @@ func SecurityLogKinds() []SecurityLogKind { return securityLogKinds }
 type SecurityLogFilter struct {
 	Kind        string
 	From, Until time.Time
+	// Credential deja solo lo de un token o autorización propios o de un agente a cargo (sin mirar Kind): lo del registro
+	// general y lo que se hizo con esa credencial.
+	Credential *uuid.UUID
 }
 
 // ValidSecurityLogKind dice si kind es uno de los grupos.
@@ -119,9 +124,14 @@ func ownLogContext(ctx context.Context) context.Context {
 func (s *Service) accountLog(ctx context.Context, c Caller, f SecurityLogFilter, before int64, limit int32) ([]store.ListAccountLogRow, error) {
 	prefix, actions := f.selection()
 	rows, err := s.q.ListAccountLog(ownLogContext(ctx), store.ListAccountLogParams{
-		Since: ts(f.From), Until: ts(f.Until), Before: before, Actions: actions, Prefix: prefix, UserID: c.Actor.ID, Lim: limit,
+		Since: ts(f.From), Until: ts(f.Until), Before: before, Actions: actions, Prefix: prefix, UserID: c.Actor.ID, Lim: limit, Credential: f.Credential,
 	})
 	for i := range rows {
+		// Fuera del registro general solo se enseña de qué credencial fue: el recurso y el detalle pueden nombrar un proyecto
+		// que la persona ya no puede leer. Las entradas desde jig y el corte de un acceso no nombran ninguno.
+		if a := rows[i].Action; !rows[i].InLog && a != audit.TokenExchanged && a != audit.TokenRejected && a != audit.TokenOrgCut {
+			rows[i].ResourceKind, rows[i].ResourceID, rows[i].Detail = "", "", []byte("{}")
+		}
 		rows[i].Detail = RedactDetail(rows[i].Detail)
 		rows[i].ResourceID = redactText(rows[i].ResourceID)
 	}
@@ -171,6 +181,9 @@ func (s *Service) OpenSecurityLogExport(ctx context.Context, c Caller, f Securit
 	detail := map[string]any{"desde": f.From.UTC().Format(time.RFC3339), "hasta": f.Until.UTC().Format(time.RFC3339), "formato": "csv"}
 	if f.Kind != "" {
 		detail["tipo"] = f.Kind
+	}
+	if f.Credential != nil {
+		detail["credencial"] = f.Credential.String()
 	}
 	err = s.tx(ctx, nil, func(q *store.Queries) error {
 		return audit.Write(ctx, q, audit.Event{Action: audit.Exported, ResourceKind: "audit", ResourceID: "cuenta", IP: c.IP, Detail: detail}.By(c.Actor))

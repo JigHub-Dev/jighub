@@ -70,6 +70,7 @@ templ RestoreFolderPage(vm RestoreFolderVM) {
 					</section>
 				}
 				<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) }>
+					<button type="submit" disabled hidden></button>
 					<input type="hidden" name="de" value={ vm.Source() }/>
 					<input type="hidden" name="visto" value={ strconv.FormatUint(vm.Tip, 10) }/>
 					<fieldset class="ed-guardar">

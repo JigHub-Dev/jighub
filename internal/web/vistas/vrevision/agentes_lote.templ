@@ -99,7 +99,7 @@ templ agentBatchFormView(vm AgentBatchVM) {
 			@ui.Field(ui.FieldProps{ID: "lote-rol", Label: textos.RevisionAgentesLoteRolOrg.T(ctx)}) {
 				<select class="entrada entrada-corta" id="lote-rol" name="rol">
 					for _, r := range vm.Roles {
-						<option value={ string(r) } selected?={ r == vm.Form.Role }>{ r.Label() }</option>
+						<option value={ string(r) } selected?={ r == vm.Form.Role }>{ r.LabelIn(ctx) }</option>
 					}
 				</select>
 			}
@@ -121,7 +121,7 @@ templ agentBatchFormView(vm AgentBatchVM) {
 		@ui.Field(ui.FieldProps{ID: "lote-rolp", Label: textos.RevisionAgentesLoteRolProyectos.T(ctx)}) {
 			<select class="entrada entrada-corta" id="lote-rolp" name="rol_proyecto">
 				for _, r := range vm.Roles {
-					<option value={ string(r) } selected?={ r == vm.Form.ProjectRole }>{ r.Label() }</option>
+					<option value={ string(r) } selected?={ r == vm.Form.ProjectRole }>{ r.LabelIn(ctx) }</option>
 				}
 			</select>
 		}

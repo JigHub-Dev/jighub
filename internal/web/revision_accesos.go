@@ -24,8 +24,8 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/accesos/revision", s.acct(s.accessReviewRemove))
 		g.HandleFunc("POST /orgs/{org}/accesos/recordatorio", s.acct(s.accessReviewReminder))
 	})
-	vbase.AuditLabels[audit.AccessReviewApplied] = textos.CuentasEmpresaAuditRevisionRetiro.En(idioma.ES)
-	vbase.AuditLabels[audit.AccessReminderToggle] = textos.CuentasEmpresaAuditRecordatorio.En(idioma.ES)
+	vbase.AuditText(audit.AccessReviewApplied, textos.CuentasEmpresaAuditRevisionRetiro)
+	vbase.AuditText(audit.AccessReminderToggle, textos.CuentasEmpresaAuditRecordatorio)
 	machinePermLabel["org.access.review"] = textos.CuentasEmpresaPermisoRetirarSinUsar.En(idioma.ES)
 }
 

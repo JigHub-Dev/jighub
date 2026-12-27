@@ -30,6 +30,7 @@ templ AgentsHaltForm(vm vbase.AgentsVM) {
 			<summary>{ textos.OrgEPararTodos.T(ctx) }</summary>
 			<p class="mut">{ textos.OrgEPararTodosExplica.T(ctx) }</p>
 			@ui.Form(ui.FormProps{Action: "/ajustes/agentes/parar-todos"}) {
+				<button type="submit" disabled hidden></button>
 				@ui.TextInput(ui.FieldProps{ID: "parar-todos-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Optional: true})
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.OrgEPararTodos.T(ctx), Type: "submit"})

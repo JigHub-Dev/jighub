@@ -8,6 +8,7 @@ package web
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -73,7 +74,7 @@ func crossSeg(a, b crossPoint) string {
 }
 
 // crossHistory lee los cambios intermedios. Si no se puede, la página sale sin ellos: el diff no depende de la lista.
-func (s *Server) crossHistory(ctx context.Context, p store.Project, a, b crossPoint) *trunks.Divergence {
+func (s *Server) crossHistory(ctx context.Context, p store.Project, a, b crossPoint) (*trunks.Divergence, map[string]vbase.DeLaPropuesta) {
 	point := func(x crossPoint) trunks.Point {
 		if x.Trunk == "" {
 			return trunks.Point{Trunk: trunks.Principal, Tx: x.Tx}
@@ -91,14 +92,16 @@ func (s *Server) crossHistory(ctx context.Context, p store.Project, a, b crossPo
 		if err != nil {
 			slog.WarnContext(ctx, "no se pudieron leer los cambios entre troncos", "proyecto", p.Slug, "error", err)
 		}
-		return nil
+		return nil, nil
 	}
 	// Lo guardado no se toca: los títulos se ponen sobre una copia.
 	out := *kept
 	out.OnlyTo, out.OnlyFrom = slices.Clone(kept.OnlyTo), slices.Clone(kept.OnlyFrom)
 	motive := func(c *trunks.LineChange) *string { return &c.Motive }
-	s.titleMotives(ctx, p.ID, append(motiveFields(out.OnlyTo, motive), motiveFields(out.OnlyFrom, motive)...)...)
-	return &out
+	key := func(c *trunks.LineChange) string { return c.Trunk + vbase.Txs(c.Tx) }
+	from := titleListed(ctx, s, p.ID, out.OnlyTo, key, motive)
+	maps.Copy(from, titleListed(ctx, s, p.ID, out.OnlyFrom, key, motive))
+	return &out, from
 }
 
 // comparePatchCross es el parche de un rango entre troncos.
@@ -185,6 +188,7 @@ func (s *Server) codeCompareCross(w http.ResponseWriter, r *http.Request, ref vb
 	_, at := inTrunk(ctx, ref, b.Trunk)
 	_, before := inTrunk(ctx, ref, a.Trunk)
 	pg.MotiveRefs = s.conv.Autolinks(ctx, p.ID)
+	history, procede := s.crossHistory(ctx, p, a, b)
 	s.render(w, r, http.StatusOK, vcodigo.CrossComparePage(vcodigo.CrossCompareVM{
 		Page: pg, Base: ref.Base(), From: from, To: to,
 		FromHref: vbase.CodeLinks{Base: ref.Base(), Trunk: a.Trunk, Tx: a.Tx}.Tree(""),
@@ -193,7 +197,7 @@ func (s *Server) codeCompareCross(w http.ResponseWriter, r *http.Request, ref vb
 		Src:   ref.Base() + "/diff-rango/" + crossSeg(a, b),
 		Whole: vbase.WholeAt(&at, b.Tx), View: vbase.ViewAt(&at, b.Tx), ViewBefore: vbase.ViewAt(&before, a.Tx),
 		Patch: ref.Base() + "/comparar/" + crossSeg(a, b) + ".patch", Diff: ref.Base() + "/comparar/" + crossSeg(a, b) + ".diff",
-		History: s.crossHistory(ctx, p, a, b),
+		History: history, De: procede,
 	}))
 }
 

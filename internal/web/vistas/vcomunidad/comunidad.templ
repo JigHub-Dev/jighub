@@ -20,10 +20,21 @@ func whoKindLabel(ctx context.Context, kind string) string {
 	return textos.ComunPersona.T(ctx)
 }
 
+// agentHandles son los agentes de la lista: de cada uno se pinta quién responde.
+func agentHandles(people []vbase.PersonRef) (out []string) {
+	for _, p := range people {
+		if p.Kind == "agent" {
+			out = append(out, p.Handle)
+		}
+	}
+	return out
+}
+
 templ peopleList(people []vbase.PersonRef, empty string) {
 	if len(people) == 0 {
 		<p class="mut">{ empty }</p>
 	} else {
+		{{ ui.AdelantarResponsables(ctx, agentHandles(people)) }}
 		<ul class="filas" role="list">
 			for _, p := range people {
 				<li class="fila">
@@ -90,9 +101,16 @@ templ OrgProfilePage(vm vbase.OrgProfileVM) {
 						<p class="perfil-bio">{ vm.Org.Description }</p>
 					}
 					@vbase.OrgActions(vm, true)
-					<p class="perfil-red"><span><b>{ vbase.ItoaC(vm.Followers) }</b> { textos.ComunidadGenteSeguidor.T(ctx, vm.Followers) }</span></p>
+					if vm.FollowersUnread {
+						<p class="mut">{ textos.ErroresR2Seguidores.T(ctx) }</p>
+					} else {
+						<p class="perfil-red"><span><b>{ vbase.ItoaC(vm.Followers) }</b> { textos.ComunidadGenteSeguidor.T(ctx, vm.Followers) }</span></p>
+					}
 					@vbase.OrgPageLinks(vm.Org.Website, vm.Links)
 					@vbase.OrgContactLine(vm.Contact)
+					if vm.InfoUnread {
+						@ui.Flash("aviso", textos.ErroresQOrgDatosSinLeer.T(ctx))
+					}
 					@vbase.OrgTopicChips(vm.Org.Slug, vm.Topics)
 					if len(vm.Languages) > 0 {
 						<p class="mut">{ textos.ComunidadGenteLenguajes.T(ctx) } { strings.Join(vm.Languages, ", ") }</p>
@@ -111,7 +129,9 @@ templ OrgProfilePage(vm vbase.OrgProfileVM) {
 						if vm.Search.On {
 							@vbase.OrgProjectSearch(vm)
 						}
-						if len(vm.Projects) == 0 && vm.Search.Query != "" {
+						if vm.ProjectsUnread {
+							@ui.Flash("aviso", textos.ErroresQOrgProyectosSinLeer.T(ctx))
+						} else if len(vm.Projects) == 0 && vm.Search.Query != "" {
 							<p class="mut">{ textos.ComunidadGenteOrgNingunCoincide.T(ctx, vm.Search.Query) }</p>
 						} else if len(vm.Projects) == 0 && !vm.Org.Private {
 							@orgWithoutProjects(vm)
@@ -152,7 +172,7 @@ templ OrgProfilePage(vm vbase.OrgProfileVM) {
 							@collectionList(vm.Collections)
 						</section>
 					}
-					if len(vm.Members) > 0 || vm.AgentFilter.On || vm.Listing != nil {
+					if len(vm.Members) > 0 || vm.AgentFilter.On || vm.Listing != nil || vm.MembersUnread {
 						<section class="seccion" aria-labelledby="om-t">
 							<div class="seccion-cab">
 								<h2 id="om-t">{ textos.ComunidadGenteMiembros.T(ctx) }</h2>
@@ -160,7 +180,11 @@ templ OrgProfilePage(vm vbase.OrgProfileVM) {
 									@vbase.AgentFilterChip(vm.AgentFilter)
 								}
 							</div>
-							@peopleList(vm.Members, textos.ComunidadGenteAgentesOcultosNadie.T(ctx))
+							if vm.MembersUnread {
+								@ui.Flash("aviso", textos.ErroresR2Miembros.T(ctx))
+							} else {
+								@peopleList(vm.Members, textos.ComunidadGenteAgentesOcultosNadie.T(ctx))
+							}
 							if vm.Listing != nil {
 								@vbase.OrgListingForm(*vm.Listing)
 							}

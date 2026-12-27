@@ -115,7 +115,7 @@ func (p *peticion) verificacionPrueba() error {
 			if c.Unstable {
 				marca = "(inestable)"
 			}
-			p.di("Según jig: %s", partes("fallos "+strconv.Itoa(c.Fails), "pasó al reintentar "+strconv.Itoa(c.FlakyPasses), "rojas seguidas "+strconv.Itoa(c.Consecutive), marca))
+			p.di("Según jig: %s", partes("fallos "+strconv.Itoa(c.Fails), p.tr("pasó al reintentar ")+strconv.Itoa(c.FlakyPasses), "rojas seguidas "+strconv.Itoa(c.Consecutive), marca))
 		}
 		if r := x.RedRuns; r.Red > 0 {
 			p.di("Corridas rojas desde el último verde: %d; la nombran %d de las %d que jig deja ver, %d pasando al reintentar.", r.Red, r.Named, r.Known, r.Retried)
@@ -130,16 +130,16 @@ func (p *peticion) verificacionPrueba() error {
 			p.di("La tiene %s (incidente #%d).", arroba(x.Claim.Handle), x.Claim.IncidentID)
 		}
 		for _, r := range x.Repairs {
-			quien := "sin tomar"
+			quien := p.tr("sin tomar")
 			if r.ClaimedBy != "" {
-				quien = "tomado por " + arroba(r.ClaimedBy)
+				quien = p.tr("tomado por ") + arroba(r.ClaimedBy)
 			}
 			p.di("Aviso de reparación %s: %s.", linea(r.ID), quien)
 		}
 		if len(x.Reverts) > 0 {
 			p.di("\nRevertidos por ella:")
 			for _, r := range x.Reverts {
-				p.di("  %s", partes("@"+n10(r.RevertTx)+" deshizo @"+n10(r.Tx), arroba(r.Agent), linea(r.Motive)))
+				p.di("  %s", partes("@"+n10(r.RevertTx)+" deshizo @"+n10(r.Tx), arroba(r.Agent), p.motivoCorto(r.Motive)))
 			}
 		}
 		for _, in := range x.Incidents {
@@ -152,7 +152,7 @@ func (p *peticion) verificacionPrueba() error {
 		for _, h := range x.Held {
 			roja := ""
 			if h.StillRed {
-				roja = ", sigue en rojo"
+				roja = p.tr(", sigue en rojo")
 			}
 			if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, linea); back != "" {
 				p.di("Sospecha sobre @%d%s: %s.", h.Tx, roja, back)

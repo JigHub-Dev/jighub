@@ -78,6 +78,7 @@ type SearchResults struct {
 	FileCut  bool // además hay otros que ni se miraron: no se sabe cuántos quedan fuera
 	Code     []CodeHit
 	Changes  []ChangeHit
+	ChangeDe map[uint64]vbase.DeLaPropuesta // por @N: de qué propuesta viene cada uno
 	Agents   []string
 	Tasks    []string
 	Pending  bool     // el índice de rutas aún no llega a la punta

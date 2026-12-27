@@ -66,6 +66,8 @@ type GitHub struct {
 	signed       map[string]string
 	// feed es la lista de comentarios del repositorio de esta importación; nil fuera de ella.
 	feed *commentFeed
+	// pictures son las imágenes que se están bajando por delante.
+	pictures *early
 
 	*Core
 	repo Repo
@@ -98,6 +100,7 @@ func NewGitHub(token string, repo Repo) *GitHub {
 		auth:      errGitHubAuth,
 		scope:     errGitHubScope,
 		anonymous: textos.IssuesIImpSin60,
+		perMinute: ghPerMinute,
 	})}
 }
 
@@ -131,6 +134,8 @@ type ghMilestone struct {
 	Description string     `json:"description"`
 	State       string     `json:"state"`
 	DueOn       *time.Time `json:"due_on"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ClosedAt    *time.Time `json:"closed_at"`
 }
 
 // ghIssue es un issue (o un pull request: lleva PullRequest) de GitHub.
@@ -211,7 +216,7 @@ func (g *GitHub) neutral(i ghIssue) Issue {
 		out.Labels = append(out.Labels, issues.ImportLabel{Name: l.Name, Color: l.Color, Description: l.Description})
 	}
 	if m := i.Milestone; m != nil && m.Title != "" {
-		out.Milestone = &issues.ImportMilestone{Title: m.Title, Description: m.Description, Due: m.DueOn, Closed: m.State == "closed"}
+		out.Milestone = &issues.ImportMilestone{Title: m.Title, Description: m.Description, Due: m.DueOn, Closed: m.State == "closed", CreatedAt: m.CreatedAt, ClosedAt: m.ClosedAt}
 	}
 	for _, a := range assignees {
 		out.Assignees = append(out.Assignees, a.Login)
@@ -318,7 +323,9 @@ func (g *GitHub) Issues(ctx context.Context, includeClosed bool, fn func(Issue) 
 	}
 	first := g.path("/issues", url.Values{"state": {state}, "sort": {"created"}, "direction": {"asc"}, "per_page": {"100"}})
 	g.feed = newCommentFeed()
-	return g.each(ctx, first, g.Max.Pages, func(raw json.RawMessage) error {
+	g.startAhead(ctx)
+	// La página siguiente de la lista de issues se pide mientras se escribe la anterior.
+	return g.each(context.WithValue(ctx, chainKey{}, true), first, g.Max.Pages, func(raw json.RawMessage) error {
 		var i ghIssue
 		if err := json.Unmarshal(raw, &i); err != nil {
 			return g.unreadable(err)
@@ -335,8 +342,7 @@ func (g *GitHub) Comments(ctx context.Context, i Issue) ([]Comment, error) {
 		return list, err
 	}
 	t := thread{max: g.Max}
-	first := g.path("/issues/"+strconv.Itoa(i.Number)+"/comments", url.Values{"per_page": {"100"}})
-	err := g.each(ctx, first, g.Max.ThreadPages, func(raw json.RawMessage) error {
+	err := g.each(ctx, g.threadURL(i.Number, "/comments"), g.Max.ThreadPages, func(raw json.RawMessage) error {
 		var c ghComment
 		if err := json.Unmarshal(raw, &c); err != nil {
 			return g.unreadable(err)

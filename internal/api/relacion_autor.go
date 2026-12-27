@@ -66,7 +66,28 @@ func (a *API) authorRelations(w http.ResponseWriter, r *http.Request, c caller) 
 		fail(w, http.StatusBadRequest, "bad_request", "Di de 1 a 20 cuentas en `user`; `subject`, si va, es issue/N, proposal/N o discussion/N.")
 		return
 	}
-	ctx := r.Context()
+	rows, err := a.relationRows(r.Context(), c, com, p, kind, key, names)
+	if err != nil {
+		a.failCommunity(w, err)
+		return
+	}
+	ok(w, authorRelationsJSON{Data: rows})
+}
+
+// authorRelationInto añade al detalle de un issue lo de quien lo abrió, si se pide (`author_relation`): lo mismo que
+// GET …/relations, sin una segunda petición. Como allí, si no se puede saber, el issue sale igual.
+func (a *API) authorRelationInto(r *http.Request, c caller, p store.Project, j *issueJSON) {
+	if r.URL.Query().Get("author_relation") != "true" || a.com.Com == nil || j.Author.Handle == "" {
+		return
+	}
+	rows, err := a.relationRows(r.Context(), c, a.com.Com, p, "issue", strconv.Itoa(j.Number), []string{j.Author.Handle})
+	if err == nil {
+		j.AuthorRelation = &rows[0]
+	}
+}
+
+// relationRows es lo que quien llama puede saber de cada cuenta de names en el proyecto p, que ya puede leer.
+func (a *API) relationRows(ctx context.Context, c caller, com *community.Service, p store.Project, kind, key string, names []string) ([]authorRelationJSON, error) {
 	ids := make([]uuid.UUID, len(names))
 	who := make([]store.User, len(names))
 	var known []uuid.UUID
@@ -79,10 +100,9 @@ func (a *API) authorRelations(w http.ResponseWriter, r *http.Request, c caller) 
 	}
 	rel, err := com.RelationsOf(ctx, c.actor, p, kind, key, known)
 	if err != nil {
-		a.failCommunity(w, err)
-		return
+		return nil, err
 	}
-	out := authorRelationsJSON{Data: []authorRelationJSON{}}
+	out := []authorRelationJSON{}
 	for i, name := range names {
 		row := authorRelationJSON{User: name}
 		if ids[i] != uuid.Nil {
@@ -90,9 +110,9 @@ func (a *API) authorRelations(w http.ResponseWriter, r *http.Request, c caller) 
 			row.Relation, row.Label = string(v), v.Label()
 			row.AgentOf = a.agentOf(ctx, c, com, who[i], v)
 		}
-		out.Data = append(out.Data, row)
+		out = append(out, row)
 	}
-	ok(w, out)
+	return out, nil
 }
 
 // agentOf es quien responde por el agente u, o vacío. De un nombre suelto no se cuenta: hace falta que el agente se vea en

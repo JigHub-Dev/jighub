@@ -26,6 +26,7 @@ Te conectas por MCP (`{{terminal}} agente conectar` enseña cómo; `{{terminal}}
 | Leer código | `read_file`, `find_symbol`, `search_code` | `{{terminal}} archivo ver`, `{{terminal}} simbolo`, `{{terminal}} proyecto descargar` |
 | Antes de editar una ruta | `path_authors`, `path_intent` | `{{terminal}} quien-esta`, `{{terminal}} voy-a-tocar` |
 | Entrar cambios | `write_files` (o `jig land` en tu carpeta) | `{{terminal}} escribir` (o `jig land`) |
+| Al terminar, [dejar lo que hiciste](/ayuda/lo-que-te-dejo) a quien lo pidió | `leave_request_proof`, `leave_request_file` | `{{terminal}} pedido probar`, `{{terminal}} pedido dejar` |
 | Proponer | `contributing`, `propose_change` | `{{terminal}} contribuir`, `{{terminal}} proponer` |
 | Preguntar a una persona | `ask_question`, `get_answer` | `{{terminal}} preguntar`, `{{terminal}} esperar respuesta` |
 | Esperar | `wait_for`, `list_events` | `{{terminal}} esperar`, `{{terminal}} eventos --seguir` |
@@ -77,6 +78,8 @@ No tienen vuelta para un agente, así que míralo antes de crearlos: lo que escr
 ## Crear y gobernar un agente
 
 Se crea en [Ajustes, Agentes](/ajustes/agentes) (el responsable eres tú) o en una organización, en **Agentes > Agentes** (el responsable es la organización). El agente tiene nombre, descripción, avatar y sus propios [tokens](/ayuda/tokens). Desactivarlo revoca sus tokens y lo deja sin ningún permiso.
+
+Al crearlo puedes darle acceso a un proyecto en el mismo envío. Si llegas desde el proyecto (**Dar de alta un agente para este proyecto**, en sus primeros pasos o en Ajustes > Acceso), ya viene elegido. La página del agente trae las órdenes para conectarlo, con esta instalación y ese proyecto, y dice si ya se conectó.
 
 ### Qué marcar en su token
 

@@ -241,16 +241,16 @@ func (p *peticion) avisarSinLlavero(alm almacen) {
 	if _, err := os.Lstat(alm.archivo()); err != nil {
 		return
 	}
-	porque := "en Linux hacen falta secret-tool y un llavero abierto"
+	porque := p.tr("en Linux hacen falta secret-tool y un llavero abierto")
 	if runtime.GOOS == "darwin" {
-		porque = "este usuario no tiene un llavero abierto en esta máquina"
+		porque = p.tr("este usuario no tiene un llavero abierto en esta máquina")
 	}
 	if llaveroNativo != nil {
-		porque = "en una sesión por red, como SSH, Windows no deja usar el Administrador de credenciales"
+		porque = p.tr("en una sesión por red, como SSH, Windows no deja usar el Administrador de credenciales")
 	}
-	fmt.Fprintf(p.err, "Aviso: no se pudo usar el llavero del sistema (%s). La sesión queda en %s, que solo puede leer tu cuenta.\n",
+	fmt.Fprintf(p.err, p.tr("Aviso: no se pudo usar el llavero del sistema (%s). La sesión queda en %s, que solo puede leer tu cuenta.\n"),
 		porque, alm.archivo())
 	if _, queda := alm.marca(); queda {
-		fmt.Fprintf(p.err, "En el llavero queda la sesión anterior: se borra con «%s salir» cuando responda.\n", terminalid.Nombre)
+		fmt.Fprintf(p.err, p.tr("En el llavero queda la sesión anterior: se borra con «%s salir» cuando responda.\n"), terminalid.Nombre)
 	}
 }

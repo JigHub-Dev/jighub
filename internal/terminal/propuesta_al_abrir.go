@@ -28,27 +28,27 @@ func (p *peticion) completarPropuesta(base string, creada []byte) error {
 		_, err := p.api(metodo, donde, nil, cuerpo)
 		var f *falla
 		if errors.As(err, &f) {
-			f.msg = fmt.Sprintf("La propuesta #%d quedó abierta, pero falló %s: %s", x.Number, linea(que), f.msg)
+			f.msg = fmt.Sprintf(p.tr("La propuesta #%d quedó abierta, pero falló %s: %s"), x.Number, linea(que), f.msg)
 			f.json = nil // con --json sale este mensaje y no el del servidor, que no dice que ya existe
 		}
 		return err
 	}
 	for _, n := range etiquetas {
 		n = strings.TrimSpace(n)
-		if err := paso("la etiqueta «"+n+"»", http.MethodPut, ruta+"/labels/"+url.PathEscape(n), nil); err != nil {
+		if err := paso(p.tr("la etiqueta «")+n+"»", http.MethodPut, ruta+"/labels/"+url.PathEscape(n), nil); err != nil {
 			return err
 		}
 	}
 	for _, quien := range responsables {
 		quien = strings.TrimSpace(quien)
-		if err := paso("asignar a "+quien, http.MethodPost, ruta+"/assignees", map[string]any{"user": quien}); err != nil {
+		if err := paso(p.tr("asignar a ")+quien, http.MethodPost, ruta+"/assignees", map[string]any{"user": quien}); err != nil {
 			return err
 		}
 	}
 	// Al final: a quien revisa le llega el aviso con la propuesta ya etiquetada.
 	for _, quien := range revisores {
 		quien = strings.TrimSpace(quien)
-		if err := paso("pedir revisión a "+quien, http.MethodPost, ruta+"/reviewers", map[string]any{"user": quien}); err != nil {
+		if err := paso(p.tr("pedir revisión a ")+quien, http.MethodPost, ruta+"/reviewers", map[string]any{"user": quien}); err != nil {
 			return err
 		}
 	}

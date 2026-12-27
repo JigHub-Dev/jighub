@@ -57,14 +57,14 @@ func (p *peticion) quePuedo() error {
 		OrgOwners  []string `json:"org_owners"`
 	}) {
 		yo, proyecto := terminalid.Nombre, linea(p.args[0])
-		rol := "sin rol en el proyecto"
+		rol := p.tr("sin rol en el proyecto")
 		if x.Role != "" {
-			rol = "rol " + rolDicho(x.Role)
+			rol = p.tr("rol ") + p.tr(rolDicho(x.Role))
 		}
 		if y := x.You; y != nil {
-			rol += ", como @" + linea(y.Handle)
+			rol += p.tr(", como @") + linea(y.Handle)
 			if y.Responsible != "" {
-				rol += " (a cargo de @" + linea(y.Responsible) + ")"
+				rol += p.tr(" (a cargo de @") + linea(y.Responsible) + ")"
 			}
 		}
 		p.di("%s: %s.", proyecto, rol)
@@ -164,7 +164,7 @@ func (p *peticion) quePuedoOrg() error {
 		} `json:"cannot"`
 		Owners []string `json:"org_owners"`
 	}) {
-		p.di("%s: rol %s.", linea(x.Org), rolDicho(x.Role))
+		p.di("%s: rol %s.", linea(x.Org), p.tr(rolDicho(x.Role)))
 		if len(x.Can) > 0 {
 			p.di("\nPuedes:")
 		}

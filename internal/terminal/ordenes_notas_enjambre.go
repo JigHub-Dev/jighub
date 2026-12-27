@@ -58,7 +58,7 @@ func (p *peticion) verNotaEnjambre(x notaEnjambre) {
 		estado = "fijada"
 	}
 	if x.State != "vigente" {
-		estado = enClaraF(x.State)
+		estado = p.enClaraF(x.State)
 	}
 	p.di("%s", partes(linea(x.ID), "["+donde+"]", quien, fecha(x.CreatedAt), estado))
 	p.cuerpo(linea(x.Text))

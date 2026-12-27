@@ -7,6 +7,7 @@ package averia
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -62,6 +63,12 @@ func KeyProtects(w http.ResponseWriter) { w.Header().Set(keyHeader, "1") }
 
 // nothingDone son los `error.code` con los que consta que no se hizo nada.
 var nothingDone = map[string]bool{"server_busy": true, "busy": true, "disk_full": true, "installation_full": true, "maintenance": true}
+
+// NothingDone dice si consta que una escritura que falló por nuestra parte no aplicó nada: por su `error.code` o porque a jigd
+// no le llegó nada de la petición. Con lo mismo se contesta `error.applied` y se decide si se suelta una Idempotency-Key.
+func NothingDone(ctx context.Context, code string) bool {
+	return nothingDone[code] || jigd.NothingSent(ctx)
+}
 
 // noTime son los que no se arreglan solos esperando unos segundos.
 var noTime = map[string]bool{"disk_full": true, "installation_full": true}
@@ -233,7 +240,7 @@ func (w *writer) complete(id string) (body []byte, code, applied string, ok bool
 	reads := m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
 	applied = Quiza
 	// En /mcp un 5xx sale antes de llegar a ninguna herramienta.
-	if reads || w.r.URL.Path == "/mcp" || nothingDone[code] || jigd.NothingSent(w.r.Context()) {
+	if reads || w.r.URL.Path == "/mcp" || NothingDone(w.r.Context(), code) {
 		applied = No
 	}
 	key := w.r.Header.Get("Idempotency-Key")

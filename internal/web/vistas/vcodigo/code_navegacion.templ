@@ -201,7 +201,7 @@ templ blameRangeLink(l vbase.CodeLinks, path string, from, count int) {
 
 templ blamePrior(bl vbase.BlameLine) {
 	if bl.Prior != "" {
-		<a class="bl-prev" href={ templ.SafeURL(bl.Prior) } title={ textos.CodigoVerAutoriaAntes.T(ctx, vbase.At(bl.Tx-1)) } aria-label={ textos.CodigoVerArchivoAntes.T(ctx, vbase.At(bl.Tx-1), vbase.At(bl.Tx)) }>
+		<a class="bl-prev" hx-boost="false" data-sin-impulso href={ templ.SafeURL(bl.Prior) } title={ textos.CodigoVerAutoriaAntes.T(ctx, vbase.At(bl.Tx-1)) } aria-label={ textos.CodigoVerArchivoAntes.T(ctx, vbase.At(bl.Tx-1), vbase.At(bl.Tx)) }>
 			@ui.Icon("history")
 		</a>
 	} else if bl.NoPrior != "" {

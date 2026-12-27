@@ -81,7 +81,7 @@ func (p *peticion) cambioEtiquetas() error {
 		for _, l := range x.Labels {
 			nombres = append(nombres, l.Name)
 		}
-		p.di("@%s, etiquetas: %s", n10(x.Tx), enumera(nombres, ""))
+		p.di("@%s, etiquetas: %s", n10(x.Tx), p.enumera(nombres, ""))
 	})
 }
 

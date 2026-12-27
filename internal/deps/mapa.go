@@ -243,7 +243,7 @@ func (s *Service) mapManifests(ctx context.Context, read Reader, p store.Project
 		return nil, nil, false, nil
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT path, tx, size FROM path_current
-		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR name_lower LIKE ANY($3::text[]))
+		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR (`+lockfile.PorPatron+` AND name_lower LIKE ANY($3::text[])))
 			AND path !~ $5
 		ORDER BY length(path) - length(replace(path, '/', '')), path LIMIT $4`,
 		p.ID, lockfile.Manifests, append(slices.Clone(lockfile.ManifestPatterns), "%.gemspec"), maxPublishManifests+1, lockfile.IgnoredPattern)

@@ -27,6 +27,7 @@ func RemoteStepsIn(ctx context.Context, site, server, page, jigdProject string) 
 			Note: textos.EntregaDStepLoginNote.T(ctx, terminalid.Nombre)},
 	}
 	if jigdProject == "" {
+		steps[2].Note = textos.EntregaDStepLoginFirst.T(ctx) // sin proyecto no hay paso siguiente del que hablar
 		return steps
 	}
 	return append(steps,
@@ -39,6 +40,17 @@ func RemoteStepsIn(ctx context.Context, site, server, page, jigdProject string) 
 		Step{Title: textos.EntregaDStepLand.T(ctx), Command: `jig land "` + textos.EntregaDLandPlaceholder.T(ctx) + `"`,
 			Note: textos.EntregaDStepLandNote.T(ctx, terminalid.Nombre, strings.TrimPrefix(page, "/"))},
 		Step{Title: textos.EntregaDStepRelease.T(ctx), Command: "jig release"})
+}
+
+// FolderStepsIn son las órdenes para tener el proyecto en una carpeta de jig sin entrar cambios: instalar jig, el PATH,
+// traerlo y pedir la carpeta. `open` es que se clona sin cuenta; si no, antes hay que entrar.
+func FolderStepsIn(ctx context.Context, site, server, jigdProject string, open bool) []Step {
+	all := RemoteStepsIn(ctx, site, server, "", jigdProject)
+	if open {
+		return append(all[:2:2], all[3:5]...)
+	}
+	all[2].Note = textos.EntregaDStepLoginPropose.T(ctx) // la de RemoteStepsIn explica cómo entrar cambios
+	return all[:5:5]
 }
 
 // ProposeSteps son las órdenes para proponer lo cambiado en una carpeta de jig sin poder entrar cambios. `project` es
@@ -59,6 +71,16 @@ func ProposeStepsIn(ctx context.Context, site, project string) []Step {
 		{Title: textos.EntregaDStepPropose.T(ctx),
 			Command: jh + " propuesta abrir " + project + ` --titulo "` + textos.EntregaDProposeTitle.T(ctx) + `" --texto "` + textos.EntregaDProposeText.T(ctx) + `" --carpeta .`,
 			Note:    textos.EntregaDStepProposeNote.T(ctx)},
+	}
+}
+
+// ForkIn cambia, en un derivado, la nota del paso de entrar: lo que entra no llega a `origin` («organización/proyecto»)
+// hasta que se propone, y quien derivó no necesita otro rol.
+func (g *Guide) ForkIn(ctx context.Context, origin string) {
+	for i := range g.Work {
+		if g.Work[i].Title == textos.EntregaDStepLand.T(ctx) {
+			g.Work[i].Note = textos.EntregaDStepLandForkNote.T(ctx, origin)
+		}
 	}
 }
 

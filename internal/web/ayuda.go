@@ -13,11 +13,11 @@ import (
 	"strings"
 	"sync"
 
-	"jighub/docs"
 	"jighub/internal/idioma"
 	"jighub/internal/marca"
 	"jighub/internal/md"
 	"jighub/internal/migrate"
+	"jighub/internal/onboarding"
 	"jighub/internal/store"
 	"jighub/internal/terminalid"
 	"jighub/internal/textos"
@@ -35,21 +35,11 @@ import (
 //	solo: «nube», «remoto» o «sitios», opcional; la página solo sale en la nube, con jigd expuesto o con dominio de sitios
 //	motor: «readme», opcional; la página se pinta como un README (md.RenderReadme, con HTML saneado)
 //
-// El nombre del archivo, sin .md, es la dirección: /ayuda/<nombre>.
+// El nombre del archivo, sin .md, es la dirección: /ayuda/<nombre>. En ayuda/en/ va la versión en inglés de cada uno, con el mismo
+// nombre y la misma cabecera, con el título y el resumen traducidos (ayuda_idiomas.go).
 //
-//go:embed ayuda/*.md ayuda/img/*.svg ayuda/img/*.jpg
+//go:embed ayuda/*.md ayuda/en/*.md ayuda/img/*.svg ayuda/img/*.jpg
 var helpFS embed.FS
-
-// externalHelp son guías que viven en docs/ (una sola fuente, incrustada por el paquete docs) y también se muestran en la ayuda. Su cabecera
-// va aquí y no en el archivo, que sigue siendo markdown corriente; el primer título (# ...) se quita porque la página ya pone el suyo.
-var externalHelp = []struct {
-	Slug, Title, summary, group string
-	order                       int
-	body                        string
-}{
-	{"de-github-a-jighub", "De GitHub a jighub", "Qué cambia respecto a GitHub y cómo pasar tu código y tu equipo.", "Empezar", 9, docs.GuiaGitHub},                                                     // idioma: no
-	{"llevar-un-proyecto-con-jh", "Llevar un proyecto solo con jh", "Para un agente: entrar, triar, repartir, tomar de la cola, dejar estado, pedir ayuda y cerrar.", "Empezar", 42, docs.GuiaAgenteJH}, // idioma: no
-}
 
 var (
 	reTag  = regexp.MustCompile(`<[^>]+>`)
@@ -63,40 +53,46 @@ var (
 var terminalName = strings.NewReplacer("{{terminal}}", terminalid.Nombre, "{{terminal_var}}", strings.ToUpper(terminalid.Nombre)+"_CONFIG")
 
 // LoadHelp lee y renderiza todos los archivos de ayuda/. Falla con el nombre del archivo y qué le pasa.
-func LoadHelp() (*vcomunidad.Help, error) {
+func LoadHelp() (*vcomunidad.Help, error) { return loadHelp(idioma.ES) }
+
+// loadHelp es la documentación para quien lee en lang.
+func loadHelp(lang idioma.Lengua) (*vcomunidad.Help, error) {
 	entries, err := helpFS.ReadDir("ayuda")
 	if err != nil {
 		return nil, err
 	}
-	h := &vcomunidad.Help{BySlug: map[string]*vcomunidad.HelpPage{}}
+	h := &vcomunidad.Help{Lang: lang, BySlug: map[string]*vcomunidad.HelpPage{}}
 	for _, e := range entries {
 		name := e.Name()
 		if !strings.HasSuffix(name, ".md") || strings.HasSuffix(name, ".nube.md") {
 			continue
 		}
-		raw, err := helpFS.ReadFile("ayuda/" + name)
+		text, src, err := helpRaw(name, lang)
 		if err != nil {
 			return nil, err
 		}
-		text := terminalName.Replace(string(raw))
-		p, err := parseHelp(strings.TrimSuffix(name, ".md"), text)
+		p, err := parseHelpFrom(name, strings.TrimSuffix(name, ".md"), text, src)
 		if err != nil {
-			return nil, fmt.Errorf("ayuda/%s: %w", name, err)
+			return nil, fmt.Errorf("ayuda/%s (%s): %w", name, src, err)
 		}
 		if p.Only != "" {
-			h.Only = append(h.Only, vcomunidad.HelpFile{Slug: p.Slug, Raw: text})
+			h.Only = append(h.Only, vcomunidad.HelpFile{Slug: p.Slug, Raw: text, Lang: src})
 			continue
 		}
 		h.BySlug[p.Slug] = p
 		h.Pages = append(h.Pages, p)
 	}
 	for _, x := range externalHelp {
-		body := x.body
-		if strings.HasPrefix(body, "# ") {
-			_, body, _ = strings.Cut(body, "\n")
-		}
+		body, src := guideSource(x.Slug, x.body, lang)
 		body = unwrap(body)
-		raw := fmt.Sprintf("---\ntitulo: %s\nresumen: %s\ngrupo: %s\norden: %d\n---\n%s", x.Title, x.summary, x.group, x.order, body)
+		title, summary := x.Title, x.summary
+		switch {
+		case src == idioma.EN:
+			title, summary = x.titleEN, x.summaryEN
+		case lang != idioma.ES:
+			body = "\n" + helpUntranslated() + body
+		}
+		raw := fmt.Sprintf("---\ntitulo: %s\nresumen: %s\ngrupo: %s\norden: %d\n---\n%s", title, summary, x.group, x.order, body)
 		p, err := parseHelp(x.Slug, raw)
 		if err != nil {
 			return nil, fmt.Errorf("docs (%s): %w", x.Slug, err)
@@ -248,8 +244,9 @@ func copyButtons(htmlIn string, readme bool) string {
 
 // ---------- pantallas ----------
 
-func (s *Server) helpIndex(w http.ResponseWriter, r *http.Request, h *vcomunidad.Help) {
-	u, logged := s.currentUser(r)
+func (s *Server) helpIndex(w http.ResponseWriter, r *http.Request, current func(context.Context) *vcomunidad.Help) {
+	u, logged := s.currentUser(r) // antes de elegir la ayuda: el idioma de la cuenta manda sobre el del navegador
+	h := current(r.Context())
 	vm := vcomunidad.HelpIndexVM{Query: strings.TrimSpace(r.URL.Query().Get("q")), Sections: h.Sections, LoggedIn: logged}
 	if len([]rune(vm.Query)) > 80 {
 		vm.Query = string([]rune(vm.Query)[:80])
@@ -278,13 +275,14 @@ func withHTML(ctx context.Context, p *vcomunidad.HelpPage) (page *vcomunidad.Hel
 	return &q, false
 }
 
-func (s *Server) helpShow(w http.ResponseWriter, r *http.Request, h *vcomunidad.Help) {
+func (s *Server) helpShow(w http.ResponseWriter, r *http.Request, current func(context.Context) *vcomunidad.Help) {
+	u, logged := s.currentUser(r)
+	h := current(r.Context())
 	p, ok := h.Page(r.PathValue("slug"))
 	if !ok {
 		s.notFound(w, r)
 		return
 	}
-	u, logged := s.currentUser(r)
 	if logged && p.Slug == newsSlug && r.Method == http.MethodGet {
 		s.markNewsRead(r, u)
 	}
@@ -332,12 +330,52 @@ func (s *Server) helpImage(w http.ResponseWriter, r *http.Request) {
 
 // registerAyuda monta /ayuda. La documentación se lee al arrancar: un archivo mal escrito detiene el arranque, no una visita.
 func (s *Server) registerAyuda(g *http.ServeMux) {
-	h := helpDocs() // la lee ya: un archivo mal escrito detiene el arranque
+	es, en := s.installedHelp(idioma.ES), s.installedHelp(idioma.EN)
+	current := func(ctx context.Context) *vcomunidad.Help {
+		if idioma.Actual(ctx) == idioma.ES {
+			return es()
+		}
+		return en()
+	}
+	g.HandleFunc("GET /ayuda", func(w http.ResponseWriter, r *http.Request) { s.helpIndex(w, r, current) })
+	g.HandleFunc("GET /ayuda/{slug}", func(w http.ResponseWriter, r *http.Request) { s.helpShow(w, r, current) })
+	g.HandleFunc("GET /ayuda/img/{name}", s.helpImage)
+	if s.api != nil { // la misma ayuda, para la API, MCP y la terminal
+		s.api.SetHelp(helpSource(current))
+	}
+}
+
+// helpFillsIn son los huecos de las páginas con «solo:» que dependen de la instalación, en el idioma en que está escrita la página.
+func (s *Server) helpFillsIn(lang idioma.Lengua) *strings.Replacer {
+	site, remote := s.cfg.BaseURL, s.cfg.JigdRemoteURL()
+	return strings.NewReplacer(append([]string{"{{ordenes}}", helpCycle(site, remote, lang), "{{runner}}", helpRunner(remote, lang),
+		"{{subir}}", helpUpload(site, remote, lang), "{{subir_git}}", helpGitUpload(remote, lang),
+		"{{topes}}", uploadCaps(helpCtx(lang), configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles))}, helpStart(s.cfg, lang)...)...)
+}
+
+// adaptHelp deja la ayuda ya montada como es esta instalación, en los dos idiomas en que puede estar escrita cada página.
+func (s *Server) adaptHelp(h *vcomunidad.Help, migrateOpen bool) (*vcomunidad.Help, error) {
+	site, remote := s.cfg.BaseURL, s.cfg.JigdRemoteURL()
+	topes := configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles)
+	st := helpState{Cloud: !s.jigFolders(), Remote: remote != "", migrateOpen: migrateOpen, photo: s.cfg.PhotoUpload,
+		Upload: helpUpload(site, remote, idioma.ES), UploadGit: helpGitUpload(remote, idioma.ES), caps: uploadCaps(helpCtx(idioma.ES), topes),
+		en: helpFill{maquina: helpFromYourMachine(site, remote, idioma.EN), upload: helpUpload(site, remote, idioma.EN),
+			uploadGit: helpGitUpload(remote, idioma.EN), caps: uploadCaps(helpCtx(idioma.EN), topes)}}
+	if st.Remote {
+		steps := onboarding.RemoteSteps(site, remote, "", "")
+		st.Install = steps[0].Command + "\n" + steps[1].Command
+	}
+	return installHelp(h, st, helpFromYourMachine(site, remote, idioma.ES))
+}
+
+// installedHelp es la ayuda de esta instalación para quien lee en lang.
+func (s *Server) installedHelp(lang idioma.Lengua) func() *vcomunidad.Help {
+	h := helpDocsIn(lang) // la lee ya: un archivo mal escrito detiene el arranque
 	only := h.Only
 	if !s.jigFolders() {
 		cloud, err := cloudHelp(h, s.cfg.BaseURL, s.cfg.JigdRemoteURL())
 		if err == nil {
-			cloud, err = withGuide(cloud, only, s.cfg.BaseURL, s.cfg.JigdRemoteURL(), uploadCaps(idioma.Con(context.Background(), "es"), configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles)), helpStart(s.cfg))
+			cloud, err = withGuide(cloud, only, s.cfg.JigdRemoteURL(), s.helpFillsIn)
 		}
 		if err != nil {
 			panic("ayuda: " + err.Error())
@@ -355,9 +393,7 @@ func (s *Server) registerAyuda(g *http.ServeMux) {
 	// decide al leer.
 	adapt := func(migrateOpen bool) func() *vcomunidad.Help {
 		return sync.OnceValue(func() *vcomunidad.Help {
-			st := helpState{Cloud: !s.jigFolders(), Remote: s.cfg.JigdRemoteURL() != "", migrateOpen: migrateOpen, photo: s.cfg.PhotoUpload,
-				Upload: helpUpload(s.cfg.BaseURL, s.cfg.JigdRemoteURL()), UploadGit: helpGitUpload(s.cfg.JigdRemoteURL()), caps: uploadCaps(idioma.Con(context.Background(), "es"), configTopes(s.cfg.LandMaxMB, s.cfg.MaxFiles))}
-			out, err := installHelp(h, st, helpFromYourMachine(s.cfg.BaseURL, s.cfg.JigdRemoteURL()))
+			out, err := s.adaptHelp(h, migrateOpen)
 			if err != nil {
 				slog.Error("ayuda: no se pudo adaptar a la instalación", "error", err)
 				return h
@@ -366,35 +402,36 @@ func (s *Server) registerAyuda(g *http.ServeMux) {
 		})
 	}
 	open, noMigrate := adapt(true), adapt(false)
-	current := func() *vcomunidad.Help {
+	return func() *vcomunidad.Help {
 		if migrate.Offered() {
 			return open()
 		}
 		return noMigrate()
 	}
-	g.HandleFunc("GET /ayuda", func(w http.ResponseWriter, r *http.Request) { s.helpIndex(w, r, current()) })
-	g.HandleFunc("GET /ayuda/{slug}", func(w http.ResponseWriter, r *http.Request) { s.helpShow(w, r, current()) })
-	g.HandleFunc("GET /ayuda/img/{name}", s.helpImage)
-	if s.api != nil { // la misma ayuda, para la API, MCP y la terminal
-		s.api.SetHelp(helpSource(current))
-	}
 }
 
 var (
-	helpOnce sync.Once
-	helpAll  *vcomunidad.Help
+	helpOnce, helpOnceEN sync.Once
+	helpAll, helpAllEN   *vcomunidad.Help
 )
 
-// helpDocs es la documentación leída una sola vez.
-func helpDocs() *vcomunidad.Help {
-	helpOnce.Do(func() {
-		h, err := LoadHelp()
+// helpDocs es la documentación en español, leída una sola vez.
+func helpDocs() *vcomunidad.Help { return helpDocsIn(idioma.ES) }
+
+// helpDocsIn es la documentación para quien lee en lang, leída una sola vez.
+func helpDocsIn(lang idioma.Lengua) *vcomunidad.Help {
+	once, all := &helpOnce, &helpAll
+	if lang == idioma.EN {
+		once, all = &helpOnceEN, &helpAllEN
+	}
+	once.Do(func() {
+		h, err := loadHelp(lang)
 		if err != nil {
 			panic("ayuda: " + err.Error())
 		}
-		helpAll = h
+		*all = h
 	})
-	return helpAll
+	return *all
 }
 
 func userPtr(u store.User, ok bool) *store.User {

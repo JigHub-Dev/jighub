@@ -105,12 +105,16 @@ func (s *Server) codePorque(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		ask.From, ask.To = a, max(a, b)
 	}
 	got, err := (&fuentes.Service{Q: s.q, DB: s.pool, JD: s.jd, Symbols: s.symService(),
-		Attempts: intentos.Fuente{Q: s.q, Authz: s.authz, JD: s.jd}}).Porque(ctx, ask)
+		Attempts: intentos.Fuente{Q: s.q, Authz: s.authz, JD: s.jd},
+		Seguir:   s.api.Writers(0)}).Porque(ctx, ask) // esta página no aparta memoria antes
 	switch {
 	case errors.Is(err, fuentes.ErrSimbolo):
 		vm.Error = textos.PorqueErrorFuncion.T(ctx)
 	case errors.Is(err, fuentes.ErrLineas):
 		vm.Error = textos.PorqueErrorLineas.T(ctx)
+		if vm.HayLines && ask.From > len(text) { // bien escrito, pero el archivo no llega
+			vm.Error = textos.PorqueErrorFuera.T(ctx, len(text))
+		}
 	case jigd.IsNotFound(err):
 		s.notFound(w, r)
 		return
@@ -144,14 +148,36 @@ func (s *Server) porqueFill(ctx context.Context, vm *vcodigo.PorqueVM, ref vbase
 	if from == 0 {
 		wrote = textos.PorqueGrupoEscribioArchivo
 	}
+	// Lo que solo tocó el archivo va al final: es lo que menos explica.
 	titles := []string{wrote.T(ctx), textos.PorqueGrupoCita.T(ctx), textos.PorqueGrupoEnlazado.T(ctx), textos.PorqueGrupoIntentos.T(ctx),
-		textos.PorqueGrupoToco.T(ctx), textos.PorqueGrupoMenciona.T(ctx)}
+		textos.PorqueGrupoMenciona.T(ctx), textos.PorqueGrupoToco.T(ctx)}
 	groups := make([]vcodigo.PorqueGrupo, len(titles))
 	for i, title := range titles {
 		groups[i].Titulo = title
 	}
+	// Cada cambio se cuenta una vez: sus notas van con él, y lo que se intentó y no quedó, con su reversión, solo en su grupo.
+	changes, notes, tried := map[string]fuentes.Fuente{}, map[string]string{}, map[string]bool{}
 	for _, f := range got.Fuentes {
-		i := 5
+		switch f.Clase {
+		case fuentes.Cambio:
+			changes[f.Ref] = f
+		case fuentes.Nota:
+			notes[f.Ref] = f.Texto
+		case fuentes.Intentado:
+			tried[f.Ref] = true
+		}
+	}
+	told := func(f fuentes.Fuente) bool {
+		return f.Relacion == fuentes.TocoArchivo && (tried[f.Ref] || f.Deshace != "" && tried[f.Deshace])
+	}
+	for _, f := range got.Fuentes {
+		if f.Clase == fuentes.Cambio && told(f) {
+			continue
+		}
+		if _, ok := changes[f.Ref]; ok && f.Clase == fuentes.Nota {
+			continue // va dentro de su cambio, o del intento que lo recoge
+		}
+		i := 4
 		switch {
 		case f.Clase == fuentes.Intentado:
 			i = 3
@@ -162,13 +188,34 @@ func (s *Server) porqueFill(ctx context.Context, vm *vcodigo.PorqueVM, ref vbase
 		case f.Relacion == fuentes.EnlazadoDeSuCambio:
 			i = 2
 		case f.Relacion == fuentes.TocoArchivo:
-			i = 4
+			i = 5
 		}
 		if f.Clase == fuentes.Doc || f.Clase == fuentes.Wiki {
 			f.Titulo, f.Texto = textoLimpio(f.Titulo), textoLimpio(f.Texto)
 		}
 		v := vcodigo.PorqueFuente{Clase: string(f.Clase), Ref: f.Ref, Titulo: f.Titulo, Texto: f.Texto, Autor: f.Autor, Fecha: f.Fecha,
-			From: f.From, To: f.To, URL: f.URL}
+			From: f.From, To: f.To, URL: f.URL, Entero: i != 5}
+		switch f.Clase {
+		case fuentes.Cambio:
+			v.Notas = notes[f.Ref]
+		case fuentes.Intentado:
+			// jig añade «(revierte @N)» al motivo de la reversión, y el @N ya va delante.
+			v.Texto = strings.Replace(v.Texto, " (revierte "+f.Ref+")", "", 1)
+			if change, ok := changes[f.Ref]; ok && told(change) {
+				// El título del cambio es su primera línea; el del intento puede traer el motivo entero.
+				v.Titulo, v.Buscaba, v.Notas = change.Titulo, change.Texto, notes[f.Ref]
+			}
+		}
+		// Lo que jig o jighub escribieron solos, en el idioma de quien mira.
+		if f.Clase == fuentes.Cambio || f.Clase == fuentes.Intentado {
+			v.Titulo, v.Notas = textos.MotivoGuardado(ctx, v.Titulo), textos.NotasGuardadas(ctx, v.Notas)
+			v.Buscaba = textos.CuerpoGuardado(ctx, v.Buscaba)
+			if f.Clase == fuentes.Cambio {
+				v.Texto = textos.CuerpoGuardado(ctx, v.Texto)
+			} else {
+				v.Texto = textos.MotivoGuardado(ctx, v.Texto)
+			}
+		}
 		if f.From > 0 {
 			v.Tramos = "L" + strconv.Itoa(f.From)
 			if f.To > f.From {
@@ -217,16 +264,25 @@ func (s *Server) porqueCopia(ctx context.Context, ref vbase.ProjectRef, rel stri
 				meta = append(meta, f.Fecha.UTC().Format(time.DateOnly))
 			}
 			if f.Tramos != "" {
-				meta = append(meta, textos.PorqueLineasEn.T(ctx, f.Tramos))
+				meta = append(meta, vcodigo.PorqueTramos(ctx, f))
 			}
 			if len(meta) > 0 {
 				b.WriteString("   " + strings.Join(meta, " · ") + "\n")
 			}
-			if f.Texto != "" {
-				b.WriteString("   " + strings.ReplaceAll(f.Texto, "\n", "\n   ") + "\n")
+			for _, part := range []struct{ label, text string }{{"", f.Texto}, {textos.PorqueBuscaba.T(ctx), f.Buscaba}, {textos.PorqueNotas.T(ctx), f.Notas}} {
+				if part.text == "" {
+					continue
+				}
+				if part.label != "" {
+					part.text = part.label + ": " + part.text
+				}
+				b.WriteString("   " + strings.ReplaceAll(part.text, "\n", "\n   ") + "\n")
 			}
 			if u, err := url.Parse(f.URL); err == nil && f.URL != "" && u.Host == "" {
 				b.WriteString("   " + site + path.Clean(u.Path))
+				if u.RawQuery != "" { // el tronco que se mira, o el código de un documento
+					b.WriteString("?" + u.RawQuery)
+				}
 				if u.Fragment != "" {
 					b.WriteString("#" + u.Fragment)
 				}

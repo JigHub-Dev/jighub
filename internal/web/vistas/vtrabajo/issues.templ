@@ -133,6 +133,8 @@ templ IssueListView(vm vbase.IssueListVM) {
 					}
 					if vm.AnyIssue && vm.User != nil && vm.Perms.Comment {
 						@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.IssuesNNuevoIssue.T(ctx), Href: vm.Base + "/nuevo", Icon: "plus"})
+					} else if vm.User == nil && !vm.ProjectArchived() {
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesNEntraParaAbrir.T(ctx), Href: vbase.LoginHref(vm.Base + "/nuevo"), Icon: "log-in"})
 					}
 				</div>
 			</header>
@@ -145,6 +147,9 @@ templ IssueListView(vm vbase.IssueListVM) {
 			}
 			if vm.Report != nil {
 				@issueBulkReport(vm.Report)
+			}
+			if vm.TargetsUnread {
+				@ui.Flash("aviso", textos.ErroresSDestinos.T(ctx))
 			}
 			if !vm.AnyIssue {
 				@ui.EmptyState(textos.IssuesNListaVacia.T(ctx), textos.IssuesNListaVaciaTexto.T(ctx, FixesCierra(ctx, vm.Prueba)), issueNewAction(vm))
@@ -214,7 +219,7 @@ templ issueFilter(vm vbase.IssueListVM) {
 		<label class="sr" for="iss-q">{ textos.IssuesNBuscarEnIssues.T(ctx) }</label>
 		<div class="filtro-campo">
 			@ui.Icon("search")
-			<input class="entrada" id="iss-q" name="q" type="search" value={ vm.QText } placeholder="is:open etiqueta:bug asignado:ana agente:robot hito:v1" autocomplete="off" spellcheck="false" data-iss-buscar/>
+			<input class="entrada" id="iss-q" name="q" type="search" value={ queryShown(ctx, vm.QText) } placeholder={ textos.IssuesNBuscarEjemplo.T(ctx) } autocomplete="off" spellcheck="false" data-iss-buscar/>
 		</div>
 		<button class="btn btn-secundario" type="submit">{ textos.ComunBuscar.T(ctx) }</button>
 		<details class="iss-menu">
@@ -320,33 +325,36 @@ templ issueBulkBar(vm vbase.IssueListVM) {
 		<label class="sr" for="lote-accion">{ textos.IssuesNLoteAccion.T(ctx) }</label>
 		<select class="entrada" id="lote-accion" name="accion">
 			if vm.Q.State == "closed" {
-				<option value="reabrir">{ textos.IssuesNReabrir.T(ctx) }</option>
+				<option value="reabrir" selected?={ vm.BulkDo == "reabrir" }>{ textos.IssuesNReabrir.T(ctx) }</option>
 			}
-			<option value="cerrar">{ textos.IssuesNCerrarResuelto.T(ctx) }</option>
-			<option value="cerrar-no-se-hara">{ textos.IssuesNCerrarNoSeHara.T(ctx) }</option>
+			<option value="cerrar" selected?={ vm.BulkDo == "cerrar" }>{ textos.IssuesNCerrarResuelto.T(ctx) }</option>
+			<option value="cerrar-no-se-hara" selected?={ vm.BulkDo == "cerrar-no-se-hara" }>{ textos.IssuesNCerrarNoSeHara.T(ctx) }</option>
 			if vm.Q.State != "closed" {
-				<option value="reabrir">{ textos.IssuesNReabrir.T(ctx) }</option>
+				<option value="reabrir" selected?={ vm.BulkDo == "reabrir" }>{ textos.IssuesNReabrir.T(ctx) }</option>
 			}
-			<option value="etiquetar">{ textos.IssuesNPonerEtiqueta.T(ctx) }</option>
-			<option value="desetiquetar">{ textos.IssuesNQuitarEtiqueta.T(ctx) }</option>
-			<option value="asignar">{ textos.IssuesNAsignarA.T(ctx) }</option>
-			<option value="desasignar">{ textos.IssuesNQuitarA.T(ctx) }</option>
-			<option value="hito">{ textos.IssuesNPonerHito.T(ctx) }</option>
-			<option value="columna">{ textos.IssuesNMoverColumna.T(ctx) }</option>
+			<option value="etiquetar" selected?={ vm.BulkDo == "etiquetar" }>{ textos.IssuesNPonerEtiqueta.T(ctx) }</option>
+			<option value="desetiquetar" selected?={ vm.BulkDo == "desetiquetar" }>{ textos.IssuesNQuitarEtiqueta.T(ctx) }</option>
+			<option value="asignar" selected?={ vm.BulkDo == "asignar" }>{ textos.IssuesNAsignarA.T(ctx) }</option>
+			<option value="desasignar" selected?={ vm.BulkDo == "desasignar" }>{ textos.IssuesNQuitarA.T(ctx) }</option>
+			<option value="hito" selected?={ vm.BulkDo == "hito" }>{ textos.IssuesNPonerHito.T(ctx) }</option>
+			if len(vm.Types) > 0 {
+				<option value="tipo" selected?={ vm.BulkDo == "tipo" }>{ textos.IssuesNPonerTipo.T(ctx) }</option>
+			}
+			<option value="columna" selected?={ vm.BulkDo == "columna" }>{ textos.IssuesNMoverColumna.T(ctx) }</option>
 			<option value="padre" selected?={ vm.BulkDo == "padre" }>{ textos.IssuesNPadreAccion.T(ctx) }</option>
 			<option value="bloqueado-por" selected?={ vm.BulkDo == "bloqueado-por" }>{ textos.IssuesNBloqueadoPorAccion.T(ctx) }</option>
 			if len(vm.Targets) > 0 {
-				<option value="mover">{ textos.IssuesNMoverOtro.T(ctx) }</option>
+				<option value="mover" selected?={ vm.BulkDo == "mover" }>{ textos.IssuesNMoverOtro.T(ctx) }</option>
 			}
 			if vm.Q.State != "closed" {
-				<option value="cola">{ textos.IssuesNPonerCola.T(ctx) }</option>
-				<option value="sacar-cola">{ textos.IssuesNSacarCola.T(ctx) }</option>
+				<option value="cola" selected?={ vm.BulkDo == "cola" }>{ textos.IssuesNPonerCola.T(ctx) }</option>
+				<option value="sacar-cola" selected?={ vm.BulkDo == "sacar-cola" }>{ textos.IssuesNSacarCola.T(ctx) }</option>
 			}
 		</select>
 		<label class="sr" for="lote-etiqueta">{ textos.IssuesNEtiqueta.T(ctx) }</label>
 		<select class="entrada" id="lote-etiqueta" name="valor-etiqueta" data-lote="etiquetar desetiquetar" hidden>
 			for _, l := range vm.Labels {
-				<option value={ l.ID.String() }>{ l.Name }</option>
+				<option value={ l.ID.String() }>{ textos.NombreEtiqueta(ctx, l.Name) }</option>
 			}
 		</select>
 		<label class="sr" for="lote-persona">{ textos.IssuesNPersonaAgente.T(ctx) }</label>
@@ -362,6 +370,15 @@ templ issueBulkBar(vm vbase.IssueListVM) {
 				<option value={ m.ID.String() }>{ m.Title }</option>
 			}
 		</select>
+		if len(vm.Types) > 0 {
+			<label class="sr" for="lote-tipo">{ textos.IssuesNTipo.T(ctx) }</label>
+			<select class="entrada" id="lote-tipo" name="valor-tipo" data-lote="tipo" hidden>
+				<option value="">{ textos.IssuesNSinTipo.T(ctx) }</option>
+				for _, t := range vm.Types {
+					<option value={ t.Name }>{ textos.NombreTipo(ctx, t.Name) }</option>
+				}
+			</select>
+		}
 		<label class="sr" for="lote-columna">{ textos.IssuesNColumna.T(ctx) }</label>
 		<select class="entrada" id="lote-columna" name="valor-columna" data-lote="columna" hidden>
 			<option value="todo">{ textos.IssuesNColTodo.T(ctx) }</option>
@@ -390,7 +407,7 @@ templ issueBulkBar(vm vbase.IssueListVM) {
 	</span>
 }
 
-// issueBulkReport dice qué pasó con cada issue en el último lote de Padre o Bloqueado por. Cada línea lleva icono y texto: el
+// issueBulkReport dice qué pasó con cada issue en el último lote. Cada línea lleva icono y texto: el
 // estado nunca va solo en el color.
 templ issueBulkReport(r *vbase.BulkReportVM) {
 	<section class="iss-res" role="status" aria-labelledby="iss-res-t">
@@ -400,14 +417,16 @@ templ issueBulkReport(r *vbase.BulkReportVM) {
 				<li>@ui.Icon("circle-check")<span><b>{ textos.IssuesNAplicado.T(ctx) }</b> { textos.IssuesNAplicadoA.T(ctx) } { issueNumbers(ctx, r.Applied) }.</span></li>
 			}
 			if len(r.Same) > 0 {
-				<li>@ui.Icon("minus")<span><b>{ textos.IssuesNSinCambio.T(ctx) }</b> { textos.IssuesNEn.T(ctx) } { issueNumbers(ctx, r.Same) }: { textos.IssuesNYaEstaban.T(ctx) }.</span></li>
+				<li>@ui.Icon("minus")<span><b>{ textos.IssuesNSinCambio.T(ctx) }</b> { textos.IssuesNEn.T(ctx) } { issueNumbers(ctx, r.Same) }: { bulkSameWhy(ctx, r) }.</span></li>
 			}
 			for _, x := range r.Rejected {
 				<li>@ui.Icon("circle-x")<span><b>{ textos.IssuesNRechazado.T(ctx) }</b> { textos.IssuesNEn.T(ctx) } <a href={ templ.SafeURL("#fila-" + vbase.Nstr(x.Number)) }>{ "#" + vbase.Nstr(x.Number) }</a>: { x.Why }.</span></li>
 			}
 		</ul>
-		if len(r.Rejected) > 0 {
+		if len(r.Rejected) > 0 && r.Relation {
 			<p class="mut">{ textos.IssuesNRechazadosMarcados.T(ctx) }</p>
+		} else if len(r.Rejected) > 0 {
+			<p class="mut">{ textos.IssuesNRechazadosRepetir.T(ctx) }</p>
 		}
 	</section>
 }
@@ -436,7 +455,7 @@ templ issueRowOf(vm vbase.IssueRowCtx, i issues.Issue) {
 				if i.Pinned() {
 					<span class="iss-fijado">@ui.Icon("pin")<span>{ textos.IssuesNFijado.T(ctx) }</span></span>
 				}
-				<a class="iss-enlace" href={ templ.SafeURL(vbase.RowHref(vm.Base, i.Number)) } data-fila-enlace>{ i.Title }</a>
+				<a class="iss-enlace" href={ templ.SafeURL(vbase.RowHref(vm.Base, i.Number)) } data-fila-enlace>{ issues.ShownTitle(ctx, i.Title) }</a>
 				for _, l := range i.Labels {
 					@ui.LabelChip(vbase.LabelProps(l))
 				}
@@ -698,7 +717,7 @@ templ IssueNewView(vm IssueNewVM) {
 									<select class="entrada" id="iss-tipo" name="tipo_issue">
 										<option value="">{ textos.IssuesNSinTipo.T(ctx) }</option>
 										for _, t := range vm.Types {
-											<option value={ t.Name } selected?={ strings.EqualFold(t.Name, vm.TypeName) }>{ t.Name }</option>
+											<option value={ t.Name } selected?={ strings.EqualFold(t.Name, vm.TypeName) }>{ textos.NombreTipo(ctx, t.Name) }</option>
 										}
 									</select>
 								</div>
@@ -716,7 +735,7 @@ templ IssueNewView(vm IssueNewVM) {
 							</div>
 						</div>
 					} else if len(vm.Chosen.Labels) > 0 {
-						<p class="mut">{ textos.IssuesNPlantillaPone.T(ctx, strings.Join(vm.Chosen.Labels, ", ")) }</p>
+						<p class="mut">{ textos.IssuesNPlantillaPone.T(ctx, textos.NombresEtiquetas(ctx, vm.Chosen.Labels)) }</p>
 					}
 					<div class="form-acciones">
 						<button class="btn btn-primario" type="submit">{ textos.IssuesNAbrirIssue.T(ctx) }</button>
@@ -855,7 +874,7 @@ templ IssuePageView(vm vbase.IssueVM) {
 						}
 					</p>
 					<h1>
-						@vbase.Autolinked(vm.Issue.Title, vm.Autolinks)
+						@vbase.Autolinked(issues.ShownTitle(ctx, vm.Issue.Title), vm.Autolinks)
 					</h1>
 					<p class="cambio-meta">
 						<span class="iss-quien">
@@ -1166,6 +1185,7 @@ templ issueTransferBanner(vm vbase.IssueVM) {
 
 templ issueDescription(vm vbase.IssueVM) {
 	<section class="caja" id="descripcion" data-citable>
+		<span id={ "c-" + vm.X.Conv.Description.ID.String() }></span>
 		<header class="caja-cab">
 			<h2>{ textos.ComunDescripcion.T(ctx) }</h2>
 			<div class="pagina-acciones">
@@ -1213,9 +1233,19 @@ templ issueDescription(vm vbase.IssueVM) {
 // issueLandsPanel son los lands de jig que dicen arreglar el issue o salieron de la tarea que lo nombra.
 templ issueLandsPanel(vm vbase.IssueVM) {
 	<section class="caja" id="lands">
-		<header class="caja-cab"><h2>{ textos.IssuesNCambiosTronco.T(ctx) }</h2></header>
+		<header class="caja-cab">
+			<h2>{ textos.IssuesNCambiosTronco.T(ctx) }</h2>
+			if vm.RequestHref != "" {
+				<a class="btn btn-pequeno" href={ templ.SafeURL(vm.RequestHref) }>{ textos.PedidoVer.T(ctx) }</a>
+			}
+		</header>
 		<div class="caja-cuerpo">
-			if len(vm.Lands) == 0 {
+			if len(vm.UnreadCited) > 0 {
+				@ui.Flash("aviso", textos.ErroresSCitado.T(ctx))
+			}
+			if len(vm.Lands) == 0 && len(vm.UnreadCited) > 0 {
+				// El aviso de arriba ya lo dice: sin haber podido mirar, no se afirma que no haya ninguno.
+			} else if len(vm.Lands) == 0 {
 				if vbase.JigFolders(ctx) {
 					<p class="mut">{ textos.IssuesNNingunLand.T(ctx) } <code>{ textos.IssuesNLandEjemplo.T(ctx, vbase.Nstr(vm.Issue.Number)) }</code> { textos.IssuesNOCon.T(ctx) } <code>jig start "… #{ vbase.Nstr(vm.Issue.Number) }"</code>.</p>
 				} else {
@@ -1227,7 +1257,11 @@ templ issueLandsPanel(vm vbase.IssueVM) {
 						<li>
 							if l.Hidden {
 								<span class="mono">{ textos.IssuesNOtroProyecto.T(ctx) }</span>
-								<span class="iss-land-motivo mut">{ textos.IssuesNNoPuedesLeer.T(ctx) }</span>
+								if vm.UnreadCited[l.ProjectID] {
+									<span class="iss-land-motivo mut">{ textos.ErroresSCambio.T(ctx) }</span>
+								} else {
+									<span class="iss-land-motivo mut">{ textos.IssuesNNoPuedesLeer.T(ctx) }</span>
+								}
 							} else {
 								<a class="mono" href={ templ.SafeURL(vbase.LandHref(vm.Proj, l.Project, l.Tx)) }>{ vbase.LandLabel(l.Project, l.Tx) }</a>
 								<span class="iss-land-motivo">{ l.Motive }</span>
@@ -1305,7 +1339,7 @@ templ issueBacklink(b conv.Backlink) {
 		<span class="ev-i">@ui.Icon("link")</span>
 		<span class="ev-t">
 			<a class="mono" href={ templ.SafeURL(b.Href) }>{ b.Label }</a>
-			if b.FromComment {
+			if b.FromComment && !b.InDescription {
 				{ textos.IssuesNMencionaComentario.T(ctx) }
 			} else {
 				{ textos.IssuesNMenciona.T(ctx) }
@@ -1607,6 +1641,8 @@ templ issueComposer(vm vbase.IssueVM) {
 		<p class="composer-nota mut">{ textos.IssuesNArchivado.T(ctx) }</p>
 	} else if vm.User == nil {
 		<p class="composer-nota"><a href="/entrar">{ textos.IssuesNEntra.T(ctx) }</a> { textos.IssuesNParaComentar.T(ctx) }</p>
+	} else if vm.GateNote != "" {
+		<p class="composer-nota mut">{ vm.GateNote }</p>
 	} else if !vm.Perms.Comment {
 		if vm.Proj == nil || !vbase.Blocked(ctx, vm.Proj.Project.ID) {
 			<p class="composer-nota mut">{ textos.IssuesNRolNoComenta.T(ctx) }</p>
@@ -1759,7 +1795,7 @@ templ IssueLivePanel(vm vbase.IssueLiveVM) {
 									@ui.Agent(w.Agent)
 									<span class="mono">{ w.Folder }</span>
 									if w.Task != "" {
-										<span class="iss-tarea">{ w.Task }</span>
+										<span class="iss-tarea">{ textos.TareaGuardada(ctx, w.Task) }</span>
 									}
 									// Sin «desde hace…»: jigd no reinicia busy_since_ms cuando la carpeta se vuelve a ocupar (EA3 de
 									// PETICIONES-A-JIG); al arreglarlo, vuelve aquí con w.Since.
@@ -1977,7 +2013,7 @@ templ issueManagePanel(vm vbase.IssueVM) {
 						<select class="entrada" id="tipo-issue" name="tipo_issue">
 							<option value="">{ textos.IssuesNSinTipo.T(ctx) }</option>
 							for _, t := range vm.Types {
-								<option value={ t.Name } selected?={ vm.Issue.Type == t.Name }>{ t.Name }</option>
+								<option value={ t.Name } selected?={ vm.Issue.Type == t.Name }>{ textos.NombreTipo(ctx, t.Name) }</option>
 							}
 						</select>
 						<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.ComunCambiar.T(ctx) }</button>
@@ -2033,6 +2069,9 @@ templ issueManagePanel(vm vbase.IssueVM) {
 
 // issueTransferForm: «Transferir…» a otro proyecto de la organización donde quien mira también tiene triaje.
 templ issueTransferForm(vm vbase.IssueVM) {
+	if vm.Transfer.To == nil && vm.TargetsUnread {
+		@ui.Flash("aviso", textos.ErroresSDestinos.T(ctx))
+	}
 	if vm.Transfer.To == nil && len(vm.Targets) > 0 {
 		<details class="editor">
 			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("arrow-right")<span>{ textos.IssuesNTransferir.T(ctx) }</span></summary>
@@ -2057,13 +2096,15 @@ templ IssueBoardView(vm IssueBoardVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ textos.IssuesNTablero.T(ctx) }</h1>
-					<p>
-						if vm.Mode == "estado" {
-							{ textos.IssuesNArrastraEstado.T(ctx) }
-						} else {
-							{ textos.IssuesNColumnasEtiquetas.T(ctx, vm.Group) }
-						}
-					</p>
+					if vm.Data.Can {
+						<p>
+							if vm.Mode == "estado" {
+								{ textos.IssuesNArrastraEstado.T(ctx) }
+							} else {
+								{ textos.IssuesNColumnasEtiquetas.T(ctx, vm.Group) }
+							}
+						</p>
+					}
 				</div>
 				<div class="pagina-acciones">
 					if vm.User != nil && vm.Perms.Comment {
@@ -2075,7 +2116,7 @@ templ IssueBoardView(vm IssueBoardVM) {
 				<label class="sr" for="iss-q">{ textos.IssuesNFiltrarTablero.T(ctx) }</label>
 				<div class="filtro-campo">
 					@ui.Icon("search")
-					<input class="entrada" id="iss-q" name="q" type="search" value={ vm.QText } placeholder="etiqueta:bug asignado:ana hito:v1" autocomplete="off"/>
+					<input class="entrada" id="iss-q" name="q" type="search" value={ queryShown(ctx, vm.QText) } placeholder={ textos.IssuesDEjBusquedaTablero.T(ctx) } autocomplete="off"/>
 				</div>
 				<label class="sr" for="iss-grupo">{ textos.IssuesNColumnasPor.T(ctx) }</label>
 				<select class="entrada" id="iss-grupo" name="grupo" data-iss-auto>
@@ -2326,7 +2367,7 @@ templ landIssuesPanel(vm vbase.ChangeVM) {
 					for _, i := range vm.X.Issues {
 						<li>
 							<a class="mono" href={ templ.SafeURL(issueHref(vm.Proj, i.Project, i.Number)) }>{ itemLabel(i.Project, i.Number) }</a>
-							<span class="iss-land-motivo">{ i.Title }</span>
+							<span class="iss-land-motivo">{ issues.ShownTitle(ctx, i.Title) }</span>
 							<span class="mut">{ LandIssueText(ctx, i) }</span>
 						</li>
 					}
@@ -2456,7 +2497,7 @@ templ issueRelItem(vm vbase.IssueVM, r issues.Ref, action, field, rel string) {
 		<span class="iss-icono" title={ refStateText(ctx, r) }>@ui.Icon(refStateIcon(r))<span class="sr">{ refStateText(ctx, r) }</span></span>
 		<span class="iss-rel-txt">
 			<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + vbase.Nstr(r.Number)) }>#{ vbase.Nstr(r.Number) }</a>
-			<a class="iss-rel-titulo" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + vbase.Nstr(r.Number)) }>{ r.Title }</a>
+			<a class="iss-rel-titulo" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + vbase.Nstr(r.Number)) }>{ issues.ShownTitle(ctx, r.Title) }</a>
 		</span>
 		if vm.Perms.Triage {
 			<form method="post" action={ templ.SafeURL(action) }>
@@ -2671,7 +2712,7 @@ templ issueDuplicatesPanel(vm vbase.IssueVM) {
 							<span class="iss-icono" title={ refStateText(ctx, d) }>@ui.Icon(refStateIcon(d))<span class="sr">{ refStateText(ctx, d) }</span></span>
 							<span class="iss-rel-txt">
 								<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + vbase.Nstr(d.Number)) }>#{ vbase.Nstr(d.Number) }</a>
-								<a class="iss-rel-titulo" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + vbase.Nstr(d.Number)) }>{ d.Title }</a>
+								<a class="iss-rel-titulo" href={ templ.SafeURL(vm.Proj.Base() + "/issues/" + vbase.Nstr(d.Number)) }>{ issues.ShownTitle(ctx, d.Title) }</a>
 							</span>
 						</li>
 					}

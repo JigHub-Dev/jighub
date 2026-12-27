@@ -805,3 +805,12 @@ var (
 	EnjambreAgentesWhLoHizo                = idioma.Nuevo1[string]("Done by %s", "Lo hizo %s")
 	EnjambreAgentesWhResponde              = idioma.Nuevo1[string](" (%s is responsible)", " (responde %s)")
 )
+
+// Dónde comentó un agente, tras «Commented on» (vrevision/agente_actividad.go).
+var (
+	EnjambreAgentesEnUnCambio     = t("a change", "en un cambio")
+	EnjambreAgentesEnUnIssue      = t("an issue", "en un issue")
+	EnjambreAgentesEnUnaPropuesta = t("a proposal", "en una propuesta")
+	EnjambreAgentesEnUnaDiscusion = t("a discussion", "en una discusión")
+	EnjambreAgentesEnLaWiki       = t("the wiki", "en la wiki")
+)

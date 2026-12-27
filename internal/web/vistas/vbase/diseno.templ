@@ -56,7 +56,7 @@ templ DesignBlock(name string, vm PublicProfileVM) {
 							<li>
 								<a href={ templ.SafeURL(w.TxHref) }>
 									if w.Task != "" {
-										{ w.Task }
+										{ textos.TareaGuardada(ctx, w.Task) }
 									} else {
 										{ w.Motive }
 									}

@@ -100,14 +100,15 @@ next:
 				return nil, 0, ErrSlowFilter
 			}
 		}
-		if !pass(f.Path) {
-			continue
-		}
+		// Las palabras primero: descartan casi todo y los filtros preparan cada ruta otra vez.
 		lp := strings.ToLower(f.Path)
 		for _, match := range globs {
 			if !match(lp) {
 				continue next
 			}
+		}
+		if !pass(f.Path) {
+			continue
 		}
 		base := path.Base(lp)
 		if q.InName && !slices.ContainsFunc(words, func(w string) bool { return strings.Contains(base, w) }) {

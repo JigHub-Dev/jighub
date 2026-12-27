@@ -19,10 +19,12 @@ import (
 
 	"jighub/internal/comprobar"
 	"jighub/internal/config"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/jobs"
 	"jighub/internal/obs"
 	"jighub/internal/rls"
+	"jighub/internal/textos"
 )
 
 const usoDiagnostico = "uso: jighub admin diagnostico > diagnostico.txt"
@@ -49,28 +51,28 @@ func adminDiagnostico(args []string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	_, err := io.WriteString(out, informeSoporte(ctx, nil, nil))
+	_, err := io.WriteString(out, informeSoporte(idioma.Con(ctx, string(idioma.ES)), nil, nil))
 	return err
 }
 
 // informeSoporte es el informe para pedir ayuda: qué corre, cómo está ajustado, qué falla y qué trabajos se rindieron. Sin
-// secretos, sin correos y sin nombres de personas ni de proyectos. Un fallo al mirar algo se dice y se sigue. Es el mismo
-// texto en la terminal, en /admin, en la API, en MCP y en jh. Con pool y jd nil (la terminal) abre los suyos.
+// secretos, sin correos y sin nombres de personas ni de proyectos. Un fallo al mirar algo se dice y se sigue. Dice lo mismo en
+// la terminal, en /admin, en la API, en MCP y en jh, en el idioma de ctx. Con pool y jd nil (la terminal) abre los suyos.
 func informeSoporte(ctx context.Context, pool *pgxpool.Pool, jd *jigd.Client) string {
 	var w bytes.Buffer
 	fmt.Fprintf(&w, "jighub %s · %s %s/%s · %d CPU · %s\n", version, runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU(),
 		time.Now().UTC().Format(time.RFC3339))
-	fmt.Fprintln(&w, "Informe de soporte: sin secretos, correos ni nombres de personas o proyectos. Lleva la dirección de la instalación y de los servidores que usa: léelo antes de mandarlo.")
-	fmt.Fprintln(&w, "\n== Ajustes del entorno")
-	for _, l := range ajustesSinSecretos(os.Environ()) {
+	fmt.Fprintln(&w, textos.DiagCabecera.T(ctx))
+	fmt.Fprintln(&w, "\n"+textos.DiagTituloAjustes.T(ctx))
+	for _, l := range ajustesSinSecretos(ctx, os.Environ()) {
 		fmt.Fprintln(&w, l)
 	}
-	fmt.Fprintln(&w, "\n== Comprobaciones")
-	comprobar.Informe(&w, comprobaciones(ctx, pool, ""))
-	fmt.Fprintln(&w, "\n== Base de datos")
+	fmt.Fprintln(&w, "\n"+textos.DiagTituloChequeos.T(ctx))
+	comprobar.InformeEn(ctx, &w, comprobaciones(ctx, pool, ""))
+	fmt.Fprintln(&w, "\n"+textos.DiagTituloBase.T(ctx))
 	diagnosticoBase(ctx, pool, &w)
 	espacioDe(ctx, &w, pool, jd)
-	diagnosticoRegistro(&w, obs.Recent(), pool != nil)
+	diagnosticoRegistro(ctx, &w, obs.Recent(), pool != nil)
 	return tapar(w.String(), os.Environ())
 }
 
@@ -95,18 +97,18 @@ func espacioDe(ctx context.Context, w io.Writer, pool *pgxpool.Pool, jd *jigd.Cl
 
 // diagnosticoRegistro pone los avisos y errores recientes del servidor: solo el texto fijo de cada mensaje. Desde la terminal
 // (sin servidor) no hay ninguno que enseñar.
-func diagnosticoRegistro(w io.Writer, recientes []obs.Reciente, delServidor bool) {
-	fmt.Fprintln(w, "\n== Avisos y errores del registro desde que arrancó (sin los datos de cada uno)")
+func diagnosticoRegistro(ctx context.Context, w io.Writer, recientes []obs.Reciente, delServidor bool) {
+	fmt.Fprintln(w, "\n"+textos.DiagTituloRegistro.T(ctx))
 	switch {
 	case !delServidor:
-		fmt.Fprintln(w, "desde la terminal no se ven: salen en el informe de /admin, la API y jh, o en el registro del servidor")
+		fmt.Fprintln(w, textos.DiagRegistroTerminal.T(ctx))
 		return
 	case len(recientes) == 0:
-		fmt.Fprintln(w, "ninguno")
+		fmt.Fprintln(w, textos.DiagRegistroNinguno.T(ctx))
 		return
 	}
 	for _, r := range recientes {
-		fmt.Fprintf(w, "%s ×%d, el último %s: %s\n", r.Level, r.Count, r.Last.UTC().Format(time.DateTime), r.Message)
+		fmt.Fprintf(w, "%s: %s\n", textos.DiagRegistroLinea.T(ctx, r.Level.String(), r.Count, r.Last.UTC().Format(time.DateTime)), r.Message)
 	}
 }
 
@@ -114,52 +116,55 @@ func diagnosticoBase(ctx context.Context, pool *pgxpool.Pool, w io.Writer) {
 	if pool == nil {
 		cfg, err := config.FromEnv()
 		if err != nil {
-			fmt.Fprintln(w, "no se mira: los ajustes no valen")
+			fmt.Fprintln(w, textos.DiagBaseAjustesMal.T(ctx))
 			return
 		}
 		if pool, err = connectDB(ctx, cfg); err != nil {
-			fmt.Fprintf(w, "no se pudo conectar: %v\n", err)
+			fmt.Fprintln(w, textos.DiagBaseNoConecta.T(ctx, idioma.Mensaje(ctx, err)))
 			return
 		}
 		defer pool.Close()
 	}
 	ctx = rls.Maintenance(ctx, "informe de soporte")
-	for _, c := range []struct{ que, sql string }{
-		{"Tamaño de la base (MB)", `SELECT pg_database_size(current_database()) / 1048576`},
-		{"Cuentas", `SELECT count(*) FROM users`},
-		{"Organizaciones", `SELECT count(*) FROM organizations`},
-		{"Proyectos", `SELECT count(*) FROM projects`},
-		{"Sesiones vivas", `SELECT count(*) FROM sessions WHERE expires_at > now()`},
+	for _, c := range []struct {
+		que idioma.Texto
+		sql string
+	}{
+		{textos.DiagBaseTamano, `SELECT pg_database_size(current_database()) / 1048576`},
+		{textos.DiagNomCuentas, `SELECT count(*) FROM users`},
+		{textos.DiagBaseOrgs, `SELECT count(*) FROM organizations`},
+		{textos.DiagBaseProyectos, `SELECT count(*) FROM projects`},
+		{textos.DiagBaseSesiones, `SELECT count(*) FROM sessions WHERE expires_at > now()`},
 	} {
 		var n int64
 		if err := pool.QueryRow(ctx, c.sql).Scan(&n); err != nil {
-			fmt.Fprintf(w, "%s: no se pudo mirar: %v\n", c.que, err)
+			fmt.Fprintf(w, "%s: %s\n", c.que.T(ctx), textos.DiagNoSeMiro.T(ctx, idioma.Mensaje(ctx, err)))
 			continue
 		}
-		fmt.Fprintf(w, "%s: %d\n", c.que, n)
+		fmt.Fprintf(w, "%s: %d\n", c.que.T(ctx), n)
 	}
 	diagnosticoAlertas(ctx, pool, w) // diagnostico_alertas.go
 	cuentas, err := jobs.Queues(ctx, pool)
 	if err != nil {
-		fmt.Fprintf(w, "Colas: no se pudo mirar: %v\n", err)
+		fmt.Fprintln(w, textos.DiagColasNoSeMiro.T(ctx, idioma.Mensaje(ctx, err)))
 		return
 	}
 	for _, c := range cuentas {
-		fmt.Fprintf(w, "Cola %s, %s: %d (desde %s)\n", c.Queue, c.State, c.Jobs, c.Oldest.UTC().Format(time.DateTime))
+		fmt.Fprintln(w, textos.DiagCola.T(ctx, fmt.Sprintf("%s, %s", c.Queue, c.State), int(c.Jobs), c.Oldest.UTC().Format(time.DateTime)))
 	}
 	fallidos, err := jobs.ListDiscarded(ctx, pool, "", colasVistos)
 	if err != nil {
-		fmt.Fprintf(w, "Descartados: no se pudo mirar: %v\n", err)
+		fmt.Fprintln(w, textos.DiagDescartadosNoMiro.T(ctx, idioma.Mensaje(ctx, err)))
 		return
 	}
 	// El texto del error no va: puede nombrar proyectos o personas. Se lee en el servidor con «jighub admin colas».
 	for _, f := range fallidos {
-		fmt.Fprintf(w, "Descartado %s (%s, %d intentos, %s)\n", f.Kind, f.Queue, f.Attempts, f.Finalized.UTC().Format(time.DateTime))
+		fmt.Fprintln(w, textos.DiagDescartado.T(ctx, f.Kind, f.Queue, textos.DiagIntentos.T(ctx, int(f.Attempts))+", "+f.Finalized.UTC().Format(time.DateTime)))
 	}
 }
 
 // ajustesSinSecretos lista las variables JIGHUB_ del entorno, ordenadas, sin el valor de las que pueden ser secretas.
-func ajustesSinSecretos(entorno []string) []string {
+func ajustesSinSecretos(ctx context.Context, entorno []string) []string {
 	var out []string
 	for _, e := range entorno {
 		nombre, valor, _ := strings.Cut(e, "=")
@@ -170,10 +175,10 @@ func ajustesSinSecretos(entorno []string) []string {
 		sencillo := noEsNumero == nil && len(valor) <= 12 || slices.Contains([]string{"on", "off", "true", "false"}, valor)
 		switch {
 		case valor == "":
-			valor = "(vacía)"
+			valor = textos.DiagAjusteVacio.T(ctx)
 		case slices.Contains(ajustesVisibles, nombre) || sencillo && !nombreSecreto.MatchString(nombre):
 		default:
-			valor = "(puesta)"
+			valor = textos.DiagAjustePuesto.T(ctx)
 		}
 		out = append(out, nombre+"="+valor)
 	}

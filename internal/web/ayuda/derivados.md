@@ -38,7 +38,7 @@ Cuando el original avanza, la portada del derivado dice «El original va N cambi
 - enlaza las diferencias en el original y enseña lo que cambia en `jig.toml`, que decide qué órdenes ejecuta el servidor. Si el original es de otra organización, ese archivo no se trae salvo que marques la casilla; lo demás entra y la pantalla dice qué quedó fuera. La casilla no sale si `jig.toml` cambió en los dos proyectos y no se puede mezclar, o si lo que cambia no se puede enseñar entero;
 - la vez siguiente parte de donde quedó, y al proponer de vuelta no se incluye lo que vino del original.
 
-Con un choque tu derivado no se toca. Para resolverlo en tu máquina: en una carpeta de tu derivado (`jig start`), guarda aparte tu versión de esos archivos; déjalos como quedan en el último `@N` del tramo (en un clon del original, `jig cat @N RUTA`; los que allí no existan, bórralos) y entra con `jig land`; trae hasta ese `@N`; y vuelve a aplicar lo tuyo encima. Si el tramo es demasiado grande (200 archivos, 1 MiB por archivo y 8 MiB en total) o quieres parar antes, indica un `@N` anterior. De una organización a otra solo se trae de un original público.
+Con un choque tu derivado no se toca. Para resolverlo en tu máquina: en una carpeta de tu derivado (`jig start`), guarda aparte tu versión de esos archivos; déjalos como quedan en el último `@N` del tramo (en la web del original, `…/archivo/@N/RUTA` y **Crudo**; con un rol allí también vale `jig cat @N RUTA` en un clon suyo; los que allí no existan, bórralos) y entra con `jig land`; trae hasta ese `@N`; y vuelve a hacer tu cambio en esos archivos (sin poner encima la copia que guardaste: desharía lo que cambió el original). Si el tramo es demasiado grande (200 archivos, 1 MiB por archivo y 8 MiB en total) o quieres parar antes, indica un `@N` anterior. De una organización a otra solo se trae de un original público.
 
 Si el botón y el aviso no salen, o la orden dice que no hay un original a la vista, puede que el original se haya borrado o que ya no lo puedas leer. Lo que ya está en tu derivado se queda.
 
@@ -46,16 +46,16 @@ Si el botón y el aviso no salen, o la orden dice que no hay un original a la vi
 
 No necesitas ser miembro del proyecto original: propones desde tu derivado. En tu derivado editas en la web o trabajas con jig, y luego dices qué parte propones.
 
-1. Deriva el proyecto y haz tus cambios en el derivado.
+1. Deriva el proyecto y haz tus cambios en el derivado. Con jig, **Primeros pasos** de tu copia trae las órdenes; clona tu derivado, no el original (sin un rol en él no se puede, salvo que la instalación deje clonar sin cuenta).
 2. En el proyecto original abre **Propuestas** y pulsa **Nueva propuesta**. En tu derivado, el botón **Proponer a** te lleva al mismo formulario.
 3. Elige el **derivado y el tronco** y, si no quieres llegar hasta la punta, el cambio **Hasta** donde llega la propuesta.
 4. Escribe el título y envía.
 
 Con **Desde** vacío se propone todo lo tuyo: en `principal`, desde el `@N` en que copiaste; en otro tronco, desde su nacimiento. El cambio de Desde no se incluye. Cada tronco numera sus cambios aparte.
 
-Para actualizar una propuesta con un `@N` más nuevo, ábrela, pulsa **Subir una versión** y envía. El derivado y el tronco salen ya elegidos y, con Desde vacío, el rango empieza donde empezaba la versión anterior. La versión nueva reemplaza a la anterior, así que su rango tiene que cubrir todo lo que propones.
+Si te piden cambios, corrige en tu derivado (con jig: `jig start`, edita y `jig land`). Para actualizar una propuesta con ese `@N` más nuevo, ábrela, pulsa **Subir una versión** y envía. El derivado y el tronco salen ya elegidos y, con Desde vacío, el rango empieza donde empezaba la versión anterior. Desde la terminal, `{{terminal}} propuesta ver` y `{{terminal}} propuesta falta` te dan la orden, con tu derivado, el número y la versión ya puestos. La versión nueva reemplaza a la anterior, así que su rango tiene que cubrir todo lo que propones.
 
-Una propuesta admite hasta 200 archivos, 1 MiB por archivo y 8 MiB en total, en la web, la API, MCP y el programa de terminal; quien administra la instalación puede subir esos topes. Si el cambio no cabe, propónlo por partes con un Hasta más cercano. Si el original cambió las mismas líneas, se rechaza y se dice en qué archivos: arréglalo en el derivado y vuelve a enviar.
+Una propuesta admite hasta 200 archivos, 1 MiB por archivo y 8 MiB en total, en la web, la API, MCP y el programa de terminal; quien administra la instalación puede subir esos topes. Si el cambio no cabe, propónlo por partes con un Hasta más cercano. Si el original cambió las mismas líneas, se rechaza y se dice en qué archivos: arréglalo en el derivado (empieza por **Traer lo nuevo**, que dice cómo resolver el choque) y vuelve a enviar.
 
 ### Sin navegador
 

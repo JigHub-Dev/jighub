@@ -3,6 +3,7 @@ package issues
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/antes"
 	"jighub/internal/conv"
 	"jighub/internal/db"
 	"jighub/internal/idioma"
@@ -105,11 +107,34 @@ func pickDiscussionCategory(have, there []store.DiscussionCategory, current uuid
 	return store.DiscussionCategory{}, false
 }
 
-// carryDiscussion lleva un texto al destino. Sus `#12` y `@7` pasan a nombrar el origen; si el destino lo lee más gente, no se
-// nombra: quedan como texto, sin enlace.
-func carryDiscussion(ctx context.Context, body, fromSlug string, wider bool) (string, error) {
+// projectLink es un enlace de markdown a una página de un proyecto, con los paréntesis que lo envuelvan.
+var projectLink = regexp.MustCompile(`( \()?!?\[((?:\\.|[^\[\]\\])*)\]\(/[^/()\s]+/([^/()?#\s]+)(?:[/?#][^()\s]*)?\)(\))?`)
+
+// carryText lleva un texto al destino. Sus `#12` y `@7` pasan a nombrar el origen; si el destino lo lee más gente, no se
+// nombra: quedan como texto, sin enlace, y de los enlaces a sus páginas queda solo el texto (el que va entre paréntesis, como
+// el de una cita, se va entero).
+func (s *Service) carryText(ctx context.Context, body string, from conv.Project, wider bool) (string, error) {
 	if !wider {
-		return carry(ctx, body, fromSlug)
+		return carry(ctx, body, from.Slug)
+	}
+	var failed error
+	body = projectLink.ReplaceAllStringFunc(body, func(m string) string {
+		x := projectLink.FindStringSubmatch(m)
+		// Por el proyecto y no por el texto: el enlace puede llevar un nombre que tuvo antes.
+		p, err := antes.Project(ctx, s.q, from.OrgID, x[3])
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			failed = err
+		}
+		if err != nil || p.ID != from.ID {
+			return m
+		}
+		if x[1] != "" && x[4] != "" {
+			return ""
+		}
+		return x[1] + x[2] + x[4]
+	})
+	if failed != nil {
+		return "", failed
 	}
 	const mark = "jighuborigen0"
 	out, err := md.Qualify(ctx, body, mark)
@@ -186,7 +211,7 @@ func (s *Service) TransferDiscussion(ctx context.Context, from conv.Project, num
 		if c.DeletedAt.Valid {
 			continue
 		}
-		if carried[c.ID], err = carryDiscussion(ctx, c.Body, from.Slug, wider); err != nil {
+		if carried[c.ID], err = s.carryText(ctx, c.Body, from, wider); err != nil {
 			return res, err
 		}
 	}

@@ -139,10 +139,34 @@ type deliveryOut struct {
 
 	Sent  map[string]string `json:"request_headers"`
 	Reply map[string]string `json:"response_headers"`
+
+	Left         int        `json:"attempts_left"`
+	Next         *time.Time `json:"next_attempt_at"`
+	Hint         string     `json:"hint"`
+	RedeliveryOf string     `json:"redelivery_of"`
+	Log          []struct {
+		N      int       `json:"n"`
+		At     time.Time `json:"at"`
+		Status int       `json:"status"`
+		Error  string    `json:"error"`
+	} `json:"attempt_log"`
 }
 
 func (t *text) delivery(d deliveryOut) {
-	t.line("%s · %s · %s · intentos %d · HTTP %d · %s · %s", t.inline(d.ID, 40), t.inline(d.Event, 60), enClaraF(d.State), d.Attempts, d.StatusCode, day(d.CreatedAt), t.inline(d.Error, 200))
+	extra := " · " + day(d.CreatedAt)
+	if d.StatusCode != 0 {
+		extra = " · HTTP " + strconv.Itoa(d.StatusCode) + extra
+	}
+	if d.Error != "" {
+		extra += " · " + t.inline(d.Error, 200)
+	}
+	if d.RedeliveryOf != "" {
+		extra += " · reenvío de " + t.inline(d.RedeliveryOf, 40)
+	}
+	if d.Next != nil {
+		extra += " · siguiente intento no antes de " + d.Next.UTC().Format(time.RFC3339) + " (quedan " + strconv.Itoa(d.Left) + ")"
+	}
+	t.line("%s · %s · %s · intentos %d%s", t.inline(d.ID, 40), t.inline(d.Event, 60), enClaraF(d.State), d.Attempts, extra)
 }
 
 func (t *text) headers(title string, h map[string]string) {
@@ -246,7 +270,7 @@ func (s *session) updateWebhook(ctx context.Context, in updateWebhookInput) (str
 		estado = "apagado"
 	}
 	t := newText(ctx, textInput{})
-	t.line("Cambiado %s hacia %s · %s", t.inline(h.ID, 40), t.inline(h.URL, 200), estado)
+	t.line(s.dice("Cambiado %s hacia %s · %s"), t.inline(h.ID, 40), t.inline(h.URL, 200), estado)
 	return t.finish(), nil
 }
 
@@ -258,7 +282,7 @@ func (s *session) deleteWebhook(ctx context.Context, in deleteWebhookInput) (str
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Webhook quitado.", nil
+	return s.dice("Webhook quitado."), nil
 }
 
 func (s *session) listWebhooks(ctx context.Context, in webhooksInput) (string, error) {
@@ -274,6 +298,8 @@ func (s *session) listWebhooks(ctx context.Context, in webhooksInput) (string, e
 		Events []string `json:"events"`
 		Active bool     `json:"active"`
 		Paused bool     `json:"paused"`
+		Why    string   `json:"paused_reason"`
+		Hint   string   `json:"secret_hint"`
 		Last   *struct {
 			State      string    `json:"state"`
 			StatusCode int       `json:"status_code"`
@@ -293,9 +319,12 @@ func (s *session) listWebhooks(ctx context.Context, in webhooksInput) (string, e
 		estado := "activo"
 		switch {
 		case h.Paused:
-			estado = "pausado por fallos"
+			estado = "pausado: " + t.inline(h.Why, 300) + " Con el destino arreglado, update_webhook con active=true lo enciende"
 		case !h.Active:
-			estado = "apagado"
+			estado = "apagado (update_webhook con active=true lo enciende)"
+		}
+		if h.Hint != "" {
+			estado += " · secreto de firma termina en " + t.inline(h.Hint, 10)
 		}
 		if d := h.Last; d != nil {
 			estado += " · última entrega: " + enClaraF(d.State) + " " + day(d.CreatedAt)
@@ -507,6 +536,12 @@ func (s *session) webhookDeliveries(ctx context.Context, in deliveriesInput) (st
 		}
 		t.open()
 		t.delivery(d)
+		if d.Hint != "" {
+			t.line("Qué hacer: %s", t.inline(d.Hint, 500))
+		}
+		for _, i := range d.Log {
+			t.line("Intento %d · %s · HTTP %d · %s", i.N, i.At.UTC().Format(time.RFC3339), i.Status, t.inline(i.Error, 200))
+		}
 		t.headers("Cabeceras enviadas:", d.Sent)
 		t.headers("Cabeceras de la respuesta:", d.Reply)
 		t.line("Enviado:")

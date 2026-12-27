@@ -433,7 +433,7 @@ func (s *Service) authorNow(ctx context.Context, p store.Project, row store.Prop
 }
 
 // tellAbove avisa a quienes tienen algo justo encima de la #number de que la de abajo se cerró o cambió. Al mirarlas se ve.
-func (s *Service) tellAbove(ctx context.Context, p store.Project, number int, by *uuid.UUID, who, what string) {
+func (s *Service) tellAbove(ctx context.Context, p store.Project, number int, by *uuid.UUID, who string, what idioma.Texto) {
 	rows, err := s.q.ListProposalsAbove(ctx, store.ListProposalsAboveParams{ProjectID: p.ID, BelowNumber: int32(number)})
 	if err != nil {
 		slog.Warn("propuestas: no se pudo avisar a lo que va encima", "proyecto", p.Slug, "propuesta", number, "error", err)
@@ -441,7 +441,7 @@ func (s *Service) tellAbove(ctx context.Context, p store.Project, number int, by
 	}
 	for _, r := range rows {
 		if to, ok := recipientOf(r); ok && (by == nil || to != *by) {
-			s.notifyAuthor(ctx, p, r, by, who, what, "cadena")
+			s.notifyAuthorIn(ctx, p, r, by, who, what.T, "cadena")
 		}
 	}
 }

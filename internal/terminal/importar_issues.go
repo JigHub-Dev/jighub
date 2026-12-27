@@ -60,9 +60,9 @@ type importacionJSON struct {
 }
 
 func (p *peticion) pintarImportacion(v importacionJSON) {
-	estado := enClaraF(v.State)
+	estado := p.enClaraF(v.State)
 	if v.Queued {
-		estado += " (en cola)"
+		estado += p.tr(" (en cola)")
 	}
 	p.di("%s  %s %s  %s", linea(v.ID), linea(v.Source), linea(v.Repo), linea(estado))
 	total := ""
@@ -207,7 +207,7 @@ func (p *peticion) pintarVistaCSV(v vistaCSVJSON) {
 	for _, a := range v.Assignees {
 		quien := arroba(a.Handle)
 		if quien == "" {
-			quien = "sin asignar"
+			quien = p.tr("sin asignar")
 		}
 		p.di("  asignado «%s»: %s", linea(a.Name), quien)
 	}
@@ -295,7 +295,7 @@ type archivoIssuesJSON struct {
 }
 
 func (p *peticion) pintarArchivoIssues(v archivoIssuesJSON) {
-	p.di("%s  %s  %d issues, %d comentarios  %s", linea(v.ID), enClaraF(v.State), v.Issues, v.Comments, linea(v.Source))
+	p.di("%s  %s  %d issues, %d comentarios  %s", linea(v.ID), p.enClaraF(v.State), v.Issues, v.Comments, linea(v.Source))
 	if v.Error != "" {
 		p.di("%s", linea(v.Error))
 	}
@@ -334,11 +334,15 @@ func (p *peticion) issueImportarArchivo() error {
 	req.Header.Set("Expect", "100-continue") // lo que se va a rechazar se sabe antes de mandar el archivo
 	cliente := clienteHTTP(s.Servidor, p.e.Transporte)
 	cliente.Timeout = 0 // manda el plazo del contexto
-	res, err := cliente.Do(req)
+	r, err := mandar(ctx, cliente, claseSubida, req, p.tr("La subida se cortó. No se sabe si llegó: compruébalo antes de repetir."))
 	if err != nil {
-		return fallo(salidaServidor, "La subida se cortó. No se sabe si llegó: compruébalo antes de repetir.")
+		return err
 	}
+	res := r.abierta
 	defer res.Body.Close()
+	if res.StatusCode >= http.StatusMultipleChoices {
+		return errorAPI(r)
+	}
 	datos, err := io.ReadAll(io.LimitReader(res.Body, maxRespuesta))
 	if err != nil {
 		return fallo(salidaServidor, "La respuesta del servidor se cortó.")

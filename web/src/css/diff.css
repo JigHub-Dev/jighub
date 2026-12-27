@@ -203,12 +203,13 @@
 
 /* Teléfono: el nombre del archivo en su propia línea y un solo número por fila (el nuevo; en lo borrado, el viejo). */
 @container diff (max-width: 520px) {
-  .dv-barra { flex-wrap: wrap; row-gap: 0 }
-  .dv-ruta { order: -1; flex: 1 0 100%; flex-direction: column; align-items: flex-start; gap: 0; padding-top: var(--e1) }
+  .dv-barra { flex-wrap: wrap; row-gap: var(--e1) }
+  .dv-ruta { order: -3; flex: 1 0 100%; flex-direction: column; align-items: flex-start; gap: 0; padding-top: var(--e1) }
   .dv-ruta b, .dv-ruta span { max-width: 100% }
   .dv-ruta span { font-size: var(--t-micro) }
-  .dv-acciones { display: flex; flex: 1 1 0; align-items: center; gap: var(--e2); min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; padding: 3px var(--e6) 3px 0; scroll-padding-inline-end: var(--e6); mask-image: linear-gradient(to right, #000 calc(100% - var(--e6)), transparent) }
-  .dv-acciones > * { flex: none; white-space: nowrap }
+  /* Las acciones siguen a «Archivos» y bajan a las filas que hagan falta: en una sola fila deslizable quedaban botones fuera sin que se notara. */
+  .dv-acciones > * { flex: none; max-width: 100%; white-space: nowrap }
+  .dv-barra > .dv-archivos { order: -2 }
   .dv-acciones > .dv-visto { order: -2; margin-left: 0 } /* lo que más se toca, a la vista: visto y saltar */
   .dv-acciones > [role='group'][aria-label='Saltar entre cambios'] { order: -1 }
   .dv-busca { flex: 1 0 100%; padding-bottom: var(--e1) }

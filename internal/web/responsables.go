@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/autoria"
+	"jighub/internal/db"
 	"jighub/internal/store"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
@@ -86,11 +87,30 @@ func (s *Server) esDelCarril(ctx context.Context, a store.User, name string) boo
 
 // responsables es responsableDe con la respuesta guardada por agente; vale para una sola petición.
 func (s *Server) responsables(ctx context.Context, viewer *store.User) func(string, *uuid.UUID) ui.Responsable {
+	de, _ := s.responsablesJuntos(ctx, viewer)
+	return de
+}
+
+// responsablesJuntos es responsables y, además, cómo llenar de una vez lo guardado para varios agentes (db.Juntas).
+func (s *Server) responsablesJuntos(ctx context.Context, viewer *store.User) (func(string, *uuid.UUID) ui.Responsable, func([]string)) {
 	type firma struct {
 		handle string
 		cuenta uuid.UUID
 	}
 	seen := map[firma]ui.Responsable{}
+	adelanta := func(handles []string) {
+		var reads []func(context.Context) error
+		for _, handle := range handles {
+			k := firma{handle: handle}
+			if _, ok := seen[k]; !ok {
+				reads = append(reads, func(ctx context.Context) error {
+					seen[k] = s.responsableDe(ctx, viewer, k.handle, nil)
+					return nil
+				})
+			}
+		}
+		_ = db.Juntas(ctx, reads...)
+	}
 	return func(handle string, cuenta *uuid.UUID) ui.Responsable {
 		k := firma{handle: handle}
 		if cuenta != nil {
@@ -102,7 +122,7 @@ func (s *Server) responsables(ctx context.Context, viewer *store.User) func(stri
 			seen[k] = v
 		}
 		return v
-	}
+	}, adelanta
 }
 
 // conResponsables deja en la petición cómo averiguan las plantillas el responsable de un agente.
@@ -111,5 +131,6 @@ func (s *Server) conResponsables(r *http.Request) *http.Request {
 	if u, ok := s.currentUser(r); ok {
 		viewer = &u
 	}
-	return r.WithContext(ui.ConResponsables(r.Context(), s.responsables(r.Context(), viewer)))
+	de, adelanta := s.responsablesJuntos(r.Context(), viewer)
+	return r.WithContext(ui.ConAdelanto(ui.ConResponsables(r.Context(), de), adelanta))
 }

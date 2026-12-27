@@ -2,6 +2,7 @@
 
 import { JighubError, NotModifiedError } from "./errors.ts";
 import { isCreation, newIdempotencyKey } from "./idempotency.ts";
+import { DOWN_TEXT, explain, likeRestart, notSent, outage, Outage, UNKNOWN_TEXT } from "./outage.ts";
 import { expandPath, follow } from "./page.ts";
 import { ChangesService, CodeService, GeneratedClient, IssuesService } from "./services_gen.ts";
 import type { ChangesSearchChangesParams, CodeSearchCodeParams, CodeSearchUsesParams } from "./services_gen.ts";
@@ -21,8 +22,9 @@ export interface ClientOptions {
   /** Nombre de tu aplicación, delante del User-Agent del SDK. */
   userAgent?: string;
   /**
-   * Reintentos de una petición que recibió 429 (3 por defecto; 0 no reintenta). Las creaciones se repiten además una vez tras
-   * un corte de red y ante un 409 `request_in_progress`, con la misma Idempotency-Key.
+   * Reintentos de una petición que recibió 429 (3 por defecto; 0 no reintenta nunca). Las creaciones se repiten además ante un
+   * 409 `request_in_progress`. Con la instalación reiniciándose (502, 503 o conexión cortada) se repite hasta 30 s en total:
+   * las lecturas, las creaciones con su Idempotency-Key y, de lo demás que escribe, solo lo que consta que no llegó o no se hizo.
    */
   maxRetries?: number;
   /** Lo más que se espera en un reintento (60 000). Si Retry-After pide más, no se espera y se lanza el 429. */
@@ -130,39 +132,74 @@ export class Client extends GeneratedClient {
     const maxWait = this.options.maxRetryWaitMs ?? 60_000;
     const send = this.options.fetch ?? ((u: string, init: RequestInit) => fetch(u, init));
 
-    let cut = false;
+    const read = method === "GET" || method === "HEAD";
+    const down = new Outage(creation);
+    const pause = (ms: number) => (this.options.sleep ?? sleep)(ms, options.signal);
+    let odd = 0; // repeticiones por un nombre o un plazo
+    let throttled = 0; // 429 y 409 `request_in_progress`, que van por maxRetries
+    let doubt: { error: unknown } | undefined; // el primer envío que pudo aplicarse sin decirlo
+    // Tras un envío que pudo aplicarse, ese es el error, salvo que lo último lo aclare (`status` 0: no aclara nada).
+    const final = (status: number, error: unknown) =>
+      doubt && creation && (status === 0 || status === 401 || status === 429 || status >= 500) ? doubt.error : error;
     for (let attempt = 1; ; attempt++) {
       let res: Response;
-      let received: string | undefined;
+      let received: Uint8Array | undefined;
       try {
         res = await send(url, { method, headers, body, signal: this.signal(options.signal) });
-        // Se lee aquí para que un corte a media respuesta también se repita.
-        if (creation && res.ok) received = await res.text();
+        // Se lee aquí para que un corte a media respuesta cuente como corte.
+        if (res.ok) received = new Uint8Array(await res.arrayBuffer());
       } catch (error) {
-        if (!creation || cut || attempt > maxRetries || options.signal?.aborted) throw error;
-        cut = true;
-        await (this.options.sleep ?? sleep)(1000, options.signal);
+        if (maxRetries === 0 || options.signal?.aborted) throw final(0, error);
+        const sent = !notSent(error);
+        const repeatable = read || creation;
+        let said = error;
+        if (sent && !read) {
+          said = explain(UNKNOWN_TEXT, error);
+          doubt ??= { error: said };
+        }
+        if (sent && !repeatable) throw said;
+        if (!likeRestart(error)) {
+          if (!repeatable || odd > 0) throw final(0, said);
+          odd++;
+        }
+        const wait = down.wait(0, maxWait);
+        if (wait === undefined) throw final(0, sent ? said : explain(DOWN_TEXT, error));
+        await pause(wait);
         continue;
       }
       options.onResponse?.(responseInfo(res, attempt));
 
       if (res.status === 429 || (creation && res.status === 409 && (await errorFrom(res.clone())).code === "request_in_progress")) {
-        const wait = retryAfterMs(res.headers, attempt);
-        if (attempt <= maxRetries && wait !== undefined && wait <= maxWait) {
+        const wait = retryAfterMs(res.headers, throttled + 1);
+        if (throttled < maxRetries && wait !== undefined && wait <= maxWait) {
+          throttled++;
           await res.body?.cancel();
-          await (this.options.sleep ?? sleep)(wait, options.signal);
+          await pause(wait);
           continue;
         }
-        throw await errorFrom(res, wait === undefined ? undefined : Math.ceil(wait / 1000));
+        const error = await errorFrom(res, wait === undefined ? undefined : Math.ceil(wait / 1000));
+        throw final(res.status === 409 ? 0 : res.status, error);
+      }
+      if (res.status === 502 || res.status === 503) {
+        const { notDone, stop } = outage(await res.clone().text().catch(() => ""));
+        const asked = res.headers.get("Retry-After") ? retryAfterMs(res.headers, 1) : undefined;
+        const unsure = !read && !notDone;
+        const error = await errorFrom(res, asked === undefined ? undefined : Math.ceil(asked / 1000), unsure ? UNKNOWN_TEXT : stop ? undefined : DOWN_TEXT);
+        if (unsure) doubt ??= { error };
+        if (stop || maxRetries === 0 || (!read && !creation && !notDone)) throw final(res.status, error);
+        const wait = down.wait(asked ?? 0, maxWait);
+        if (wait === undefined) throw final(res.status, error);
+        await pause(wait);
+        continue;
       }
       if (res.status === 304) {
         if (hit) return decode(hit.body) as R;
         throw new NotModifiedError(res.headers.get("X-Request-Id") ?? undefined);
       }
-      if (!res.ok) throw await errorFrom(res);
-      if (input.raw) return new Uint8Array(await res.arrayBuffer()) as R;
+      if (!res.ok) throw final(res.status, await errorFrom(res));
+      if (input.raw) return received as R;
 
-      const text = received ?? (await res.text());
+      const text = new TextDecoder().decode(received);
       const etag = res.headers.get("ETag");
       if (useCache && etag) this.remember(url, { etag, body: text });
       return decode(text) as R;
@@ -228,7 +265,8 @@ function retryAfterMs(headers: Headers, attempt: number): number | undefined {
   return Number.isNaN(date) ? undefined : Math.max(date - Date.now(), 0);
 }
 
-async function errorFrom(res: Response, retryAfter?: number): Promise<JighubError> {
+/** `note` se añade al mensaje; en una respuesta que no es de la API (la página de un proxy) es el mensaje. */
+async function errorFrom(res: Response, retryAfter?: number, note?: string): Promise<JighubError> {
   const text = await res.text().catch(() => "");
   let error: { code?: string; message?: string; request_id?: string; details?: unknown } | undefined;
   try {
@@ -240,7 +278,7 @@ async function errorFrom(res: Response, retryAfter?: number): Promise<JighubErro
   return new JighubError({
     status: res.status,
     code: error?.code,
-    message: error?.message || (error?.code ? "" : fallback),
+    message: note ? (error?.message ? error.message + " " + note : note) : error?.message || (error?.code ? "" : fallback),
     requestId: error?.request_id || (res.headers.get("X-Request-Id") ?? undefined),
     details: error?.details,
     retryAfter,

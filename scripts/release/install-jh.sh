@@ -102,9 +102,13 @@ main() {
     tar -xzf "$tmp/$name" -C "$tmp/x" jh || die "el paquete $name no trae jh"
     [ -f "$tmp/x/jh" ] && [ ! -L "$tmp/x/jh" ] || die "jh del paquete no es un archivo normal"
 
+    case $base in
+        */descargas/jh) server=${base%/descargas/jh} ;;
+        *) server='<dirección de tu jighub>' ;;
+    esac
     if [ -e "$bin/jh" ] || [ -L "$bin/jh" ]; then
         if [ "$update" != 1 ] && ! cmp -s "$tmp/x/jh" "$bin/jh"; then
-            printf 'jh: ya hay otro %s/jh; no se toca. Para reemplazarlo, repite el instalador con --update.\n' "$bin" >&2
+            printf 'jh: ya hay otro %s/jh; no se toca. Para reemplazarlo:\n  curl -fsSL %s/jh/install.sh | sh -s -- --update\n' "$bin" "$server" >&2
             exit 3
         fi
     fi
@@ -125,18 +129,26 @@ main() {
             shown=$bin
             case $bin in "${HOME:-/nada}"/*) shown="\$HOME/${bin#"$HOME"/}" ;; esac
             case ${SHELL:-} in
+                */zsh) rc='~/.zshrc' ;;
+                */bash)
+                    rc='~/.bashrc'
+                    # En macOS la terminal abre bash como sesión de entrada, que no lee ~/.bashrc. Crear ~/.bash_profile
+                    # donde ya hay ~/.profile dejaría de leer este.
+                    if [ "$os" = macos ]; then
+                        rc='~/.bash_profile'
+                        [ -f "${HOME:-}/.bash_profile" ] || [ ! -f "${HOME:-}/.profile" ] || rc='~/.profile'
+                    fi
+                    ;;
+                *) rc='~/.profile' ;;
+            esac
+            case ${SHELL:-} in
                 */fish) add="fish_add_path \"$shown\"" ;;
-                */zsh) add="echo 'export PATH=\"$shown:\$PATH\"' >> ~/.zshrc && export PATH=\"$shown:\$PATH\"" ;;
-                *) add="echo 'export PATH=\"$shown:\$PATH\"' >> ~/.bashrc && export PATH=\"$shown:\$PATH\"" ;;
+                *) add="echo 'export PATH=\"$shown:\$PATH\"' >> $rc && export PATH=\"$shown:\$PATH\"" ;;
             esac
             say "$bin no está en el PATH. Para escribir solo «jh», ejecuta:"
             say "  $add"
             run=$bin/jh
             ;;
-    esac
-    case $base in
-        */descargas/jh) server=${base%/descargas/jh} ;;
-        *) server='<dirección de tu jighub>' ;;
     esac
     say "Ahora entra: $run entrar $server"
 }

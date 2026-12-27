@@ -165,7 +165,7 @@ func (p *peticion) gastoCSV() error {
 		}
 		q.Set("days", strconv.FormatUint(n, 10))
 	}
-	return p.bajarCortable(ruta, q, "Pide menos días con --dias N.")
+	return p.bajarCortable(ruta, q, p.tr("Pide menos días con --dias N."))
 }
 
 func (p *peticion) gastoAnotar() error {

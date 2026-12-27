@@ -23,7 +23,7 @@ func (p *peticion) completar() error {
 	switch p.args[0] {
 	case "bash":
 	case "fish":
-		p.di("%s", guionFish(terminalid.Nombre, ordenes()))
+		p.di("%s", guionFish(terminalid.Nombre, p.ordenesSegun()))
 		return nil
 	case "zsh":
 		p.di("autoload -Uz compinit bashcompinit; (( $+functions[compdef] )) || compinit; bashcompinit")

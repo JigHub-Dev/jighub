@@ -16,6 +16,11 @@ func movieron(ctx context.Context, txs []uint64) string {
 	return textos.RevisionCompararMovidasMovieron.T(ctx)
 }
 
+// restoredTitle dice por qué una línea que volvió con la reversión by va a nombre de quien la escribió antes de undid.
+func restoredTitle(ctx context.Context, undid, by uint64) string {
+	return textos.RevisionAgentesRevertidaTitulo.T(ctx, vbase.At(undid), vbase.At(by))
+}
+
 templ movidasNote(vm vbase.FileVM) {
 	if vm.Movidas.Note != "" {
 		<p class="aviso-autoria" role="note">
@@ -29,6 +34,15 @@ templ movidasNote(vm vbase.FileVM) {
 			<span>
 				{ txList(ctx, vm.Movidas.Txs) + " " + movieron(ctx, vm.Movidas.Txs) } { textos.RevisionCompararMovidasCodigo.T(ctx) }
 				<a href={ templ.SafeURL(vm.MovidasHref(true)) }>{ textos.RevisionCompararMovidasVerSinSeguir.T(ctx) }</a>
+			</span>
+		</p>
+	}
+	for _, rev := range vm.Movidas.Undone {
+		<p class="aviso-autoria" role="note">
+			@ui.Icon("info")
+			<span>
+				{ textos.RevisionAgentesRevertidaNota.T(ctx, vbase.At(rev.By), vbase.At(rev.Undid)) }
+				<a href={ templ.SafeURL(vm.MovidasHref(true)) }>{ textos.RevisionAgentesRevertidaVer.T(ctx) }</a>
 			</span>
 		</p>
 	}

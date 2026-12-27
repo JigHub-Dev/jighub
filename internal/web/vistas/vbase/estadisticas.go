@@ -76,6 +76,7 @@ type StatsData struct {
 	PruebasMas  int        // inestables o con fallos que no caben en la lista
 	Jig         jigd.Stats // reversión por agente y modelo, tal como la calcula jig (`stats`)
 	SinJig      bool       // jig no respondió `stats`
+	SinCorridas bool       // no se pudieron leer las corridas
 	Truncadas   bool       // jig devolvió el máximo de corridas y la más antigua cae dentro del rango
 	Cifras      estadisticas.Cifras
 }

@@ -24,10 +24,10 @@ func (p *peticion) enRojo() error {
 		Tip      int64     `json:"tip"`
 		GreenTip int64     `json:"green_tip"`
 	}) {
-		verde := "nunca estuvo en verde"
+		verde := p.tr("nunca estuvo en verde")
 		if x.GreenTip > 0 {
-			verde = "último verde @" + strconv.FormatInt(x.GreenTip, 10)
+			verde = p.tr("último verde @") + strconv.FormatInt(x.GreenTip, 10)
 		}
-		p.di("%s", partes(linea(x.Project), "en rojo desde "+fecha(x.RedSince), "probado hasta @"+strconv.FormatInt(x.Tip, 10), verde))
+		p.di("%s", partes(linea(x.Project), p.tr("en rojo desde ")+fecha(x.RedSince), "probado hasta @"+strconv.FormatInt(x.Tip, 10), verde))
 	})
 }

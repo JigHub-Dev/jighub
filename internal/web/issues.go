@@ -44,17 +44,17 @@ import (
 var avisosIssues = map[string]idioma.Texto{}
 
 func avisoDeIssues(code, kind string, t idioma.Texto) {
-	flashTexts[code] = [2]string{kind, t.En(idioma.ES)}
+	flashAdd(code, kind, t) // con takeFlash (las versiones) también salen en el idioma de quien mira
 	avisosIssues[code] = t
 }
 
 // textoAviso es el aviso de un código en el idioma de ctx.
 func textoAviso(ctx context.Context, code string) (kind, text string) {
-	f := flashTexts[code]
 	if t, ok := avisosIssues[code]; ok {
-		return f[0], t.T(ctx)
+		return flashTexts[code][0], t.T(ctx)
 	}
-	return f[0], f[1]
+	kind, text, _ = flashIn(ctx, code)
+	return kind, text
 }
 
 // avisoEn es el texto de textoAviso, sin la clase.
@@ -145,7 +145,6 @@ func init() {
 	avisoDeIssues("hito-orden-tope", "aviso", textos.IssuesNAvisoHitoOrdenTope)
 	avisoDeIssues("lote-ok", "ok", textos.IssuesNAvisoLoteOk)
 	avisoDeIssues("lote-nada", "aviso", textos.IssuesNAvisoLoteNada)
-	avisoDeIssues("lote-parcial", "aviso", textos.IssuesNAvisoLoteParcial)
 }
 
 func issueSubject(ref vbase.ProjectRef, n int) conv.Subject {
@@ -522,7 +521,7 @@ func (s *Server) issueList(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	var res issues.Result
 	var rules []md.Autolink
 	var counts []store.CountIssuesRow
-	var errList, errLabels, errMilestones, errTypes error
+	var errList, errLabels, errMilestones, errTypes, errCounts error
 	_ = db.Juntas(ctx,
 		func(ctx context.Context) error { res, errList = s.issues.List(ctx, p, lq); return nil },
 		func(ctx context.Context) error { vm.Prueba = s.pruebasDe(ctx, ref.Project); return nil },
@@ -538,7 +537,7 @@ func (s *Server) issueList(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		func(ctx context.Context) error { vm.Member = s.isMember(ctx, ref.Project, u); return nil },
 		func(ctx context.Context) error {
 			if perms.Triage {
-				vm.Targets = s.transferTargets(ctx, ref, u)
+				vm.Targets, vm.TargetsUnread = s.transferTargets(ctx, ref, u)
 			}
 			return nil
 		},
@@ -562,7 +561,12 @@ func (s *Server) issueList(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 			}
 			return nil
 		},
-		func(ctx context.Context) error { counts, _ = s.q.CountIssues(ctx, ref.Project.ID); return nil },
+		func(ctx context.Context) error {
+			if counts, errCounts = s.q.CountIssues(ctx, ref.Project.ID); errCounts != nil {
+				slog.ErrorContext(ctx, "issues: no se pudieron contar", "error", errCounts)
+			}
+			return nil
+		},
 		func(ctx context.Context) error { vm.Unseen = s.unseenIn(ctx, ref, u, "issue"); return nil },
 		func(ctx context.Context) error { rules = s.conv.Autolinks(ctx, ref.Project.ID); return nil },
 	)
@@ -585,7 +589,7 @@ func (s *Server) issueList(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 			vm.ClosedTot = int(c.N)
 		}
 	}
-	vm.AnyIssue = vm.OpenTotal+vm.ClosedTot > 0
+	vm.AnyIssue = errCounts != nil || vm.OpenTotal+vm.ClosedTot > 0
 	if pg.Status != nil && vm.Member {
 		fs := jigd.Folders{Folders: pg.Status.Folders}
 		vm.Working = issues.WorkingSet(func(uuid.UUID) (jigd.Folders, string, bool) { return fs, ref.Project.Slug, true }, res.Items)
@@ -604,7 +608,7 @@ func labelOrMilestoneUnknown(q issues.Query, ls []labels.Label, ms []issues.Mile
 	for _, n := range q.Labels {
 		found := false
 		for _, l := range ls {
-			found = found || strings.EqualFold(l.Name, n)
+			found = found || slices.ContainsFunc(textos.NombresBuscados(n), func(v string) bool { return strings.EqualFold(l.Name, v) })
 		}
 		if !found {
 			return true
@@ -632,9 +636,9 @@ func (s *Server) catalogFor(ctx context.Context, ref vbase.ProjectRef, u *store.
 	}
 	profile, ok := s.profileSource(ctx, ref, u)
 	if !ok || profile.Project.JigdDoubtMs != nil {
-		return own
+		return issues.CatalogIn(ctx, own)
 	}
-	return issues.Inherited(own, s.ownCatalog(ctx, profile.Project), profile.Org.Slug+"/"+profile.Project.Slug)
+	return issues.CatalogIn(ctx, issues.Inherited(own, s.ownCatalog(ctx, profile.Project), profile.Org.Slug+"/"+profile.Project.Slug))
 }
 
 func (s *Server) ownCatalog(ctx context.Context, p store.Project) issues.Catalog {
@@ -773,6 +777,13 @@ func (s *Server) issueNew(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	if !perms.Comment {
 		s.deny(w, r, ref)
 		return
+	}
+	if !perms.Triage {
+		if note := s.gateNote(ctx, ref, *u); note != "" { // antes de que escriba un issue que se rechazaría
+			s.avisoSet(w, "peligro", note)
+			http.Redirect(w, r, ref.Base()+"/issues", http.StatusSeeOther)
+			return
+		}
 	}
 	q := r.URL.Query()
 	d := newDraft{Slug: q.Get("plantilla"), Title: q.Get("titulo"), Body: q.Get("cuerpo")}
@@ -984,6 +995,11 @@ func (s *Server) loadIssueOf(ctx context.Context, ref vbase.ProjectRef, u *store
 	vm.Tab = "issue"
 	vm.Perms = s.issuePerms(ctx, u, ref)
 	triage := vm.Perms.Triage
+	if u != nil && vm.Perms.Comment && !triage { // con triaje se es del proyecto: los límites no le alcanzan
+		if vm.GateNote = s.gateNote(ctx, ref, *u); vm.GateNote != "" {
+			vm.Perms.Comment = false
+		}
+	}
 	member := s.isMember(ctx, ref.Project, u)
 	sub := issues.Subject(p, n)
 	archived := ref.Project.ArchivedAt.Valid
@@ -1068,6 +1084,13 @@ func (s *Server) loadIssueOf(ctx context.Context, ref vbase.ProjectRef, u *store
 				return nil
 			},
 			func(ctx context.Context) error {
+				// Si no se pudo saber, la ficha sale sin el enlace.
+				if left, err := s.q.RequestHasDelivery(ctx, store.RequestHasDeliveryParams{ProjectID: p.ID, Number: int32(n)}); err == nil && left {
+					vm.RequestHref = ref.Base() + "/pedido/" + strconv.Itoa(n)
+				}
+				return nil
+			},
+			func(ctx context.Context) error {
 				if u != nil {
 					rights, errRights = s.issues.RightsOf(ctx, p, i, convActor(*u), triage)
 				}
@@ -1127,8 +1150,8 @@ func (s *Server) loadIssueOf(ctx context.Context, ref vbase.ProjectRef, u *store
 		}
 		vm.CanComment = vm.Perms.Comment && (!i.Locked || triage)
 		x = vbase.ChangeConv{CanComment: vm.CanComment, CanWrite: triage, CanSettings: admin, Emojis: conv.Emojis}
-		viewer.Frozen = viewer.Frozen || archived       // como a quien está bloqueado: lee lo suyo, pero ni lo edita ni lo borra
-		viewer.FixedDescription = rights.Rewrite != nil // sin casillas que marcar en una descripción que no puede reescribir
+		viewer.Frozen = viewer.Frozen || archived || vm.GateNote != "" // como a quien está bloqueado: lee lo suyo, pero ni lo edita ni lo borra
+		viewer.FixedDescription = rights.Rewrite != nil                // sin casillas que marcar en una descripción que no puede reescribir
 		viewer.FixedComments = rights.EditComments != nil
 		viewer.Autolinks = &vm.Autolinks
 		for _, c := range vm.Rel.Children {
@@ -1173,7 +1196,7 @@ func (s *Server) loadIssueOf(ctx context.Context, ref vbase.ProjectRef, u *store
 			func(ctx context.Context) error {
 				motives := make([]motiveIn, len(vm.Lands))
 				for k := range vm.Lands {
-					motives[k] = motiveIn{vm.Lands[k].ProjectID, &vm.Lands[k].Motive}
+					motives[k] = motiveIn{ProjectV: vm.Lands[k].ProjectID, text: &vm.Lands[k].Motive}
 				}
 				s.titleMotivesIn(ctx, motives)
 				return nil
@@ -1256,7 +1279,7 @@ func (s *Server) loadIssueOf(ctx context.Context, ref vbase.ProjectRef, u *store
 				},
 				func(ctx context.Context) error {
 					if triage && vm.Transfer.To == nil {
-						vm.Targets = s.transferTargets(ctx, ref, u)
+						vm.Targets, vm.TargetsUnread = s.transferTargets(ctx, ref, u)
 					}
 					return nil
 				},
@@ -1337,6 +1360,7 @@ func (s *Server) loadIssueOf(ctx context.Context, ref vbase.ProjectRef, u *store
 		errLands, errCost, errTransfer, errDisc, errSub, errTypes, errAttempts, errReverted, errQueued, errCap); err != nil {
 		return vm, err
 	}
+	vm.UnreadCited = unreadCited(ctx) // después de las lecturas que preguntan por otros proyectos
 	vm.Issue = full
 	x.Labels = full.Labels
 	have := map[uuid.UUID]bool{}
@@ -1438,7 +1462,7 @@ func (s *Server) issuePage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIssue.T(ctx), err.Error())
 		return
 	}
-	pg, err := s.issuePage0(ctx, ref, u, "#"+strconv.Itoa(n)+" "+vm.Issue.Title, vbase.Crumb{Label: "#" + strconv.Itoa(n)})
+	pg, err := s.issuePage0(ctx, ref, u, "#"+strconv.Itoa(n)+" "+issues.ShownTitle(ctx, vm.Issue.Title), vbase.Crumb{Label: "#" + strconv.Itoa(n)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
@@ -1621,10 +1645,10 @@ func closeReason(r *http.Request) string {
 	return issues.Resolved
 }
 
+// dupOf es el original que se escribió, «7» o «#7». Otra cosa es 0: de «otro#7» no se toma el 7, que aquí es otro issue.
 func dupOf(r *http.Request) int {
-	v := issues.ParseNumbers([]string{r.FormValue("duplicado")})
-	if len(v) > 0 {
-		return v[0]
+	if n, ok := issueRef(r.FormValue("duplicado")); ok {
+		return n
 	}
 	return 0
 }
@@ -1962,6 +1986,7 @@ func (s *Server) issueParent(w http.ResponseWriter, r *http.Request, ref vbase.P
 	}
 	if r.FormValue("quitar") != "" {
 		err = s.issues.ClearParent(r.Context(), p, i.Number, actor)
+		code = "rel-quitada"
 	} else if slug, n, other := crossIssueRef(r.FormValue("padre")); other {
 		s.issueCross(w, r, ref, u, i, issues.RelParent, slug, n, false, "sub-issues")
 		return
@@ -2006,6 +2031,7 @@ func (s *Server) issueChildren(w http.ResponseWriter, r *http.Request, ref vbase
 	case r.FormValue("quitar") != "":
 		if n, good := issueRef(r.FormValue("quitar")); good {
 			err = s.issues.ClearParentOf(ctx, p, i.Number, actor, n)
+			code = "rel-quitada"
 		} else {
 			code = "rel-numero"
 		}
@@ -2048,6 +2074,7 @@ func (s *Server) issueDeps(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	if q := r.FormValue("quitar"); q != "" {
 		n, good := issueRef(q)
+		code = "rel-quitada"
 		switch {
 		case !good:
 			code = "rel-numero"
@@ -2095,6 +2122,8 @@ func (s *Server) issueBulk(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		a.Value = r.FormValue("valor-hito")
 	case "columna":
 		a.Value = r.FormValue("valor-columna")
+	case "tipo":
+		a.Value = r.FormValue("valor-tipo")
 	case "padre":
 		a.Value = r.FormValue("valor-padre")
 	case "bloqueado-por":
@@ -2102,7 +2131,8 @@ func (s *Server) issueBulk(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	case "cola":
 		a.Value = r.FormValue("valor-prioridad")
 	}
-	if a.Do == "padre" || a.Do == "bloqueado-por" {
+	do := a.Do
+	if bulkRelation(do) {
 		if _, good := issueRef(a.Value); !good { // sin destino válido no se toca nada y la selección se queda
 			s.setFlash(w, "rel-numero")
 			http.Redirect(w, r, bulkBack(back, bulkReport{Action: a.Do, Marked: nums}), http.StatusSeeOther)
@@ -2128,6 +2158,8 @@ func (s *Server) issueBulk(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		a.Do = "milestone"
 	case "columna":
 		a.Do = "status"
+	case "tipo":
+		a.Do = "type"
 	case "padre":
 		a.Do = "parent"
 	case "bloqueado-por":
@@ -2138,21 +2170,17 @@ func (s *Server) issueBulk(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		a.Do = "dequeue"
 	}
 	res := s.issues.Bulk(ctx, convProject(ref), nums, convActor(u), a)
-	if a.Do == "parent" || a.Do == "blocked_by" {
-		rep := bulkReportOf(a, res)
-		s.setFlash(w, rep.flash())
-		http.Redirect(w, r, bulkBack(back, rep), http.StatusSeeOther)
-		return
-	}
-	code := "lote-ok"
-	if len(res.Failed) > 0 || (len(res.Skipped) > 0 && len(res.Done) > 0) {
-		code = "lote-parcial"
+	// Si todo se aplicó, se vuelve sin más; si no, la lista dice cuáles no y por qué (issues_lote.go).
+	code, to := "lote-ok", back
+	if bulkRelation(do) || len(res.Failed) > 0 || len(res.Skipped) > 0 {
+		rep := bulkReportOf(do, a.Value, res)
+		code, to = rep.flash(), bulkBack(back, rep)
 	}
 	if a.Do == "queue" || a.Do == "dequeue" {
-		code = bulkQueueFlash(a.Do, res) // issues_lote.go
+		code = bulkQueueFlash(a.Do, res)
 	}
 	s.setFlash(w, code)
-	http.Redirect(w, r, back, http.StatusSeeOther)
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // ---------- tablero ----------
@@ -2199,7 +2227,7 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		c := vtrabajo.BoardCard{ID: strconv.Itoa(i.Number), Ref: "#" + strconv.Itoa(i.Number), Title: i.Title, Kind: i.Kind, Col: col, Href: vbase.IssueBase(ref, i.Number), Closed: !i.Open(), Comments: i.Comments, Milestone: i.MilestoneTitle,
 			Labels: []string{}, Colors: []string{}, Assignees: []string{}, Agents: []bool{}}
 		for _, l := range i.Labels {
-			c.Labels = append(c.Labels, l.Name)
+			c.Labels = append(c.Labels, textos.NombreEtiqueta(ctx, l.Name))
 			c.Colors = append(c.Colors, l.Color)
 		}
 		for _, a := range i.Assignees {
@@ -2211,7 +2239,7 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		}
 		c.SubDone, c.SubTotal = i.SubClosed, i.SubTotal
 		if i.Type != "" {
-			c.Extras = append(c.Extras, i.Type)
+			c.Extras = append(c.Extras, textos.NombreTipo(ctx, i.Type))
 		}
 		if i.EstimateLabel != "" {
 			c.Extras = append(c.Extras, issues.EstimateText(i.EstimateLabel))
@@ -2235,7 +2263,7 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		if sort != "" {
 			cq.Sort = sort
 		}
-		list, total, err := s.issues.Column(ctx, p, cq, max)
+		list, total, err := s.issues.Column(ctx, p, cq.WithFactoryNames(), max)
 		if err != nil {
 			return 0, "", "", err
 		}
@@ -2266,7 +2294,7 @@ func (s *Server) issueBoard(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	} else {
 		openQ := q
 		openQ.State = "open"
-		open, err := s.issues.All(ctx, p, openQ, 301) // uno de más: así se sabe si queda algo sin mostrar
+		open, err := s.issues.All(ctx, p, openQ.WithFactoryNames(), 301) // uno de más: así se sabe si queda algo sin mostrar
 		if err != nil {
 			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerIssues.T(ctx), err.Error())
 			return

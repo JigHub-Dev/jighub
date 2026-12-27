@@ -31,9 +31,9 @@ import (
 // La regla está en internal/llevar: aquí, quién puede, la página que enseña adónde puede ir y la confirmación con el motivo.
 
 func init() {
-	flashTexts["llevado-ok"] = [2]string{"ok", "El cambio entró también en el tronco que elegiste. Debajo del motivo dice en cuál y con qué número."}
-	flashTexts["llevado-ya"] = [2]string{"info", "Ese tronco ya traía el cambio. No se aplicó otra vez."}
-	flashTexts["llevado-retenido"] = [2]string{"info", "No entró todavía: quedó esperando una aprobación."}
+	flashAdd("llevado-ok", "ok", textos.EnjambreParteFlashLlevado)
+	flashAdd("llevado-ya", "info", textos.EnjambreParteFlashLlevadoYa)
+	flashAdd("llevado-retenido", "info", textos.EnjambreParteFlashLlevadoRetenido)
 }
 
 // El destino viaja en `destino`: `tronco` es el tronco que se mira en el resto de la web.

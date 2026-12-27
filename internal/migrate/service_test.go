@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -89,7 +90,7 @@ func newEnv(t *testing.T) *env {
 	e.gh.seed()
 	// El tronco de jig tiene 6 cambios; solo el @5 tiene el SHA del pull request #1.
 	e.mirror = &fakeMirror{tip: 6, shas: map[uint64]string{5: shaPull1}}
-	e.svc = &migrate.Service{Pool: pool, Q: q, Authz: authz.New(q), Labels: lab, Issues: iss, Releases: releases.New(q, nil, trunks.New(q, &fakeMarks{}), lab, t.TempDir()),
+	e.svc = &migrate.Service{Pool: pool, Q: q, Authz: authz.New(q), Labels: lab, Issues: iss, Releases: testReleases(t, q, trunks.New(q, &fakeMarks{}), lab),
 		IssueMgr: issueimport.NewManager(iss), Mirror: e.mirror, MasterKey: bytes.Repeat([]byte{7}, 32), Bases: map[string]string{"github": e.gh.url()},
 		Enqueue: func(_ context.Context, _ pgx.Tx, id uuid.UUID) error {
 			e.enqueue = append(e.enqueue, id)
@@ -99,6 +100,28 @@ func newEnv(t *testing.T) *env {
 }
 
 // fakeMarks es lo justo de jigd para poner el marcador de una versión.
+// emptyJig es el jig que leen los archivos de las versiones: un árbol vacío. Sin él, construirlos en segundo plano da un pánico.
+type emptyJig struct{}
+
+func (emptyJig) Tree(_ context.Context, _ string, tx uint64, path string) (jigd.Tree, error) {
+	return jigd.Tree{Tx: tx, Path: path}, nil
+}
+
+func (emptyJig) Blobs(context.Context, string, uint64, []string) (map[string][]byte, error) {
+	return nil, nil
+}
+
+func (emptyJig) StreamContent(context.Context, string, uint64, string, io.Writer) (int64, error) {
+	return 0, nil
+}
+
+// testReleases espera al acabar lo que se quedó construyendo, antes de que se cierre la base.
+func testReleases(t *testing.T, q *store.Queries, tr *trunks.Service, ls *labels.Service) *releases.Service {
+	s := releases.New(q, emptyJig{}, tr, ls, t.TempDir())
+	t.Cleanup(s.Wait)
+	return s
+}
+
 type fakeMarks struct{ markers []jigd.MarkerInfo }
 
 func (*fakeMarks) Trunks(context.Context, string) (jigd.TrunksResult, error) {
@@ -334,6 +357,10 @@ func TestMigraTodoEnUnProyectoQueYaExiste(t *testing.T) {
 		if _, err := e.q.GetMilestoneByTitle(e.ctx, store.GetMilestoneByTitleParams{ProjectID: e.proj.ID, Lower: title}); err != nil {
 			t.Errorf("falta el hito %s: %v", title, err)
 		}
+	}
+	old, err := e.q.GetMilestoneByTitle(e.ctx, store.GetMilestoneByTitleParams{ProjectID: e.proj.ID, Lower: "v0.9"})
+	if err != nil || old.CreatedAt.Time.UTC().Format(time.RFC3339) != "2023-02-03T04:05:06Z" || old.ClosedAt.Time.UTC().Format(time.RFC3339) != "2023-05-06T07:08:09Z" {
+		t.Errorf("el hito no conserva sus fechas: %v %v (%v)", old.CreatedAt.Time, old.ClosedAt.Time, err)
 	}
 
 	// Issues: los dos issues entran; los tres pull requests que GitHub mezcla en la lista van en su pieza.

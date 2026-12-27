@@ -228,16 +228,16 @@ func (s *Server) restoreSave(ctx context.Context, ref vbase.ProjectRef, u store.
 	agent, human := s.webIdentity(ctx, u)
 	ctx, cancel := jigd.Uncut(ctx)
 	defer cancel()
-	notes := "Restaurado desde la web de jighub." // idioma: no
+	notes := textos.CodigoEditarNotaRestaurado.T(ctx)
 	if vm.Elsewhere() {
-		notes = "Tomado de " + vm.Source() + " desde la web de jighub." // idioma: no
+		notes = textos.CodigoEditarNotaTomadoDe.T(ctx, vm.Source())
 	}
 	if f.Notes != "" {
 		notes = f.Notes + "\n\n" + notes
 	}
 	landed, err := s.jd.Land(ctx, jigd.LandInput{Project: ref.Project.JigdProject, Base: vm.Tip, IfUnchangedSince: vm.Tip,
 		Files: []jigd.LandFile{{Path: vm.Path, Content: vm.Old.Content, Exec: vm.Old.Exec}},
-		Task:  "Restaurar " + vm.Path + " desde la web", Agent: agent, Human: human, Motive: f.Motive, Notes: notes, Replace: f.Replace, ClobberGuard: true}) // idioma: no
+		Task:  textos.CodigoEditarTareaRestaurar.T(ctx, vm.Path), Agent: agent, Human: human, Motive: f.Motive, Notes: notes, Replace: f.Replace, ClobberGuard: true})
 	if err != nil {
 		var je *jigd.Error
 		if errors.As(err, &je) && je.Code == "Conflict" {

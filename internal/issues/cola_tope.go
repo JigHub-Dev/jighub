@@ -65,27 +65,30 @@ func (c QueueCap) TextIn(ctx context.Context) string {
 	return strings.Join(parts, "; ")
 }
 
-// Advice es qué tiene que hacer quien la tiene; "" sin tope.
-func (c QueueCap) Advice() string {
+// Advice es AdviceIn en español, que es lo que va en los campos de la API.
+func (c QueueCap) Advice() string { return c.AdviceIn(textos.IssuesEEspanol()) }
+
+// AdviceIn es qué tiene que hacer quien la tiene, en el idioma de ctx; "" sin tope.
+func (c QueueCap) AdviceIn(ctx context.Context) string {
 	if !c.Set() {
 		return ""
 	}
-	out := "Es lo que tú declaras, no una medida: jighub no puede cortar tu gasto. Al renovar di cuántos tokens llevas en esta toma (tokens)."
+	out := textos.EncargoTopeDeclara.T(ctx)
 	if c.Over() {
-		out = "Llegaste al tope: entrega ya o suelta con relevo (remaining)."
+		out = textos.EncargoTopeLlego.T(ctx)
 	}
 	if c.TakeAway {
-		out += " Al pasarte se te quita la tarea y cuenta un intento."
+		out += " " + textos.EncargoTopeQuita.T(ctx)
 	}
 	return out
 }
 
-// Notice es la línea del encargo; "" sin tope.
-func (c QueueCap) Notice() string {
+// NoticeIn es la línea del encargo en el idioma de ctx; "" sin tope.
+func (c QueueCap) NoticeIn(ctx context.Context) string {
 	if !c.Set() {
 		return ""
 	}
-	return "\nTope de esta tarea (todas sus tomas): " + c.Text() + ". " + c.Advice() + "\n"
+	return "\n" + textos.EncargoTope.T(ctx, c.TextIn(ctx), c.AdviceIn(ctx)) + "\n"
 }
 
 func capOf(maxTokens int64, maxMinutes int32, takeAway, plan bool, tokens, seconds int64) QueueCap {

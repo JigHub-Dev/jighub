@@ -5,8 +5,6 @@ package terminal
 // responsables se ponen y se quitan uno a uno, sin mandar la lista entera.
 
 import (
-	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -108,7 +106,7 @@ func (p *peticion) issueEtiquetas() error {
 		for _, l := range i.Labels {
 			nombres = append(nombres, l.Name)
 		}
-		p.di("Issue #%d, etiquetas: %s", i.Number, enumera(nombres, ""))
+		p.di("Issue #%d, etiquetas: %s", i.Number, p.enumera(nombres, ""))
 	})
 }
 
@@ -118,14 +116,14 @@ func (p *peticion) issueResponsables() error {
 		for _, a := range i.Assignees {
 			nombres = append(nombres, a.Handle)
 		}
-		p.di("Issue #%d, responsables: %s", i.Number, enumera(nombres, "@"))
+		p.di("Issue #%d, responsables: %s", i.Number, p.enumera(nombres, "@"))
 	})
 }
 
 // enumera escribe en una línea nombres que vienen del servidor.
-func enumera(nombres []string, antes string) string {
+func (p *peticion) enumera(nombres []string, antes string) string {
 	if len(nombres) == 0 {
-		return "ninguno"
+		return p.tr("ninguno")
 	}
 	out := make([]string, len(nombres))
 	for i, n := range nombres {
@@ -134,26 +132,10 @@ func enumera(nombres []string, antes string) string {
 	return strings.Join(out, ", ")
 }
 
-// cambiarEtiquetas quita y pone etiquetas en lo que haya en ruta. La API las cambia de una en una: si una falla, se dice
-// cuál y cuántos cambios quedaron hechos.
+// cambiarEtiquetas quita y pone etiquetas en lo que haya en ruta, todas en una petición: entran todas o ninguna.
 func (p *peticion) cambiarEtiquetas(ruta string, poner, quitar []string) error {
-	hechas := 0
-	for _, paso := range []struct {
-		metodo  string
-		nombres []string
-	}{{http.MethodDelete, quitar}, {http.MethodPut, poner}} {
-		for _, n := range paso.nombres {
-			if _, err := p.api(paso.metodo, ruta+"/labels/"+url.PathEscape(n), nil, nil); err != nil {
-				var f *falla
-				if errors.As(err, &f) {
-					f.msg += fmt.Sprintf("\nFalló con la etiqueta «%s»; antes de ella quedaron hechos %d cambios.", linea(n), hechas)
-				}
-				return err
-			}
-			hechas++
-		}
-	}
-	return nil
+	_, err := p.api(http.MethodPatch, ruta+"/labels", nil, map[string]any{"add": poner, "remove": quitar})
+	return err
 }
 
 func (p *peticion) propuestaEtiquetas() error {
@@ -173,15 +155,15 @@ func (p *peticion) propuestaEtiquetas() error {
 		for _, l := range x.Labels {
 			nombres = append(nombres, l.Name)
 		}
-		p.di("Propuesta #%d, etiquetas: %s", x.Number, enumera(nombres, ""))
+		p.di("Propuesta #%d, etiquetas: %s", x.Number, p.enumera(nombres, ""))
 	})
 }
 
 func (p *peticion) propuestaBorrador() error {
-	return p.propuestaPaso("draft", "vuelve a ser un borrador")
+	return p.propuestaPaso("draft", p.tr("vuelve a ser un borrador"))
 }
 func (p *peticion) propuestaListo() error {
-	return p.propuestaPaso("ready", "quedó lista para revisión")
+	return p.propuestaPaso("ready", p.tr("quedó lista para revisión"))
 }
 
 // propuestaResponsables asigna y quita responsables, y enseña quién la tiene.
@@ -277,7 +259,7 @@ func (p *peticion) propuestaRevisores() error {
 		for _, r := range x.Reviewers {
 			estado := "pendiente"
 			if r.Answered {
-				estado = "comentó"
+				estado = p.tr("comentó")
 			}
 			p.di("@%s: %s", linea(r.User), estado)
 		}

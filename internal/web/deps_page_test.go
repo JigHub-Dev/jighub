@@ -88,7 +88,7 @@ func TestPantallaDeDependencias(t *testing.T) {
 	}
 	dated := page(list)
 	// La base acaba de llegar y aún no se recalculó con ella: no se puede dar a entender que no hay fallos.
-	if !strings.Contains(dated, "No hay base de fallos para Go y las descargas están apagadas") || strings.Contains(dated, "Ningún fallo conocido sin atender") {
+	if !strings.Contains(dated, "Go no está revisado con una base de fallos al día") || strings.Contains(dated, "Ningún fallo conocido sin atender") {
 		t.Error("sin recalcular, la página da a entender que no hay fallos")
 	}
 	for _, want := range []string{"@1, <time", "base de <time"} {
@@ -120,5 +120,17 @@ func TestPantallaDeDependencias(t *testing.T) {
 	up := page(list)
 	if strings.Count(up, ">2.0.9</span>") != 2 || strings.Contains(up, ">2.0.5</span>") || !strings.Contains(up, "No cierra todos") {
 		t.Error("«Subir a» no da la mayor de las arregladas o calla el fallo sin arreglo")
+	}
+
+	// Archivado: lo último calculado y la fecha de la base con la que se comparó, sin prometer que se recalculará.
+	for _, sql := range []string{`UPDATE projects SET archived_at = now() WHERE id = $1`,
+		`UPDATE deps_file SET packages = 2 WHERE project_id = $1`, `UPDATE deps_state SET osv_sync = 'Go=1000000' WHERE project_id = $1`} {
+		if _, err := e.pl.Exec(ctx, sql, p.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := page(list)
+	if !strings.Contains(old, "Se comparó con la base de fallos de OSV descargada <time") || strings.Contains(old, "Vuelve a cargar") || strings.Contains(old, "no está revisado") {
+		t.Error("archivado: no dice con qué base se comparó o promete lo que no hará")
 	}
 }

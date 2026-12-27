@@ -78,6 +78,8 @@ type Item struct {
 	Draft        bool
 	// Deployment y Environment van en los de tipo despliegue.
 	Deployment, Environment string
+	// Retires dice que aprobar ese despliegue retira algo más nuevo que está puesto.
+	Retires bool
 	// ID y Path van en lo que solo sale en Waiting (espera.go): qué es y dónde se resuelve, desde la raíz del proyecto o, sin
 	// Project, desde la del sitio.
 	ID, Path string
@@ -327,6 +329,7 @@ type Detail struct {
 	Expires  time.Time
 	Fallback string
 	Suspects []uint64
+	Mine     bool // el incidente ya lo tienes tomado
 }
 
 // More es el Detail de la fila; vacío si no lo lleva.

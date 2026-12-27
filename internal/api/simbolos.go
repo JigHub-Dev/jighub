@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/codesearch"
 	"jighub/internal/index"
+	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
@@ -399,7 +400,14 @@ func (a *API) symbolOutline(w http.ResponseWriter, r *http.Request, c caller) {
 	lang := symbols.LangOf(rel)
 	out := symbolOutlineJSON{Path: rel, Tx: s.tx, Lang: lang, Symbols: []outlineSymbolJSON{}}
 	lt, err := a.d.Q.LatestTouch(ctx, store.LatestTouchParams{ProjectID: s.p.ID, Path: rel, Tx: int64(s.tx)})
-	if err != nil || lt.Op == "delete" {
+	if err == nil && lt.Op == "delete" { // con dónde quedó si se movió
+		a.failLostPath(w, r, s.p, s.tx, rel, &jigd.Error{Code: "NotFound"})
+		return
+	}
+	if err != nil {
+		if a.failFolder(w, r, s.p, s.tx, rel) {
+			return
+		}
 		fail(w, http.StatusNotFound, "not_found", "Ese archivo no existe en este @N."+findFileHint)
 		return
 	}

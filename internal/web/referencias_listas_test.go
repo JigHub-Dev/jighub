@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"jighub/internal/md"
+	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -24,6 +25,18 @@ func TestMotivosDeListaConReferencias(t *testing.T) {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("falta %q en %q", want, b.String())
 		}
+	}
+}
+
+// En lo importado de git la fila dice el autor de git, sin correo, en vez del agente que subió.
+func TestLaFilaDelHistorialDiceElAutorDeGit(t *testing.T) {
+	got := vbase.TrunkRows("/o/p", []vbase.TrunkRow{{Tx: 1, Agent: "quien-subio", GitAuthor: "Ana Pérez ana@example.com", Motive: "m"}}, vbase.TrunkExtra{})
+	var b strings.Builder
+	if err := ui.TrunkRow(got[0]).Render(context.Background(), &b); err != nil {
+		t.Fatal(err)
+	}
+	if html := b.String(); !strings.Contains(html, "Ana Pérez") || strings.Contains(html, "quien-subio") || strings.Contains(html, "ana@example.com") {
+		t.Errorf("la fila dice %q", html)
 	}
 }
 

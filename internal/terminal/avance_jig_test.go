@@ -82,3 +82,21 @@ exit 1
 		t.Errorf("motivo sin tapar o perdido: %q", m)
 	}
 }
+
+// Lo que jh ya avisó antes de subir no se repite cuando jig lo dice; lo que jh no ve, pasa.
+func TestJigConAvanceNoRepiteLoQueJhYaAviso(t *testing.T) {
+	p, _, errores := jigLento(t, `
+echo 'AVISO: los submódulos no se suben (ni su contenido ni a qué confirmación apuntan): lib' >&2
+echo 'WARNING: of Git LFS files only the pointer arrives, not the content: a.bin' >&2
+echo 'AVISO: se usa Git LFS; de lo que guarde en LFS llega solo el puntero, no el contenido: *.psd' >&2
+echo '{"ok":true,"result":{"tx":3}}'
+`)
+	p.calla = arbolPunta{submodulos: []string{"lib"}, lfs: []string{"a.bin"}}.yaDicho()
+	if _, err := p.jigConAvance("subiendo la historia", "--server", "https://jig.example.com", "git", "upload", ".", "--project", "x"); err != nil {
+		t.Fatal(err)
+	}
+	dicho := errores.String()
+	if strings.Contains(dicho, "submódulos") || strings.Contains(dicho, "WARNING") || !strings.Contains(dicho, "se usa Git LFS") {
+		t.Fatalf("avisos de jig repetidos o perdidos:\n%s", dicho)
+	}
+}

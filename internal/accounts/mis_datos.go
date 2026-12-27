@@ -147,6 +147,21 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 				FROM issue_claims c JOIN issues i ON i.id = c.issue_id WHERE c.user_id = ANY($1)`, ids).Scan(&raw)
 			return raw, err
 		}},
+		{"cambios_dados_por_vistos", func() ([]byte, error) {
+			var raw []byte
+			err := s.pool.QueryRow(all, `SELECT coalesce(json_agg(json_build_object('proyecto_id', project_id, 'cambio', tx, 'visto', seen_at)
+				ORDER BY seen_at, project_id, tx), '[]') FROM change_seen WHERE user_id = ANY($1)`, ids).Scan(&raw)
+			return raw, err
+		}},
+		// El motivo y el nombre de la tarea pueden venir de lo que escribió otra persona: sin acceso al proyecto no salen.
+		{"pedidos_que_mandaste_deshacer", func() ([]byte, error) {
+			var raw []byte
+			err := s.pool.QueryRow(all, `SELECT coalesce(json_agg(json_strip_nulls(json_build_object('proyecto_id', project_id,
+				'issue', CASE WHEN source_kind = 'issue' THEN source END, 'titulo', CASE WHEN source_kind = 'task' THEN source END,
+				'texto', motive, 'estado', state, 'pedido', created_at)) ORDER BY created_at), '[]')
+				FROM request_undos WHERE created_by = ANY($1)`, ids).Scan(&raw)
+			return raw, err
+		}},
 		{"comentarios_y_descripciones", ours(s.q.MisDatosComentarios)},
 		{"issues", ours(s.q.MisDatosIssues)},
 		{"propuestas", ours(s.q.MisDatosPropuestas)},

@@ -16,6 +16,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/issues"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Notas del enjambre (docs/diseno/NOTAS-DEL-ENJAMBRE.md): lo que un agente deja para los que vengan después. Las leen los
@@ -253,12 +254,13 @@ func (a *API) deliverSwarmNotes(ctx context.Context, c caller, org store.Organiz
 	notes, more, err := a.iss.Issues.SwarmNotesFor(ctx, cp, issues.SwarmFocus{Text: strings.Join(text, "\n")})
 	if err != nil {
 		slog.WarnContext(ctx, "cola: no se pudieron leer las notas", "proyecto", p.ID, "error", err)
+		out.Brief += "\n" + textos.EncargoSinNotas.T(ctx) + "\n"
 		return
 	}
 	if len(notes) == 0 {
 		return
 	}
-	out.Brief += issues.SwarmNotesText(notes, more)
+	out.Brief += issues.SwarmNotesTextIn(ctx, notes, more)
 	out.Notes, out.MoreNotes = swarmNoteViews(notes), more
 }
 

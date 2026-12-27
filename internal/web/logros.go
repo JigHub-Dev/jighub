@@ -40,8 +40,8 @@ func (s *Server) ownProjectIDs(ctx context.Context, who store.User, visible []st
 }
 
 // logrosOf calcula las insignias de una cuenta sobre lo que quien mira puede ver.
-func (s *Server) logrosOf(ctx context.Context, who store.User, fam []store.User, visible []store.Project, ids []uuid.UUID, stats *community.PersonStats) []vbase.LogroVM {
-	bs, err := s.com.Badges(ctx, community.BadgeScope{Who: who, Family: fam, Visible: ids, Own: s.ownProjectIDs(ctx, who, visible), AsPerson: who.Kind != "agent", Stats: stats})
+func (s *Server) logrosOf(ctx context.Context, who store.User, fam []store.User, handles []string, visible []store.Project, ids []uuid.UUID, stats *community.PersonStats) []vbase.LogroVM {
+	bs, err := s.com.Badges(ctx, community.BadgeScope{Who: who, Family: fam, Handles: handles, Visible: ids, Own: s.ownProjectIDs(ctx, who, visible), AsPerson: who.Kind != "agent", Stats: stats})
 	if err != nil {
 		return nil
 	}

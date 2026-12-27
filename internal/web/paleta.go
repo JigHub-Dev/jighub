@@ -98,6 +98,10 @@ func (s *Server) paletteJSON(w http.ResponseWriter, r *http.Request) {
 		u = &cu
 	}
 	v := r.URL.Query()
+	if v.Get("solo") == "menus" { // acciones y ajustes, al abrir el buscador (paleta_menus.go)
+		s.paletteMenus(w, r, u)
+		return
+	}
 	raw := []rune(strings.TrimSpace(v.Get("q")))
 	raw = raw[:min(len(raw), 100)]
 	p := &palette{s: s, ctx: ctx, actor: actorOf(u), viewer: u, Raw: string(raw), q: parsePaletteQuery(string(raw)), groups: []PaletteGroup{},
@@ -308,7 +312,7 @@ func (p *palette) start() {
 		p.Add("cambios", textos.BarraPaletaCambiosRecientes.T(p.ctx), items)
 	}
 	others := p.others()
-	p.Add("proyectos", "Otros proyectos", p.projectItems(others[:min(len(others), 4)]))
+	p.Add("proyectos", textos.BarraPaletaOtrosProyectos.T(p.ctx), p.projectItems(others[:min(len(others), 4)]))
 	if ags, err := s.q.ListAgentsByUse(ctx, store.ListAgentsByUseParams{ProjectID: ref.Project.ID, Limit: 4}); err == nil {
 		var items []PaletteItem
 		for _, a := range ags {
@@ -319,7 +323,7 @@ func (p *palette) start() {
 	if ts, err := s.q.ListTasksByUse(ctx, store.ListTasksByUseParams{ProjectID: ref.Project.ID, Limit: 4}); err == nil {
 		var items []PaletteItem
 		for _, t := range ts {
-			items = append(items, PaletteItem{T: t.Task, S: textos.BarraPaletaNCambios.T(p.ctx, int(t.Changes)), H: base + "/buscar?q=" + vcodigo.EscQuery("tarea:\""+t.Task+"\""), I: "list"})
+			items = append(items, PaletteItem{T: textos.TareaGuardada(p.ctx, t.Task), S: textos.BarraPaletaNCambios.T(p.ctx, int(t.Changes)), H: base + "/buscar?q=" + vcodigo.EscQuery(textos.CodigoBuscaKeyTask.T(p.ctx)+"\""+t.Task+"\""), I: "list"})
 		}
 		p.Add("tareas", textos.BarraPaletaTareas.T(p.ctx), items)
 	}
@@ -471,7 +475,7 @@ func (p *palette) local(q vcodigo.Query) {
 	}
 	var changes []PaletteItem
 	for _, c := range res.Changes {
-		changes = append(changes, PaletteItem{T: "@" + strconv.FormatUint(c.Tx, 10), S: c.Agent + ": " + mensaje.Titulo(c.Motive), H: c.Href, I: "tronco", M: true,
+		changes = append(changes, PaletteItem{T: "@" + strconv.FormatUint(c.Tx, 10), S: c.Agent + ": " + mensaje.EnIdioma(p.ctx, textos.MotivoGuardado(p.ctx, mensaje.Titulo(c.Motive))), H: c.Href, I: "tronco", M: true,
 			P: max(min(phraseScore(p.q.text, c.Motive), matchWord), matchInside-15)})
 	}
 	if q.AfterTx > 0 && (q.Text != "" || q.Filtered()) {
@@ -487,7 +491,7 @@ func (p *palette) local(q vcodigo.Query) {
 	p.Add("agentes", textos.BarraPaletaAgentes.T(p.ctx), best(ags, 4))
 	var ts []PaletteItem
 	for _, t := range res.Tasks {
-		ts = append(ts, PaletteItem{T: t, S: textos.BarraPaletaCambiosDeTarea.T(p.ctx), H: base + "/buscar?q=" + vcodigo.EscQuery("tarea:\""+t+"\""), I: "list", P: max(nameScore(p.q.text, t)-5, matchSubsequent)})
+		ts = append(ts, PaletteItem{T: t, S: textos.BarraPaletaCambiosDeTarea.T(p.ctx), H: base + "/buscar?q=" + vcodigo.EscQuery(textos.CodigoBuscaKeyTask.T(p.ctx)+"\""+t+"\""), I: "list", P: max(nameScore(p.q.text, t)-5, matchSubsequent)})
 	}
 	p.Add("tareas", textos.BarraPaletaTareas.T(p.ctx), best(ts, 4))
 	it := textPaletteItem(p.ctx, base, p.Raw)
@@ -549,7 +553,7 @@ func (p *palette) people(limit int) {
 			break
 		}
 	}
-	p.Add("personas", "Personas", best(items, limit))
+	p.Add("personas", textos.BarraPaletaPersonas.T(p.ctx), best(items, limit))
 }
 
 func issueItem(ctx context.Context, r vbase.ProjectRef, where string, i store.PaletteIssuesRow, score int) PaletteItem {
@@ -648,7 +652,7 @@ func (p *palette) Changes(refs []vbase.ProjectRef, tx int64, patterns []string) 
 	}
 	motives := make([]motiveIn, len(rows))
 	for i := range rows {
-		motives[i] = motiveIn{rows[i].ProjectID, &rows[i].Motive}
+		motives[i] = motiveIn{ProjectV: rows[i].ProjectID, text: &rows[i].Motive}
 	}
 	p.s.titleMotivesIn(p.ctx, motives)
 	for i := range rows { // son pocos y de varios proyectos, cada uno con su organización

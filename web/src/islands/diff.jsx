@@ -46,6 +46,8 @@ const PASO_X = 80 // lo que desplazan Mayús+flecha las líneas largas en dos co
 
 // Las filas que tienen autoría, con el nombre que les da motivo.js.
 const CON_AUTOR = { [K.ctx]: 'ctx', [K.add]: 'add', [K.del]: 'del' }
+// La plantilla de «ver archivo» con la ruta puesta.
+const enRuta = (plantilla, ruta) => plantilla.replace('{path}', ruta.split('/').map(encodeURIComponent).join('/'))
 const lineaDe = (r) => (r && CON_AUTOR[r[0]] ? { tipo: CON_AUTOR[r[0]], viejo: r[1], nuevo: r[2] } : null)
 // El número de la fila que se ve en pantallas estrechas: el viejo solo en lo eliminado.
 const numeroDe = (r) => (r[0] === K.del ? r[1] : r[2])
@@ -274,6 +276,8 @@ const claveFila = (r) => (r[5] ? null : r[0] === K.add || r[0] === K.ctx ? 'n' +
 
 // Lleva la fila que empieza en `top` px a la vista con el mínimo desplazamiento (o centrada si centra).
 function muestraFila(el, top, alto, centra) {
+  // Al saltar, el diff entero entra en la pantalla: en el teléfono la fila podía quedar por debajo del borde.
+  if (centra) el.closest('.diff-marco')?.scrollIntoView({ block: 'nearest' })
   if (centra) el.scrollTop = Math.max(0, top - el.clientHeight / 2 + alto / 2)
   else if (top < el.scrollTop) el.scrollTop = top
   else if (top + alto > el.scrollTop + el.clientHeight) el.scrollTop = top + alto - el.clientHeight
@@ -606,7 +610,7 @@ function Lista({ files, vis, sel, onSel, filtro, setFiltro, resumen, uid, iconos
         <div class="dl-filtro">
           <I n="search" iconos={iconos} />
           <label class="sr" for={`dl-f-${uid}`}>{tx('Filter files', 'Filtrar archivos')}</label>
-          <input id={`dl-f-${uid}`} type="search" placeholder={tx('Filter files', 'Filtrar archivos')} value={filtro} autocomplete="off" spellcheck={false} title={tx('Part of the path, ext:go, es:nuevo, es:prueba, es:generado, es:sin-ver, riesgo:sin-pruebas, dueño:@equipo; with - in front, the opposite', 'Parte de la ruta, ext:go, es:nuevo, es:prueba, es:generado, es:sin-ver, riesgo:sin-pruebas, dueño:@equipo; con - delante, lo contrario')}
+          <input id={`dl-f-${uid}`} type="search" placeholder={tx('Filter files', 'Filtrar archivos')} value={filtro} autocomplete="off" spellcheck={false} title={tx('Part of the path, ext:go, is:new, is:test, is:generated, is:unviewed, risk:no-tests, owner:@team; with - in front, the opposite', 'Parte de la ruta, ext:go, es:nuevo, es:prueba, es:generado, es:sin-ver, riesgo:sin-pruebas, dueño:@equipo; con - delante, lo contrario')}
             onInput={(e) => setFiltro(e.currentTarget.value)}
             onKeyDown={(e) => { if (e.key === 'ArrowDown' && el) { e.preventDefault(); el.focus() } }} />
         </div>
@@ -1019,7 +1023,11 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
   // Un enlace a líneas: quedan elegidas (así no se pliegan) y el diff se desplaza hasta la primera. Si estaban plegadas, la
   // primera pasada las despliega y la siguiente las encuentra.
   useEffect(() => {
-    if (enlace && !enlace.lado) return enlaceHecho() // el enlace era solo al archivo: ya está abierto
+    if (enlace && !enlace.lado) {
+      // El enlace era solo al archivo: ya está abierto, y se lleva a la vista (en el teléfono quedaba bajo la cabecera).
+      document.querySelector('.diff-marco')?.scrollIntoView({ block: 'nearest' })
+      return enlaceHecho()
+    }
     if (!enlace || !el || !rows.length) return
     const clave = enlace.lado + enlace.desde
     if (!analizado.raw.some((r) => clavesDe(r).includes(clave))) {
@@ -1185,6 +1193,18 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
     if (d) {
       nota.remove()
       pintaCambio(hoja.panel, d)
+      // «¿Por qué?» sobre esa línea, en el archivo como queda o, en lo borrado, como estaba antes.
+      const antes = rows[i]?.[0] === K.del || columna === 'o'
+      const base = antes ? verAntes : ver
+      if (base) {
+        const acciones = hoja.panel.appendChild(document.createElement('div'))
+        acciones.className = 'autoria-linea-acciones'
+        const a = acciones.appendChild(document.createElement('a'))
+        a.className = 'btn btn-secundario'
+        a.setAttribute('hx-boost', 'false')
+        a.href = `${enRuta(base, (antes && file.old_path) || file.path)}?porque=1#L${n}`
+        a.textContent = tx('Why?', '¿Por qué?')
+      }
     } else nota.textContent = tx('We couldn’t find who wrote this line.', 'No pudimos saber quién escribió esta línea.')
     aparta()
     window.jighub?.anuncia?.(d ? dice(d, linea.tipo, n) : nota.textContent)
@@ -1360,6 +1380,8 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
       ? { t: tx('The diff can’t be shown', 'El diff no se puede mostrar'), x: file.note }
     : !file.diff && file.truncated
       ? { t: tx('Not compared line by line', 'Sin comparar línea a línea'), x: file.note || tx('The diff is too large to show.', 'El diff es demasiado grande para mostrarlo.') }
+    : file.empty_dir
+      ? { t: tx('Empty folder', 'Carpeta vacía'), x: '' }
     : !file.diff
       ? {
           t: file.op === 'rename' ? tx('Only the name changed', 'Solo cambió el nombre') : file.op === 'add' ? tx('Empty file', 'Archivo vacío') : tx('No content changes', 'Sin cambios de contenido'),
@@ -1454,13 +1476,19 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
             </button>
           )}
           {ver && file.op !== 'delete' && (
-            <a class="btn btn-pequeno btn-fantasma" href={ver.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title={tx('The file as it ends up', 'El archivo como queda')}>
+            <a class="btn btn-pequeno btn-fantasma" href={enRuta(ver, file.path)} title={tx('The file as it ends up', 'El archivo como queda')}>
               <I n="file" iconos={iconos} />{tx('View file', 'Ver archivo')}
             </a>
           )}
           {verAntes && file.op === 'delete' && (
-            <a class="btn btn-pequeno btn-fantasma" href={verAntes.replace('{path}', file.path.split('/').map(encodeURIComponent).join('/'))} title={tx('The file as it was before deletion', 'El archivo como era antes de borrarlo')}>
+            <a class="btn btn-pequeno btn-fantasma" href={enRuta(verAntes, file.path)} title={tx('The file as it was before deletion', 'El archivo como era antes de borrarlo')}>
               <I n="file" iconos={iconos} />{tx('View before deletion', 'Ver antes de borrarlo')}
+            </a>
+          )}
+          {/* Un binario no tiene líneas que comparar: el de antes se abre aparte. */}
+          {verAntes && file.binary && !file.image && file.op !== 'add' && file.op !== 'delete' && (
+            <a class="btn btn-pequeno btn-fantasma" href={enRuta(verAntes, file.old_path || file.path)} title={tx('The file as it was before this change', 'El archivo como era antes de este cambio')}>
+              <I n="file" iconos={iconos} />{tx('View before', 'Ver antes')}
             </a>
           )}
           {!sinTexto && !plegado && !sinLineas && rangoDeEnlace() && (
@@ -1543,7 +1571,7 @@ function Vista({ ver, verAntes, deshacer, traer, file, fi, analizado, color, rei
               <span class="dv-cuenta" role="status">
                 {coincidencias.length
                   ? tx(`${Math.min(mi, coincidencias.length - 1) + 1} of ${coincidencias.length}`, `${Math.min(mi, coincidencias.length - 1) + 1} de ${coincidencias.length}`)
-                  : tx('No results', 'Sin resultados')}
+                  : tx('Not in the diff', 'No está en el diff')}
                 <button type="button" class="boton-icono" aria-label={tx('Previous result', 'Resultado anterior')} onClick={() => salta(-1)}><I n="chevron-up" iconos={iconos} /></button>
                 <button type="button" class="boton-icono" aria-label={tx('Next result', 'Resultado siguiente')} onClick={() => salta(1)}><I n="chevron-down" iconos={iconos} /></button>
               </span>

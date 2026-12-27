@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/accounts"
+	"jighub/internal/apiusage"
 	"jighub/internal/auth"
 	"jighub/internal/idioma"
 	"jighub/internal/novedad"
@@ -257,11 +259,31 @@ func (s *Server) adminAccounts(w http.ResponseWriter, r *http.Request, u store.U
 		vm.Next = adminAccountQuery(form.Q, form.Kind, form.State, form.Recent, page+1)
 	}
 	vm.MailOn = s.vivo.Mail
+	if !vm.Active && page == 0 {
+		vm.Limited, vm.LimitedDays = s.limitedAccounts(r.Context()), limitedDays
+	}
 	for _, a := range rows {
 		vm.Rows = append(vm.Rows, vadmin.AdminAccountRow{Handle: a.Handle, Name: a.DisplayName, Kind: a.Kind, Disabled: a.DisabledAt.Valid, Admin: a.IsInstanceAdmin,
 			Self: a.ID == u.ID, Orgs: int(a.Orgs), Sessions: int(a.Sessions), Tokens: int(a.Tokens), Created: a.CreatedAt.Time})
 	}
 	s.render(w, r, http.StatusOK, vadmin.AdminAccountsPage(vm))
+}
+
+const limitedDays = 7
+
+// limitedAccounts son las cuentas que más toparon con la API o MCP. Solo para la administración (adminAccounts).
+func (s *Server) limitedAccounts(ctx context.Context) []vadmin.AdminLimitedRow {
+	since := apiusage.Since(time.Now(), limitedDays)
+	rows, err := s.q.ApiUsageLimited(ctx, store.ApiUsageLimitedParams{Since: pgtype.Date{Time: since, Valid: true}, MaxRows: 10})
+	if err != nil {
+		slog.Error("administración: no se pudo leer quién topó con la API", "error", err)
+		return nil
+	}
+	var out []vadmin.AdminLimitedRow
+	for _, l := range rows {
+		out = append(out, vadmin.AdminLimitedRow{Handle: l.Handle, Refused: l.Limited, Last: l.LastDay.Time.Format(time.DateOnly)})
+	}
+	return out
 }
 
 // adminBackTo valida a dónde vuelve un formulario: solo la lista de cuentas.

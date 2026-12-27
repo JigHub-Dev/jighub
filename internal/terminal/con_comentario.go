@@ -22,7 +22,7 @@ func (p *peticion) conComentario(ruta string, cambiar func() error) error {
 	}
 	if err := cambiar(); err != nil {
 		if !p.json() { // con --json los errores son un JSON y nada más
-			fmt.Fprintln(p.err, "El comentario ya quedó publicado: al repetir, quita --texto.")
+			fmt.Fprintln(p.err, p.tr("El comentario ya quedó publicado: al repetir, quita --texto."))
 		}
 		return err
 	}

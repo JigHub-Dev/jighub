@@ -80,6 +80,9 @@ func (a *API) templatesReady(w http.ResponseWriter) bool {
 func (a *API) templateDest(w http.ResponseWriter, r *http.Request, c caller) (store.Organization, bool) {
 	ctx := r.Context()
 	org, err := a.d.Q.GetOrgBySlug(ctx, r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return org, false
+	}
 	if err != nil || !a.d.Authz.Can(ctx, c.actor, authz.OrgRead, authz.OrgRes(org.ID)) && !a.d.Authz.Can(ctx, c.actor, authz.OrgProjectCreate, authz.OrgRes(org.ID)) {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return org, false
@@ -171,6 +174,8 @@ func (a *API) failTemplate(w http.ResponseWriter, err error) {
 		fail(w, http.StatusServiceUnavailable, "unavailable", f.Msg)
 	case jigd.MaybeDone(err):
 		fail(w, http.StatusBadGateway, "unknown_outcome", jigd.Plain(err))
+	case errors.Is(err, authz.ErrDiskFull):
+		fail(w, http.StatusServiceUnavailable, "disk_full", authz.DiskFullMessage)
 	case errors.Is(err, jigd.ErrUnavailable):
 		fail(w, http.StatusServiceUnavailable, "unavailable", "jigd no responde ahora; reintenta en unos segundos.")
 	default:

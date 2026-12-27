@@ -14,7 +14,7 @@ type Error struct {
 	Message    string        // explicación legible
 	RequestID  string        // el mismo valor que la cabecera X-Request-Id; dalo al pedir ayuda
 	Details    any           // datos extra de algunos errores (por ejemplo qué campos fallaron)
-	RetryAfter time.Duration // en un 429, lo que pidió esperar el servidor
+	RetryAfter time.Duration // en un 429, un 502 o un 503, lo que pidió esperar el servidor
 }
 
 func (e *Error) Error() string {

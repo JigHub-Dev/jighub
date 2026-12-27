@@ -65,7 +65,7 @@ func ordenesPerfil() []orden {
 
 func (p *peticion) pintaPerfil(v perfilPropio) {
 	p.di("%s (@%s)", linea(v.DisplayName), linea(v.Handle))
-	for _, f := range [][2]string{{"Bio", v.Bio}, {"Empresa", v.Company}, {"Lugar", v.Location}, {"Estado", v.Status.Message}, {"Disponibilidad", v.Status.Availability}, {"El estado vence", v.Status.ExpiresAt}} {
+	for _, f := range [][2]string{{"Bio", v.Bio}, {"Empresa", v.Company}, {"Lugar", v.Location}, {"Estado", v.Status.Message}, {"Disponibilidad", v.Status.Availability}, {p.tr("El estado vence"), v.Status.ExpiresAt}} {
 		if f[1] != "" {
 			p.di("%s: %s", f[0], linea(f[1]))
 		}

@@ -46,6 +46,10 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
+	if os.Getenv(procesoOrden) == "1" { // una orden: con sus argumentos
+		main()
+		os.Exit(0)
+	}
 	if os.Getenv(procesoJighub) == "1" {
 		os.Args = os.Args[:1]
 		main()

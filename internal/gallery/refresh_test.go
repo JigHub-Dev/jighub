@@ -99,6 +99,18 @@ func TestRefresh(t *testing.T) {
 		t.Fatalf("en rojo debía quedar hundida: %+v", row())
 	}
 
+	// Si @verde ya cubre esa corrida (se revirtió y no hizo falta otra), no la hunde.
+	if _, err := admin.Exec(context.Background(), `INSERT INTO project_now (project_id, red, green, tip, busy, idle, approvals, held, read_at)
+		VALUES ($1, false, $2, $2, 0, 0, 0, 0, now())`, p.ID, int64(tx)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(context.Background(), `UPDATE project_gallery SET computed_at = now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	if !refresh() || row().Sunk {
+		t.Fatalf("con la roja superada no se hunde: %+v", row())
+	}
+
 	// Otra organización no ve ni toca la fila.
 	other, err := q.UpsertOrg(ctx, store.UpsertOrgParams{Slug: "otra", Name: "Otra"})
 	if err != nil {

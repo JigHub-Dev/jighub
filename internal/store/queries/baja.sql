@@ -158,6 +158,8 @@ WITH pk AS (DELETE FROM webauthn_credentials WHERE user_id = ANY(sqlc.arg(ids)::
              WHERE created_by = sqlc.arg(user_id)::uuid AND token_sealed IS NOT NULL),
      -- y la que dio para escribir en un repositorio externo: el envío se para y se olvida
      env AS (UPDATE project_push_mirrors SET token_sealed = NULL, status = 'pausado', pause_reason = 'la cuenta que lo configuró se borró',
+                    failures = -1, -- falta avisar a quien queda (ListUntoldPushMirrors)
+                    error = 'Se borró la cuenta que configuró el envío, y con ella su credencial. Reintenta para hacerte cargo (con un token nuevo si va por https).',
                     updated_at = now()
              WHERE created_by = sqlc.arg(user_id)::uuid)
 SELECT 1;

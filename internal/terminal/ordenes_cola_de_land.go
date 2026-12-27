@@ -65,7 +65,7 @@ func (p *peticion) colaDeLand() error {
 			return ""
 		}
 		if r := x.Running; r != nil {
-			p.di("%s", partes("Uniendo el lote "+strconv.FormatInt(r.ID, 10), enClaro(r.Phase), strconv.FormatInt(r.Seconds, 10)+" s", atascado(r.Stuck)))
+			p.di("%s", partes(p.tr("Uniendo el lote ")+strconv.FormatInt(r.ID, 10), p.enClaro(r.Phase), strconv.FormatInt(r.Seconds, 10)+" s", atascado(r.Stuck)))
 			for _, m := range r.Members {
 				p.di("  %s", partes(arroba(m.Agent), linea(m.Task)))
 			}
@@ -89,10 +89,10 @@ func (p *peticion) colaDeLand() error {
 			for _, tx := range b.Txs {
 				entraron = append(entraron, "@"+n10(tx))
 			}
-			p.di("  %s", partes("lote "+strconv.FormatInt(b.ID, 10), enClaro(b.Outcome), strings.Join(entraron, " ")))
+			p.di("  %s", partes("lote "+strconv.FormatInt(b.ID, 10), p.enClaro(b.Outcome), strings.Join(entraron, " ")))
 			for _, m := range b.Members {
 				if m.Outcome != "entered" {
-					p.di("    %s", partes(arroba(m.Agent), linea(m.Task), enClaro(m.Outcome), linea(m.Why)))
+					p.di("    %s", partes(arroba(m.Agent), linea(m.Task), p.enClaro(m.Outcome), linea(m.Why)))
 				}
 			}
 		}

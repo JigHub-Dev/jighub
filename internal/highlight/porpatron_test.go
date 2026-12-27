@@ -1,50 +1,84 @@
 package highlight
 
 import (
+	"bufio"
+	"os"
+	"path"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
 )
 
-// La memoria por extensión tiene que dar lo mismo que preguntar a chroma cada vez, también para los nombres especiales, sus
-// copias con sufijo y las segundas vueltas.
-func TestPorPatronEsIgualQueChroma(t *testing.T) {
+// La tabla tiene que elegir el mismo lenguaje que lexers.Match: con cada patrón de chroma, sus copias con sufijo y nombres raros.
+// NOMBRES admite además archivos con rutas reales, separados por comas.
+func TestMatchEsIgualQueChroma(t *testing.T) {
 	nombres := []string{
-		"main.go", "otro.go", "x.go.bak", "a.test.ts", "b.test.ts", "notas.txt", "CMakeLists.txt", "meson_options.txt", "algo.conf",
-		"nginx.conf", "apache.conf", "v.mod", "x.mod", "sin_punto", "bash_aliases", "mi.bash_profile", "a.tar.gz", "x.c", "x.h",
-		"poetry.lock", "otro.lock", "Makefile.am", "Dockerfile.dev", "Caddyfile.prod", "config.yaml.in", "~", ".bak",
+		"", ".", "..", "/", "a/", "~", ".bak", ".in", "a~", "a..go", "a.go.", "..go", ".go", "go", "a b.py", "é.py", "ñ.Ñ", "日本.rs",
+		"a\xff.c", "main.GO", "X.C", "x.C", "MAKEFILE", "makefile", "sin_punto", "a.tar.gz", "x.h", "x.v", "x.m", "x.pl", "x.ts",
+		"x.go.bak.old", "x.go~~", "x.in.in", "go.mod", "CMakeLists.txt", "notas.txt", "bash_x", ".bash_x", ".env.local", "a.1",
+		"a.phps", "a.php5", "a.xbm", "a.sed", "Dockerfile.", "Makefile.am", "[a].c", "*.c", "a?.go", `a\b.go`,
+		strings.Repeat("a.", 300) + "go", strings.Repeat(".", 500), strings.Repeat("z", 5000) + ".py.orig",
 	}
+	// De cada patrón salen un nombre que lo cumple y sus variaciones.
+	expandir := strings.NewReplacer("*", "x", "?", "s", "[1-9]", "3", "[345]", "4", "[gs]", "g", "[bp]", "p", "[", "", "]", "")
 	for _, l := range lexers.GlobalLexerRegistry.Lexers {
 		c := l.Config()
 		for _, glob := range slices.Concat(c.Filenames, c.AliasFilenames) {
-			n := strings.NewReplacer("*", "x", "?", "s", "[", "", "]", "").Replace(glob)
-			nombres = append(nombres, n, n+".bak", "z"+n)
+			n := expandir.Replace(glob)
+			nombres = append(nombres, n, "z"+n, n+"z", "."+n, "a."+n, strings.ToUpper(n), strings.ToLower(n),
+				strings.ReplaceAll(glob, "*", ""), strings.ReplaceAll(glob, "*", ".."), glob)
+			for _, suf := range sufijosIgnorados {
+				nombres = append(nombres, n+suf, n+suf+suf, n+suf+".bak")
+			}
 		}
 	}
-	nombre := func(n string) string {
-		if l := lexers.Match(n); l != nil {
-			return l.Config().Name
+	for _, lista := range strings.FieldsFunc(os.Getenv("NOMBRES"), func(r rune) bool { return r == ',' }) {
+		f, err := os.Open(lista)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return ""
+		defer f.Close()
+		for sc := bufio.NewScanner(f); sc.Scan(); {
+			nombres = append(nombres, path.Base(sc.Text()))
+		}
 	}
-	quiero := map[string]string{}
+	nombre := func(l chroma.Lexer) string {
+		if l == nil {
+			return "nada"
+		}
+		return l.Config().Name
+	}
+	slices.Sort(nombres)
+	nombres = slices.Compact(nombres)
+	diferencias := 0
 	for _, n := range nombres {
-		quiero[n] = nombre(n)
-	}
-	for vuelta := range 2 {
-		for _, n := range nombres {
-			got := ""
-			if l := porPatron("dir/" + n); l != nil {
-				got = l.Config().Name
-			}
-			if want := quiero[n]; got != want {
-				t.Errorf("vuelta %d, %q: %q, chroma dice %q", vuelta, n, got, want)
+		// Se compara el lexer mismo, no su nombre.
+		if got, want := Match(n), lexers.Match(n); got != want {
+			if diferencias++; diferencias <= 20 {
+				t.Errorf("%.80q: %s, chroma dice %s", n, nombre(got), nombre(want))
 			}
 		}
-		if t.Failed() {
-			return
+		enMinusculas := ""
+		if l := Match(n); l != nil {
+			enMinusculas = strings.ToLower(l.Config().Name)
+		}
+		if got := MatchName(n); got != enMinusculas {
+			t.Fatalf("%.80q: MatchName %q, Match %q", n, got, enMinusculas)
+		}
+	}
+	t.Logf("%d nombres distintos, %d diferencias", len(nombres), diferencias)
+}
+
+// Filtrar por lenguaje pregunta por cada ruta del árbol: el caso normal no reserva memoria.
+func TestMatchNameNoReservaMemoria(t *testing.T) {
+	nombres := []string{"d/x.c", "d/x.h", "d/x.go~", "d/Makefile", "d/bash_x", "d/x.1", "d/a.b.desconocida", "d/sin_punto"}
+	MatchName(nombres[0])
+	for _, n := range nombres {
+		if a := testing.AllocsPerRun(20, func() { MatchName(n) }); a != 0 {
+			t.Errorf("%q: %v asignaciones", n, a)
 		}
 	}
 }

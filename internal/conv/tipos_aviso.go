@@ -44,6 +44,13 @@ var NoticeTypes = []struct{ Key, Label string }{
 }
 
 var noticeTypeNames = map[string]idioma.Texto{
+	"aprobacion":           textos.AvisosTipoAprobaciones,
+	"decision":             textos.AvisosTipoDecisiones,
+	"incidente":            textos.AvisosTipoIncidentes,
+	"reversion":            textos.AvisosTipoReversiones,
+	"reparo":               textos.AvisosTipoReparos,
+	"parado":               textos.AvisosTipoParados,
+	"atascado":             textos.AvisosTipoAtascados,
 	"enjambre-atascado":    textos.IssuesDConvAvisoEnjambre,
 	"dependencia":          textos.IssuesDConvAvisoDependencias,
 	"analisis-grave":       textos.IssuesDConvAvisoAnalisis,

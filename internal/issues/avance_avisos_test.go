@@ -12,6 +12,8 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/jigd"
+	"jighub/internal/store"
 )
 
 // Declararse atascado avisa una vez por atasco, sin la línea del agente.
@@ -90,4 +92,36 @@ func TestSwarmTextsHideSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	masked("por qué volvió a la cola", e.queueState(t, 1).Reason)
+}
+
+// Quien entra el cambio que cierra su encargo deja de salir como atascado; el atasco dicho después sigue.
+func TestStuckEndsWhenItsFixLands(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if _, err := e.svc.Create(ctx, e.cp, conv.User(e.ana.ID, "ana"), issues.CreateInput{Title: "Uno"}); err != nil {
+		t.Fatal(err)
+	}
+	sync := func(tip uint64) {
+		t.Helper()
+		if err := e.svc.Reconcile(ctx, e.proj, e.cp, issues.Verde{Pruebas: jigd.PruebasAMano, Tip: tip}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync(0)
+	e.svc.Jig = &motorFijo{shows: map[uint64]jigd.Show{1: {Record: jigd.Record{Agent: "robot"}}}}
+	who := issues.Taker{Actor: conv.Actor{UserID: &e.ana.ID}, Agent: "robot"}
+	if _, err := e.svc.SayProgress(ctx, e.cp, who, "no sé seguir", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.q.UpsertChangeAuthorship(ctx, store.UpsertChangeAuthorshipParams{ProjectID: e.proj.ID, Tx: 1, AuthorID: &e.ana.ID}); err != nil {
+		t.Fatal(err)
+	}
+	e.land(t, 1, "land", "fixes #1", "", nil)
+	sync(1)
+	if i, err := e.svc.Get(ctx, e.cp, 1); err != nil || i.Open() {
+		t.Fatalf("#1 sigue abierto: %v", err)
+	}
+	if live, err := e.svc.LiveProgress(ctx, e.cp.ID); err != nil || len(live) != 0 {
+		t.Fatalf("sigue atascado: %+v %v", live, err)
+	}
 }

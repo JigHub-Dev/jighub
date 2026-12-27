@@ -30,6 +30,11 @@ type CommunityVM struct {
 	ProfileName string
 	// PathsPending: el índice de rutas (del proyecto o del `perfil` que hereda) no llega a la punta: lo que falta no se sabe aún.
 	PathsPending bool
+	// No se pudo leer: se dice en su trozo en vez de enseñarlo vacío o como que falta.
+	FilesUnread    bool
+	StarsUnread    bool
+	WatchingUnread bool
+	ReportsUnread  bool
 	// El saludo a quien llega (saludo.go): solo se enseña a quien mantiene, con dónde verlo y cómo cambiarlo.
 	WelcomeHref   string // el archivo, si existe
 	WelcomeFrom   string // org/perfil si se hereda

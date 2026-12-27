@@ -284,7 +284,7 @@ func (s *session) watchProject(ctx context.Context, in watchProjectInput) (strin
 		if err := s.call(ctx, http.MethodDelete, base+"/watch", nil, nil); err != nil {
 			return "", err
 		}
-		return "Ya no lo observas.", nil
+		return s.dice("Ya no lo observas."), nil
 	case "":
 		level = "excepciones"
 	case "todo", "excepciones", "silencio":
@@ -294,5 +294,5 @@ func (s *session) watchProject(ctx context.Context, in watchProjectInput) (strin
 	if err := s.call(ctx, http.MethodPut, base+"/watch", map[string]any{"level": level}, nil); err != nil {
 		return "", err
 	}
-	return "Observas el proyecto: " + level + ".", nil
+	return s.dice("Observas el proyecto: ") + level + ".", nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"jighub/internal/labels"
 	"jighub/internal/motivo"
 	"jighub/internal/onboarding"
+	"jighub/internal/proposals"
 	"jighub/internal/releases"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
@@ -73,6 +75,7 @@ type Service struct {
 	Authz     *authz.Authorizer
 	Labels    *labels.Service
 	Issues    *issues.Service
+	Proposals *proposals.Service // nil: los pull requests abiertos no se traen
 	Releases  *releases.Service
 	Wiki      *wiki.Service // nil: la pieza de la wiki no se trae
 	IssueMgr  *issueimport.Manager
@@ -312,6 +315,14 @@ func (s *Service) checkServer(ctx context.Context, p Provider) error {
 		return nil
 	}
 	_, err := s.Policy.Check(ctx, p.CloneURL())
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		origin := "Gitea/Forgejo"
+		if p.Name() == "gitlab" {
+			origin = "GitLab"
+		}
+		return conFrase(func(ctx context.Context) string { return textos.IssuesIImpSinServidor.T(ctx, origin) }, invalid)
+	}
 	return err
 }
 
@@ -331,6 +342,11 @@ func startFailure(err error) error {
 		return conflict("%s", we.Message)
 	case errors.As(err, &pe):
 		return invalid("%s", pe.Msg)
+	}
+	// Lo que contestó el origen, o que no se pudo hablar con él, se le dice a la persona: no es un fallo de jighub.
+	var said interface{ Mensaje(context.Context) string }
+	if errors.As(err, &said) {
+		return textos.EntregaFCon(conflict("%s", issueimport.Reason(err)), said.Mensaje)
 	}
 	return fmt.Errorf("no se pudo comprobar el repositorio de origen: %w", err) // idioma: no, error interno
 }

@@ -96,3 +96,15 @@ func TestUpdateCheckURL(t *testing.T) {
 		}
 	}
 }
+
+func TestSinClave(t *testing.T) {
+	for in, want := range map[string]string{
+		"postgres://u:p@ss@db:5432/x": "postgres://***@db:5432/x",
+		"u:p@host":                    "***@host",
+		"https://jighub.example.com":  "https://jighub.example.com",
+	} {
+		if got := SinClave(in); got != want {
+			t.Errorf("SinClave(%q) = %q, no %q", in, got, want)
+		}
+	}
+}

@@ -113,6 +113,10 @@ templ refOp(op api.Op) {
 			</p>
 			@refFieldTable(op.Resp)
 		}
+		if op.Accepted != nil {
+			<p class="perm">{ textos.ProyectoAjustesAPIResponde.T(ctx) } <code>202</code> <a href={ templ.SafeURL("#esquema-" + op.Accepted.Name) }>{ op.Accepted.Name }</a>:</p>
+			@refFieldTable(op.Accepted)
+		}
 	</article>
 }
 
@@ -139,6 +143,8 @@ templ ApiDocsPage(vm APIDocsVM) {
 						<li><a href="#errores">{ textos.ProyectoAjustesAPIErrores.T(ctx) }</a></li>
 						<li><a href="#limites">{ textos.ProyectoAjustesAPILimites.T(ctx) }</a></li>
 						<li><a href="#sdk-go">{ textos.ProyectoAjustesAPISDK.T(ctx) }</a></li>
+						<li><a href="#sdk-typescript">{ textos.ProyectoAjustesAPISDKTS.T(ctx) }</a></li>
+						<li><a href="#sdk-python">{ textos.ProyectoAjustesAPISDKPython.T(ctx) }</a></li>
 						<li><a href="#mcp">{ textos.ProyectoAjustesAPIAgentes.T(ctx) }</a></li>
 						<li><a href="#webhooks">Webhooks</a></li>
 						<li><a href="#insignia">{ textos.ProyectoAjustesAPIInsignia.T(ctx) }</a></li>
@@ -198,7 +204,10 @@ templ ApiDocsPage(vm APIDocsVM) {
 								<tr><td>blocked_in_project, blocked_in_org, interaction_limited, participation_closed</td><td>403</td><td>{ textos.ProyectoAjustesAPIErrBloqueado.T(ctx) }</td></tr>
 								<tr><td>not_found</td><td>404</td><td>{ textos.ProyectoAjustesAPIErr404.T(ctx) }</td></tr>
 								<tr><td>method_not_allowed</td><td>405</td><td>{ textos.ProyectoAjustesAPIErr405.T(ctx) }<code>Allow</code> { textos.ProyectoAjustesAPIDiceCuales.T(ctx) }</td></tr>
+								<tr><td>quota_exceeded</td><td>402</td><td>{ textos.ProyectoAjustesAPIErr402.T(ctx) }</td></tr>
 								<tr><td>conflict, needs_update</td><td>409</td><td>{ textos.ProyectoAjustesAPIErr409.T(ctx) }</td></tr>
+								<tr><td>payload_too_large, too_large</td><td>413</td><td>{ textos.ProyectoAjustesAPIErr413.T(ctx) }</td></tr>
+								<tr><td>unsupported_media_type</td><td>415</td><td>{ textos.ProyectoAjustesAPIErr415.T(ctx) }</td></tr>
 								<tr><td>invalid, too_large, unsupported</td><td>422</td><td>{ textos.ProyectoAjustesAPIErr422.T(ctx) }</td></tr>
 								<tr><td>rate_limited</td><td>429</td><td>{ textos.ProyectoAjustesAPIErr429.T(ctx) } <code>Retry-After</code> { textos.ProyectoAjustesAPIErrSegundos.T(ctx) }</td></tr>
 								<tr><td>server_error, upstream_error, unavailable</td><td>500, 502, 503</td><td>{ textos.ProyectoAjustesAPIErr500.T(ctx) }</td></tr>
@@ -224,6 +233,20 @@ templ ApiDocsPage(vm APIDocsVM) {
 							<code>ListAll</code> { textos.ProyectoAjustesAPIRecorrer.T(ctx) }<code>errors.As</code> { textos.ProyectoAjustesAPICon.T(ctx) } <code>*jighub.Error</code>{ textos.ProyectoAjustesAPIReintento.T(ctx) }
 							<code>429</code> { textos.ProyectoAjustesAPISegun.T(ctx) } <code>Retry-After</code>, <code>ETag</code> { textos.ProyectoAjustesAPIOpcionalY.T(ctx) } <code>webhooks.Verify</code> { textos.ProyectoAjustesAPIComprobarFirma.T(ctx) }
 						</p>
+					</section>
+					<section id="sdk-typescript">
+						<h2>{ textos.ProyectoAjustesAPISDKTS.T(ctx) }</h2>
+						<p>
+							{ textos.ProyectoAjustesAPITSEsta.T(ctx) } <code>sdk/typescript</code>. { textos.ProyectoAjustesAPITSComo.T(ctx) }
+						</p>
+						<pre class="ref-bloque">{ vm.Samples["sdk_ts"] }</pre>
+					</section>
+					<section id="sdk-python">
+						<h2>{ textos.ProyectoAjustesAPISDKPython.T(ctx) }</h2>
+						<p>
+							{ textos.ProyectoAjustesAPIPyEsta.T(ctx) } <code>sdk/python</code>. { textos.ProyectoAjustesAPIPyComo.T(ctx) } <code>pip install ./sdk/python</code>
+						</p>
+						<pre class="ref-bloque">{ vm.Samples["sdk_py"] }</pre>
 					</section>
 					<section id="mcp">
 						<h2>{ textos.ProyectoAjustesAPIAgentes.T(ctx) }</h2>
@@ -255,6 +278,7 @@ templ ApiDocsPage(vm APIDocsVM) {
 							(<code>whsec_…</code>){ textos.ProyectoAjustesAPIDe.T(ctx) } <code>"&lt;t&gt;.&lt;{ textos.ProyectoAjustesAPICuerpoMarca.T(ctx) }&gt;"</code>{ textos.ProyectoAjustesAPICuerpoCrudo.T(ctx) }
 							<code>Jighub-Event</code>, <code>Jighub-Delivery</code> { textos.ProyectoAjustesAPIY.T(ctx) } <code>Jighub-Event-Id</code> { textos.ProyectoAjustesAPIMismoReenvio.T(ctx) }
 						</p>
+						<p>{ textos.WebhookDocsFirma.T(ctx) }</p>
 						<div class="ref-lenguajes">
 							<div>
 								<h3>Node.js</h3>

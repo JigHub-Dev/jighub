@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"jighub/internal/idioma"
 	"jighub/internal/onboarding"
 	"jighub/internal/web/vistas/vcomunidad"
 )
@@ -11,11 +12,9 @@ import (
 // La guía para empezar tiene páginas que solo valen en algunas instalaciones (cabecera «solo:»): las de «nube» salen en la nube y las
 // de «remoto» además piden que jigd tenga dirección pública. La de «sitios», con dominio de sitios (withSitesHelp).
 
-// withGuide añade a la documentación de la nube las páginas con «solo:», con sus huecos rellenos.
-// start son los huecos de «Empieza aquí» (helpStart).
-func withGuide(cloud *vcomunidad.Help, only []vcomunidad.HelpFile, site, remote, caps string, start []string) (*vcomunidad.Help, error) {
-	fill := strings.NewReplacer(append([]string{"{{ordenes}}", helpCycle(site, remote), "{{runner}}", helpRunner(remote), "{{subir}}", helpUpload(site, remote), "{{subir_git}}", helpGitUpload(remote), "{{topes}}", caps}, start...)...)
-	out := &vcomunidad.Help{BySlug: map[string]*vcomunidad.HelpPage{}}
+// withGuide añade a la documentación de la nube las páginas con «solo:», con sus huecos rellenos en el idioma de cada una.
+func withGuide(cloud *vcomunidad.Help, only []vcomunidad.HelpFile, remote string, fill func(idioma.Lengua) *strings.Replacer) (*vcomunidad.Help, error) {
+	out := &vcomunidad.Help{Lang: cloud.Lang, BySlug: map[string]*vcomunidad.HelpPage{}}
 	add := func(p *vcomunidad.HelpPage) {
 		out.Pages = append(out.Pages, p)
 		out.BySlug[p.Slug] = p
@@ -24,7 +23,7 @@ func withGuide(cloud *vcomunidad.Help, only []vcomunidad.HelpFile, site, remote,
 		add(p)
 	}
 	for _, f := range only {
-		p, err := parseHelp(f.Slug, fill.Replace(f.Raw))
+		p, err := parseHelpFrom(f.Slug+".md", f.Slug, fill(f.Lang).Replace(f.Raw), f.Lang)
 		if err != nil {
 			return nil, fmt.Errorf("ayuda/%s: %w", f.Slug, err)
 		}
@@ -38,9 +37,16 @@ func withGuide(cloud *vcomunidad.Help, only []vcomunidad.HelpFile, site, remote,
 
 // helpRunner es cómo se pone una máquina a probar (ayuda/pruebas-propias.md). Sin dirección a la que entrar desde fuera no
 // se puede registrar ninguna.
-func helpRunner(remote string) string {
+func helpRunner(remote string, lang idioma.Lengua) string {
 	if remote == "" {
-		return onboarding.NoJigAddressAny
+		return helpNoAddress(lang)
+	}
+	if lang == idioma.EN {
+		return "You need `jig` on that machine, to administer the project, and verification turned on in its `jig.toml` (`[verify]`).\n\n" +
+			"```sh\njig runner login " + remote + "\njig runner\n```\n\n" +
+			"`jig runner login` gives you a code that you approve in [Connect a machine](/dispositivo); there you choose which projects it can test. " +
+			"While `jig runner` is running, it tests what lands; with the machine off, it stays untested until it comes back.\n\n" +
+			"A runner isolates nothing: it runs the project's code with all the permissions of the user running it. Use it on a dedicated machine, without your keys or your files."
 	}
 	return "Necesitas `jig` en esa máquina, administrar el proyecto y la verificación encendida en su `jig.toml` (`[verify]`).\n\n" + // idioma: no
 		"```sh\njig runner login " + remote + "\njig runner\n```\n\n" +
@@ -50,12 +56,13 @@ func helpRunner(remote string) string {
 }
 
 // helpCycle son las órdenes de instalar, entrar y hacer el primer cambio (ayuda/tu-maquina.md), las mismas de los primeros pasos.
-func helpCycle(site, remote string) string {
+func helpCycle(site, remote string, lang idioma.Lengua) string {
 	if remote == "" {
 		return ""
 	}
 	var b strings.Builder
-	for _, st := range onboarding.RemoteSteps(site, remote, "/mi-organizacion/mi-proyecto", "mi-organizacion.mi-proyecto") {
+	page := helpText(lang, "/mi-organizacion/mi-proyecto", "/my-org/my-project") // idioma: no
+	for _, st := range onboarding.RemoteStepsIn(helpCtx(lang), site, remote, page, helpProject(lang)) {
 		b.WriteString("## " + st.Title + "\n\n```sh\n" + st.Command + "\n```\n\n")
 		if st.Note != "" {
 			b.WriteString(st.Note + "\n\n")
@@ -66,7 +73,7 @@ func helpCycle(site, remote string) string {
 
 // withSitesHelp añade la página del sitio web del proyecto, que solo existe con JIGHUB_SITES_DOMAIN.
 func withSitesHelp(base *vcomunidad.Help, only []vcomunidad.HelpFile) (*vcomunidad.Help, error) {
-	out := &vcomunidad.Help{BySlug: map[string]*vcomunidad.HelpPage{}}
+	out := &vcomunidad.Help{Lang: base.Lang, BySlug: map[string]*vcomunidad.HelpPage{}}
 	add := func(p *vcomunidad.HelpPage) {
 		out.Pages = append(out.Pages, p)
 		out.BySlug[p.Slug] = p
@@ -75,7 +82,7 @@ func withSitesHelp(base *vcomunidad.Help, only []vcomunidad.HelpFile) (*vcomunid
 		add(p)
 	}
 	for _, f := range only {
-		p, err := parseHelp(f.Slug, f.Raw)
+		p, err := parseHelpFrom(f.Slug+".md", f.Slug, f.Raw, f.Lang)
 		if err != nil {
 			return nil, fmt.Errorf("ayuda/%s: %w", f.Slug, err)
 		}

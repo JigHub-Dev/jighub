@@ -50,6 +50,7 @@ type depsInput struct {
 type depStatus struct {
 	Computed bool   `json:"computed"`
 	Tx       uint64 `json:"tx"`
+	Archived bool   `json:"archived"`
 	Files    []struct {
 		Path      string `json:"path"`
 		Error     string `json:"error"`
@@ -203,7 +204,7 @@ func (s *session) dependencyReview(ctx context.Context, base string, in depsInpu
 	}
 	t.close()
 	if len(d.NoBase) > 0 {
-		t.line("Aún no se ha revisado %s: falta su base de fallos.", t.inline(strings.Join(d.NoBase, ", "), 200))
+		t.line("%s no cuenta como revisado: su base de fallos falta o tiene más de 48 horas.", t.inline(strings.Join(d.NoBase, ", "), 200))
 	}
 	if d.Omitted > 0 {
 		t.line("Fuera de los topes: %d.", d.Omitted)
@@ -556,11 +557,29 @@ func (s *session) dependencies(ctx context.Context, in depsInput) (string, error
 		return "", err
 	}
 	if !st.Computed && len(st.Files) == 0 {
+		if st.Archived {
+			t.line("%s: el proyecto está archivado y no tiene las dependencias calculadas.", in.Project)
+			return t.finish(), nil
+		}
 		t.line("%s: las dependencias todavía no se calcularon. Vuelve en unos minutos.", in.Project)
 		return t.finish(), nil
 	}
 	t.line("%s: calculado en @%d, %d archivos de bloqueo.", in.Project, st.Tx, len(st.Files))
+	if st.Archived {
+		var compared time.Time // la más vieja de las bases con las que se comparó
+		for _, at := range st.Database {
+			if compared.IsZero() || at.Before(compared) {
+				compared = at
+			}
+		}
+		t.line("Proyecto archivado: ya no se recalcula y los fallos publicados después no se revisan.")
+		if !compared.IsZero() {
+			t.line("Se comparó con la base de fallos descargada el %s UTC.", day(compared))
+		}
+	}
 	switch {
+	case len(st.Missing) > 0 && st.Archived:
+		t.line("No se revisó %s con ninguna base de fallos: que no salgan avisos de esos paquetes no dice nada.", t.inline(strings.Join(st.Missing, ", "), 200))
 	case len(st.Missing) > 0:
 		t.line("Aún no se ha revisado %s: que no salgan avisos de esos paquetes no dice nada.", t.inline(strings.Join(st.Missing, ", "), 200))
 	case len(st.Database) == 0:
@@ -699,7 +718,12 @@ func depAlertText(t *text, a depAlert) {
 func (s *session) depOpenNext(ctx context.Context, t *text, base, project string, fixable bool) {
 	var st depStatus
 	s.drop()
-	if err := s.get(ctx, base+"/status", &st); err == nil && st.Computed {
+	err := s.get(ctx, base+"/status", &st)
+	if err == nil && st.Archived {
+		t.line("Proyecto archivado: se calculó en @%d y ya no se recalcula. Para arreglarlo hay que reabrirlo.", st.Tx)
+		return
+	}
+	if err == nil && st.Computed {
 		t.line("Calculado en @%d: un arreglo que entró después todavía no cuenta (vuelve en unos minutos).", st.Tx)
 	}
 	if fixable {
@@ -762,12 +786,12 @@ func (s *session) triageDependencyAlert(ctx context.Context, in depTriageInput) 
 		if err := s.post(ctx, path+"/dismiss", map[string]string{"reason": in.Reason}, nil); err != nil {
 			return "", s.personDecides(err, in.Project, "dependencias")
 		}
-		return "Aviso descartado. Queda con tu motivo y en la auditoría.", nil
+		return s.dice("Aviso descartado. Queda con tu motivo y en la auditoría."), nil
 	case "reopen":
 		if err := s.post(ctx, path+"/reopen", nil, nil); err != nil {
 			return "", s.personDecides(err, in.Project, "dependencias")
 		}
-		return "Aviso reabierto.", nil
+		return s.dice("Aviso reabierto."), nil
 	}
 	return "", errors.New("«action» es dismiss o reopen")
 }

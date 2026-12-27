@@ -8,6 +8,7 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/blame"
+	"jighub/internal/db"
 	"jighub/internal/highlight"
 	"jighub/internal/histlineas"
 	"jighub/internal/idioma"
@@ -27,6 +29,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/marcado"
 	"jighub/internal/md"
+	"jighub/internal/mensaje"
 	"jighub/internal/ocultos"
 	"jighub/internal/store"
 	"jighub/internal/symbols"
@@ -172,8 +175,15 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	vm := vcodigo.CodeVM{Page: pg, Ref: rf, L: l, Path: rel, Perma: l.PermaTree(rel)}
 	vm.Copias = copiasDe(s.cfg.BaseURL, strings.TrimPrefix(ref.Base(), "/"), l, rel, true)
-	vm.Clone = s.cloneWithoutAccount(ctx, ref)
-	vm.Create = s.editAccess(ctx, ref, u, rf, rel, "", true)
+	// Lo que la carpeta pregunta a la base y no depende entre sí, en una ida.
+	var indice store.TrunkIndexState
+	var sinIndice error
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error { vm.Clone = s.cloneWithoutAccount(ctx, ref); return nil },
+		func(ctx context.Context) error { vm.Create = s.editAccess(ctx, ref, u, rf, rel, "", true); return nil },
+		func(ctx context.Context) error { vm.Health = s.codeHealth(ctx, ref, *pg.Status); return nil },
+		func(ctx context.Context) error { indice, sinIndice = s.indexState(ctx, p.ID); return nil },
+	)
 	vm.Title = textos.CodigoVerCodigoDe.T(ctx, p.Name)
 	if rel != "" {
 		vm.Title = path.Base(rel) + " · " + p.Name
@@ -183,8 +193,9 @@ func (s *Server) codeList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		}
 		vm.Segments = s.pathCrumbs(l, rel, false)
 	}
-	vm.Health = s.codeHealth(ctx, ref, *pg.Status)
-	_ = s.refreshInline(ctx, p, rf.Tx) // la historia y la autoría que se abren desde aquí salen del índice del tronco
+	if sinIndice != nil || uint64(indice.IndexedTip) < rf.Tx { // la historia y la autoría que se abren desde aquí salen del índice del tronco
+		_ = s.refresh(ctx, p) // fuera del lote: tiene su turno y espera
+	}
 	folder := l.Tree(rel)
 	if front { // la portada es la raíz: su dirección de carpeta redirige y perdería la página
 		folder = ref.Base() + "/"
@@ -436,7 +447,10 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		defer release()
 		ctx = held
 	}
-	s.fillFile(ctx, &vm, p, rel)
+	if err := s.fillFile(ctx, &vm, p, rel); err != nil {
+		s.jigdFail(w, r, err)
+		return
+	}
 	if vm.Llanas != nil {
 		q := r.URL.Query()
 		q.Del("parcial")
@@ -488,35 +502,34 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 }
 
 // fillFile lee el contenido del archivo y arma lo que la vista necesita según su tipo.
-func (s *Server) fillFile(ctx context.Context, vm *vbase.FileVM, p store.Project, rel string) {
+// El error es el de no haber podido leer el contenido: sin él no hay página (no es un binario).
+func (s *Server) fillFile(ctx context.Context, vm *vbase.FileVM, p store.Project, rel string) error {
 	info := vm.Info
 	if info.Kind == "symlink" || info.Kind == "link" || info.Target != "" {
 		vm.Kind, vm.Target, vm.BState = vbase.KindLink, info.Target, vbase.BlameNone
 		if to := path.Join(path.Dir(rel), info.Target); to != "." && !path.IsAbs(info.Target) && to != ".." && !strings.HasPrefix(to, "../") {
 			vm.TargetHref = vm.L.File(to) // solo si el destino cae dentro del proyecto
 		}
-		return
+		return nil
 	}
 	if s.fillVisor(ctx, vm, p, rel) {
-		return
+		return nil
 	}
 	var data []byte
 	if paged(info.Size) && s.fillPart(ctx, vm, p, rel) {
-		return
+		return nil
 	}
 	if info.Size > vbase.MaxViewBytes {
 		b, _, err := s.jd.ReadHead(ctx, p.JigdProject, vm.Ref.Tx, rel, vbase.HugeHeadBytes)
 		if err != nil {
-			vm.Kind, vm.BState = vbase.KindBinary, vbase.BlameNone
-			return
+			return err
 		}
 		data = b
 		vm.Kind = vbase.KindHuge
 	} else {
 		b, _, err := s.readMemo(ctx, p, vm.Ref.Tx, rel, vbase.MaxViewBytes, info.Hash, info.Size)
 		if err != nil {
-			vm.Kind, vm.BState = vbase.KindBinary, vbase.BlameNone
-			return
+			return err
 		}
 		data = b
 	}
@@ -529,7 +542,7 @@ func (s *Server) fillFile(ctx context.Context, vm *vbase.FileVM, p store.Project
 	if !utf8.Valid(data) || strings.IndexByte(string(data[:min(len(data), 8192)]), 0) >= 0 {
 		vm.Kind, vm.BState = vbase.KindBinary, vbase.BlameNone
 		s.fillAuthor(ctx, vm, p)
-		return
+		return nil
 	}
 	s.fillAuthor(ctx, vm, p)
 	if vm.Kind != vbase.KindHuge {
@@ -596,19 +609,20 @@ func (s *Server) fillFile(ctx context.Context, vm *vbase.FileVM, p store.Project
 			vm.Kind, vm.Rendered = vbase.KindMarkdown, md.CopyButtons(v.HTML)
 			vm.Index = fileOutline(vm.Rendered)
 			vm.BState = vbase.BlameNone
-			return
+			return nil
 		}
 	}
 	if vm.Kind == vbase.KindHuge {
 		vm.BState = vbase.BlameNone
 		vm.BNote = textos.CodigoVerAutoriaGrande.T(ctx)
-		return
+		return nil
 	}
 	if vm.Encoding != "" { // las líneas de la autoría se cuentan sobre los bytes originales
 		vm.BState = vbase.BlameNone
-		return
+		return nil
 	}
 	s.fillBlame(ctx, vm, p, rel, data)
+	return nil
 }
 
 // plainLines son las n líneas de data sin color, con las mismas marcas de lo que no se ve. nil si no cuadran con las pintadas.
@@ -690,7 +704,7 @@ func (s *Server) fillAuthor(ctx context.Context, vm *vbase.FileVM, p store.Proje
 	recs, err := s.records(ctx, p, []int64{lt.Tx})
 	if err == nil {
 		if rec, ok := recs[lt.Tx]; ok {
-			vm.Author = &vbase.LastChange{Tx: uint64(lt.Tx), Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time}
+			vm.Author = &vbase.LastChange{Tx: uint64(lt.Tx), Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time, GitAuthor: mensaje.SinCorreos(rec.GitAuthor)}
 			s.titleMotives(ctx, p.ID, &vm.Author.Motive)
 			s.signLast(ctx, p.ID, vm.Author)
 		}
@@ -779,11 +793,16 @@ func (s *Server) fillBlame(ctx context.Context, vm *vbase.FileVM, p store.Projec
 	if sk, ok := s.skipFormat(ctx, vm, p, rel, data, vm.Version, res.LineTx, res.RenamedFrom); ok {
 		res.LineTx, skipped = sk.LineTx, sk.Skipped
 	}
+	recs, err := s.records(ctx, p, distinctTxs(res.LineTx))
+	if err != nil {
+		vm.BState, vm.BNote = vbase.BlameFailed, textos.CodigoVerAutoriaSinCambios.T(ctx)
+		return
+	}
 	var moved []histlineas.Origin
-	if mv, ok := s.followLines(ctx, vm, p, rel, data, vm.Version, res.LineTx, res.RenamedFrom); ok {
+	if mv, ok := s.followLines(ctx, vm, p, rel, data, vm.Version, res.LineTx, res.RenamedFrom, nil, recs); ok {
 		res.LineTx, moved = mv.LineTx, mv.From
 	}
-	attachBlame(vm, s, ctx, p, res, skipped, moved)
+	attachBlame(vm, s, ctx, p, res, skipped, moved, recs)
 }
 
 // blameFailure es blameFailureIn en español; quien tiene la petición usa blameFailureIn.
@@ -813,31 +832,47 @@ func (s *Server) computeBlame(ctx context.Context, svc *blame.Service, p store.P
 	return v.(blame.Result), nil
 }
 
-// attachBlame convierte la autoría por línea en filas de columna: agrupa líneas consecutivas del mismo cambio.
-func attachBlame(vm *vbase.FileVM, s *Server, ctx context.Context, p store.Project, res blame.Result, skipped []uint64, moved []histlineas.Origin) {
+// distinctTxs son los cambios de una autoría, sin repetir.
+func distinctTxs(lineTx []uint64) []int64 {
 	seen := map[int64]bool{}
 	var txs []int64
-	for _, tx := range res.LineTx {
+	for _, tx := range lineTx {
 		if !seen[int64(tx)] {
 			seen[int64(tx)] = true
 			txs = append(txs, int64(tx))
 		}
 	}
-	recs, err := s.records(ctx, p, txs)
+	return txs
+}
+
+// attachBlame convierte la autoría por línea en filas de columna: agrupa líneas consecutivas del mismo cambio. recs son las
+// fichas ya leídas; las que falten (se llegó a ellas siguiendo código) se piden.
+func attachBlame(vm *vbase.FileVM, s *Server, ctx context.Context, p store.Project, res blame.Result, skipped []uint64, moved []histlineas.Origin, recs map[int64]store.TrunkIndex) {
+	var missing []int64
+	for _, tx := range distinctTxs(res.LineTx) {
+		if _, ok := recs[tx]; !ok {
+			missing = append(missing, tx)
+		}
+	}
+	more, err := s.records(ctx, p, missing)
 	if err != nil {
 		vm.BState, vm.BNote = vbase.BlameFailed, textos.CodigoVerAutoriaSinCambios.T(ctx)
 		return
 	}
+	if recs == nil {
+		recs = map[int64]store.TrunkIndex{}
+	}
+	maps.Copy(recs, more)
 	lines := make([]vbase.BlameLine, len(res.LineTx))
 	for i, tx := range res.LineTx {
 		rec := recs[int64(tx)]
 		// toda línea lleva los datos de su cambio: la columna los repite al empezar cada trozo de 100 líneas
-		lines[i] = vbase.BlameLine{Tx: tx, Agent: rec.Agent, Motive: rec.Motive, At: rec.LandedAt.Time, Href: vbase.TxHref(vm.L.Base, tx)}
+		lines[i] = vbase.BlameLine{Tx: tx, Agent: rec.Agent, GitAuthor: mensaje.SinCorreos(rec.GitAuthor), Motive: rec.Motive, At: rec.LandedAt.Time, Href: vbase.TxHref(vm.L.Base, tx)}
 		if i < len(skipped) {
 			lines[i].Skipped = skipped[i]
 		}
-		if i < len(moved) && moved[i].By > 0 {
-			lines[i].MovedBy, lines[i].MovedFrom, lines[i].MovedLine = moved[i].By, moved[i].Path, moved[i].Line
+		if i < len(moved) {
+			markOrigin(&lines[i], moved[i])
 		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(lines, blameMotive)...)

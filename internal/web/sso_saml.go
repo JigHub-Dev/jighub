@@ -47,12 +47,12 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/seguridad/sso/saml/certificado/activar", s.acct(s.fresh(s.samlKeyActivate)))
 		g.HandleFunc("POST /orgs/{org}/seguridad/sso/saml/certificado/descartar", s.acct(s.fresh(s.samlKeyDiscard)))
 	})
-	for k, v := range map[string]string{
-		audit.SSOSAMLKeyPrepared:  textos.CuentasEmpresaSAMLAuditPreparo.En(idioma.ES),
-		audit.SSOSAMLKeyActivated: textos.CuentasEmpresaSAMLAuditActivo.En(idioma.ES),
-		audit.SSOSAMLKeyDiscarded: textos.CuentasEmpresaSAMLAuditDescarto.En(idioma.ES),
+	for k, v := range map[string]idioma.Texto{
+		audit.SSOSAMLKeyPrepared:  textos.CuentasEmpresaSAMLAuditPreparo,
+		audit.SSOSAMLKeyActivated: textos.CuentasEmpresaSAMLAuditActivo,
+		audit.SSOSAMLKeyDiscarded: textos.CuentasEmpresaSAMLAuditDescarto,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 

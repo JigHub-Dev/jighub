@@ -109,7 +109,7 @@ func (a *API) codeTodos(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	a.indexForSearch(ctx, codesearch.Target{Project: p}, snap)
 	res, err := codesearch.Search(ctx, a.t.SearchDB, codesearch.Request{Project: p.ID, Files: porhacer.InDir(files, dir), Matcher: m,
-		MaxMatches: porhacer.MaxMarks})
+		MaxMatches: porhacer.MaxMarks, Second: codesearch.SecondFor(a.t.JD, p.JigdProject, snap.Tx, jigd.TrunkOf(ctx), codesearch.Filters{}, len(snap.Files))})
 	if err != nil {
 		slog.ErrorContext(ctx, "API: no se pudieron buscar los TODO", "proyecto", p.Slug, "error", err)
 		a.failCodeSearch(w, held, err)

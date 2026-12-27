@@ -8,6 +8,7 @@ import { troncoDe } from '../js/tronco-de.js'
 import { tx, txn } from '../js/idioma.js'
 
 const ESPERA = 80 // ms entre la última tecla y la petición
+const MAX_IR = 15 // destinos que se enseñan al escribir
 const SUBE_RECIENTE = 15 // puntos que gana lo visitado hace poco: pasa a un prefijo por delante, no a una coincidencia exacta
 const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform)
 const MOD = MAC ? '⌘' : 'Ctrl+'
@@ -22,24 +23,35 @@ const leeRecientes = (usuario) => {
   }
 }
 
+// Los destinos de la página más los que llegan al abrir (acciones y ajustes), sin repetir, y todos con sus nombres en el otro
+// idioma: a son otros nombres y g el grupo. Sin texto solo salen los de la página.
+function juntar(destinos, menus, texto) {
+  const otro = menus?.n || {}
+  const propios = destinos.map((d) => ({ ...d, a: otro[d.t], g: (d.s || '').split(' · ').map((x) => otro[x] || '').join(' ') }))
+  if (!texto) return propios
+  const ya = new Set(destinos.map((d) => `${d.h}|${d.t}`))
+  return propios.concat((menus?.d || []).filter((d) => !ya.has(`${d.h}|${d.t}`)))
+}
+
 // Los destinos cuyo nombre o sección contienen todas las palabras (al menos una en el nombre: escribir el proyecto no los saca
-// todos), con la misma escala de puntos que el servidor.
+// todos), con la misma escala de puntos que el servidor. Vale el nombre en cualquiera de los dos idiomas.
 function destinosQue(destinos, q) {
   const todo = llano(q)
   const palabras = todo.split(/\s+/).filter(Boolean)
   if (!palabras.length) return destinos.map((d) => ({ ...d, p: 0 }))
   const out = []
   for (const d of destinos) {
-    const t = llano(d.t)
-    if (!palabras.some((p) => t.includes(p)) || !palabras.every((p) => llano(`${d.t} ${d.s || ''}`).includes(p))) continue
-    const p = t === todo ? 95 : t.startsWith(todo) ? 75 : ` ${t}`.includes(` ${todo}`) ? 60 : t.includes(todo) ? 40 : 15
-    out.push({ ...d, p })
+    const nombres = [llano(d.t), llano(d.a || '')]
+    const entero = llano(`${d.t} ${d.s || ''} ${d.a || ''} ${d.g || ''}`)
+    if (!palabras.some((p) => nombres.some((t) => t.includes(p))) || !palabras.every((p) => entero.includes(p))) continue
+    const puntos = (t) => (t === todo ? 95 : t.startsWith(todo) ? 75 : ` ${t}`.includes(` ${todo}`) ? 60 : t.includes(todo) ? 40 : 15)
+    out.push({ ...d, p: Math.max(...nombres.map(puntos)) })
   }
   return out.sort((a, b) => b.p - a.p)
 }
 
 // componer junta lo del servidor, los destinos y lo reciente en el orden en que se pinta.
-function componer({ datos, q, destinos, recientes, buscar, proyecto, conSesion, soloArchivos }) {
+function componer({ datos, q, destinos, menus, recientes, buscar, proyecto, conSesion, soloArchivos }) {
   const texto = q.trim()
   const vistas = new Set(recientes.map((r) => r.h))
   const peso = (n) => (n.p || 0) + (vistas.has(n.h) && n.p > 0 ? SUBE_RECIENTE : 0)
@@ -47,7 +59,7 @@ function componer({ datos, q, destinos, recientes, buscar, proyecto, conSesion, 
     const n = [...g.n].sort((a, b) => peso(b) - peso(a))
     return { ...g, n, p: g.p < 0 ? g.p : Math.max(...n.map(peso)) }
   })
-  const ir = soloArchivos ? [] : destinosQue(destinos, texto)
+  const ir = soloArchivos ? [] : destinosQue(juntar(destinos, menus, texto), texto).slice(0, texto ? MAX_IR : undefined)
   if (ir.length) grupos.push({ k: 'ir-a', t: tx('Go to', 'Ir a'), n: ir, p: texto ? ir[0].p : 0 })
   if (texto) grupos.sort((a, b) => b.p - a.p)
   else if (datos?.vis) {
@@ -69,7 +81,10 @@ function componer({ datos, q, destinos, recientes, buscar, proyecto, conSesion, 
       n.push({ t: tx(`Search “${texto}” in the code of every project`, `Buscar «${texto}» en el código de todos los proyectos`), h: `/buscar/codigo?q=${c}`, i: 'search' })
       n.push({ t: tx(`Search “${texto}” in the reasons of changes`, `Buscar «${texto}» en los motivos de los cambios`), h: `/buscar/cambios?q=${c}`, i: 'search' })
     }
-    if (n.length) grupos.push({ k: 'todos', t: tx('Search', 'Buscar'), n: n.map((x) => ({ ...x, extra: true })) })
+    const mas = n.map((x) => ({ ...x, extra: true }))
+    const suyo = grupos.find((g) => g.k === 'texto') // el servidor ya trae un grupo «Buscar»: un solo encabezado
+    if (suyo) suyo.n = [...suyo.n, ...mas]
+    else if (mas.length) grupos.push({ k: 'todos', t: tx('Search', 'Buscar'), n: mas })
   }
   let i = 0
   const items = []
@@ -107,6 +122,7 @@ function Paleta({ el }) {
   const [intento, setIntento] = useState(0)
   const [sel, setSel] = useState(0)
   const [recientes, setRecientes] = useState([])
+  const [menus, setMenus] = useState(null) // acciones, ajustes y nombres en el otro idioma
   const memoria = useRef(new Map())
   const movida = useRef(false) // se eligió una opción con las flechas o el ratón
   const espera = useRef(null) // ↵ pulsado antes de que llegara la respuesta
@@ -151,6 +167,18 @@ function Paleta({ el }) {
     setSel(0)
   }, [abierta])
 
+  // las acciones y los ajustes se piden una vez cada vez que se abre: las páginas no los llevan
+  useEffect(() => {
+    if (!abierta || solo) return
+    const ac = new AbortController()
+    const url = `/paleta?${new URLSearchParams({ solo: 'menus', en: (proyecto || '').slice(1), aqui: location.pathname })}`
+    fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j && setMenus(j))
+      .catch(() => {}) // sin ellos quedan los destinos de la página
+    return () => ac.abort()
+  }, [abierta, solo])
+
   // pedir al servidor, con espera, memoria por consulta y cancelación de la petición anterior
   useEffect(() => {
     if (!abierta || !intento) return
@@ -186,8 +214,8 @@ function Paleta({ el }) {
   const cargando = !alDia && !hayFallo
   const { grupos, items } = useMemo(
     // si la búsqueda falla, lo que había de otra consulta se quita: quedan los destinos, que no dependen del servidor
-    () => componer({ datos: hayFallo ? null : datos, q, destinos, recientes, buscar, proyecto, conSesion: !!usuario, soloArchivos: solo && proyecto }),
-    [datos, q, destinos, recientes, hayFallo, solo],
+    () => componer({ datos: hayFallo ? null : datos, q, destinos, menus, recientes, buscar, proyecto, conSesion: !!usuario, soloArchivos: solo && proyecto }),
+    [datos, q, destinos, menus, recientes, hayFallo, solo],
   )
   const elegida = Math.min(sel, items.length - 1)
 

@@ -39,6 +39,18 @@ func (s *Server) takeReturn(w http.ResponseWriter, r *http.Request) string {
 	return string(b)
 }
 
+// entryPage es la pantalla a la que vuelve una entrada que no salió: la invitación desde la que se empezó, si la hay, o
+// «Entrar». La galleta no se gasta.
+func entryPage(r *http.Request) string {
+	if c, err := r.Cookie(vbase.ReturnCookie); err == nil {
+		b, err := base64.RawURLEncoding.DecodeString(c.Value)
+		if to := string(b); err == nil && vbase.SafeReturn(to) && strings.HasPrefix(to, "/invitacion/") {
+			return to
+		}
+	}
+	return "/entrar"
+}
+
 // newAccountDest es adónde va una cuenta recién creada: a sus primeros pasos, salvo que venía a abrir algo concreto
 // (entonces a Inicio, que la devuelve allí con resumeReturn).
 func newAccountDest(r *http.Request) string {

@@ -126,11 +126,7 @@ func TestCheckOpensOnceAndClosesByItself(t *testing.T) {
 		return out
 	}
 	notices := func(u store.User) int64 {
-		n, err := q.CountOpenNotifications(ctx, u.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return n
+		return dbtest.Avisos(t, q, u.ID)
 	}
 	for pass := range 2 {
 		if err := svc.Sweep(ctx); err != nil {

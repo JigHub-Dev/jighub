@@ -391,7 +391,7 @@ func (s *session) runTask(ctx context.Context, in runTaskInput) (string, error) 
 	if r.URL != "" {
 		said += "\n" + oneLine(r.URL, 300)
 	}
-	return said + undoHint("cancel_task_run con id="+r.ID+" la para"), nil
+	return said + s.deshacer("cancel_task_run con id="+r.ID+" la para"), nil
 }
 
 func (s *session) cancelTaskRun(ctx context.Context, in cancelTaskRunInput) (string, error) {
@@ -405,5 +405,5 @@ func (s *session) cancelTaskRun(ctx context.Context, in cancelTaskRunInput) (str
 	if err := s.post(ctx, base+"/task-runs/"+in.ID+"/cancel", nil, nil); err != nil {
 		return "", err
 	}
-	return "Cancelación pedida.", nil
+	return s.dice("Cancelación pedida."), nil
 }

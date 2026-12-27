@@ -30,7 +30,7 @@ func (p *peticion) orgEntornos() error {
 		Locked           bool      `json:"locked"`
 		LockReason       string    `json:"lock_reason"`
 	}) {
-		que := "nada todavía"
+		que := p.tr("nada todavía")
 		if e.Tx > 0 {
 			desde := ""
 			if !e.DeployedAt.IsZero() {
@@ -40,10 +40,10 @@ func (p *peticion) orgEntornos() error {
 		}
 		var extra []string
 		if e.TrunkTip > e.Tx {
-			extra = append(extra, "la punta va en @"+strconv.FormatUint(e.TrunkTip, 10))
+			extra = append(extra, p.tr("la punta va en @")+strconv.FormatUint(e.TrunkTip, 10))
 		}
 		if e.RunningTx > 0 {
-			extra = append(extra, "en curso @"+strconv.FormatUint(e.RunningTx, 10))
+			extra = append(extra, p.tr("en curso @")+strconv.FormatUint(e.RunningTx, 10))
 		}
 		if e.AwaitingApproval > 0 {
 			extra = append(extra, strconv.Itoa(e.AwaitingApproval)+" esperan visto bueno")

@@ -1161,7 +1161,10 @@ async fn api(
     });
     let (mut response, piece) = tokio::task::spawn_blocking(move || {
         let check = move || super::all_events::lapsed(&shared, &token);
-        // Not the engine's: it does not know the operation.
+        // Not the engine's: it does not know these operations.
+        if request["op"] == crate::arbol::LISTA {
+            return (crate::arbol::responder(&server, &request, &leave), None);
+        }
         if let Some(searcher) = searcher {
             let answer = crate::enganche::responder(searcher.as_deref(), &server, &request, &leave);
             return (answer, None);

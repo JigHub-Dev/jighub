@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +21,9 @@ var canales = []struct{ archivo, funcion, llama string }{
 	{"webhooks/deliver.go", "body", "tapado.JSON"},       // webhooks y chats, también los reenvíos
 	{"webhooks/service.go", "deliveryOf", "tapado.JSON"}, // el historial de entregas
 	{"notify/mensaje.go", "sinEnlaces", "tapado.Texto"},  // correo
+	{"notify/mail.go", "flushSecurity", "tapado.Texto"},  // correo de seguridad
+	{"notify/avisos.go", "entryOfRow", "sinEnlaces"},     // correo de avisos
+	{"notify/avisos.go", "entryOfNotice", "sinEnlaces"},  // correo de menciones
 	{"push/reparto.go", "pending", "tapado.Texto"},       // push
 	{"web/feeds_proyecto.go", "writeAtom", "taparFeed"},  // feeds Atom
 	{"web/estado_seguir.go", "", "taparFeed"},            // el feed de incidentes
@@ -120,6 +125,42 @@ var soloMiembros = map[string]struct{ llamador, porque string }{
 	"ResumeThreads":  {"api/retomar.go", "retomar, igual que ResumeConcerns"},
 }
 
+// tapanAlSalir son las lecturas del texto de avisos y menciones que no pasan por Lecturas: quien las llama tapa lo que manda
+// (TestNingunCanalSinTapado) o no lo manda a nadie. Cada una dice desde dónde se llama.
+var tapanAlSalir = map[string][]string{
+	"GetOpenDigest":            {"notify/notify.go", "notify/issues_nuevas.go"}, // solo lee la cuenta del resumen abierto
+	"ListPendingEmail":         {"notify/mail.go"},
+	"ListPendingNoticeMail":    {"notify/avisos.go"},
+	"ListPendingSecurityEmail": {"notify/mail.go"},
+	"ListPushNotices":          {"push/reparto.go"},
+	"ListPushConvNotices":      {"push/reparto.go"},
+}
+
+// consultasDeAvisos son las que leen la bandeja o las menciones.
+func consultasDeAvisos(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("../store/queries/*.sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("sin consultas que mirar: %v", err)
+	}
+	table := regexp.MustCompile(`\b(FROM|JOIN|UPDATE|INTO)\s+(notifications|conv_notices)\b`)
+	comment := regexp.MustCompile(`(?m)^\s*--.*$`)
+	name := regexp.MustCompile(`^(\w+) :(one|many)`)
+	var out []string
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, block := range strings.Split(string(src), "-- name: ")[1:] {
+			if m := name.FindStringSubmatch(block); m != nil && table.MatchString(comment.ReplaceAllString(block, "")) {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
 // Toda consulta de store.Querier que devuelva un motivo, un aviso o el índice del tronco pasa por Lecturas o está en soloMiembros.
 func TestLecturasCubreLasConsultas(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "lecturas.go", nil, 0)
@@ -152,6 +193,40 @@ func TestLecturasCubreLasConsultas(t *testing.T) {
 			t.Errorf("store.Querier.%s devuelve motivo o aviso y tapado.Lecturas no la tapa", m.Name)
 		}
 	}
+	// El texto de un aviso o de una mención, se llame como se llame la consulta.
+	conTexto := 0
+	for _, nombre := range consultasDeAvisos(t) {
+		m, hay := q.MethodByName(nombre)
+		if !hay || strings.HasPrefix(nombre, "Insert") || strings.HasPrefix(nombre, "Upsert") {
+			continue
+		}
+		fila := m.Type.Out(0)
+		if fila.Kind() == reflect.Slice {
+			fila = fila.Elem()
+		}
+		if fila.Kind() != reflect.Struct {
+			continue
+		}
+		_, cuerpo := fila.FieldByName("Body")
+		_, extracto := fila.FieldByName("Excerpt")
+		if !cuerpo && !extracto {
+			continue
+		}
+		conTexto++
+		if !cubiertas[nombre] && tapanAlSalir[nombre] == nil {
+			t.Errorf("store.Querier.%s devuelve el texto de un aviso y tapado.Lecturas no la tapa", nombre)
+		}
+	}
+	if conTexto < 10 {
+		t.Errorf("solo %d consultas con texto de avisos: la búsqueda ya no las encuentra", conTexto)
+	}
+	fuentes(t, func(rel, src string) {
+		for nombre, llamadores := range tapanAlSalir {
+			if !strings.HasPrefix(rel, "store/") && !slices.Contains(llamadores, rel) && !strings.HasPrefix(rel, "tapado/") && strings.Contains(src, "."+nombre+"(") {
+				t.Errorf("%s llama a %s, que no tapa: cúbrela en lecturas.go o tapa al mandar", rel, nombre)
+			}
+		}
+	})
 	for nombre, d := range soloMiembros {
 		if _, hay := q.MethodByName(nombre); !hay || cubiertas[nombre] || d.porque == "" {
 			t.Errorf("soloMiembros[%s] sobra o no dice por qué", nombre)

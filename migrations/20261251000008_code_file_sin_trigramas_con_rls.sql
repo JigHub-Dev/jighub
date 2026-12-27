@@ -6,7 +6,6 @@
 -- renombró. Cortado a medias, se repite entero.
 
 -- +goose Up
-SET lock_timeout = '5s';
 -- jighub:compatible: solo cambia el nombre de un índice que ninguna versión nombra.
 -- +goose StatementBegin
 DO $$
@@ -20,6 +19,7 @@ BEGIN
     END IF;
 END $$;
 -- +goose StatementEnd
+SET lock_timeout = 0;
 DROP INDEX CONCURRENTLY IF EXISTS code_file_trgm_sobra;
 
 -- +goose Down

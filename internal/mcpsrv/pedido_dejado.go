@@ -117,7 +117,7 @@ func (s *session) leaveRequestFile(ctx context.Context, in leaveRequestFileInput
 	if err := s.post(ctx, path, map[string]string{"name": in.Name, "content_base64": content}, &out); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Dejado %s (versión %d, id %s): %s\n%s", oneLine(out.File.Name, 200), out.File.Rev, oneLine(out.File.ID, 40), oneLine(out.File.URL, 300), out.Note), nil
+	return fmt.Sprintf(s.dice("Dejado %s (versión %d, id %s): %s\n%s"), oneLine(out.File.Name, 200), out.File.Rev, oneLine(out.File.ID, 40), oneLine(out.File.URL, 300), out.Note), nil
 }
 
 func (s *session) listRequestFiles(ctx context.Context, in listRequestFilesInput) (string, error) {
@@ -205,5 +205,5 @@ func (s *session) removeRequestFile(ctx context.Context, in removeRequestFileInp
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Quitado.", nil
+	return s.dice("Quitado."), nil
 }

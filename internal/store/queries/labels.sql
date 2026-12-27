@@ -28,6 +28,15 @@ FROM label_applications a JOIN labels l ON l.id = a.label_id
 WHERE a.project_id = $1 AND a.subject_kind = $2 AND a.subject_key = ANY($3::text[])
 ORDER BY lower(l.name), l.id;
 
+-- name: LabelsForSubjectsAcross :many
+-- LabelsForSubjects para una lista que junta varios proyectos, de una vez. `pairs` son «proyecto/clave»: la clave sola
+-- se repite entre proyectos.
+SELECT a.project_id AS applied_in, a.subject_key, l.id, l.org_id, l.project_id, l.name, l.color, l.description, l.created_at
+FROM label_applications a JOIN labels l ON l.id = a.label_id
+WHERE a.project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND a.subject_kind = sqlc.arg(subject_kind)
+  AND a.subject_key = ANY(sqlc.arg(subject_keys)::text[]) AND a.project_id::text || '/' || a.subject_key = ANY(sqlc.arg(pairs)::text[])
+ORDER BY lower(l.name), l.id;
+
 -- name: PageLabels :many
 -- Todo lo de etiquetas de la página de un asunto en una ida: las puestas (applied) y las que valen en el proyecto. `own`:
 -- nació con el juego de su organización. `needs_seed`: a la organización le falta sembrar el juego, o se quedó a medias

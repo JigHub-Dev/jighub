@@ -58,7 +58,7 @@ Puede que alguien ya lo haya abierto o hecho: busca en sus issues y propuestas, 
 ## 5. Haz el cambio
 
 - **Si puedes entrar cambios**, entra el tuyo como en cualquier proyecto en el que trabajas.
-- **Si no**, deriva el proyecto, cambia tu copia y [propón el cambio al original](/ayuda/derivados). No necesitas ser miembro, salvo que el proyecto solo admita propuestas de sus miembros.
+- **Si no**, deriva el proyecto, cambia tu copia y [propón el cambio al original](/ayuda/derivados). No necesitas ser miembro, salvo que el proyecto solo admita propuestas de sus miembros. Con jig, sin un rol en el proyecto trabajas en tu derivado (`jig login`, `jig clone` de tu copia, `jig start`, `jig land`): la sesión de `jig login` no incluye un público ajeno.
 
 Si el proyecto pide un issue aceptado antes de proponer, ábrelo primero y espera a que lo acepten.
 

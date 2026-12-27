@@ -53,7 +53,7 @@ templ GalleryPage(vm GalleryVM) {
 						<p class="gal-que">{ textos.ComunidadGenteGaleriaSemana.T(ctx) }</p>
 					}
 					if len(vm.Cards) == 0 && vm.Sort == community.SortWeek {
-						@ui.EmptyState(textos.ComunidadGenteGaleriaSinVerificar.T(ctx), textos.ComunidadGenteGaleriaSinVerificarAyuda.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteGaleriaVerMovimiento.T(ctx), Href: GalleryHref(vm.Topic, community.SortMoving, 1)}))
+						@ui.EmptyState(textos.ComunidadGenteGaleriaSinVerificar.T(ctx), textos.ComunidadGenteGaleriaSinVerificarAyuda.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteGaleriaVerMovimiento.T(ctx), Href: gallerySortItems(ctx, vm)[0].Href}))
 					} else if len(vm.Cards) == 0 && vm.Topic != "" {
 						@ui.EmptyState(textos.ComunidadGenteGaleriaNingunTema.T(ctx, vm.Topic), textos.ComunidadGenteGaleriaOtroTema.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteVerTodos.T(ctx), Href: vm.All}))
 					} else if len(vm.Cards) == 0 {

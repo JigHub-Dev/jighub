@@ -446,10 +446,7 @@ func FromEnv() (Config, error) {
 		c.OAuthDynamic = &open
 	}
 	poll, err := time.ParseDuration(get("JIGHUB_POLL_EVERY", "3s"))
-	if err != nil {
-		return c, fmt.Errorf("JIGHUB_POLL_EVERY: %w", err)
-	}
-	if poll <= 0 {
+	if err != nil || poll <= 0 {
 		return c, fmt.Errorf("JIGHUB_POLL_EVERY: %q no es una duración mayor que cero, como 3s", get("JIGHUB_POLL_EVERY", "")) // idioma: no
 	}
 	c.PollEvery = poll
@@ -509,7 +506,7 @@ func (c Config) validate() error {
 		return fmt.Errorf("JIGHUB_PURGA=%q no existe: usa contar o borrar", c.Purge) // idioma: no
 	}
 	if c.OSV && !strings.HasPrefix(c.OSVURL, "http://") && !strings.HasPrefix(c.OSVURL, "https://") {
-		return fmt.Errorf("JIGHUB_OSV_URL debe empezar por http:// o https://: %q", c.OSVURL) // idioma: no
+		return fmt.Errorf("JIGHUB_OSV_URL debe empezar por http:// o https://: %q", SinClave(c.OSVURL)) // idioma: no
 	}
 	if c.UpdateCheckURL != "" {
 		u, err := url.Parse(c.UpdateCheckURL)
@@ -548,12 +545,25 @@ func (c Config) validate() error {
 		return fmt.Errorf("JIGHUB_JIGD_AUDIENCE no puede quedar vacía") // idioma: no
 	}
 	if !strings.HasPrefix(c.BaseURL, "http://") && !strings.HasPrefix(c.BaseURL, "https://") {
-		return fmt.Errorf("JIGHUB_BASE_URL debe empezar por http:// o https://: %q", c.BaseURL) // idioma: no
+		return fmt.Errorf("JIGHUB_BASE_URL debe empezar por http:// o https://: %q", SinClave(c.BaseURL)) // idioma: no
 	}
 	if c.Mode == ModeCloud {
 		return c.validateCloud()
 	}
 	return nil
+}
+
+// SinClave quita el usuario y la contraseña de una dirección antes de escribirla en un mensaje.
+func SinClave(v string) string {
+	arroba := strings.LastIndex(v, "@")
+	if arroba < 0 {
+		return v
+	}
+	esquema, _, hay := strings.Cut(v, "://")
+	if !hay {
+		return "***" + v[arroba:]
+	}
+	return esquema + "://***" + v[arroba:]
 }
 
 // Secure dice si las cookies deben llevar Secure (todo salvo desarrollo en http).

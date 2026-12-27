@@ -20,9 +20,9 @@ type umbral struct {
 }
 
 func (p *peticion) umbralLinea(x umbral) {
-	que := "nuevos: sin resultados de nivel " + linea(x.Level) + " o peor"
+	que := p.tr("nuevos: sin resultados de nivel ") + linea(x.Level) + " o peor"
 	if x.Kind == "coverage" {
-		que = "cobertura: al menos " + strconv.Itoa(x.Min) + " % de lo cambiado"
+		que = p.tr("cobertura: al menos ") + strconv.Itoa(x.Min) + p.tr(" % de lo cambiado")
 	}
 	herramienta := ""
 	if x.Tool != "" {
@@ -30,11 +30,11 @@ func (p *peticion) umbralLinea(x umbral) {
 	}
 	bloquea := "solo avisa"
 	if x.Blocks {
-		bloquea = "bloquea la unión"
+		bloquea = p.tr("bloquea la unión")
 	}
 	principal := ""
 	if x.Trunk {
-		principal = "también en el principal"
+		principal = p.tr("también en el principal")
 	}
 	p.di("%s", partes(que, herramienta, bloquea, principal))
 }

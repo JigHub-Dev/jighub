@@ -279,7 +279,11 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 		return vm, true
 	}
 	row.Href = vm.Base
-	if o, err := s.q.GetIncidentOwner(ctx, store.GetIncidentOwnerParams{ProjectID: p.ID, IncidentID: id}); err == nil {
+	switch o, err := s.q.GetIncidentOwner(ctx, store.GetIncidentOwnerParams{ProjectID: p.ID, IncidentID: id}); {
+	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+		s.logErr(r, err)
+		vm.OwnerUnread = true
+	case err == nil:
 		vm.OwnerName, vm.Claimed = o.DisplayName, true
 		vm.Stale = row.Open && incidentes.Caducada(o.RenewedAt.Time, time.Now())
 		vm.CanRelease = row.Open && u != nil && vm.CanWrite && (o.UserID == u.ID || s.authz.Can(ctx, actorOf(u), authz.ProjectSettings, authz.ProjectRes(p)))
@@ -290,7 +294,7 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 		s.logErr(r, err)
 	}
 	vm.CanQueue = err == nil && row.Open && vm.Issue == 0 && u != nil && s.mayCommandQueue(ctx, p, *u)
-	vm.CanClaim = row.Open && u != nil && (!vm.Claimed || vm.Stale) && vm.CanWrite
+	vm.CanClaim = row.Open && u != nil && !vm.OwnerUnread && (!vm.Claimed || vm.Stale) && vm.CanWrite
 	openedMs := row.Opened.UnixMilli()
 	closedMs := int64(0)
 	if !row.Closed.IsZero() {
@@ -306,15 +310,51 @@ func (s *Server) incidentPageVM(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	evs = append(evs, open)
 	vm.Summary, vm.FailedTests = in.Summary, in.Tests
+	// Los sospechosos y el culpable, en una sola consulta.
+	var txs []int64
+	for _, tx := range in.Suspects {
+		txs = append(txs, int64(tx))
+	}
+	if rs := in.Responsible; rs != nil {
+		txs = append(txs, int64(rs.Tx))
+	}
+	records := map[uint64]store.TrunkIndex{}
+	if len(txs) > 0 {
+		rows, err := s.q.GetTrunkRecords(ctx, store.GetTrunkRecordsParams{ProjectID: p.ID, Txs: txs})
+		if err != nil {
+			s.logErr(r, err) // la página sale igual, sin lo de cada cambio
+		}
+		for _, rec := range rows {
+			records[uint64(rec.Tx)] = rec
+		}
+	}
 	for _, tx := range in.Suspects {
 		sp := vbase.Suspect{Tx: tx}
-		if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); err == nil {
-			sp.Agent, sp.Motive, sp.At, sp.Known = rec.Agent, rec.Motive, rec.LandedAt.Time, true
+		if rec, ok := records[tx]; ok {
+			sp.Agent, sp.Motive, sp.Task, sp.At, sp.Known = rec.Agent, rec.Motive, rec.Task, rec.LandedAt.Time, true
 		}
 		vm.Suspects = append(vm.Suspects, sp)
 	}
 	if rs := in.Responsible; rs != nil {
-		vm.Culprit = &vbase.Suspect{Tx: rs.Tx, Agent: rs.Agent, Motive: rs.Motive, Known: true}
+		vm.Culprit = &vbase.Suspect{Tx: rs.Tx, Agent: rs.Agent, Motive: rs.Motive, Task: records[rs.Tx].Task, Known: true}
+		// Revertir es lo de la página del cambio, con sus permisos y su confirmación (revertir.go).
+		switch by, undone := pg.Status.Reverts[rs.Tx]; {
+		case row.Open && undone:
+			vm.UndoneBy = by
+		case row.Open:
+			vm.UndoHref = s.revertHref(r, ref, u, rs.Tx)
+		}
+	}
+	if row.Open && vm.Culprit == nil {
+		vm.SuspectUndo = map[uint64]string{}
+		for _, sp := range vm.Suspects[:min(len(vm.Suspects), 5)] {
+			if _, undone := pg.Status.Reverts[sp.Tx]; undone {
+				continue
+			}
+			if href := s.revertHref(r, ref, u, sp.Tx); href != "" {
+				vm.SuspectUndo[sp.Tx] = href
+			}
+		}
 	}
 	motives := motiveFields(vm.Suspects, func(sp *vbase.Suspect) *string { return &sp.Motive })
 	if vm.Culprit != nil {

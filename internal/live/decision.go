@@ -15,11 +15,13 @@ import (
 
 	"jighub/internal/antes"
 	"jighub/internal/approvals"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 // DecidedBy es quien decidió la aprobación: la persona que autentica el token si la hay, si no quien lo declaró.
@@ -34,31 +36,45 @@ func DecidedBy(a jigd.Approval) string {
 }
 
 // DecisionTitle es el título del aviso de una decisión ya cerrada: el resultado y de qué propuesta (proposal es su número, o "") o
-// cambio es. Es el mismo para todos sus destinatarios, miembros o no, así que no dice quién decidió, ni el número de la
-// aprobación, ni el motivo (authz.MembersOnly): cada quien ve el detalle al abrirlo.
-func DecisionTitle(a jigd.Approval, proposal string) string {
-	what, end := "Cambio", "o"
-	if task := clip(strings.Join(strings.Fields(a.Task), " "), 100); task != "" {
-		what += " «" + task + "»"
-	}
-	if proposal != "" {
-		what, end = "Propuesta #"+proposal, "a"
-	}
-	switch a.State {
-	case "landed":
-		if a.Tx != nil {
-			return what + " aprobad" + end + ": ya entró como @" + strconv.FormatUint(*a.Tx, 10)
+// cambio es, en el idioma de ctx. trunk es el tronco si no es el principal. Es el mismo para todos sus destinatarios, miembros o
+// no, así que no dice quién decidió, ni el número de la aprobación, ni el motivo (authz.MembersOnly): cada quien ve el detalle
+// al abrirlo.
+func DecisionTitle(ctx context.Context, a jigd.Approval, proposal, trunk string) string {
+	of := func(change, prop idioma.Con1[string]) string {
+		if proposal != "" {
+			return prop.T(ctx, textos.ZonaDecisionPropuesta.T(ctx, proposal))
 		}
-		return what + " aprobad" + end + ": ya entró"
-	case "rejected":
-		if approvals.Withdrawn(a) {
-			return what + " retirad" + end + " sin revisar"
+		if task := clip(strings.Join(strings.Fields(a.Task), " "), 100); task != "" {
+			return change.T(ctx, textos.ZonaDecisionCambioTarea.T(ctx, task))
 		}
-		return what + " rechazad" + end
-	case "blocked":
-		return what + " aprobad" + end + ", pero no pudo entrar"
+		return change.T(ctx, textos.ZonaDecisionCambio.T(ctx))
 	}
-	return what + " decidid" + end
+	title := ""
+	switch {
+	case a.State == "landed" && a.Tx != nil:
+		as := trunk + "@" + strconv.FormatUint(*a.Tx, 10)
+		switch {
+		case proposal != "":
+			return textos.ZonaDecisionPropuestaEntroComo.T(ctx, textos.ZonaDecisionPropuesta.T(ctx, proposal), as)
+		case strings.TrimSpace(a.Task) != "":
+			return textos.ZonaDecisionCambioEntroComo.T(ctx, textos.ZonaDecisionCambioTarea.T(ctx, clip(strings.Join(strings.Fields(a.Task), " "), 100)), as)
+		}
+		return textos.ZonaDecisionCambioEntroComo.T(ctx, textos.ZonaDecisionCambio.T(ctx), as)
+	case a.State == "landed":
+		title = of(textos.ZonaDecisionCambioEntro, textos.ZonaDecisionPropuestaEntro)
+	case a.State == "rejected" && approvals.Withdrawn(a):
+		title = of(textos.ZonaDecisionCambioRetirado, textos.ZonaDecisionPropuestaRetirada)
+	case a.State == "rejected":
+		title = of(textos.ZonaDecisionCambioRechazado, textos.ZonaDecisionPropuestaRechazada)
+	case a.State == "blocked":
+		title = of(textos.ZonaDecisionCambioNoPudo, textos.ZonaDecisionPropuestaNoPudo)
+	default:
+		title = of(textos.ZonaDecisionCambioDecidido, textos.ZonaDecisionPropuestaDecidida)
+	}
+	if trunk != "" {
+		title = textos.ZonaAvisoEnTronco.T(ctx, title, trunk)
+	}
+	return title
 }
 
 // decisionEvent avisa de que una aprobación que se vio pendiente ya tiene resultado. Va a quien responde por el agente autor y,
@@ -73,22 +89,16 @@ func (w *Watcher) decisionEvent(ctx context.Context, p store.Project, h approval
 			human = *rec.Human
 		}
 	}
-	var href, proposal, title string
+	var href, proposal string
 	if h.Trunk == "" {
 		href, proposal = w.approvalHref(ctx, p, a.ID)
-		title = DecisionTitle(a, proposal)
 	} else {
 		href = w.base(p) + "/aprobaciones/historial?destino=" + url.QueryEscape(h.Trunk)
-		title = DecisionTitle(a, "")
-		if strings.Contains(title, "como @") {
-			title = strings.Replace(title, "como @", "como "+h.Trunk+"@", 1)
-		} else {
-			title += " en " + h.Trunk
-		}
 	}
+	say := inEachLanguage(ctx, func(c context.Context) string { return DecisionTitle(c, a, proposal, h.Trunk) })
 	ev := notify.Event{
 		Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindDecision, Tx: tx, Actor: a.Agent, Task: a.Task, Subject: subject,
-		Title: title, Body: clip(mensaje.Titulo(a.Motive), 300), Href: href,
+		Title: say[idioma.ES].Title, Wordings: say, Body: clip(mensaje.Titulo(a.Motive), 300), Href: href,
 		Data:     map[string]any{"human": human, "estado": a.State, "decidio": DecidedBy(a), "retirada": approvals.Withdrawn(a)},
 		Key:      fmt.Sprintf("decision:%s:%s:%d", p.ID, subject, a.CreatedMs),
 		Resolves: notify.KindApproval,

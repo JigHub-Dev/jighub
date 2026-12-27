@@ -1,8 +1,10 @@
 package conv
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -250,7 +252,16 @@ func (s *Service) ShowComment(ctx context.Context, id, by uuid.UUID) (*Hidden, e
 				ids = append(ids, x.ID)
 			}
 		}
+		// El cerrojo de cada comentario va antes de tocar su moderación, con los originales primero como al eliminar.
+		slices.SortStableFunc(ids, func(a, b uuid.UUID) int {
+			return cmp.Compare(len(origins(chain, a)), len(origins(chain, b)))
+		})
 		for _, x := range ids {
+			if _, err := q.LockComment(ctx, x); errors.Is(err, pgx.ErrNoRows) {
+				continue
+			} else if err != nil {
+				return err
+			}
 			h, err := q.GetConvHidden(ctx, &x)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue

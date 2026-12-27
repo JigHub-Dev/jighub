@@ -32,10 +32,10 @@ const (
 	candadoMigrar   = "jighub:migrar"    // solo migra un proceso a la vez
 	candadoEnMarcha = "jighub:en-marcha" // compartido por cada proceso que atiende
 
-	// plazoBloqueo es lo que una migración espera un bloqueo de tabla antes de rendirse y reintentar: mientras espera, todo lo
-	// que llegue a esa tabla después hace cola detrás de ella, también las peticiones de la versión anterior.
-	plazoBloqueo = 5 * time.Second
-	intentos     = 12
+	// Cada paso que no pudo con un candado en migcheck.PlazoBloqueo se repite tras una pausa, en la que pasa lo que hacía cola.
+	// Se insiste 86 s (35×1,5 + 34×1) antes de rendirse, por cada migración.
+	intentos      = 35
+	pausaIntentos = time.Second
 
 	// RiverRevisada es la última migración de River que alguien miró: sirve para la versión anterior. Al actualizar River hay que
 	// leer las nuevas y subir el número (TestRiverRevisada lo recuerda).
@@ -185,7 +185,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, pasos ...Paso) error {
 			}
 			solo.Soltar(ctx)
 		}
-		if err := aplicar(ctx, pool); err != nil {
+		if err := aplicar(ctx, pool, p); err != nil {
 			return err
 		}
 		if !p.BaseVacia && slices.ContainsFunc(p.Goose, revisaOrganizacion) {
@@ -245,20 +245,79 @@ func EnMarcha(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-func aplicar(ctx context.Context, pool *pgxpool.Pool) error {
-	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer sqlDB.Close()
-	if err := gooseUp(ctx, sqlDB); err != nil {
+func aplicar(ctx context.Context, pool *pgxpool.Pool, p Pendientes) error {
+	if err := gooseUp(ctx, pool, p.Goose); err != nil {
 		return err
 	}
-	m, err := rivermigrate.New(riverpgxv5.New(pool), nil)
+	if len(p.River) > 0 {
+		if err := riverUp(ctx, pool); err != nil {
+			return err
+		}
+	}
+	return ponerTimbre(ctx, pool)
+}
+
+// riverUp aplica las de River en conexiones aparte, con el mismo plazo de bloqueo que las de jighub.
+func riverUp(ctx context.Context, pool *pgxpool.Pool) error {
+	cfg := pool.Config()
+	cfg.MinConns = 0
+	antes := cfg.AfterConnect
+	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+		if antes != nil {
+			if err := antes(ctx, c); err != nil {
+				return err
+			}
+		}
+		_, err := c.Exec(ctx, ponerPlazo("SET"))
+		return err
+	}
+	aparte, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("migraciones de river: %w", err) // idioma: no, para quien opera el servidor
 	}
-	if _, err := m.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
+	defer aparte.Close()
+	m, err := rivermigrate.New(riverpgxv5.New(aparte), nil)
+	if err != nil {
 		return fmt.Errorf("migraciones de river: %w", err) // idioma: no, para quien opera el servidor
 	}
-	return ponerTimbre(ctx, pool)
+	return sinEstorbar(ctx, "migraciones de river", func() error { // idioma: no, para quien opera el servidor
+		_, err := m.Migrate(ctx, rivermigrate.DirectionUp, nil)
+		return err
+	})
+}
+
+// ponerPlazo es la orden que pone el plazo de bloqueo; como es SET o SET LOCAL.
+func ponerPlazo(como string) string {
+	return fmt.Sprintf("%s lock_timeout = %d", como, migcheck.PlazoBloqueo.Milliseconds())
+}
+
+// sinEstorbar repite el paso mientras no consiga un candado. Lo que falló se deshizo (o la migración sin transacción está
+// escrita para repetirse).
+func sinEstorbar(ctx context.Context, que string, paso func() error) error {
+	for i := 1; ; i++ {
+		err := paso()
+		if err == nil {
+			return nil
+		}
+		// 55P03: venció lock_timeout; 40P01: abrazo mortal.
+		var pe *pgconn.PgError
+		if !errors.As(err, &pe) || pe.Code != "55P03" && pe.Code != "40P01" {
+			return fmt.Errorf("%s: %w", que, err)
+		}
+		if i == intentos {
+			return fmt.Errorf("%s: no se consiguió el candado de una tabla en %d intentos y este paso no se aplicó (los anteriores sí). "+ // idioma: no, para quien opera el servidor
+				"Alguna transacción abierta la retiene (un respaldo, un informe, una sesión de psql olvidada): búscala con "+ // idioma: no
+				"`SELECT pid, usename, state, now() - xact_start AS abierta, left(query, 100) FROM pg_stat_activity "+ // idioma: no
+				"WHERE xact_start IS NOT NULL ORDER BY xact_start`, espera a que termine o ciérrala con `SELECT pg_terminate_backend(pid)` "+ // idioma: no
+				"y vuelve a arrancar jighub, que sigue donde quedó: %w", que, intentos, err) // idioma: no
+		}
+		slog.Warn("migraciones: una tabla está ocupada; se reintenta", "intento", i, "de", intentos, "error", pe.Message)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pausaIntentos):
+		}
+	}
 }
 
 // revisaOrganizacion dice si la migración es una de las que empezaron a comprobar la organización de una fila (contra su padre,
@@ -298,7 +357,7 @@ func avisarDescuadres(ctx context.Context, pool *pgxpool.Pool) {
 type conPlazo struct{}
 
 func (conPlazo) SessionLock(ctx context.Context, c *sql.Conn) error {
-	_, err := c.ExecContext(ctx, fmt.Sprintf("SET lock_timeout = %d", plazoBloqueo.Milliseconds()))
+	_, err := c.ExecContext(ctx, ponerPlazo("SET"))
 	return err
 }
 
@@ -307,28 +366,30 @@ func (conPlazo) SessionUnlock(ctx context.Context, c *sql.Conn) error {
 	return err
 }
 
-func gooseUp(ctx context.Context, sqlDB *sql.DB) error {
+// gooseUp aplica las pendientes una a una: así cada una empieza con el plazo de bloqueo puesto, aunque la anterior lo
+// haya cambiado, y tiene sus propios intentos.
+func gooseUp(ctx context.Context, pool *pgxpool.Pool, pendientes []string) error {
+	if len(pendientes) == 0 {
+		return nil
+	}
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer sqlDB.Close()
 	// Varias sesiones añaden migraciones con nombre por fecha y hora: una puede entrar con número menor que otra ya aplicada.
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS, goose.WithAllowOutofOrder(true), goose.WithSessionLocker(conPlazo{}))
 	if err != nil {
 		return fmt.Errorf("migraciones: %w", err)
 	}
-	for i := 1; ; i++ {
-		_, err = provider.Up(ctx)
-		var pe *pgconn.PgError
-		// 55P03: venció lock_timeout; 40P01: abrazo mortal. La migración se deshizo entera y se puede repetir.
-		if err == nil || i == intentos || !errors.As(err, &pe) || pe.Code != "55P03" && pe.Code != "40P01" {
-			break
+	for _, nombre := range pendientes {
+		v, err := goose.NumericComponent(nombre)
+		if err != nil {
+			return fmt.Errorf("migraciones: %w", err)
 		}
-		slog.Warn("migraciones: una tabla está ocupada; se reintenta", "intento", i, "error", pe.Message)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(2 * time.Second):
+		if err := sinEstorbar(ctx, "migraciones", func() error {
+			_, err := provider.ApplyVersion(ctx, v, true)
+			return err
+		}); err != nil {
+			return err
 		}
-	}
-	if err != nil {
-		return fmt.Errorf("migraciones: %w", err)
 	}
 	return nil
 }

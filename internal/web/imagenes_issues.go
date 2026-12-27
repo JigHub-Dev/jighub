@@ -45,6 +45,9 @@ func (s *Server) routesIssueImages(p *http.ServeMux) {
 	d := "/{org}/{proj}/discusiones/-"
 	p.HandleFunc("GET "+d+"/imagen/{id}", s.project(s.issueImage))
 	p.HandleFunc("GET "+d+"/archivo/{id}", sinCopia(s.projectBearer(s.issueFile)))
+	// Y desde un cambio: conv escribe aquí la ruta de las de sus comentarios. No depende de la sección de issues.
+	p.HandleFunc("GET /{org}/{proj}/cambio/-/imagen/{id}", s.project(s.issueImage))
+	p.HandleFunc("GET /{org}/{proj}/cambio/-/archivo/{id}", sinCopia(s.projectBearer(s.issueFile)))
 	if s.cfg.IssueImages {
 		p.HandleFunc("POST "+b+"/imagenes", s.project(s.issueImageUpload))
 	}
@@ -236,11 +239,11 @@ func (s *Server) payerOf(ctx context.Context, who store.User) (espacio.Owner, er
 	return espacio.Person(who.ID), nil
 }
 
-// commentDropImages: quien modera quita para siempre las imágenes de un comentario o de una descripción de issue.
+// commentDropImages: quien modera quita para siempre las imágenes de un comentario o descripción de issue o de cambio.
 func (s *Server) commentDropImages(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	c, ok := s.commentOf(r, ref)
-	if !ok || c.SubjectKind != "issue" {
+	if !ok || c.SubjectKind != "issue" && c.SubjectKind != "land" {
 		s.notFound(w, r)
 		return
 	}

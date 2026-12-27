@@ -22,13 +22,15 @@ func EntregaAES() context.Context { return idioma.Con(context.Background(), "es"
 // ES es la frase en español.
 func (f EntregaAFrase) ES() string { return f(EntregaAES()) }
 
-// entregaAConDatos es un error del dominio con datos: Error() y su tipo siguen siendo los de antes.
+// entregaAConDatos es un error del dominio con datos: Error() y su tipo siguen siendo los de antes. Tiene Mensaje, así que
+// lo traducen idioma.Mensaje, auth.Mensaje y EntregaAMensaje.
 type entregaAConDatos struct {
 	error
 	dice EntregaAFrase
 }
 
 func (e entregaAConDatos) Unwrap() error                       { return e.error }
+func (e entregaAConDatos) Mensaje(ctx context.Context) string  { return e.dice(ctx) }
 func (e entregaAConDatos) EnIdioma(ctx context.Context) string { return e.dice(ctx) }
 
 // entregaAFijo es lo mismo sin datos: también lo traduce idioma.Mensaje.
@@ -374,8 +376,8 @@ var (
 	EntregaANuncaBorrado     = t("What was deleted, earlier versions of texts (except wiki pages), unsent review drafts and other people’s release drafts.", "Lo borrado, las versiones anteriores de los textos (menos las de las páginas de la wiki), los borradores de revisión sin enviar y los borradores de versión de otras personas.")
 	EntregaANuncaTroncos     = t("The code of the other trunks and jig’s labels (the web’s markers are included, as a list).", "El código de los otros troncos y las etiquetas de jig (los marcadores de la web van, como lista).")
 	EntregaANuncaOtros       = t("Filters, packages (their files are downloaded with `jh paquete bajar`), website, tasks and CI results.", "Filtros, paquetes (sus archivos se bajan con `jh paquete bajar`), sitio web, tareas y resultados de CI.")
-	EntregaANuncaDiscusiones = t("From discussions: hidden ones, who voted, reactions and the timeline.", "De las discusiones: las ocultas, quién votó, las reacciones y la línea de tiempo.")
-	EntregaANuncaPropuestas  = t("From proposals: earlier versions, reactions, images and the timeline, except submitted reviews.", "De las propuestas: las versiones anteriores, las reacciones, las imágenes y la línea de tiempo, menos las revisiones enviadas.")
+	EntregaANuncaDiscusiones = t("From discussions: hidden ones, who voted and the timeline.", "De las discusiones: las ocultas, quién votó y la línea de tiempo.")
+	EntregaANuncaPropuestas  = t("From proposals: earlier versions, images and the timeline, except submitted reviews.", "De las propuestas: las versiones anteriores, las imágenes y la línea de tiempo, menos las revisiones enviadas.")
 	EntregaANuncaVersiones   = t("From releases: the files jighub generates from the code and the download counts.", "De las versiones: los archivos que genera jighub a partir del código y los contadores de descargas.")
 )
 

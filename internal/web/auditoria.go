@@ -199,6 +199,9 @@ func auditDetailIn(ctx context.Context, raw []byte) string {
 				label += ": " + textos.OrgANo.T(ctx)
 			}
 		case []any:
+			if len(v) == 0 {
+				continue
+			}
 			items := make([]string, len(v))
 			for i, it := range v {
 				items[i] = auditNested(ctx, it)
@@ -285,6 +288,9 @@ var auditDetailKeys = map[string]idioma.Texto{
 
 func auditDetailLabel(ctx context.Context, k string) string {
 	if t, ok := auditDetailKeys[k]; ok {
+		return t.T(ctx)
+	}
+	if t, ok := textos.CuentasRegistroClaves[k]; ok {
 		return t.T(ctx)
 	}
 	return strings.ReplaceAll(k, "_", " ")

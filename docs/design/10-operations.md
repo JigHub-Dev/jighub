@@ -53,7 +53,18 @@ Choose the public address before creating accounts:
 - With an IP address instead of a name there are no passkeys. Use GitHub, Google or SSO, and create the owner with
   `jighub admin crear-dueno`.
 
-Then register the first account at `/registro`: it owns the instance, and registration closes.
+Then register the first account at `/registro`: it owns the instance, and registration closes. While there is no account,
+that page asks for a setup code that the server writes to its log at start (`jighub admin codigo-registro` prints it again).
+
+## Start-up checks
+
+Before writing anything, `jighub serve` (and the `admin` commands that write) stop if the database has no account but the
+data folder belonged to an installation that had one (file `instalacion-con-cuentas`), or if something in the database is
+encrypted and neither the current nor the previous key opens any of it (`internal/arranque`). Explicit exits:
+`jighub admin empezar-de-cero --confirmar` and `jighub admin clave-perdida --confirmar`.
+
+`jighub admin comprobar-arranque` runs those checks (and the settings and database role ones) without migrating, creating
+a key or serving, so the new version can be asked before the running one is stopped.
 
 Settings are environment variables; `deploy/.env.example` lists them with comments. Without SMTP settings, email
 features do not send.
@@ -74,6 +85,8 @@ checks that the engine matches, recreates the containers and waits for `/listo`.
 It does not touch `.env`: compare it with `deploy/.env.example` for new variables.
 
 - Database migrations run at start and only move forward (goose, then the River queue). One process migrates at a time.
+  jighub does not listen until they finish; the Helm chart allows an hour for this before restarting it
+  ([what you see meanwhile](../ACTUALIZAR.md#mientras-migra)).
 - If a pending migration would break the previous version while it is still serving, jighub changes nothing and asks
   you to stop the old one first (`internal/db`, `internal/migcheck`).
 - A migration that removes a feature fails, deleting nothing, if its tables still hold rows. Those for planning
@@ -138,7 +151,8 @@ one part. The previous jigd home is kept aside. Projects that had been deleted f
 | Endpoint or command | Answers |
 |---|---|
 | `/listo` | Can it serve: database, jigd, queue, not shutting down. 503 if not. Includes the version. |
-| `/salud` | State of database and jigd (503 if either is down), plus queue and backup state |
+| `/salud` | State of database and jigd (503 if either is down), plus queue, backup and disk state. A full disk alone never turns it into a 503: restarting frees no space |
+| `/salud/vivo` | 200 while the process serves requests; looks at nothing else (Helm liveness) |
 | `/metrics` | Prometheus text. With `JIGHUB_METRICS_TOKEN`, needs it as a bearer token; without it, only direct private-network callers. |
 | `jighub healthcheck` | For container probes |
 | `jighub admin comprobar` | Configuration check: ok, warning or bad, with what is missing |
@@ -162,6 +176,8 @@ For Prometheus and Grafana, start the profile: `docker compose --profile observa
 | `jighub admin cerrar-sesiones <user>` | Close sessions (`--con-tokens` also revokes tokens) |
 | `jighub admin rotar-claves` | Rotate token signing keys |
 | `jighub admin rotar-secreto` | Move encrypted data to a new master key |
+| `jighub admin codigo-registro` | Address and setup code for the first account |
+| `jighub admin comprobar-arranque` | Whether this binary would start with these settings; writes nothing |
 | `jighub admin topes` | Installation-wide limits on visibility and token age |
 | `jighub admin retencion` | How long records are kept |
 

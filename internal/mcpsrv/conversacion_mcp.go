@@ -137,7 +137,7 @@ func (s *session) editComment(ctx context.Context, in editCommentInput) (string,
 		return "", errors.New("falta «body»: el texto nuevo, entero")
 	}
 	err = s.call(ifMatch(ctx, in.ETag), http.MethodPatch, path, map[string]string{"body": in.Body}, nil)
-	return "Comentario guardado.", staleError(err, "edit_comment sin body")
+	return s.dice("Comentario guardado."), staleError(err, s.dice("edit_comment sin body"))
 }
 
 // readComment es edit_comment sin body: el texto entero que hay y su etag.
@@ -180,7 +180,7 @@ func (s *session) setSubscription(ctx context.Context, in subscriptionSetInput) 
 	var said string
 	switch in.State {
 	case "none":
-		return "Quitado: ni lo sigues ni está silenciado por elección tuya.", s.call(ctx, http.MethodDelete, path, nil, nil)
+		return s.dice("Quitado: ni lo sigues ni está silenciado por elección tuya."), s.call(ctx, http.MethodDelete, path, nil, nil)
 	case "subscribed":
 		said = "Lo sigues."
 	case "all":
@@ -436,7 +436,7 @@ func (s *session) watchPaths(ctx context.Context, in pathWatchInput) (string, er
 	}
 	t := newText(ctx, textInput{})
 	if len(d.Paths) == 0 {
-		t.line("No vigilas ninguna ruta.")
+		t.line("%s", s.dice("No vigilas ninguna ruta."))
 	}
 	for _, x := range d.Paths {
 		t.line("- %s", t.path(x))
@@ -470,7 +470,7 @@ func (s *session) labelDiscussion(ctx context.Context, in discussionLabelInput) 
 	}
 	t := newText(ctx, textInput{})
 	if len(out.Labels) == 0 {
-		t.line("Sin etiquetas.")
+		t.line("%s", s.dice("Sin etiquetas."))
 		return t.finish(), nil
 	}
 	names := make([]string, len(out.Labels))
@@ -478,7 +478,7 @@ func (s *session) labelDiscussion(ctx context.Context, in discussionLabelInput) 
 		names[i] = t.inline(l.Name, 80)
 	}
 	t.open()
-	t.line("Etiquetas: %s", strings.Join(names, ", "))
+	t.line(s.dice("Etiquetas: %s"), strings.Join(names, ", "))
 	t.close()
 	return t.finish(), nil
 }

@@ -46,8 +46,9 @@ type cambioDetalle struct {
 		Warnings   []string        `json:"warnings"`
 	} `json:"server_saw"`
 	Files []struct {
-		Path string `json:"path"`
-		Op   string `json:"op"`
+		Path    string `json:"path"`
+		OldPath string `json:"old_path"`
+		Op      string `json:"op"`
 	} `json:"changed_files"`
 	Links struct {
 		In  []enlaceCambio `json:"in"`
@@ -97,23 +98,23 @@ func (p *peticion) cambioEntero(ruta string, q url.Values) error {
 func (p *peticion) cambioFicha(c cambioDetalle) {
 	quien := linea(c.Junto(c.Agent))
 	if c.Human != "" && c.Human != c.Agent {
-		quien += " (de " + linea(c.Human) + ")"
+		quien += p.tr(" (de ") + linea(c.Human) + ")"
 	}
 	cuando := ""
 	if c.CreatedAt != nil {
 		cuando = fecha(*c.CreatedAt)
 	}
-	p.di("%s", partes("@"+n10(c.Tx), linea(c.Kind), quien, cuando, enClaraF(c.Review)))
+	p.di("%s", partes("@"+n10(c.Tx), linea(c.Kind), quien, cuando, p.enClaraF(c.Review)))
 	if c.Origen != nil {
 		p.di("Estado: declarado. Agente, tarea, motivo, fecha y notas: %s.", declarado.Aviso)
 		for _, f := range c.Faltan() {
 			p.di("%s", f)
 		}
 		for _, d := range c.Datos() {
-			p.cuerpo("Declara el origen, " + d)
+			p.cuerpo(p.tr("Declara el origen, ") + d)
 		}
 	}
-	p.di("El agente dice: %s", linea(c.Says.Motive))
+	p.di("El agente dice: %s", p.motivoCorto(c.Says.Motive))
 	if c.Says.Task != "" {
 		p.di("Tarea: %s", linea(c.Says.Task))
 	}
@@ -160,18 +161,22 @@ func (p *peticion) cambioFicha(c cambioDetalle) {
 	for _, n := range c.JigNotes {
 		estado := ""
 		if n.Resolved {
-			estado = "(cerrada)"
+			estado = p.tr("(cerrada)")
 		}
 		p.di("Nota en jig: %s", partes(linea(n.Kind), linea(n.Agent), estado, linea(n.Text)))
 	}
 	for _, x := range c.Links.Out {
-		p.di("Enlaza (%s) con @%s %s", linea(x.Kind), n10(x.Tx), linea(x.Motive))
+		p.di("Enlaza (%s) con @%s %s", linea(x.Kind), n10(x.Tx), p.motivoCorto(x.Motive))
 	}
 	for _, x := range c.Links.In {
-		p.di("Lo enlaza (%s) @%s %s", linea(x.Kind), n10(x.Tx), linea(x.Motive))
+		p.di("Lo enlaza (%s) @%s %s", linea(x.Kind), n10(x.Tx), p.motivoCorto(x.Motive))
 	}
 	for _, f := range c.Files {
-		p.di("%s", partes(linea(f.Op), linea(f.Path)))
+		ruta := linea(f.Path)
+		if f.OldPath != "" {
+			ruta += " (antes " + linea(f.OldPath) + ")"
+		}
+		p.di("%s", partes(linea(f.Op), ruta))
 	}
 	if c.Next != nil && *c.Next != "" {
 		p.di("Hay más archivos de los que se listan aquí.")

@@ -82,14 +82,13 @@ Cada proyecto se puede **observar** con tres niveles (ver [Descubrir proyectos, 
 |---|---|
 | Solo lo importante | Aprobaciones, la decisión sobre un cambio tuyo, incidentes, reversiones, reparos, menciones y, si mantienes el proyecto, las issues nuevas |
 | Todo | Lo anterior, los anuncios nuevos de sus discusiones y un resumen por tarea de los cambios |
-| Nada (silencio) | Dejas de recibir los resúmenes y los incidentes que no son de tus agentes. Siguen llegando las menciones y lo que te toca decidir o responder: aprobaciones, propuestas, reversiones, reparos y decisiones sobre tus cambios |
+| Nada (silencio) | Solo las menciones que te hagan. Lo que espera por ti sigue en Inicio |
 
-El silencio de un proyecto frena dos cosas:
+Con un proyecto en silencio **solo te avisan las menciones**. De ese proyecto no sale correo, ni aviso al teléfono, ni fila en «Avisos», ni línea en los resúmenes: tampoco de aprobaciones, propuestas, reversiones, incidentes, versiones, respuestas, pedidos de revisión, recordatorios o lo que sigues a mano.
 
-- **El correo y el teléfono** de su conversación y el correo de las rutas que sigues. Solo salen las menciones y, por correo, las peticiones de eliminar un texto tuyo.
-- **Lo que llega por seguir el proyecto en general**: los anuncios y las discusiones nuevas de una categoría o etiqueta que sigas.
+El silencio quita el aviso, no la tarea: lo que espera por ti sigue en Inicio («Espera por ti») cuando lo abres, y en `waiting_for_me` para tus agentes.
 
-Lo que sigues a mano (una discusión, un issue, una propuesta o una ruta), las respuestas a lo que escribiste y las menciones siguen llegando.
+Lo que es de tu cuenta no es un aviso del proyecto y llega igual: entrar, claves y credenciales, seguridad, accesos, lo que modere lo que escribiste y la petición de eliminar un texto tuyo. Los webhooks y los chats conectados al proyecto son del proyecto y no cambian.
 
 Los ajustes de qué recibes y cómo están en `/ajustes/avisos`. Sin la dirección de correo, también se ven y cambian con `jh avisos ajustes` y `jh avisos ajustar`, las herramientas `notification_settings` y `set_notification_settings` de MCP y `/api/v1/user/notification-settings`; cambiarlos pide el permiso `user.notification_settings` y solo lo hace una persona. En la nube, el correo de los avisos se envía según tus ajustes. En una instalación propia está apagado por defecto; se enciende por configuración del servidor, y mientras tanto los avisos solo viven en la web.
 

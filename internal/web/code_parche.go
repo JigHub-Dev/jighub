@@ -34,7 +34,7 @@ const (
 )
 
 func init() {
-	vbase.AuditLabels["code.patch"] = textos.CodigoEditarAudParche.En(idioma.ES)
+	vbase.AuditText("code.patch", textos.CodigoEditarAudParche)
 }
 
 func (s *Server) registerParche(p *http.ServeMux) {
@@ -221,7 +221,7 @@ func (s *Server) patchPost(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	req := pd.Request(patch, vm.Motive, strings.TrimSpace(vm.Notes))
-	req.Task, req.Origin = "Aplicar un parche desde la web", "Parche aplicado desde la web de jighub." // idioma: no
+	req.Task, req.Origin = textos.CodigoEditarTareaParche.T(r.Context()), textos.CodigoEditarNotaParche.T(r.Context())
 	res, err := s.saveRequest(ctx, ref, u, req, limits, direct)
 	if err != nil {
 		if errors.As(err, new(*escritura.Refusal)) { // lo escrito se conserva con su vista previa
@@ -292,6 +292,15 @@ func (s *Server) patchFail(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	}
 	if typed := r.PostFormValue("parche"); typed != "" && !vm.Previewed { // lo pegado vuelve al cuadro, para corregirlo
 		vm.Text, vm.Packed = typed, ""
+	}
+	// Con htmx, un 4xx que no sea 422 no pinta la página (web/src/js/htmx.js) y no se verían el porqué ni los choques.
+	if r.Header.Get("HX-Request") != "" {
+		if status < http.StatusInternalServerError {
+			status = http.StatusUnprocessableEntity
+			w.Header().Del(noticeHeader) // con aviso, envio.js tampoco la pintaría
+		} else {
+			setNotice(w, r, vm.Alert)
+		}
 	}
 	s.render(w, r, status, vcodigo.PatchPage(vm))
 }

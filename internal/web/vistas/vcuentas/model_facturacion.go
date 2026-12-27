@@ -18,6 +18,8 @@ type BillingVM struct {
 	vbase.OrgVM
 	Ov    billing.Overview
 	Admin bool // el administrador de la instalación ve el enlace a los límites a mano
+	// PlanName es el nombre del plan actual en el idioma de la petición.
+	PlanName string
 	// LimitOf es el límite de un plan en esta instalación (quota.Service.LimitOf).
 	LimitOf func(store.Plan, quota.Resource) *int
 
@@ -137,7 +139,7 @@ func resourceText(ctx context.Context, r quota.Resource) string {
 	case quota.RunsPerMonth:
 		return textos.CuentasDatosRecEjecuciones.T(ctx)
 	}
-	return Capital(r.Label())
+	return Capital(r.LabelIn(ctx))
 }
 
 // datosDia es billing.Day en el idioma de ctx.
@@ -178,6 +180,8 @@ func (vm *BillingVM) fill(ctx context.Context) {
 			vm.MethodLabel = m.LabelIn(ctx)
 		}
 	}
+	plan.Name = textos.PlanNombre(ctx, plan.Key, plan.Name)
+	vm.PlanName = plan.Name
 	paid := plan.MonthlyCents > 0
 	end := ""
 	if sub.CurrentPeriodEnd.Valid {
@@ -255,6 +259,7 @@ func (vm *BillingVM) fill(ctx context.Context) {
 
 	vm.NeedsMethod = vm.Method == ""
 	for _, p := range vm.Ov.Plans {
+		p.Name = textos.PlanNombre(ctx, p.Key, p.Name)
 		pr := PlanRow{Key: p.Key, Name: p.Name, Desc: p.Description, Current: p.Key == sub.PlanKey}
 		switch {
 		case !vm.Ov.SelfService: // sin cobros no hay precio ni prueba que enseñar

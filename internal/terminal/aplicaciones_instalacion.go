@@ -97,7 +97,7 @@ func (p *peticion) instalacionAppRechazar() error {
 	if motivo == "" {
 		return uso("Di qué tiene que cambiar con --motivo.")
 	}
-	return p.decidirFicha(ruta, map[string]any{"revision": n, "note": motivo}, "Ficha devuelta a quien la presentó.")
+	return p.decidirFicha(ruta, map[string]any{"revision": n, "note": motivo}, p.tr("Ficha devuelta a quien la presentó."))
 }
 
 func (p *peticion) instalacionAppRetirar() error {
@@ -105,7 +105,7 @@ func (p *peticion) instalacionAppRetirar() error {
 	if motivo == "" {
 		return uso("Di por qué con --motivo.")
 	}
-	return p.decidirFicha(rutaRevisionApps+"/withdraw", map[string]any{"client_id": p.args[0], "reason": motivo}, "Aplicación retirada.")
+	return p.decidirFicha(rutaRevisionApps+"/withdraw", map[string]any{"client_id": p.args[0], "reason": motivo}, p.tr("Aplicación retirada."))
 }
 
 func (p *peticion) instalacionAppRestaurar() error {
@@ -113,5 +113,5 @@ func (p *peticion) instalacionAppRestaurar() error {
 	if err != nil {
 		return err
 	}
-	return p.decidirFicha(ruta, nil, "Aplicación devuelta.")
+	return p.decidirFicha(ruta, nil, p.tr("Aplicación devuelta."))
 }

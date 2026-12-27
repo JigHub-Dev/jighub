@@ -116,6 +116,9 @@ func (a *API) accountsReady(w http.ResponseWriter) bool {
 func (a *API) projectCreate(w http.ResponseWriter, r *http.Request, c caller) {
 	ctx := r.Context()
 	org, err := a.d.Q.GetOrgBySlug(ctx, r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil || !a.d.Authz.Can(ctx, c.actor, authz.OrgRead, authz.OrgRes(org.ID)) && !a.d.Authz.Can(ctx, c.actor, authz.OrgProjectCreate, authz.OrgRes(org.ID)) {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return

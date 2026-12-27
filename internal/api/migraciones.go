@@ -36,6 +36,7 @@ func (a *API) registerMigrations() {
 	a.handle("GET "+b+"/{id}", a.need(a.migrationGet))
 	a.handle("DELETE "+b+"/{id}", a.need(a.migrationCancel))
 	a.handle("POST "+b+"/{id}/resume", a.need(a.migrationResume))
+	a.handle("POST "+projectGroup+uploadExcludedPath, a.need(a.uploadExcluded)) // subida_fuera.go
 }
 
 // migrationNotesShown es cuántas notas de lo que no se pudo traer se devuelven; las cuentas por pieza van enteras.

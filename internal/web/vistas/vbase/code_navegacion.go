@@ -65,7 +65,8 @@ func ExistedBefore(hist []PriorTouch, tx uint64, truncated bool) bool {
 const MaxHistArchivo = 1000
 
 // fillPrior pone en cada línea de la autoría el enlace a ver el archivo en el @N anterior al cambio de su bloque, o el motivo por el
-// que no lo hay. La línea del ancla es la primera del bloque tal como está hoy: puede haberse movido en @N-1.
+// que no lo hay. Qué nombre y qué línea tenía entonces lo resuelve la historia de líneas al pulsar (`antes=`): el archivo pudo
+// renombrarse y la línea, correrse.
 func (vm *FileVM) FillPrior(res blame.Result) {
 	truncated := len(vm.Hist) >= MaxHistArchivo
 	renamed := len(res.RenamedFrom) > 0
@@ -78,10 +79,8 @@ func (vm *FileVM) FillPrior(res blame.Result) {
 		href, why := "", ""
 		if by := vm.Blame[i].MovedBy; by > 1 { // lo anterior a mover: el sitio de donde salió
 			href = vm.L.CodeAt(by-1).File(vm.Blame[i].MovedFrom) + "#L" + strconv.Itoa(vm.Blame[i].MovedLine)
-		} else if tx > 1 && ExistedBefore(vm.Hist, tx, truncated) {
-			href = vm.L.CodeAt(tx-1).File(vm.Path) + "#L" + strconv.Itoa(i+1)
-		} else if renamed {
-			why = textos.CodigoVerOtroNombre.T(vm.habla())
+		} else if tx > 1 && (renamed || ExistedBefore(vm.Hist, tx, truncated)) {
+			href = vm.L.LineHistory(vm.Path) + "?l=" + strconv.Itoa(i+1) + "&antes=" + strconv.FormatUint(tx, 10)
 		} else {
 			why = textos.CodigoVerCreoArchivo.T(vm.habla())
 		}

@@ -141,7 +141,7 @@ func TestTelegramElErrorDeRedNoLlevaElToken(t *testing.T) {
 func TestTelegramRespetaRetryAfter(t *testing.T) {
 	e, _ := tgSetup(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 77","parameters":{"retry_after":77}}`))
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 777","parameters":{"retry_after":777}}`))
 	})
 	h, _, err := e.s.Create(e.ctx, webhooks.Scope{OrgID: e.org.ID}, nil, tgInput())
 	if err != nil {
@@ -152,7 +152,7 @@ func TestTelegramRespetaRetryAfter(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := e.s.Deliver(e.ctx, d.ID, 2, webhooks.MaxAttempts)
-	if err != nil || !res.Retry || res.After != 77*time.Second {
+	if err != nil || !res.Retry || res.After != 777*time.Second {
 		t.Fatalf("429: %+v %v", res, err)
 	}
 }

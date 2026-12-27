@@ -3,6 +3,7 @@ package mcpsrv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -49,9 +50,9 @@ func (s *session) wikiDeletedList(ctx context.Context, in wikiSearchInput, base 
 		return "", err
 	}
 	if len(list.Data) == 0 {
-		return "No hay páginas borradas que puedas restaurar en " + in.Project + ".", nil
+		return fmt.Sprintf(s.ficha("No hay páginas borradas que puedas restaurar en %s."), in.Project), nil
 	}
-	t := newText(ctx, in.textInput)
+	t := s.sheet(ctx, in.textInput)
 	t.line("Borradas de la wiki de %s (page_id para wiki_restore):", in.Project)
 	t.open()
 	for _, p := range list.Data {
@@ -79,7 +80,7 @@ func (s *session) wikiDelete(ctx context.Context, in wikiDeleteInput) (string, e
 	if err := s.call(ctx, http.MethodDelete, path+"?"+q.Encode(), nil, nil); err != nil {
 		return "", wikiConflict(err, in.Page, in.BaseRev)
 	}
-	return "Borrada. Se restaura con wiki_restore y page_id " + id + ".", nil
+	return s.dice("Borrada. Se restaura con wiki_restore y page_id ") + id + ".", nil
 }
 
 func (s *session) wikiRestore(ctx context.Context, in wikiRestoreInput) (string, error) {
@@ -108,5 +109,5 @@ func (s *session) wikiRestore(ctx context.Context, in wikiRestoreInput) (string,
 			return "", wikiConflict(err, in.Page, in.BaseRev)
 		}
 	}
-	return "Restaurada la página " + out.Slug + " (rev " + strconv.Itoa(out.Rev) + ", page_id " + out.ID + "). " + out.URL, nil
+	return s.dice("Restaurada la página ") + out.Slug + " (rev " + strconv.Itoa(out.Rev) + ", page_id " + out.ID + "). " + out.URL, nil
 }

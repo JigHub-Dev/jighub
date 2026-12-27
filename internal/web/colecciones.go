@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -83,11 +84,20 @@ func (s *Server) collectionShown(ctx context.Context, u *store.User, c community
 	return s.canManageCollection(ctx, u, c)
 }
 
-// visibleCollections son las colecciones que ve quien mira (collectionShown).
+// visibleCollections es readableCollections para quien las enseña de adorno: si no se pueden leer, ninguna.
 func (s *Server) visibleCollections(ctx context.Context, u *store.User) []vbase.CollectionVM {
+	out, err := s.readableCollections(ctx, u)
+	if err != nil {
+		slog.WarnContext(ctx, "colecciones: no se pudieron leer", "error", err)
+	}
+	return out
+}
+
+// readableCollections son las colecciones que ve quien mira (collectionShown).
+func (s *Server) readableCollections(ctx context.Context, u *store.User) ([]vbase.CollectionVM, error) {
 	cs, err := s.com.Collections(ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []vbase.CollectionVM
 	for _, c := range cs {
@@ -96,7 +106,7 @@ func (s *Server) visibleCollections(ctx context.Context, u *store.User) []vbase.
 		}
 		out = append(out, collectionVM(c))
 	}
-	return out
+	return out, nil
 }
 
 // collectionsOfOrg son las de visibleCollections cuyo dueño está en owner: se descartan las ajenas antes de mirar su permiso.
@@ -121,7 +131,11 @@ func (s *Server) collectionsPage(w http.ResponseWriter, r *http.Request) {
 	if logged {
 		up = &u
 	}
-	vm := vcomunidad.CollectionsVM{Rows: s.visibleCollections(ctx, up), CanCreate: len(s.collectionOwners(ctx, up)) > 0}
+	rows, err := s.readableCollections(ctx, up)
+	if err != nil {
+		slog.ErrorContext(ctx, "colecciones: no se pudieron leer", "error", err)
+	}
+	vm := vcomunidad.CollectionsVM{Rows: rows, Unread: err != nil, CanCreate: len(s.collectionOwners(ctx, up)) > 0}
 	vm.Page = s.liteUser(w, r, up, "inicio", textos.ComunidadGenteColecciones.T(ctx), vbase.Crumb{Label: textos.ComunidadGenteColecciones.T(ctx)})
 	vm.Meta = s.metaSite(ctx, up, textos.ComunidadGenteColeccionesJighub.T(ctx), textos.ComunidadGenteColeccionesMeta.T(ctx), "/colecciones", len(vm.Rows) == 0)
 	s.render(w, r, http.StatusOK, vcomunidad.CollectionsPageView(vm))
@@ -150,8 +164,15 @@ func (s *Server) collectionPage(w http.ResponseWriter, r *http.Request) {
 		mdesc = textos.ComunidadGenteColeccionMeta.T(ctx, textos.ComunidadGenteProyectosPublicos.T(ctx, c.N))
 	}
 	vm.Meta = s.metaSite(ctx, up, textos.ComunidadGenteEnJighub.T(ctx, c.Title), mdesc, "/colecciones/"+c.Slug, c.N == 0)
-	ids, _ := s.com.CollectionProjects(ctx, c.ID)
-	cards, _ := s.com.CardsOf(ctx, ids)
+	ids, err := s.com.CollectionProjects(ctx, c.ID)
+	var cards []community.Card
+	if err == nil {
+		cards, err = s.com.CardsOf(ctx, ids)
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "colecciones: no se pudieron leer sus proyectos", "coleccion", c.Slug, "error", err)
+		vm.Unread = true
+	}
 	pos := map[uuid.UUID]int{}
 	for i, id := range ids {
 		pos[id] = i
@@ -262,7 +283,12 @@ func (s *Server) collectionEdit(w http.ResponseWriter, r *http.Request, u store.
 	if !ok {
 		return
 	}
-	refs, _ := s.com.CollectionRefs(r.Context(), c.ID)
+	refs, err := s.com.CollectionRefs(r.Context(), c.ID)
+	if err != nil { // un formulario sin ellos los borraría al guardar
+		slog.ErrorContext(r.Context(), "colecciones: no se pudieron leer sus proyectos", "coleccion", c.Slug, "error", err)
+		s.fail(w, r, http.StatusInternalServerError, textos.ErrAColeccionNoEditar.T(r.Context()), textos.ErrARecarga.T(r.Context()))
+		return
+	}
 	s.collectionForm(w, r, u, vcomunidad.CollectionFormVM{Edit: true, Slug: c.Slug, Title: c.Title, Description: c.Description, Projects: strings.Join(refs, "\n"),
 		Action: "/colecciones/" + c.Slug + "/editar", Back: "/colecciones/" + c.Slug}, http.StatusOK)
 }

@@ -27,8 +27,8 @@ func init() {
 		p.HandleFunc("POST "+b+"/umbrales", s.project(s.writer(authz.ProjectSettings, s.analysisThresholdSave)))
 		p.HandleFunc("POST "+b+"/umbrales/quitar", s.project(s.writer(authz.ProjectSettings, s.analysisThresholdRemove)))
 	})
-	vbase.AuditLabels[audit.AnalysisSettings] = textos.CodigoAnalisisAuditAjustes.En(idioma.ES)
-	vbase.AuditLabels[audit.AnalysisResultsGone] = textos.CodigoAnalisisAuditQuito.En(idioma.ES)
+	vbase.AuditText(audit.AnalysisSettings, textos.CodigoAnalisisAuditAjustes)
+	vbase.AuditText(audit.AnalysisResultsGone, textos.CodigoAnalisisAuditQuito)
 }
 
 // analysisSettingsVM arma la pantalla con lo guardado. ok=false: ya respondió.

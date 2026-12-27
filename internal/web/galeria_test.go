@@ -176,6 +176,15 @@ func TestGaleriaEstaSemanaSinNadaVerificado(t *testing.T) {
 	nada(t, "/?orden=semana", b, `href="/equipo/jig/"`)
 }
 
+// Sin cuenta, una semana sin nada verificado no manda a entrar: hay proyectos públicos en las otras pestañas.
+func TestGaleriaEstaSemanaVaciaSinCuentaNoPideEntrar(t *testing.T) {
+	e := newEnv(t)
+	seedGaleria(t, e)
+	anon := &env{h: e.h, q: e.q}
+	e.login(t)
+	expect(t, anon.get(t, "/?orden=semana"), 200, "Nada verificado esta semana", "Esta semana")
+}
+
 func TestGaleriaSinNadaPublicoPideEntrar(t *testing.T) {
 	e := newEnv(t)
 	anon := &env{h: e.h, q: e.q}

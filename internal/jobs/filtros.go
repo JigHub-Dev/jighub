@@ -115,6 +115,7 @@ func filterAlert(ctx context.Context, pool store.DBTX, q store.Querier, hub *not
 	if query.UsesMe() {
 		query = query.Resolve(user.Handle)
 	}
+	query = query.WithFactoryNames() // como la lista: el filtro pudo guardarse con el nombre en inglés
 	found, over, err := issues.Matching(ctx, q, row.UserID, conv.Project{ID: project.ID, OrgID: org.ID, OrgSlug: org.Slug, Slug: project.Slug}, query, issues.MaxFilterMatches, within...)
 	if err != nil {
 		return false, err

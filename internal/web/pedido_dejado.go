@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/issues"
 	"jighub/internal/md"
 	"jighub/internal/secciones"
@@ -64,7 +65,7 @@ func (s *Server) leftDownload(w http.ResponseWriter, r *http.Request, ref vbase.
 	h := w.Header()
 	if t := issues.LeftImageType(data); t != "" {
 		h.Set("Content-Type", t)
-		h.Set("Content-Disposition", "inline")
+		h.Set("Content-Disposition", "inline"+strings.TrimPrefix(descargaDisposition(f.Name), "attachment"))
 	} else {
 		h.Set("Content-Type", "application/octet-stream")
 		h.Set("Content-Disposition", descargaDisposition(f.Name))
@@ -81,25 +82,40 @@ func (s *Server) leftDownload(w http.ResponseWriter, r *http.Request, ref vbase.
 // pedidoLeft prepara lo dejado en un pedido para pintarlo. Quien llama ya comprobó que se puede ver el proyecto.
 func (s *Server) pedidoLeft(ctx context.Context, p conv.Project, files []issues.LeftFile) ([]vrevision.PedidoDejado, error) {
 	out := make([]vrevision.PedidoDejado, 0, len(files))
+	// Las notas que caben se leen a la vez (db.Juntas): las idas a la base no crecen con los archivos.
+	data, failed, asked := make([][]byte, len(files)), make([]error, len(files)), make([]bool, len(files))
+	var reads []func(context.Context) error
+	fits := int64(leftRenderBytes)
+	for i, f := range files {
+		if f.Kind() == issues.LeftMarkdown && f.Bytes <= fits {
+			fits, asked[i] = fits-f.Bytes, true
+			reads = append(reads, func(ctx context.Context) error {
+				_, data[i], failed[i] = s.issues.LeftShown(ctx, p, f.ID, 0)
+				return nil
+			})
+		}
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
+		return nil, err
+	}
 	budget := int64(leftRenderBytes)
-	for _, f := range files {
+	for i, f := range files {
 		url := p.Base() + "/pedido-archivo/" + f.ID.String()
-		v := vrevision.PedidoDejado{Nombre: f.Name, Dato: vbase.HumanSize(f.Bytes), Bajar: url,
+		v := vrevision.PedidoDejado{Nombre: f.Name, Dato: vbase.HumanSize(ctx, f.Bytes), Bajar: url,
 			Enlace: strings.TrimRight(s.cfg.BaseURL, "/") + url}
 		switch {
 		case f.Kind() == issues.LeftImage:
 			v.Imagen, v.Dato = url, textos.PedidoCaptura.T(ctx)+" · "+v.Dato
-		case f.Kind() == issues.LeftMarkdown && f.Bytes <= budget:
-			_, data, err := s.issues.LeftData(ctx, p, f.ID, 0)
-			if errors.Is(err, issues.ErrNotFound) { // lo quitaron mientras se leía
+		case f.Kind() == issues.LeftMarkdown && f.Bytes <= budget && asked[i]:
+			if errors.Is(failed[i], issues.ErrNotFound) { // lo quitaron mientras se leía
 				continue
 			}
-			if err != nil {
-				return nil, err
+			if failed[i] != nil {
+				return nil, failed[i]
 			}
-			budget -= int64(len(data))
-			if utf8.Valid(data) {
-				if html, err := md.Render(ctx, data); err == nil || errors.Is(err, md.ErrBusy) { // sin hueco llega en texto plano
+			budget -= int64(len(data[i]))
+			if utf8.Valid(data[i]) {
+				if html, err := md.Render(ctx, data[i]); err == nil || errors.Is(err, md.ErrBusy) { // sin hueco llega en texto plano
 					v.Texto = templ.Raw(html)
 				}
 			}

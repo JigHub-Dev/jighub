@@ -8,6 +8,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/subidas"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -39,6 +40,10 @@ func (s *Server) uploadGate(next http.Handler) http.Handler {
 		if !ok {
 			w.Header().Set("Retry-After", "10")
 			full := subidas.FullIn(r.Context())
+			if fromBrowser(r) && !registryPath(r.URL.Path) {
+				refuseEarly(w, r, http.StatusTooManyRequests, textos.ErroresSalidaMuchasSubida.T(r.Context()), full, full)
+				return
+			}
 			setNotice(w, r, full)
 			http.Error(w, full, http.StatusTooManyRequests)
 			return

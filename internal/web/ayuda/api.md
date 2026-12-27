@@ -15,7 +15,7 @@ Cabecera `Authorization: Bearer <token>`, nunca en la dirección ni en un parám
 curl -H "Authorization: Bearer $JIGHUB_TOKEN" https://TU-JIGHUB/api/v1/user
 ```
 
-Los cuerpos van en JSON. Crear una propuesta o una versión exige además la cabecera `Content-Type: application/json` (`curl -d` envía otra); sin ella contesta 415.
+Los cuerpos van en JSON: manda `Content-Type: application/json` (`curl -d` envía otra). Crear una propuesta o una versión suya y escribir archivos lo exigen; sin ella contestan 415.
 
 ## Errores y límites
 

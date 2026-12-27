@@ -73,6 +73,9 @@ func (a *API) projectEmpty(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	org, err := a.d.Q.GetOrgBySlug(ctx, r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	may := func(act authz.Action) bool { return a.d.Authz.Can(ctx, c.actor, act, authz.OrgRes(org.ID)) }
 	// A quien no la ve ni puede crear en ella no se le dice si existe.
 	if err != nil || !may(authz.OrgRead) && !may(authz.ProjectCreate) {
@@ -101,5 +104,5 @@ func (a *API) projectEmpty(w http.ResponseWriter, r *http.Request, c caller) {
 		command, note = a.onb.Upload(ctx, c.actor, p)
 	}
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(emptyProjectJSON{Project: a.projectView(ctx, c, org, p, true), UploadCommand: command, UploadNote: note})
+	_ = json.NewEncoder(w).Encode(emptyProjectJSON{Project: a.projectView(ctx, c, org, p, true), UploadCommand: command, UploadNote: said(w, note)})
 }

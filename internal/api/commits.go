@@ -399,6 +399,7 @@ func (a *API) commit(w http.ResponseWriter, r *http.Request, c caller, exact boo
 	}
 	var res escritura.Result
 	if direct {
+		req.Lang = a.LanguageOf(ctx, c.actor.ID, r.Header.Get("Accept-Language"))
 		res, err = svc.Land(ctx, p, u, req, id)
 	} else {
 		res, err = svc.Propose(ctx, p, u, req, counted)
@@ -452,6 +453,7 @@ func (a *API) commit(w http.ResponseWriter, r *http.Request, c caller, exact boo
 }
 
 func writeCommit(w http.ResponseWriter, status int, out commitOut) {
+	saidAll(w, out.Warnings)
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(out)
 }

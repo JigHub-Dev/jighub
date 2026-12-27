@@ -47,7 +47,7 @@ templ StartersPage(vm StartersVM) {
 							{ textos.ComunidadPortalEmpezarEn.T(ctx) } <a href={ templ.SafeURL("/" + vm.Org) }>{ vm.OrgName }</a>
 						}
 					</h1>
-					<p>{ textos.ComunidadPortalEmpezarExplica.T(ctx, vm.Label) }</p>
+					<p>{ textos.ComunidadPortalEmpezarExplica.T(ctx, textos.NombreEtiqueta(ctx, vm.Label)) }</p>
 					<p><a href="/agentes">{ textos.ComunidadPortalEmpezarVerAgentes.T(ctx) }</a></p>
 					<p><a href="/para-empezar/proyectos">{ textos.ComunidadPortalEmpezarVerAyuda.T(ctx) }</a></p>
 				</div>
@@ -93,7 +93,7 @@ templ StartersPage(vm StartersVM) {
 			} else if len(vm.Rows) == 0 && vm.Language != "" {
 				@ui.EmptyState(textos.ComunidadPortalEmpezarNingunaEn.T(ctx, vm.Language), textos.ComunidadPortalEmpezarQuitaFiltro.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalEmpezarQuitar.T(ctx), Icon: "x", Href: vm.ClearHref}))
 			} else if len(vm.Rows) == 0 {
-				@ui.EmptyState(textos.ComunidadPortalEmpezarSinEtiqueta.T(ctx, vm.Label), textos.ComunidadPortalEmpezarAparecen.T(ctx), nil)
+				@ui.EmptyState(textos.ComunidadPortalEmpezarSinEtiqueta.T(ctx, textos.NombreEtiqueta(ctx, vm.Label)), textos.ComunidadPortalEmpezarAparecen.T(ctx), nil)
 			} else {
 				<ul class="filas trabajo" role="list">
 					for _, it := range vm.Rows {
@@ -105,7 +105,7 @@ templ StartersPage(vm StartersVM) {
 										<span><a href={ templ.SafeURL(it.ProjectHref) }>{ it.Project }</a></span>
 										<span>{ it.Ref }</span>
 										<span>
-											{ textos.ComunidadPortalEmpezarAbierta.T(ctx) }
+											{ textos.ComunidadPortalEmpezarAbierta.T(ctx) + " " }
 											@ui.TimeEl(it.At)
 										</span>
 										<span>{ textos.ComunidadPortalEmpezarComentarios.T(ctx, it.Comments) }</span>

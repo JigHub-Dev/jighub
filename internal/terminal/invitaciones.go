@@ -55,7 +55,7 @@ func (p *peticion) enlaceCrear() error {
 		Until     time.Time `json:"access_expires_at"`
 	}) {
 		p.di("%s", linea(r.URL))
-		p.di("rol %s, %d usos, vence %s. La dirección solo se enseña ahora. id %s", enClaroRol(r.Role), r.Uses, r.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"), linea(r.ID))
+		p.di("rol %s, %d usos, vence %s. La dirección solo se enseña ahora. id %s", p.enClaroRol(r.Role), r.Uses, r.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"), linea(r.ID))
 		if !r.Until.IsZero() {
 			p.di("El acceso que da caduca %s.", r.Until.UTC().Format("2006-01-02 15:04 UTC"))
 		}
@@ -68,20 +68,28 @@ func (p *peticion) enlaceLista() error {
 		return err
 	}
 	return leer(p, ruta, nil, func(rows []struct {
-		ID     string   `json:"id"`
-		Role   string   `json:"role"`
-		Note   string   `json:"note"`
-		State  string   `json:"state"`
-		Uses   int      `json:"uses"`
-		Used   int      `json:"used"`
-		Joined []string `json:"joined"`
-		Until  string   `json:"access_expires_at"`
+		ID      string    `json:"id"`
+		Role    string    `json:"role"`
+		Note    string    `json:"note"`
+		State   string    `json:"state"`
+		Uses    int       `json:"uses"`
+		Used    int       `json:"used"`
+		Joined  []string  `json:"joined"`
+		Expires time.Time `json:"expires_at"`
+		Until   string    `json:"access_expires_at"`
 	}) {
 		if len(rows) == 0 {
 			p.di("No hay enlaces.")
 		}
 		for _, r := range rows {
-			p.di("%s  %s  %s  %d/%d  %s", linea(r.ID), enClaroRol(r.Role), enClaraF(r.State), r.Used, r.Uses, linea(r.Note))
+			estado := p.enClaraF(r.State)
+			switch r.State { // cuándo caducó o caduca; de los gastados y anulados no dice nada
+			case "active":
+				estado += p.tr(" (vence ") + r.Expires.UTC().Format("2006-01-02") + ")"
+			case "expired":
+				estado += p.tr(" (el ") + r.Expires.UTC().Format("2006-01-02") + ")"
+			}
+			p.di("%s  %s  %s  %d/%d  %s", linea(r.ID), p.enClaroRol(r.Role), estado, r.Used, r.Uses, linea(r.Note))
 			if r.Until != "" {
 				p.di("  su acceso caduca: %s", linea(r.Until))
 			}

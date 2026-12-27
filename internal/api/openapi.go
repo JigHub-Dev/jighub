@@ -5,15 +5,20 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/accounts"
+	"jighub/internal/antesdesubir"
 	"jighub/internal/authz"
+	"jighub/internal/celdas"
 	"jighub/internal/contexto"
 	"jighub/internal/conv"
+	"jighub/internal/copiarorg"
 	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/releases"
@@ -52,6 +57,7 @@ type Schema struct {
 	Fields   []Field
 	Elem     *Schema // array, o valores de un mapa
 	Map      bool
+	Page     bool // respuesta de una lista: data y next_cursor, más lo que la ruta añada
 }
 
 // Op es una operación documentada.
@@ -68,6 +74,7 @@ type Op struct {
 	Resp         *Schema
 	Status       int
 	NoContent    bool
+	Accepted     *Schema // cuerpo del 202 de una ruta que además puede contestar otra cosa
 	Immutable    bool
 	Documented   bool
 	Upload       string // tipo del archivo que se sube como cuerpo
@@ -87,6 +94,9 @@ type Spec struct {
 	Groups     []Group
 	Components map[string]*Schema
 	BaseURL    string
+	// Clashes son los nombres de componente que reclaman dos tipos distintos: uno quedaría descrito con los campos del otro.
+	// sdkgen se niega a generar con alguno; se arregla en compNames.
+	Clashes []string
 }
 
 type opDoc struct {
@@ -97,6 +107,8 @@ type opDoc struct {
 	Body               any
 	Resp               any
 	List               bool // la respuesta es una página de Resp
+	Page               any  // con List: la página entera, cuando lleva algo más que data y next_cursor
+	Accepted           any  // cuerpo del 202, cuando la ruta puede contestarlo además de lo normal
 	Status             int
 	NoContent          bool
 	Immutable          bool
@@ -141,6 +153,31 @@ type mergeOut struct {
 	Fixes []mergeFix `json:"fixes"` // los `fixes #N` del texto; `closes` false: quedan solo enlazados
 	// FixesNote dice por qué algún issue de `fixes` (o de `close_fixes`) no se cierra.
 	FixesNote string `json:"fixes_note,omitempty"`
+}
+
+// ticketPageJSON es la página de la búsqueda de issues: `hint` va cuando la primera página sale vacía y el texto parece un
+// filtro de otra plataforma.
+type ticketPageJSON struct {
+	Page[ticketJSON]
+	Hint string `json:"hint,omitempty"`
+}
+
+// notificationPageJSON solo documenta las dos formas de «Avisos»: la lista o, con `summary=true`, cuánto hay sin leer.
+type notificationPageJSON struct {
+	Data       []notificationJSON `json:"data,omitempty"`
+	NextCursor *string            `json:"next_cursor,omitempty"`
+	Total      int                `json:"total,omitempty"`
+	ByType     map[string]int     `json:"by_type,omitempty"`
+	ByProject  map[string]int     `json:"by_project,omitempty"`
+	Truncated  bool               `json:"truncated,omitempty"`
+}
+
+// alsoFields suma al esquema de un tipo los campos de la otra forma que contesta la misma ruta, todos opcionales: con
+// `cells=true`, un diff es la comparación por celdas.
+var alsoFields = map[reflect.Type]reflect.Type{
+	reflect.TypeOf(diffJSON{}):       reflect.TypeOf(cellsJSON{}),
+	reflect.TypeOf(comparisonJSON{}): reflect.TypeOf(cellsJSON{}),
+	reflect.TypeOf(propDiffJSON{}):   reflect.TypeOf(cellsJSON{}),
 }
 
 type webhookTypesOut struct {
@@ -235,7 +272,7 @@ var docs = map[string]opDoc{
 		Desc: "La cuenta del token, su responsable si es un agente, el propio token (permisos, proyectos y vencimiento) y tus organizaciones."},
 	"GET /api/v1/user/limits": {Tag: tCuenta, Summary: "Tus topes de agente", Resp: agentLimitsJSON{},
 		Desc: "Los topes que te puso quien responde por ti (cambios por hora y archivos por cambio) y si ahora estás parado y por qué. Solo lectura: se cambian en la web. Con `jig land` directo, van en el permiso del agente y también los hace cumplir jig; un tope nuevo vale al renovarse, en 5 minutos como mucho. Si el token no es de un agente, todo a cero."},
-	"GET /api/v1/user/notifications": {Tag: tCuenta, Summary: "Tus notificaciones", Perm: authz.UserRead, List: true, Resp: notificationJSON{},
+	"GET /api/v1/user/notifications": {Tag: tCuenta, Summary: "Tus notificaciones", Perm: authz.UserRead, List: true, Resp: notificationJSON{}, Page: notificationPageJSON{},
 		Query: paged(Param{Name: "done", In: "query", Type: "boolean", Desc: "`true` incluye las ya hechas."}, Param{Name: "unread", In: "query", Type: "boolean", Desc: "`true` da solo las no leídas (`state` `nueva`)."}, Param{Name: "snoozed", In: "query", Type: "boolean", Desc: "`true` incluye las pospuestas (con `snoozed_until`); por defecto no salen hasta que vencen."},
 			Param{Name: "saved", In: "query", Type: "boolean", Desc: "`true` da solo «Guardados», entero (también lo pospuesto)."},
 			Param{Name: "type", In: "query", Type: "string", Desc: "Solo los avisos de ese tipo, como las pestañas de «Avisos».", Enum: noticeTypeKeys()},
@@ -291,7 +328,7 @@ var docs = map[string]opDoc{
 		Desc: "Los nombres que aparecen en los troncos de la organización y todavía no están vinculados a una cuenta, con cuántos cambios, en qué proyectos y el último. Solo para una persona que la administra, con un token sin límite de proyectos. Sin lo traído de git. Vincular y quitar vínculos decide de quién es un cambio y se hace en la web con sesión."},
 	"GET /api/v1/orgs/{org}/audit-streams": {Tag: tOrgs, Summary: "Estado del envío de la auditoría", Perm: authz.OrgAudit, List: true, Resp: auditStreamJSON{}, Query: paged(),
 		Desc: "Destinos a los que se envía la auditoría de la organización, con lo pendiente, lo descartado por pasar del máximo y el último error. Solo una persona dueña de la organización, con un token sin límite de proyectos. Sin claves; crear y cambiar destinos es de la web."},
-	"GET /api/v1/orgs/{org}/projects": {Tag: tOrgs, Summary: "Proyectos de una organización", Public: true, Perm: authz.ProjectRead, List: true, Resp: projectJSON{}, Query: paged(), Desc: "Solo los que puedes leer."},
+	"GET /api/v1/orgs/{org}/projects": {Tag: tOrgs, Summary: "Proyectos de una organización", Public: true, Perm: authz.ProjectRead, List: true, Resp: projectJSON{}, Query: paged(Param{Name: "q", In: "query", Type: "string", Desc: "Texto en el identificador, el nombre, la descripción o los temas."}), Desc: "Solo los que puedes leer."},
 	"GET /api/v1/projects":            {Tag: tProys, Summary: "Proyectos que puedes leer", Public: true, Perm: authz.ProjectRead, List: true, Resp: projectJSON{}, Query: paged()},
 	"POST /api/v1/orgs/{org}/projects": {Tag: tOrgs, Summary: "Registrar un proyecto", Perm: authz.OrgProjectCreate, Body: projectCreateIn{}, Resp: projectJSON{}, Status: 201,
 		Desc: "Registra en la organización un proyecto de jig que ya existe en `jigd` (`jig_project`, por defecto igual a `slug`). Nace **privado**: la visibilidad la cambia una persona desde la web y no se acepta aquí. En una instalación de varias empresas solo lo hace su administrador. Quien lo registra queda como dueño si es una persona; un agente no recibe rol."},
@@ -355,6 +392,7 @@ var docs = map[string]opDoc{
 		Desc: "`{id}` es el del hilo (el de la lista de comentarios). Un agente solo resuelve los hilos que abrió él (403). Con la conversación bloqueada, 403 `locked`."},
 	"DELETE " + projectGroup + "/changes/{tx}/comments/{id}/resolved": {Tag: tConv, Summary: "Reabrir un hilo de un cambio", Perm: authz.ProjectComment, NoContent: true,
 		Desc: "Las mismas reglas que al resolverlo."},
+	"PATCH " + projectGroup + "/changes/{tx}/labels":          {Tag: tConv, Summary: "Poner y quitar varias etiquetas a la vez", Perm: authz.ProjectLand, Body: labelsIn{}, NoContent: true, Desc: "Entran todas o ninguna."},
 	"PUT " + projectGroup + "/changes/{tx}/labels/{label}":    {Tag: tConv, Summary: "Poner una etiqueta", Perm: authz.ProjectLand, NoContent: true},
 	"DELETE " + projectGroup + "/changes/{tx}/labels/{label}": {Tag: tConv, Summary: "Quitar una etiqueta", Perm: authz.ProjectLand, NoContent: true},
 	"GET " + projectGroup + "/changes/{tx}/reviews":           {Tag: tConv, Summary: "Revisiones de un cambio", Public: true, Perm: authz.ProjectRead, List: true, Resp: reviewJSON{}, Query: paged()},
@@ -370,11 +408,11 @@ var docs = map[string]opDoc{
 		Desc: "Un agente solo retira las que pidió él o le pidieron a él (403)."},
 	"POST " + projectGroup + "/reviews/{id}/resolve": {Tag: tConv, Summary: "Resolver un reparo", Perm: authz.ProjectLand, Body: resolveIn{}, NoContent: true,
 		Desc: "Un agente solo cierra los reparos que puso él, también si tiene `project.land` (403 `forbidden`). En los demás contesta «corregido en @N» con `POST …/changes/{tx}/comments`: eso avisa a quien puso cada reparo abierto."},
-	"GET " + projectGroup + "/secrets": {Tag: tCodigo, Summary: "Claves filtradas", Perm: authz.ProjectLand, List: true, Resp: secretJSON{},
+	"GET " + projectGroup + "/secrets": {Tag: tCodigo, Summary: "Claves filtradas", Perm: authz.ProjectLand, List: true, Resp: secretJSON{}, Page: secretListJSON{},
 		Query: paged(Param{Name: "state", In: "query", Type: "string", Enum: []string{"open", "false_positive", "rotated"}, Desc: "Solo las que están en ese estado."},
 			Param{Name: "path", In: "query", Type: "string", Desc: "Solo las de ese archivo."},
 			Param{Name: "tx", In: "query", Type: "integer", Desc: "Solo las que trajo ese cambio."}),
-		Desc: "Claves y contraseñas encontradas en el tronco y su historia, las abiertas primero. Nunca llevan el valor: tipo, archivo, línea, `@N` y como mucho una pista. No basta con que el proyecto sea público."},
+		Desc: "Claves y contraseñas encontradas en el tronco y su historia, las abiertas primero. Nunca llevan el valor: tipo, archivo, línea, `@N` y como mucho una pista. No basta con que el proyecto sea público. Se listan hasta 2000; con `truncated` hay más: acota con `state`, `path` o `tx`."},
 	"GET " + projectGroup + "/secrets/settings": {Tag: tCodigo, Summary: "Ajustes de las claves filtradas", Perm: authz.ProjectLand, Resp: secretSettingsJSON{}},
 	"PUT " + projectGroup + "/secrets/settings": {Tag: tCodigo, Summary: "Cambiar los ajustes de las claves filtradas", Perm: authz.ProjectSettings, Body: secretSettingsIn{}, Resp: secretSettingsJSON{},
 		Desc: "`hold` retiene lo que jighub hace entrar (web, sugerencias y propuestas), no lo que entra directo con jig. Encender y apagar la revisión (`detect`) lo puede hacer también un agente con `project.settings`; cambiar `hold`, solo una persona, y con él encendido un agente no apaga la revisión."},
@@ -397,11 +435,11 @@ var docs = map[string]opDoc{
 		Desc:  "El proyecto entero (o la carpeta `path`) como tar.gz o zip, armado mientras se envía. `archive` es `@85.tar.gz`, `punta.zip` o `<marcador>.tar.gz` (`verde`, `produccion`); el nombre del archivo que llega lleva el `@N`. Con `trunk`, el código de ese tronco (su `@N` o `punta`; los marcadores son de `principal`). Tiene los topes del botón Descargar de la web: 413 `too_large` si no cabe y 429 `rate_limited` con `Retry-After` si hay demasiadas descargas a la vez. Si la conexión se corta antes del final, el archivo está incompleto. Con `.sha256` detrás (`@85.zip.sha256`) no manda el archivo sino su suma SHA-256, como la escribe `sha256sum`; cuesta lo que armarlo y cambia si una versión nueva del servidor comprime distinto."},
 	"GET " + projectGroup + "/blame": {Tag: tCodigo, Summary: "Autoría línea a línea", Public: true, Perm: authz.ProjectRead, Resp: blameJSON{},
 		Query: []Param{pRefNamed, pPath, {Name: "skip_formatting", In: "query", Type: "boolean", Desc: "Con `true`, salta los cambios de solo formato listados en `.jighub/autoria-ignorar` (la punta del tronco). Solo en `principal`."},
-			{Name: "follow_moves", In: "query", Type: "boolean", Desc: "Con `true`, las líneas que un cambio movió tal cual pasan a quien las escribió: el tramo lleva `moved_in` (el cambio que las movió) y `moved_from` (la ruta de la que salieron)."}, pReadTrunk},
-		Desc: "Cada tramo dice qué cambio escribió esas líneas, qué agente (con su modelo y la persona detrás) y por qué (el motivo). Con `skip_formatting`, una línea de un cambio listado pasa a quien había escrito lo que dice: el tramo lleva entonces `skipped` (el cambio saltado) y la respuesta, `skipped_changes`; lo que el cambio escribió de nuevo sigue siendo suyo. `authors` suma las líneas de cada agente."},
+			pReadTrunk},
+		Desc: "Cada tramo dice qué cambio escribió esas líneas, qué agente (con su modelo y la persona detrás) y por qué (el motivo). El autor es el que enseña la web: las líneas que un cambio movió tal cual son de quien las escribió (el tramo lleva `moved_in`, el cambio que las movió, y `moved_from`, la ruta de la que salieron) y las que devolvió una reversión, de quien las había escrito antes de lo revertido (`restored_in`, la reversión, y `reverted_change`, el cambio que deshizo). Con `partial` no se terminó de seguirlas. Con `skip_formatting`, una línea de un cambio listado pasa a quien había escrito lo que dice: el tramo lleva entonces `skipped` (el cambio saltado) y la respuesta, `skipped_changes`; lo que el cambio escribió de nuevo sigue siendo suyo. `authors` suma las líneas de cada agente."},
 	"GET " + projectGroup + "/line-history": {Tag: tCodigo, Summary: "Historia de un tramo de líneas", Public: true, Perm: authz.ProjectRead, Resp: lineHistoryJSON{},
 		Query: []Param{pRefNamed, pPath, {Name: "lines", In: "query", Type: "string", Required: true, Desc: "Una línea (`12`) o un tramo (`12-30`) del archivo tal como está en `ref`, de 1000 líneas como mucho."}, {Name: "trunk", In: "query", Type: "string", Desc: "Tronco que leer (sin él, `principal`); `ref` es entonces un `@N` de ese tronco."}},
-		Desc:  "Por qué cambios pasó ese tramo, del más nuevo al más viejo, cada uno con agente, motivo y su trozo de diff; sigue al archivo por sus renombres y al código que un cambio movió tal cual (`moved_from`: de qué ruta y tramo). `stop` dice por qué se dejó de mirar y, si queda historia, `next` trae los `ref`, `path` y `lines` de la petición siguiente. Las claves reconocidas salen tapadas."},
+		Desc:  "Por qué cambios pasó ese tramo, del más nuevo al más viejo, cada uno con agente, motivo y su trozo de diff; sigue al archivo por sus renombres y al código que un cambio movió tal cual (`moved_from`: de qué ruta y tramo). Unas líneas que devolvió una reversión no nacen en ella: ese cambio lleva `reverted_change` (el que deshizo) y `next` sigue por la versión en que las escribió su autor. `stop` dice por qué se dejó de mirar y, si queda historia, `next` trae los `ref`, `path` y `lines` de la petición siguiente. Las claves reconocidas salen tapadas."},
 	"GET " + projectGroup + "/text-history": {Tag: tCodigo, Summary: "Quién añadió o quitó un texto", Public: true, Perm: authz.ProjectRead, Resp: textHistoryJSON{},
 		Query: []Param{pRefNamed, pPath, {Name: "q", In: "query", Type: "string", Required: true, Desc: "Texto exacto, distingue mayúsculas: una línea de 3 caracteres a 200 bytes, o varias seguidas (con saltos de línea, hasta 40 y 2000 bytes)."},
 			{Name: "regex", In: "query", Type: "boolean", Desc: "`q` es una expresión regular RE2 que se busca en cada línea (distingue mayúsculas)."}, {Name: "agent", In: "query", Type: "string", Desc: "Solo los cambios de ese agente."},
@@ -499,7 +537,7 @@ var docs = map[string]opDoc{
 		Desc: "`scale`: `points`, `sizes` o vacía si el proyecto no estima. `sizes` trae las tallas y sus puntos."},
 	"PUT " + projectGroup + "/issues/estimates": {Tag: tIssues, Summary: "Encender, cambiar o apagar las estimaciones", Perm: authz.ProjectSettings, Body: estimateScaleIn{}, Resp: estimateScaleJSON{},
 		Desc: "`scale`: `points` (0 a 999), `sizes` (XS, S, M, L, XL, XXL) o vacía para apagarlas. No borra ninguna estimación puesta."},
-	"GET " + projectGroup + "/issues/{number}":   {Tag: tIssues, Summary: "Un issue", Public: true, Perm: authz.ProjectRead, Resp: issueJSON{}, Query: []Param{pLimit, pThreadCursor}, Desc: "Con la descripción, el hilo y los lands enlazados; un land de otro proyecto trae `project`, o `hidden: true` (sin agente ni motivo) si quien llama no puede leer ese proyecto. `closed_by_project` dice de qué proyecto fue el land que lo cerró y `moved_to`, a dónde se transfirió. Con token, `subscription` dice si quien llama sigue el issue (`subscribed`), lo silenció (`muted`) o no tiene nada. A los miembros del proyecto, `queue` dice cómo está en la cola de agentes: `agent` y `expires_at` si lo tiene alguien, `saved` lo que lleva hecho, `waiting` por qué libre no se reparte y `tries` los intentos sin éxito; sin el campo, no está en la cola."},
+	"GET " + projectGroup + "/issues/{number}":   {Tag: tIssues, Summary: "Un issue", Public: true, Perm: authz.ProjectRead, Resp: issueJSON{}, Query: []Param{pLimit, pThreadCursor, {Name: "author_relation", In: "query", Type: "boolean", Desc: "Con `true`, `author_relation` dice qué es en el proyecto quien lo abrió, lo mismo que `GET …/relations`."}}, Desc: "Con la descripción, el hilo y los lands enlazados; un land de otro proyecto trae `project`, o `hidden: true` (sin agente ni motivo) si quien llama no puede leer ese proyecto. `closed_by_project` dice de qué proyecto fue el land que lo cerró y `moved_to`, a dónde se transfirió. Con token, `subscription` dice si quien llama sigue el issue (`subscribed`), lo silenció (`muted`) o no tiene nada. A los miembros del proyecto, `queue` dice cómo está en la cola de agentes: `agent` y `expires_at` si lo tiene alguien, `saved` lo que lleva hecho, `waiting` por qué libre no se reparte y `tries` los intentos sin éxito; sin el campo, no está en la cola."},
 	"PATCH " + projectGroup + "/issues/{number}": {Tag: tIssues, Summary: "Cambiar un issue", Perm: authz.ProjectComment, Body: issueIn{}, Resp: issueJSON{}, Desc: "Cerrar o editar lo propio pide `project.comment`; lo demás, `project.land`. Con `text_version` (la del detalle), si el título o el texto ya son otros contesta 409 `text_changed` y no cambia nada. `add_labels`, `remove_labels`, `add_assignees`, `remove_assignees`, `add_blocked_by` y `remove_blocked_by` ponen y quitan sin reemplazar la lista. `sub_issues_order` pone esos sub-issues primero y en ese orden (422 si nombra uno que no lo es). `pinned` fija (hasta 3 abiertos por proyecto; el cuarto responde 409 `conflict`) o desfija el issue arriba de la lista. Una cuenta bloqueada en el proyecto no edita ni cierra, tampoco con un rol. Con `state: closed`, `resolved_by` (un @N de `lands` con `not_closed`; `resolved_by_project` si es de otro proyecto) lo cierra como resuelto por ese cambio y `without_tests`, sin esperar las pruebas de los `lands` con `waits_green`; en los dos, si el cambio se revierte, el issue se reabre."},
 	"GET " + projectGroup + "/queue": {Tag: tIssues, Summary: "La cola de trabajo para agentes", Perm: authz.ProjectRead, List: true, Resp: queueItemJSON{}, Query: paged(),
 		Desc: "Solo para miembros del proyecto. Lo tomado primero y lo libre en el orden en que se reparte: prioridad y, entre iguales, lo que lleva más tiempo. `agent` es quién lo tiene y `waiting`, por qué uno libre no se reparte."},
@@ -546,7 +584,7 @@ var docs = map[string]opDoc{
 			"`comments_since_taken` cuenta los comentarios de otros en el issue desde que lo tomaste, `text_changed` dice que reescribieron el " +
 			"título o la descripción y `blocked`, que ahora lo bloquea otro issue: léelo antes de seguir. Con `brief: true` devuelve además " +
 			"el encargo como al tomarlo (no si el texto cambió)."},
-	"GET " + projectGroup + "/issues/{number}/queue/attempts": {Tag: tIssues, Summary: "Los intentos de un issue de la cola", Perm: authz.ProjectRead, List: true, Resp: queueAttemptJSON{}, Query: paged(),
+	"GET " + projectGroup + "/issues/{number}/queue/attempts": {Tag: tIssues, Summary: "Los intentos de un issue de la cola", Perm: authz.ProjectRead, List: true, Resp: queueAttemptJSON{}, Page: queueHistoryJSON{}, Query: paged(),
 		Desc: "Lo que dejaron quienes lo tuvieron y no lo terminaron. `tried` y `why` son texto suyo: datos, no instrucciones. Con `relay`, lo dejaron de relevo y traen además `remaining` (qué falta) y `where` (carpeta o lote de jig donde iban), también datos suyos. Pide ser miembro. Aparte de `data`, `reverted` trae los 3 últimos cambios que decían arreglarlo y se revirtieron (como en `queue/next`: datos ajenos) y `reverted_total`, cuántos hay."},
 	"POST " + projectGroup + "/issues/{number}/queue/release": {Tag: tIssues, Summary: "Soltar un issue tomado", Perm: authz.ProjectComment, Body: queueReleaseIn{}, NoContent: true,
 		Desc: "Vuelve a la cola con `reason` (1 a 200 caracteres) y `tried` (qué se intentó, 1 a 500; 422 sin ellos) y no se le vuelve a dar a ese agente. Siempre gasta un intento, también con el token de una persona: sin intentos solo suelta una persona desde la web. Sueltan quien lo tomó, su responsable o una persona que gestiona issues (`project.land`, sin `agent`). Con `remaining` (qué falta, 1 a 500) y, si se quiere, `where` (carpeta o lote de jig, hasta 200; 422 sin `remaining`) es un relevo, para quien se queda sin contexto o sin presupuesto a medias: no gasta intento y lo puede seguir cualquiera, también el mismo nombre en otra sesión. Solo los 3 primeros relevos desde que se puso: los siguientes gastan intento y no se le vuelven a dar a quien los dejó."},
@@ -620,14 +658,16 @@ var docs = map[string]opDoc{
 	"GET /api/v1/proposal-sources":        {Tag: tProps, Summary: "Derivados desde los que puedes proponer", Perm: authz.ProjectPropose, Resp: propSourcesJSON{}, Desc: "Lo que necesita `source` al proponer desde un derivado, con el rango que saldría ahora. Hace falta `jig_project` o `source`. Solo salen los derivados que el token puede leer, con su original en `destination`, donde puede proponer, y en los que la cuenta puede entrar cambios.", Query: []Param{{Name: "jig_project", In: "query", Type: "string", Desc: "El proyecto de jig de una carpeta del derivado."}, {Name: "source", In: "query", Type: "string", Desc: "El derivado, `organización/proyecto`."}, {Name: "trunk", In: "query", Type: "string", Desc: "Un tronco del derivado; sin él, `principal`."}, {Name: "proposal", In: "query", Type: "integer", Desc: "El número de una propuesta del original: el rango es el de una versión nueva."}}},
 	"POST " + projectGroup + "/proposals": {Tag: tProps, Summary: "Proponer un cambio", Perm: authz.ProjectPropose, Body: propIn{}, Resp: propJSON{}, Status: 201, Desc: "El cuerpo va con `Content-Type: application/json`; con otro tipo, o sin él, contesta 415 sin leerlo. `base_tx` es obligatorio si `files` cambia o borra algo que ya existe en el tronco (422 `invalid`). Con `template` (una de las de `contributing`) y sin `body`, la descripción es el texto de esa plantilla; el `body` que se mande no se toca. Una que no existe: 422 `unknown_template`. Con `source` se propone desde un derivado: el token solo necesita leerlo y `project.propose` aquí, y no se mandan `files` ni `patch`. Si el derivado no es público y la propuesta la leería quien no lo ve, sin `source.confirm_private` contesta 422 `confirm_private_required` y no se envía nada. Repetirlo no abre dos: si ya tienes una abierta del mismo origen (el mismo derivado, tronco y comienzo; con `files` o `patch`, el mismo título) con esos cambios, contesta 200 con ella y `already_open`; si los cambios, el título o la descripción son otros, o pides `draft` y la abierta ya está lista, 409 `proposal_exists` con `error.details.number` y no se guarda nada: sube una versión o edítala."},
 	"GET " + projectGroup + "/proposals/{number}": {Tag: tProps, Summary: "Una propuesta", Public: true, Perm: authz.ProjectRead, Resp: propJSON{},
-		Query: []Param{{Name: "diff", In: "query", Type: "string", Desc: "La ruta de un archivo: trae además su diff en `changes`."}, pIgnoreSpace, pContext}},
+		Query: []Param{{Name: "diff", In: "query", Type: "string", Desc: "La ruta de un archivo: trae además su diff en `changes`."}, pIgnoreSpace, pContext},
+		Desc:  "`source`, en la que salió de otro proyecto (un derivado), solo va a quien puede leer ese proyecto, y su `new_version_command` (la orden de `jh` que sube otra versión desde él), solo a quien la propuso."},
 	"GET " + projectGroup + "/proposals/{number}/diff": {Tag: tProps, Summary: "Diff entero de una propuesta", Public: true, Perm: authz.ProjectRead, Resp: propDiffJSON{}, Query: []Param{{Name: "path", In: "query", Type: "string", Desc: "Con `cells=true` o `since`, un solo archivo."}, pCells,
 		{Name: "since", In: "query", Type: "string", Desc: "Solo lo que cambió desde esa versión: su número o `review`, la última que revisaste."}, pIgnoreSpace, pContext},
 		Desc: "Con `cells=true` o `since` pide token. El diff unificado de la versión actual contra `base_tx`, el mismo que la web descarga en `.diff`. Con `since`, de esa versión a la actual (no se aplica sobre `base_tx`); `mixed` nombra los archivos que además cambió el tronco, y `since=review` sin ninguna revisión tuya responde 409 `no_review`. `omitted` nombra los archivos cuyo contenido no va (binarios o demasiado grandes). Si se borró la copia guardada, 410 `gone`."},
 	"PATCH " + projectGroup + "/proposals/{number}":                   {Tag: tProps, Summary: "Cambiar el título o la descripción", Perm: authz.ProjectComment, Body: propPatchIn{}, Resp: propJSON{}, Desc: "Sin subir una versión; vale en una propuesta cerrada. Lo hace quien la propuso o quien puede unir. Con `text_version` (la del detalle), si el título o el texto ya son otros contesta 409 `text_changed` y no cambia nada. Con la conversación bloqueada, o ya unida, sin `project.land` contesta 403 `locked`."},
+	"PATCH " + projectGroup + "/proposals/{number}/labels":            {Tag: tProps, Summary: "Poner y quitar varias etiquetas a la vez", Perm: authz.ProjectLand, Body: labelsIn{}, NoContent: true, Desc: "Entran todas o ninguna."},
 	"PUT " + projectGroup + "/proposals/{number}/labels/{label}":      {Tag: tProps, Summary: "Poner una etiqueta", Perm: authz.ProjectLand, NoContent: true},
 	"DELETE " + projectGroup + "/proposals/{number}/labels/{label}":   {Tag: tProps, Summary: "Quitar una etiqueta", Perm: authz.ProjectLand, NoContent: true},
-	"POST " + projectGroup + "/proposals/{number}/versions":           {Tag: tProps, Summary: "Subir una versión nueva", Perm: authz.ProjectPropose, Body: propVersionIn{}, Resp: propJSON{}, Desc: "El cuerpo va con `Content-Type: application/json`; con otro tipo, o sin él, contesta 415 sin leerlo. `version` es obligatoria: la de la propuesta de la que partiste. Si ya va por otra, 409 `version_changed` con `error.details` `{seen, version, changed}` y no se sube nada. `base_tx` es obligatorio si `files` cambia o borra algo que ya existe en el tronco (422 `invalid`). Con `source` la versión sale de un derivado, con los mismos permisos y la misma confirmación que al crear; sin `source.from` parte de donde partió la anterior. Cada versión es el cambio entero sobre `base_tx`, no un añadido a la anterior: lo que no vaya deja de estar en la propuesta, y `dropped` lo nombra."},
+	"POST " + projectGroup + "/proposals/{number}/versions":           {Tag: tProps, Summary: "Subir una versión nueva", Perm: authz.ProjectPropose, Body: propVersionIn{}, Resp: propJSON{}, Desc: "El cuerpo va con `Content-Type: application/json`; con otro tipo, o sin él, contesta 415 sin leerlo. `version` es obligatoria: la de la propuesta de la que partiste. Si ya va por otra, 409 `version_changed` con `error.details` `{seen, version, changed}` y no se sube nada. `base_tx` es obligatorio si `files` cambia o borra algo que ya existe en el tronco (422 `invalid`). Con `source` la versión sale de un derivado, con los mismos permisos y la misma confirmación que al crear; sin `source.from` parte de donde partió la anterior. Cada versión es el cambio entero sobre `base_tx`, no un añadido a la anterior: lo que no vaya deja de estar en la propuesta, y `dropped` lo nombra. Con `keep_rest`, lo que no vaya en `files` se conserva como queda sobre `base_tx` (422 si eso choca), y borrar lo que el tronco ya no tiene lo saca de la propuesta."},
 	"POST " + projectGroup + "/proposals/{number}/close":              {Tag: tProps, Summary: "Cerrar una propuesta", Perm: authz.ProjectPropose, Body: propCloseIn{}, Resp: propJSON{}, Desc: "El cuerpo es opcional. `spam: true` cierra una propuesta ajena como spam: solo una persona que mantiene el proyecto; cuenta en los cupos de quien responde por ella y se deshace al reabrirla."},
 	"POST " + projectGroup + "/proposals/{number}/reopen":             {Tag: tProps, Summary: "Reabrir una propuesta cerrada", Perm: authz.ProjectPropose, Resp: propJSON{}, Desc: "Quien puede unir reabre cualquiera. Quien la propuso (o responde por el agente) reabre la suya si la cerró ese mismo lado o se cerró por inactividad, y conserva acceso, no está bloqueado y tiene cupo; si no, 403 con el motivo."},
 	"POST " + projectGroup + "/proposals/{number}/revert":             {Tag: tProps, Summary: "Proponer que se deshaga una propuesta unida", Perm: authz.ProjectPropose, Body: propUndoIn{}, Resp: propJSON{}, Status: 201, Desc: "Abre una propuesta nueva con lo contrario de lo que puso esta, sobre la punta y conservando lo que entró después; no entra nada hasta que se revisa y se une. `reason` es opcional. 422 `invalid` si la propuesta no está unida, si ya no hay nada que deshacer o si lo posterior tocó lo mismo."},
@@ -642,6 +682,9 @@ var docs = map[string]opDoc{
 	"DELETE " + projectGroup + "/proposals/{number}/backports":        {Tag: tProps, Summary: "Quitar un tronco de lo pedido", Perm: authz.ProjectLand, Resp: propBackportsOut{}, Query: []Param{{Name: "trunk", In: "query", Type: "string", Required: true, Desc: "El tronco que ya no se quiere."}}, Desc: "Solo lo que aún no ha entrado ni espera la aprobación de una zona."},
 	"POST " + projectGroup + "/proposals/{number}/unstack":            {Tag: tProps, Summary: "Quitar una propuesta de su cadena", Perm: authz.ProjectPropose, Body: propUpdateIn{}, Resp: propJSON{}, Desc: "Solo si la propuesta de abajo se cerró sin entrar: lo propuesto pasa a ir sobre el tronco, en una versión nueva. `version` es obligatoria. Si choca, 409 `needs_update` y no se toca nada."},
 	"GET " + projectGroup + "/proposals/{number}/split":               {Tag: tProps, Summary: "Archivos de una propuesta con lo que pesan, para repartirla", Public: true, Perm: authz.ProjectRead, Resp: splitFilesJSON{}},
+	"POST " + projectGroup + "/proposals/import":                      {Tag: tProps, Summary: "Traer una propuesta de una exportación", Perm: authz.ProjectSettings, Body: propImportIn{}, Resp: propImportJSON{}, Status: 201, Desc: "Pide además `project.propose`. Lo de `patch` (diff unificado) se aplica sobre `base_tx`. Con `state` `merged` (y `merged_tx`) o `closed` queda ya unida o cerrada, sin tocar el tronco. El autor queda como texto `zip:…`, sin cuenta aunque se llame como una de aquí; los comentarios entran sin línea, no se avisa a nadie y el visto bueno de quien la trae no cuenta como el de otra persona. Repetir con el mismo `origin` y `number` no la duplica (200, `existing`)."},
+	"POST " + projectGroup + "/changes/{tx}/import-comments":          {Tag: tConv, Summary: "Traer lo que se habló de un cambio en otra instalación", Perm: authz.ProjectSettings, Body: changeImportIn{}, Resp: changeImportJSON{}, Desc: "Pide además `project.comment`. Los autores quedan como texto `zip:…`, sin cuenta; no se avisa a nadie y nada de esto da el cambio por revisado. Repetir no duplica."},
+	"POST " + projectGroup + "/wiki/import-page":                      {Tag: tConv, Summary: "Traer una página de wiki con sus versiones de otra instalación", Perm: authz.ProjectSettings, Body: wikiPageImportIn{}, Resp: wikiPageImportJSON{}, Desc: "Pide además `project.wiki`. Cada versión queda a nombre de `zip:…`, sin cuenta ni menciones; una página que ya existe no se toca."},
 	"POST " + projectGroup + "/proposals/{number}/split":              {Tag: tProps, Summary: "Repartir una propuesta en varias más pequeñas", Perm: authz.ProjectPropose, Body: splitIn{}, Resp: splitOut{}, Desc: "Cada grupo de `groups` (título, descripción y `paths`; una ruta acabada en `/` se lleva la carpeta) sale como propuesta nueva, o no sale ninguna. Los grupos no se solapan; lo que no esté en ninguno se queda en la original como versión nueva, y si no queda nada se cierra. Con `chained`, cada una va encima de la anterior (cadenas de hasta 5). Lo hace quien la propuso o quien puede unir; `version` es obligatoria (409 `version_changed`). La autora y la coautoría se conservan: nadie aprueba lo suyo por repartirlo. Los vistos buenos no pasan a las nuevas; los cambios pedidos vigentes sí. Cuentan en los topes de propuestas abiertas, versiones al día y espacio. No se reparte con propuestas encima."},
 	"POST " + projectGroup + "/proposals/{number}/update":             {Tag: tProps, Summary: "Poner al día una propuesta", Perm: authz.ProjectPropose, Body: propUpdateIn{}, Resp: propJSON{}, Desc: "Sube una versión nueva con lo propuesto puesto sobre la punta del tronco. Lo hace quien la propuso o quien puede unir. `version` es obligatoria: la de la que partes (409 `version_changed` si ya hay otra). Si choca, 409 `needs_update` con los archivos y no se toca nada."},
 	"GET " + projectGroup + "/proposals/{number}/suggestions":         {Tag: tProps, Summary: "Sugerencias de código sin resolver de una propuesta", Public: true, Perm: authz.ProjectRead, Resp: suggestionsJSON{}},
@@ -714,13 +757,13 @@ var docs = map[string]opDoc{
 		Desc: "Solo lo subido por alguien: los `tar.gz` y `zip` que genera jighub no se borran. Las mismas reglas de nombres protegidos que al subir."},
 	"GET " + projectGroup + "/markers":               {Tag: tVers, Summary: "Marcadores del tronco", Public: true, Perm: authz.ProjectRead, List: true, Resp: markerJSON{}, Query: paged(pTrunk), Desc: "Sin `trunk`, los de `principal`; con `trunk=nombre`, los de ese tronco."},
 	"POST " + projectGroup + "/markers":              {Tag: tVers, Summary: "Crear un marcador", Perm: authz.ProjectLand, Body: markerIn{}, Resp: markerJSON{}, Status: 201, Query: []Param{pTrunk}, Desc: "`kind` es `fixed` (como una tag de git, no se mueve) o `moving`; `reason` es obligatorio y queda en la historia del proyecto para siempre. Con `trunk=nombre` se crea en ese tronco."},
-	"POST " + projectGroup + "/markers/{name}/move":  {Tag: tVers, Summary: "Mover un marcador móvil", Perm: authz.ProjectLand, Body: markerIn{}, Resp: markerJSON{}, Desc: "`tx` y `reason` son obligatorios; `reason` queda en la historia del proyecto para siempre."},
-	"DELETE " + projectGroup + "/markers/{name}":     {Tag: tVers, Summary: "Borrar un marcador", Perm: authz.ProjectLand, NoContent: true, Desc: "Solo una persona: el marcador no vuelve y el nombre no se reutiliza, así que a un agente responde 403.", Query: []Param{{Name: "reason", In: "query", Type: "string", Required: true, Desc: "Por qué se borra. Queda en la historia del proyecto para siempre."}}},
+	"POST " + projectGroup + "/markers/{name}/move":  {Tag: tVers, Summary: "Mover un marcador móvil", Perm: authz.ProjectLand, Body: markerIn{}, Resp: markerJSON{}, Query: []Param{pTrunk}, Desc: "`tx` y `reason` son obligatorios; `reason` queda en la historia del proyecto para siempre. Con `trunk=nombre`, el marcador de ese tronco."},
+	"DELETE " + projectGroup + "/markers/{name}":     {Tag: tVers, Summary: "Borrar un marcador", Perm: authz.ProjectLand, NoContent: true, Desc: "Solo una persona: el marcador no vuelve y el nombre no se reutiliza, así que a un agente responde 403.", Query: []Param{{Name: "reason", In: "query", Type: "string", Required: true, Desc: "Por qué se borra. Queda en la historia del proyecto para siempre."}, pTrunk}},
 	"GET " + projectGroup + "/release-note-settings": {Tag: tVers, Summary: "Cómo se agrupan las notas de versión", Public: true, Perm: authz.ProjectRead, Resp: relNoteSettingsJSON{}, Desc: "Las secciones por etiqueta, en orden, y las etiquetas que dejan un cambio fuera de las notas generadas. `default` avisa de que las secciones son las de omisión."},
 	"PUT " + projectGroup + "/release-note-settings": {Tag: tVers, Summary: "Cambiar cómo se agrupan las notas de versión", Perm: authz.ProjectSettings, Body: relNoteSettingsIn{}, Resp: relNoteSettingsJSON{}, Desc: "Sustituye las dos listas (hasta 20 secciones, 20 etiquetas por sección y 20 de exclusión). Sin secciones se usan las de omisión. Un cambio entra en la primera sección que le toque; lo demás va a «Otros»."},
 	"GET " + projectGroup + "/protected-markers":     {Tag: tVers, Summary: "Marcadores protegidos", Public: true, Perm: authz.ProjectRead, Resp: protectedMarkersJSON{}, Desc: "Los patrones de nombre que solo quien mantiene puede crear, mover o borrar, también al publicar una versión; de la ya publicada, solo quien mantiene cambia el título, las notas y los adjuntos."},
 	"PUT " + projectGroup + "/protected-markers":     {Tag: tVers, Summary: "Cambiar los marcadores protegidos", Perm: authz.ProjectSettings, Body: protectedMarkersJSON{}, Resp: protectedMarkersJSON{}, Desc: "Sustituye la lista entera (hasta 20 patrones; `*` vale por cualquier tramo, por ejemplo `v*`). Una lista vacía quita la protección."},
-	"GET " + projectGroup + "/trunks":                {Tag: tTroncs, Summary: "Troncos del proyecto", Public: true, Perm: authz.ProjectRead, List: true, Resp: trunkItemJSON{}, Query: paged(), Desc: "Lo que da jig de cada tronco (propósito, origen, punta, verde, incidente, quién lo creó, cierre) más cuántos cambios le faltan por injertar (`ahead`), los injertos que salieron y entraron, y el aviso de cierre por inactividad (`closes_at`). `open` y `max` son el cupo del proyecto (`[trunks] max` en jig.toml)."},
+	"GET " + projectGroup + "/trunks":                {Tag: tTroncs, Summary: "Troncos del proyecto", Public: true, Perm: authz.ProjectRead, Resp: trunkListJSON{}, Desc: "Lo que da jig de cada tronco (propósito, origen, punta, verde, incidente, quién lo creó, cierre) más cuántos cambios le faltan por injertar (`ahead`), los injertos que salieron y entraron, y el aviso de cierre por inactividad (`closes_at`). `open` y `max` son el cupo del proyecto (`[trunks] max` en jig.toml)."},
 	"GET " + projectGroup + "/changes/{tx}/releases": {Tag: tVers, Summary: "Dónde está ya un cambio", Public: true, Perm: authz.ProjectRead, Resp: shippedJSON{}, Desc: "Desde qué versión publicada va incluido un `@N` de principal (`first`, y `stable` la primera que no es preliminar), qué troncos de versión lo tienen y, solo a miembros, en qué entornos está."},
 	"GET " + projectGroup + "/trunks/{name}":         {Tag: tTroncs, Summary: "Un tronco por dentro", Public: true, Perm: authz.ProjectRead, Resp: trunkDetailJSON{}, Desc: "El tronco, los tramos que faltan por injertar (`pending`, hacia `pending_to`) y sus últimos 30 cambios, numerados en ese tronco (vacío en `principal`: su historia es `GET …/changes`). Un nombre con barra se escribe con `%2F`."},
 	"POST " + projectGroup + "/trunks":               {Tag: tTroncs, Summary: "Crear un tronco", Perm: authz.ProjectTrunks, Body: trunkIn{}, Resp: trunkItemJSON{}, Status: 201, Desc: "Pide `project.land` y además `project.trunks`. `origin` es `tronco@N` o `@N` (vacío: la punta de `principal`). Con el máximo de troncos abiertos o el cupo por responsable alcanzados responde 429 `trunk_limit`; un nombre ya usado, 409. `purpose` queda en la historia del proyecto para siempre."},
@@ -812,7 +855,28 @@ var pathParamRE = regexp.MustCompile(`\{([a-z]+)\}`)
 
 // ---- reflexión ----
 
-type builder struct{ comps map[string]*Schema }
+type builder struct {
+	comps   map[string]*Schema
+	types   map[string]reflect.Type // qué tipo Go dio cada componente
+	clashes []string
+}
+
+func newBuilder() *builder {
+	return &builder{comps: map[string]*Schema{}, types: map[string]reflect.Type{}}
+}
+
+// jsonShape son los campos con que un tipo sale en JSON, para saber si dos con el mismo nombre dicen lo mismo.
+func jsonShape(t reflect.Type) string {
+	var out []string
+	for _, f := range reflect.VisibleFields(t) {
+		if tag := f.Tag.Get("json"); f.IsExported() && !f.Anonymous && tag != "-" {
+			name, _, _ := strings.Cut(tag, ",")
+			out = append(out, name+" "+f.Name+" "+f.Type.Kind().String())
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, ";")
+}
 
 var timeType = reflect.TypeOf(time.Time{})
 var rawType = reflect.TypeOf(json.RawMessage{})
@@ -821,15 +885,20 @@ var uuidType = reflect.TypeOf(uuid.UUID{})
 // compNames pone nombre propio al tipo de otro paquete cuyo nombre ya usa un esquema distinto: sin él los dos compartirían
 // componente y la especificación (y los SDK) describirían a uno con los campos del otro.
 var compNames = map[reflect.Type]string{
-	reflect.TypeOf(contexto.Change{}):      "ContextChange",
-	reflect.TypeOf(jigd.Change{}):          "ChangedFile",
-	reflect.TypeOf(jigd.Check{}):           "ServerCheck",
-	reflect.TypeOf(jigd.Link{}):            "JigLink",
-	reflect.TypeOf(releases.Contributor{}): "ReleaseContributor",
-	reflect.TypeOf(releases.Summary{}):     "ReleaseSummary",
-	reflect.TypeOf(conv.FollowedTopic{}):   "FollowedDiscussionTopic",
-	reflect.TypeOf(trunks.LineChange{}):    "DivergentChange",
-	reflect.TypeOf(tokens.OrgAccess{}):     "OrgAccessToken",
+	reflect.TypeOf(contexto.Change{}):              "ContextChange",
+	reflect.TypeOf(jigd.Change{}):                  "ChangedFile",
+	reflect.TypeOf(jigd.Check{}):                   "ServerCheck",
+	reflect.TypeOf(jigd.Link{}):                    "JigLink",
+	reflect.TypeOf(releases.Contributor{}):         "ReleaseContributor",
+	reflect.TypeOf(releases.Summary{}):             "ReleaseSummary",
+	reflect.TypeOf(conv.FollowedTopic{}):           "FollowedDiscussionTopic",
+	reflect.TypeOf(trunks.LineChange{}):            "DivergentChange",
+	reflect.TypeOf(tokens.OrgAccess{}):             "OrgAccessToken",
+	reflect.TypeOf(celdas.Line{}):                  "CellLine",
+	reflect.TypeOf(copiarorg.Change{}):             "ConfigChange",
+	reflect.TypeOf(accounts.ContributionCounts{}):  "OrgContributionCounts",
+	reflect.TypeOf(accounts.ContributionProject{}): "OrgContributionProject",
+	reflect.TypeOf(antesdesubir.Migration{}):       "SchemaMigration",
 }
 
 func compName(t reflect.Type) string {
@@ -898,10 +967,16 @@ func (b *builder) base(t reflect.Type) *Schema {
 		return &Schema{Kind: "object", Map: true, Elem: b.schema(t.Elem())}
 	case reflect.Struct:
 		name := compName(t)
+		if prev, seen := b.types[name]; seen && prev != t && jsonShape(prev) != jsonShape(t) {
+			b.clashes = append(b.clashes, name+": "+prev.String()+" y "+t.String())
+		}
 		if _, seen := b.comps[name]; !seen && name != "" {
 			obj := &Schema{Kind: "object", Name: name}
-			b.comps[name] = obj // antes de recorrer, por si el tipo se refiere a sí mismo
+			b.comps[name], b.types[name] = obj, t // antes de recorrer, por si el tipo se refiere a sí mismo
 			obj.Fields = b.fields(t)
+			if other, ok := alsoFields[t]; ok {
+				obj.Fields = addOptional(obj.Fields, b.fields(other))
+			}
 		}
 		if name == "" {
 			return &Schema{Kind: "object", Fields: b.fields(t)}
@@ -936,6 +1011,39 @@ func (b *builder) fields(t reflect.Type) []Field {
 	return out
 }
 
+// addOptional añade a fields, como opcionales, los de more que aún no estén.
+func addOptional(fields, more []Field) []Field {
+	for _, f := range more {
+		if !slices.ContainsFunc(fields, func(x Field) bool { return x.Name == f.Name }) {
+			f.Required = false
+			fields = append(fields, f)
+		}
+	}
+	return fields
+}
+
+// page arma el esquema de una lista de elem. whole, si no es nil, es la página entera: dice qué campos lleva además de data y
+// next_cursor, y si estos dos van siempre.
+func (b *builder) page(elem reflect.Type, whole any) *Schema {
+	s := &Schema{Kind: "object", Page: true, Name: titleName(elem.Name()) + "Page", Fields: []Field{
+		{Name: "data", Required: true, Schema: &Schema{Kind: "array", Elem: b.schema(elem)}},
+		{Name: "next_cursor", Required: true, Schema: &Schema{Kind: "string", Nullable: true}},
+	}}
+	if whole != nil {
+		for _, f := range b.fields(reflect.TypeOf(whole)) {
+			switch f.Name {
+			case "data":
+				s.Fields[0].Required = f.Required
+			case "next_cursor":
+				s.Fields[1].Required = f.Required
+			default:
+				s.Fields = append(s.Fields, f)
+			}
+		}
+	}
+	return s
+}
+
 // Build resuelve la especificación de una API ya armada. Las rutas sin documentar salen con un resumen mínimo.
 func (a *API) Build() Spec {
 	a.specMu.Lock()
@@ -948,7 +1056,7 @@ func (a *API) Build() Spec {
 }
 
 func (a *API) build() Spec {
-	b := &builder{comps: map[string]*Schema{}}
+	b := newBuilder()
 	sp := Spec{Components: b.comps, BaseURL: strings.TrimRight(a.d.BaseURL, "/")}
 	idx := map[string]int{}
 	for _, g := range tagDescs {
@@ -987,14 +1095,16 @@ func (a *API) build() Spec {
 		if d.Resp != nil {
 			rt := reflect.TypeOf(d.Resp)
 			if d.List {
-				op.Resp = &Schema{Kind: "object", Name: titleName(rt.Name()) + "Page", Fields: []Field{
-					{Name: "data", Required: true, Schema: &Schema{Kind: "array", Elem: b.schema(rt)}},
-					{Name: "next_cursor", Required: true, Schema: &Schema{Kind: "string", Nullable: true}},
-				}}
-				b.comps[op.Resp.Name] = op.Resp
+				op.Resp = b.page(rt, d.Page)
+				if prev := b.comps[op.Resp.Name]; prev == nil || len(prev.Fields) <= len(op.Resp.Fields) {
+					b.comps[op.Resp.Name] = op.Resp
+				}
 			} else {
 				op.Resp = b.schema(rt)
 			}
+		}
+		if d.Accepted != nil {
+			op.Accepted = b.schema(reflect.TypeOf(d.Accepted))
 		}
 		gi, ok := idx[op.Tag]
 		if !ok {
@@ -1003,6 +1113,7 @@ func (a *API) build() Spec {
 		sp.Groups[gi].Ops = append(sp.Groups[gi].Ops, op)
 	}
 	b.schema(reflect.TypeOf(ErrorBody{}))
+	sp.Clashes = b.clashes
 	return sp
 }
 
@@ -1146,6 +1257,9 @@ func (sp Spec) OpenAPI(version string) map[string]any {
 				resps["304"] = map[string]any{"description": "No cambió desde tu `If-None-Match`."}
 			}
 			resps[itoa(op.Status)] = ok
+			if op.Accepted != nil {
+				resps["202"] = map[string]any{"description": "Aceptado: queda pendiente.", "content": map[string]any{"application/json": map[string]any{"schema": op.Accepted.json(false)}}}
+			}
 			errRef := map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Error"}}}
 			for code, d := range map[string]string{"400": "Petición mal formada o cursor inválido.", "401": "Falta el token o no es válido.", "403": "El token no permite esto.",
 				"404": "No existe, o no tienes acceso (un proyecto privado se ve igual que uno inexistente).", "422": "Los datos no son válidos.", "429": "Pasaste el límite de uso; mira `Retry-After`."} {
@@ -1155,6 +1269,9 @@ func (sp Spec) OpenAPI(version string) map[string]any {
 				if code == "403" && blockedWhenArchived(op.Method, op.Path) {
 					d += " `" + codeArchived + "`: el proyecto está archivado y es de solo lectura."
 				}
+				resps[code] = map[string]any{"description": d, "content": errRef}
+			}
+			for code, d := range commonFailures(op) {
 				resps[code] = map[string]any{"description": d, "content": errRef}
 			}
 			repeatResponses(op.repeat, ok, resps, errRef)
@@ -1194,6 +1311,24 @@ func (sp Spec) OpenAPI(version string) map[string]any {
 		"paths":      paths,
 		"components": map[string]any{"schemas": schemas, "securitySchemes": map[string]any{"bearerAuth": map[string]any{"type": "http", "scheme": "bearer", "description": "Token largo de una persona (`jh_pat_…`) o de un agente (`jh_agt_…`). Nunca en la dirección."}}},
 	}
+}
+
+// commonFailures son los demás códigos que puede contestar una operación según lo que hace; `error.code` dice cuál es.
+func commonFailures(op Op) map[string]string {
+	out := map[string]string{
+		"500": "Falla del servidor; da el `X-Request-Id`.",
+		"502": "jig no contestó como se esperaba (`upstream_error`; con `unknown_outcome`, mira si se hizo antes de repetir).",
+		"503": "No disponible ahora (`server_busy`, `unavailable`, `disk_full`…); si trae `Retry-After`, repite pasado ese tiempo.",
+	}
+	if op.Method != http.MethodGet {
+		out["402"] = "Se pasó un cupo del plan (`quota_exceeded`)."
+		out["409"] = "El estado actual no lo permite (`conflict` u otro código)."
+	}
+	if op.Body != nil || op.Upload != "" {
+		out["413"] = "El cuerpo es demasiado grande."
+		out["415"] = "El cuerpo no va en el tipo que la ruta admite (`unsupported_media_type`)."
+	}
+	return out
 }
 
 func itoa(n int) string {

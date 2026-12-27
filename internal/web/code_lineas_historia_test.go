@@ -22,6 +22,12 @@ func TestHistoriaDeLineas(t *testing.T) {
 			t.Errorf("%s: %d, quería 404", p, w.Code)
 		}
 	}
+	// «Ver antes»: al archivo justo antes de ese cambio; si no es uno de los que tocaron la línea, la historia.
+	w := e.get(t, "/equipo/jig/historia-lineas/@3/a.go?l=3&antes=3")
+	if to := w.Header().Get("Location"); w.Code != http.StatusSeeOther || !strings.HasPrefix(to, "/equipo/jig/archivo/@2/") || !strings.Contains(to, "#L") {
+		t.Errorf("antes de @3: %d %q", w.Code, to)
+	}
+	expect(t, e.get(t, "/equipo/jig/historia-lineas/@3/a.go?l=3&antes=99"), http.StatusOK, "A llama a x")
 	// Desde el archivo se llega con las líneas elegidas.
 	expect(t, e.get(t, "/equipo/jig/archivo/@3/a.go"), http.StatusOK, `data-historia-lineas="/equipo/jig/historia-lineas/@3/a.go"`)
 }

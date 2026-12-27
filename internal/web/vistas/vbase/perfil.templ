@@ -27,7 +27,10 @@ templ ProfileActions(vm PublicProfileVM) {
 	if vm.FollowsMe {
 		<p class="mut">{ textos.ComunidadGentePerfilTeSigue.T(ctx) }</p>
 	}
-	if vm.EditHref != "" || vm.CanFollow || vm.Sponsor != nil {
+	if vm.FollowUnread || vm.BlockUnread {
+		@ui.Flash("aviso", textos.ErroresQRelacionSinLeer.T(ctx))
+	}
+	if vm.EditHref != "" || vm.CanFollow || vm.CanBlock || vm.Sponsor != nil {
 		<div class="perfil-acciones">
 			if vm.EditHref != "" {
 				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGentePerfilEditar.T(ctx), Href: vm.EditHref, Icon: "pencil"})
@@ -55,14 +58,16 @@ templ ProfileActions(vm PublicProfileVM) {
 					</summary>
 					<div class="menu-mas-cuerpo">
 						<a href={ templ.SafeURL("/u/" + vm.Who.Handle + "/reportar") }>{ textos.ComunidadGenteReportarCuenta.T(ctx) }</a>
-						<form method="post" action={ templ.SafeURL("/u/" + vm.Who.Handle + "/bloquear") }>
-							if vm.BlockedByMe {
-								<input type="hidden" name="accion" value="quitar"/>
-								<button type="submit" class="btn-texto">{ textos.ComunidadGenteDesbloquear.T(ctx) }</button>
-							} else {
-								<button type="submit" class="btn-texto btn-texto-peligro">{ textos.ComunidadGenteBloquear.T(ctx) }</button>
-							}
-						</form>
+						if !vm.BlockUnread {
+							<form method="post" action={ templ.SafeURL("/u/" + vm.Who.Handle + "/bloquear") }>
+								if vm.BlockedByMe {
+									<input type="hidden" name="accion" value="quitar"/>
+									<button type="submit" class="btn-texto">{ textos.ComunidadGenteDesbloquear.T(ctx) }</button>
+								} else {
+									<button type="submit" class="btn-texto btn-texto-peligro">{ textos.ComunidadGenteBloquear.T(ctx) }</button>
+								}
+							</form>
+						}
 					</div>
 				</details>
 			}

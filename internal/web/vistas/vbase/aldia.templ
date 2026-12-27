@@ -45,7 +45,7 @@ templ PullPlanView(vm PullVM) {
 	if len(vm.Pull.Clashes) > 0 {
 		<section class="seccion" aria-labelledby="tr-ch">
 			<h2 id="tr-ch">{ textos.ProyectoVariosChocaEn.T(ctx, len(vm.Pull.Clashes)) }</h2>
-			@ui.Flash("aviso", textos.ProyectoVariosNoEntraNada.T(ctx)+proposals.PullResolve(vm.Pull.To))
+			@ui.Flash("aviso", textos.ProyectoVariosNoEntraNada.T(ctx)+proposals.PullResolveIn(ctx, vm.Pull.To))
 			<ul class="traer-lista">
 				for _, p := range vm.Pull.Clashes {
 					<li class="mono">{ p }</li>
@@ -62,6 +62,7 @@ templ PullPlanView(vm PullVM) {
 					<span>
 						@Autolinked(c.Motive, vm.MotiveRefs)
 					</span>
+					@ProcedenciaDe(vm.OriginHref, vm.De[c.Tx])
 					if who := vm.Signed[c.Tx]; who != "" {
 						<span class="mut">{ who }</span>
 					}

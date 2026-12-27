@@ -37,10 +37,11 @@ func LoadMasterKey(fromEnv, dir string) ([]byte, error) {
 		return k, nil
 	}
 	path := filepath.Join(dir, "secret.key")
-	if b, err := os.ReadFile(path); err == nil {
+	b, leer := os.ReadFile(path)
+	if leer == nil {
 		k, err := base64.StdEncoding.DecodeString(string(b))
 		if err != nil || len(k) != 32 {
-			return nil, fmt.Errorf("%s está dañado: bórralo para generar uno nuevo (rotará las claves de firma)", path) // idioma: no: arranque, para quien opera
+			return nil, fmt.Errorf("%s está dañado: repón el de un respaldo (docs/DESPLIEGUE.md, «Se perdió la clave de cifrado»)", path) // idioma: no: arranque, para quien opera
 		}
 		return k, nil
 	}
@@ -49,16 +50,20 @@ func LoadMasterKey(fromEnv, dir string) ([]byte, error) {
 		return nil, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("no se puede crear la carpeta de datos (JIGHUB_DATA_DIR): da permiso al usuario con el que corre jighub o pon otra: %w", err) // idioma: no: arranque, para quien opera
 	}
 	if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(k)), 0o600); err != nil {
-		return nil, fmt.Errorf("no pude guardar %s: %w", path, err) // idioma: no: arranque, para quien opera
+		if !errors.Is(leer, os.ErrNotExist) { // el archivo está y este usuario no lo puede leer
+			return nil, fmt.Errorf("no se puede leer la clave de la carpeta de datos (JIGHUB_DATA_DIR): da permiso de lectura al usuario con el que corre jighub: %w", leer) // idioma: no: arranque, para quien opera
+		}
+		return nil, fmt.Errorf("no pude guardar %s: da permiso de escritura en la carpeta de datos (JIGHUB_DATA_DIR) al usuario con el que corre jighub: %w", path, err) // idioma: no: arranque, para quien opera
 	}
 	return k, nil
 }
 
 // ErrSinClave dice que no hay clave maestra donde se la espera.
-var ErrSinClave = errors.New("falta la clave de cifrado: no hay JIGHUB_SECRET_KEY ni el archivo secret.key en la carpeta de datos") // idioma: no: arranque, para quien opera
+var ErrSinClave = errors.New("falta la clave de cifrado: no hay JIGHUB_SECRET_KEY ni el archivo secret.key en la carpeta de datos. " + //
+	"Pon la JIGHUB_SECRET_KEY de «jighub serve», o ejecuta la orden con su mismo usuario y JIGHUB_DATA_DIR") // idioma: no: arranque, para quien opera
 
 // LoadExistingMasterKey es LoadMasterKey sin generar nada: para cuando ya hay datos que una clave nueva no abriría.
 func LoadExistingMasterKey(fromEnv, dir string) ([]byte, error) {

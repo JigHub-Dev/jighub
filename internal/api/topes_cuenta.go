@@ -37,7 +37,7 @@ func (a *API) registerAccountLimits() {
 }
 
 // accountLimitsOperator pasa a quien administra la instalación; con false ya respondió.
-func (a *API) accountLimitsOperator(w http.ResponseWriter, r *http.Request, c caller, write bool) bool {
+func (a *API) accountLimitsOperator(w http.ResponseWriter, r *http.Request, c caller) bool {
 	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "account-limits")
 		return false
@@ -67,13 +67,13 @@ func (a *API) accountLimitsView(w http.ResponseWriter, r *http.Request, c caller
 }
 
 func (a *API) accountLimitsGet(w http.ResponseWriter, r *http.Request, c caller) {
-	if a.accountLimitsOperator(w, r, c, false) {
+	if a.accountLimitsOperator(w, r, c) {
 		a.accountLimitsView(w, r, c)
 	}
 }
 
 func (a *API) accountLimitReset(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.accountLimitsOperator(w, r, c, true) {
+	if !a.accountLimitsOperator(w, r, c) {
 		return
 	}
 	who := accounts.Caller{Actor: c.actor, IP: c.ip}

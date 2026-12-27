@@ -1,6 +1,7 @@
 // Package intentos reúne «qué se intentó y no funcionó»: los cambios revertidos, los que el verificador señala sin
-// revertirlos y las propuestas que se cerraron sin unir, por archivo o por tema, con su motivo y lo que entró después. Solo
-// lee. Todo lo escrito por alguien sale por las consultas tapadas (internal/tapado).
+// revertirlos, las propuestas que se cerraron sin unir y los issues de la cola que alguien devolvió sin terminar, por
+// archivo o por tema, con su motivo y lo que entró después. Solo lee. Todo lo escrito por alguien sale por las consultas
+// tapadas (internal/tapado).
 package intentos
 
 import (
@@ -30,6 +31,7 @@ const (
 	Revertido = "revertido"
 	Retenido  = "retenido"
 	Rechazado = "rechazado"
+	Soltado   = "soltado"
 
 	defaultLimit = 20
 	maxLimit     = 40
@@ -57,7 +59,7 @@ type Fuente struct {
 var _ fuentes.Intentos = Fuente{}
 
 // En da los intentos de c, lo más nuevo primero. A quien no lee el proyecto no le da nada. Sin Paths ni Tema, los últimos de
-// todo el proyecto.
+// todo el proyecto. Lo soltado de la cola no tiene archivos (con Paths no sale) y es de los miembros, como la cola.
 func (f Fuente) En(ctx context.Context, c fuentes.ConsultaIntentos) ([]fuentes.Intento, error) {
 	if !f.Authz.Can(ctx, c.Viewer, authz.ProjectRead, authz.ProjectRes(c.Project)) {
 		return nil, nil
@@ -67,7 +69,7 @@ func (f Fuente) En(ctx context.Context, c fuentes.ConsultaIntentos) ([]fuentes.I
 		limit = defaultLimit
 	}
 	limit = min(limit, maxLimit)
-	words := strings.Fields(strings.ToLower(c.Tema))
+	words := strings.Fields(fold(c.Tema))
 	org, err := f.Q.GetOrg(ctx, c.Project.OrgID)
 	if err != nil {
 		return nil, fmt.Errorf("organización del proyecto: %w", err)
@@ -90,14 +92,18 @@ func (f Fuente) En(ctx context.Context, c fuentes.ConsultaIntentos) ([]fuentes.I
 	if err != nil {
 		return nil, err
 	}
-	list = append(append(list, rejected...), held...)
+	released, err := f.released(ctx, c, base, words, limit)
+	if err != nil {
+		return nil, err
+	}
+	list = append(append(append(list, rejected...), held...), released...)
 
 	// Las consultas ya tapan; se repite sobre lo compuesto, antes de buscar el tema, para no depender de quién dio el Querier:
 	// buscar en lo que está sin tapar diría si una clave está.
 	for i := range list {
 		it := &list[i]
 		it.Titulo, it.Motivo = tapado.Para(ctx, c.Project.ID, it.Titulo), tapado.Para(ctx, c.Project.ID, it.Motivo)
-		it.about = strings.ToLower(tapado.Para(ctx, c.Project.ID, it.about))
+		it.about = fold(tapado.Para(ctx, c.Project.ID, it.about+"\n"+strings.Join(it.Paths, "\n")))
 	}
 	list = slices.DeleteFunc(list, func(i found) bool {
 		return slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(i.about, w) })
@@ -138,7 +144,7 @@ func (f Fuente) reverted(ctx context.Context, project uuid.UUID, base string, pa
 	}
 	out := make([]found, 0, len(rows))
 	for _, r := range rows {
-		reason := textos.IntentosRevertido.T(ctx, "@"+strconv.FormatInt(r.BackTx, 10), r.BackAgent, line(r.BackMotive))
+		reason := textos.IntentosRevertido.T(ctx, "@"+strconv.FormatInt(r.BackTx, 10), r.BackAgent, sentence(why(r.BackMotive, r.Tx)))
 		title := line(r.Motive)
 		if title == "" {
 			title = line(r.Task)
@@ -172,8 +178,19 @@ func (f Fuente) rejected(ctx context.Context, project uuid.UUID, base string, pa
 	}
 	said, bodies := map[uuid.UUID][]string{}, map[uuid.UUID]string{}
 	for _, o := range objections {
-		said[o.ProposalID] = append(said[o.ProposalID], textos.IntentosPideCambios.T(ctx, o.Handle, line(o.Body)))
+		said[o.ProposalID] = append(said[o.ProposalID], textos.IntentosPideCambios.T(ctx, o.Handle, sentence(line(o.Body))))
 		bodies[o.ProposalID] += "\n" + o.Body
+	}
+	written, err := f.Q.AttemptWords(ctx, store.AttemptWordsParams{ProjectID: project, Proposals: ids})
+	if err != nil {
+		return nil, fmt.Errorf("lo escrito en las propuestas: %w", err)
+	}
+	closing := map[uuid.UUID]string{}
+	for _, w := range written {
+		bodies[w.ProposalID] += "\n" + w.Body
+		if w.Role == "comment" {
+			closing[w.ProposalID] = textos.IntentosDijo.T(ctx, w.ClosedBy, sentence(line(w.Body)))
+		}
 	}
 	next, err := f.Q.AttemptLandsSince(ctx, store.AttemptLandsSinceParams{ProjectID: project, Proposals: ids, Closed: closed, Bases: bases})
 	if err != nil {
@@ -196,6 +213,9 @@ func (f Fuente) rejected(ctx context.Context, project uuid.UUID, base string, pa
 				reason = textos.IntentosRetirada.T(ctx)
 			}
 		}
+		if last := closing[r.ID]; last != "" {
+			reason += " " + last
+		}
 		if objected := said[r.ID]; len(objected) > 0 {
 			reason += " " + strings.Join(objected, " ")
 		}
@@ -203,6 +223,38 @@ func (f Fuente) rejected(ctx context.Context, project uuid.UUID, base string, pa
 		out = append(out, found{about: r.Title + bodies[r.ID], Intento: fuentes.Intento{
 			Clase: Rechazado, Ref: "#" + number, Titulo: line(r.Title), Motivo: then(ctx, reason, after[r.ID]),
 			Autor: r.AuthorName, Fecha: r.ClosedAt.Time, Paths: r.Paths, URL: base + "/propuestas/" + number,
+		}})
+	}
+	return out, nil
+}
+
+// released son los issues de la cola que alguien devolvió sin terminar. Es texto de quien los tuvo y solo lo ven los
+// miembros, igual que la cola.
+func (f Fuente) released(ctx context.Context, c fuentes.ConsultaIntentos, base string, words []string, limit int) ([]found, error) {
+	if len(c.Paths) > 0 || !f.Authz.Member(ctx, c.Viewer, authz.ProjectRes(c.Project)) {
+		return nil, nil
+	}
+	rows, err := f.Q.AttemptReleased(ctx, store.AttemptReleasedParams{ProjectID: c.Project.ID, Words: words, MaxRows: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("issues soltados: %w", err)
+	}
+	out := make([]found, 0, len(rows))
+	for _, r := range rows {
+		head := textos.IntentosSoltada
+		switch r.Outcome {
+		case issues.AttemptRemoved:
+			head = textos.IntentosQuitada
+		case issues.AttemptExpired:
+			head = textos.IntentosCaducada
+		}
+		reason := head.T(ctx, sentence(line(r.Tried)))
+		if r.Why != "" {
+			reason += " " + textos.IntentosPorQue.T(ctx, sentence(line(r.Why)))
+		}
+		number := strconv.Itoa(int(r.Number))
+		out = append(out, found{about: r.Title + "\n" + r.Tried + "\n" + r.Why, Intento: fuentes.Intento{
+			Clase: Soltado, Ref: "#" + number, Titulo: line(r.Title), Motivo: reason,
+			Autor: r.Agent, Fecha: r.EndedAt.Time, URL: base + "/issues/" + number,
 		}})
 	}
 	return out, nil
@@ -294,6 +346,34 @@ func then(ctx context.Context, reason string, after []string) string {
 		return reason
 	}
 	return reason + " " + textos.IntentosDespues.T(ctx, strings.Join(after, " · "))
+}
+
+var accents = strings.NewReplacer("á", "a", "à", "a", "ä", "a", "â", "a", "é", "e", "è", "e", "ë", "e", "ê", "e", "í", "i", "ì", "i",
+	"ï", "i", "î", "i", "ó", "o", "ò", "o", "ö", "o", "ô", "o", "ú", "u", "ù", "u", "ü", "u", "û", "u", "ñ", "n")
+
+// fold deja un texto como se compara con el tema: en minúsculas y sin tildes. Las consultas hacen lo mismo con translate.
+func fold(s string) string { return accents.Replace(strings.ToLower(s)) }
+
+// why es el motivo de una reversión sin lo que jig le pone alrededor y ya se dice: «(revierte @N)» en las pedidas a mano y
+// «revertido: … (@N: motivo)» en las del verificador.
+func why(motive string, tx int64) string {
+	s := line(motive)
+	at := "@" + strconv.FormatInt(tx, 10)
+	s = strings.TrimSuffix(s, " (revierte "+at+")")
+	if rest, found := strings.CutPrefix(s, "revertido: "); found {
+		if i := strings.LastIndex(rest, " ("+at+": "); i > 0 && strings.HasSuffix(rest, ")") {
+			return rest[:i]
+		}
+	}
+	return s
+}
+
+// sentence cierra con un punto lo que alguien escribió sin él, para que no se pegue con lo que va detrás.
+func sentence(s string) string {
+	if s == "" || strings.HasSuffix(s, "…") || strings.ContainsRune(".!?:;", rune(s[len(s)-1])) {
+		return s
+	}
+	return s + "."
 }
 
 // line deja en una línea y sin marcado lo que escribió alguien.

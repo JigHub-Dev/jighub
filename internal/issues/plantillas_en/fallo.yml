@@ -1,0 +1,43 @@
+name: Something doesn’t work
+about: Say what you did, what you expected and what happened.
+kind: issue
+type: Error
+labels:
+  - bug
+body:
+  - type: markdown
+    value: The more precise your steps are, the sooner a person or an agent can fix it.
+  - type: textarea
+    id: que-paso
+    label: What happened
+    description: What you see, with the error message if there is one.
+    required: true
+  - type: textarea
+    id: esperaba
+    label: What you expected to happen
+    required: true
+  - type: textarea
+    id: reproducir
+    label: How to reproduce it
+    description: The steps, one per line.
+    placeholder: |
+      1. I open a change with three files
+      2. I press “Approve”
+      3. ...
+  - type: input
+    id: version
+    label: Version
+    description: The trunk change where you saw it, for example @81.
+    placeholder: "@81"
+  - type: dropdown
+    id: gravedad
+    label: How much it gets in the way
+    options:
+      - It blocks me
+      - There is a workaround
+      - It’s a small detail
+  - type: checkboxes
+    id: comprobado
+    label: Before you send it
+    options:
+      - I searched for the same issue and didn’t find it

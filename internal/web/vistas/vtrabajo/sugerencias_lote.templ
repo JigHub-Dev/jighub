@@ -37,6 +37,7 @@ templ SuggestionsPage(vm SuggestionsVM) {
 				<p class="ed-vacio">{ textos.IssuesISugNinguna.T(ctx) }</p>
 			} else {
 				<form method="post" action={ templ.SafeURL(vm.Action) }>
+					<button type="submit" disabled hidden></button>
 					if vm.Version > 0 {
 						<input type="hidden" name="version" value={ strconv.Itoa(vm.Version) }/>
 					}

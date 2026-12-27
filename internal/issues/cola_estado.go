@@ -13,6 +13,7 @@ import (
 	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // El estado de trabajo de un issue tomado (docs/diseno/COLA-DE-AGENTES.md): soltar exige que el agente llegue vivo hasta ahí.
@@ -136,8 +137,13 @@ func (s *Service) keepState(ctx context.Context, q *store.Queries, p conv.Projec
 
 // SavedText es el estado guardado tal como se le devuelve a quien lo tiene, entre marcas; "" si no hay.
 func SavedText(done, remaining, where string) string {
+	return SavedTextIn(textos.IssuesEEspanol(), done, remaining, where)
+}
+
+// SavedTextIn es SavedText en el idioma de ctx.
+func SavedTextIn(ctx context.Context, done, remaining, where string) string {
 	var b strings.Builder
-	for _, l := range [][2]string{{"Hiciste", done}, {"Falta", remaining}, {"Ibas en", where}} {
+	for _, l := range [][2]string{{textos.EncargoHiciste.T(ctx), done}, {textos.EncargoFaltaRotulo.T(ctx), remaining}, {textos.EncargoIbas.T(ctx), where}} {
 		if l[1] != "" {
 			b.WriteString(l[0] + ": " + claves.Redact(l[1]) + "\n") // lo guardado antes de tapar al escribir se tapa aquí
 		}
@@ -145,5 +151,5 @@ func SavedText(done, remaining, where string) string {
 	if b.Len() == 0 {
 		return ""
 	}
-	return "Tu estado guardado en este issue:\n\n" + Envelope(b.String())
+	return textos.EncargoEstado.T(ctx) + "\n\n" + EnvelopeIn(ctx, b.String())
 }

@@ -839,6 +839,9 @@ func (s *Service) FinishEmailAccount(ctx context.Context, ceremony uuid.UUID, r 
 		if err := setProvenEmail(ctx, q, &user, email); err != nil {
 			return err
 		}
+		if err := recordarIdioma(ctx, q, &user); err != nil {
+			return err
+		}
 		if err := q.AddCredential(ctx, store.AddCredentialParams{CredentialID: cred.ID, UserID: user.ID, Name: "Primera passkey", Credential: credJSON}); err != nil {
 			return err
 		}

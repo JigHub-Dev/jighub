@@ -162,8 +162,8 @@ type Version struct {
 // el before de la tanda siguiente, 0 si no hay más.
 func (s *Service) History(ctx context.Context, p store.Project, who Who, slug string, before int32) (page Page, out []Version, next int32, err error) {
 	page, moved, err := s.Get(ctx, p, who, slug)
-	if err == nil && moved != "" {
-		err = ErrNotFound
+	if err == nil && moved != "" { // un enlace a la historia con el nombre de antes sigue llevando a ella
+		page, _, err = s.Get(ctx, p, who, moved)
 	}
 	if err != nil {
 		return page, nil, 0, err
@@ -205,6 +205,11 @@ func (s *Service) Version(ctx context.Context, p store.Project, who Who, slug st
 		return Page{}, v, err
 	}
 	row, c, hidden, err := s.open(ctx, p, who, slug)
+	if errors.Is(err, ErrNotFound) { // como History: la dirección de antes vale
+		if to, aerr := s.q.GetWikiAlias(ctx, store.GetWikiAliasParams{ProjectID: p.ID, Slug: slug}); aerr == nil {
+			row, c, hidden, err = s.open(ctx, p, who, to)
+		}
+	}
 	if err != nil {
 		return Page{}, v, err
 	}

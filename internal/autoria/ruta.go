@@ -4,7 +4,9 @@ package autoria
 // (docs/diseno/QUIEN-HA-TRABAJADO.md). Sale del índice de rutas del tronco principal.
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +25,7 @@ type PathAuthor struct {
 	Changes        int
 	LastTx, Looked int64 // Looked: cambios mirados entre todos
 	LastAt         time.Time
+	Path           string // solo trabajó con un nombre anterior del archivo: aquel; si no, vacío
 }
 
 type querier interface {
@@ -52,6 +55,27 @@ func PathAuthors(ctx context.Context, db querier, project uuid.UUID, rel string,
 		err := row.Scan(&a.Agent, &a.Human, &a.Changes, &a.LastTx, &a.Looked, &a.LastAt)
 		return a, err
 	})
+}
+
+// MergeAuthors suma a list quienes trabajaron en el archivo cuando se llamaba path, y deja los MaxPathAuthors con más cambios.
+func MergeAuthors(list, before []PathAuthor, path string) []PathAuthor {
+	for _, b := range before {
+		i := slices.IndexFunc(list, func(a PathAuthor) bool { return a.Agent == b.Agent && a.Human == b.Human })
+		if i < 0 {
+			b.Path = path
+			list = append(list, b)
+			continue
+		}
+		list[i].Changes += b.Changes
+		list[i].LastTx = max(list[i].LastTx, b.LastTx)
+		if b.LastAt.After(list[i].LastAt) {
+			list[i].LastAt = b.LastAt
+		}
+	}
+	slices.SortStableFunc(list, func(a, b PathAuthor) int {
+		return cmp.Or(cmp.Compare(b.Changes, a.Changes), cmp.Compare(b.LastTx, a.LastTx))
+	})
+	return list[:min(len(list), MaxPathAuthors)]
 }
 
 // MaxRecentChanges son los cambios que se dan como «lo que entró hace poco» en una ruta.

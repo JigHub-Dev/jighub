@@ -158,7 +158,7 @@ func (p *peticion) pintarEnjambre(x vistaEnjambre) {
 	proyecto := linea(p.args[0])
 	p.di("%s  @%d, %s. Agentes trabajando: %d.", proyecto, x.Tip, fraseDelTronco(x.Status, x.Verification), x.Agents)
 	if x.Halted {
-		p.di("%s", partes("Enjambre parado: los agentes no entran cambios ni toman tareas", linea(x.HaltReason)))
+		p.di("%s", partes(p.tr("Enjambre parado: los agentes no entran cambios ni toman tareas"), linea(x.HaltReason)))
 	}
 	lista := func(titulo string, cosas []cosaEnjambre) {
 		if len(cosas) == 0 {
@@ -177,7 +177,7 @@ func (p *peticion) pintarEnjambre(x vistaEnjambre) {
 		}
 	}
 	lista("Atascado", x.Stuck)
-	lista("Espera a una persona", x.NeedsPerson)
+	lista(p.tr("Espera a una persona"), x.NeedsPerson)
 	var ocupadas []carpetaEnjambre
 	for _, f := range x.Folders {
 		if f.State == "busy" {
@@ -195,7 +195,7 @@ func (p *peticion) pintarEnjambre(x vistaEnjambre) {
 		marca := ""
 		switch {
 		case f.NoSignal:
-			marca = "sin latido"
+			marca = p.tr("sin latido")
 		case f.Stalled:
 			marca = "parado"
 		}
@@ -282,9 +282,9 @@ func (p *peticion) pintarColaDeTareas(cola []colaFila) {
 		}
 	}
 	grupo("Tomadas", tomadas)
-	grupo("En espera", espera)
-	grupo("Sin agente que pueda", sinAgente)
-	grupo("Por choque", choque)
+	grupo(p.tr("En espera"), espera)
+	grupo(p.tr("Sin agente que pueda"), sinAgente)
+	grupo(p.tr("Por choque"), choque)
 }
 
 // pintarOrdenesDePersona son las órdenes para actuar que no van pegadas a una cosa de las listas. Las preguntas se contestan

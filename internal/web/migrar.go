@@ -19,7 +19,7 @@ import (
 )
 
 // «Migrar desde GitHub» (docs/MIGRACION.md): una sola pantalla que trae a un proyecto que ya está en jighub sus etiquetas, hitos,
-// issues, versiones y pull requests cerrados. El código se sube aparte (subir_repo.go). El trabajo está en internal/migrate; aquí solo están el formulario y el progreso en vivo. Las rutas son genéricas
+// issues, versiones y pull requests. El código se sube aparte (subir_repo.go). El trabajo está en internal/migrate; aquí solo están el formulario y el progreso en vivo. Las rutas son genéricas
 // por origen (`/migrar/{origen}`): un origen nuevo que se registre en internal/migrate ya tiene su pantalla.
 
 // SetMigrations conecta el servicio de migraciones.
@@ -27,7 +27,7 @@ func (s *Server) SetMigrations(m *migrate.Service) { s.mig = m }
 
 // NewMigrations arma el servicio de migraciones con los servicios que ya tiene el servidor. Enqueue lo conecta quien crea la cola.
 func (s *Server) NewMigrations(q *store.Queries, master []byte) *migrate.Service {
-	return &migrate.Service{Pool: s.pool, Q: q, Authz: s.authz, Labels: s.labels, Issues: s.issues, Releases: s.rels, Wiki: s.wiki,
+	return &migrate.Service{Pool: s.pool, Q: q, Authz: s.authz, Labels: s.labels, Issues: s.issues, Proposals: s.props, Releases: s.rels, Wiki: s.wiki,
 		IssueMgr: s.importManager(), Mirror: s.jd, MasterKey: master, Policy: s.onboardingPolicy(), BaseURL: s.cfg.BaseURL}
 }
 
@@ -206,7 +206,9 @@ func (s *Server) migrationVM(ctx context.Context, w http.ResponseWriter, r *http
 	if err != nil {
 		return vcodigo.MigrationVM{}, err
 	}
-	m.Detail, m.Error = motivo.LimpioEn(ctx, m.Detail), motivo.LimpioEn(ctx, m.Error) // lo guardado antes tampoco sale crudo
+	// Lo que la migración deja escrito se guarda en español: se pinta en el idioma de quien mira. Lo guardado antes tampoco sale crudo.
+	said := func(stored string) string { return textos.EntregaEGuardado(ctx, motivo.LimpioEn(ctx, stored)) }
+	m.Detail, m.Error = said(m.Detail), said(m.Error)
 	vm := vcodigo.MigrationVM{M: m, Label: originLabel(ctx, m.Provider), Source: m.Source, Live: migrate.Live(m.State), Panel: panel,
 		Href: "/migraciones/" + m.ID.String(), PollHref: "/migraciones/" + m.ID.String() + "/estado"}
 	if vm.Label == "" {
@@ -214,7 +216,7 @@ func (s *Server) migrationVM(ctx context.Context, w http.ResponseWriter, r *http
 	}
 	done := 0
 	for _, st := range v.Steps {
-		ms := vcodigo.MigStep{Piece: st.Piece, Title: st.Title, State: stepState(st.State), Detail: st.Detail, Error: st.Error, Notes: v.NoteCount[st.Piece], Counts: stepCounts(ctx, st.MigrationStep)}
+		ms := vcodigo.MigStep{Piece: st.Piece, Title: st.Title, State: stepState(st.State), Detail: textos.EntregaEGuardado(ctx, st.Detail), Error: textos.EntregaEGuardado(ctx, st.Error), Notes: v.NoteCount[st.Piece], Counts: stepCounts(ctx, st.MigrationStep)}
 		if st.State == migrate.StepDone || st.State == migrate.StepSkipped {
 			done++
 			if ms.Detail != "" {
@@ -234,10 +236,10 @@ func (s *Server) migrationVM(ctx context.Context, w http.ResponseWriter, r *http
 		vm.Percent = 100
 	}
 	for _, n := range v.Notes {
-		vm.Notes = append(vm.Notes, vcodigo.MigNote{Piece: n.Piece, PieceTitle: migrate.PieceTitleForIn(ctx, m.Provider, n.Piece), Ref: n.Ref, Message: n.Message, Body: n.Body, URL: n.Url})
+		vm.Notes = append(vm.Notes, vcodigo.MigNote{Piece: n.Piece, PieceTitle: migrate.PieceTitleForIn(ctx, m.Provider, n.Piece), Ref: n.Ref, Message: textos.EntregaEGuardado(ctx, n.Message), Body: n.Body, URL: n.Url})
 	}
 	for _, l := range v.Log {
-		vm.Log = append(vm.Log, vcodigo.MigLine{At: l.At, Text: motivo.LimpioEn(ctx, l.Text)})
+		vm.Log = append(vm.Log, vcodigo.MigLine{At: l.At, Text: said(l.Text)})
 	}
 	pending, ok, err := s.mig.StillAtOrigin(ctx, authz.ActorOf(u), m)
 	if err != nil {
@@ -246,6 +248,13 @@ func (s *Server) migrationVM(ctx context.Context, w http.ResponseWriter, r *http
 	if ok {
 		pending = pending.In(ctx)
 		vm.Pending = &pending
+	}
+	left, ok, err := s.mig.LeftOut(ctx, authz.ActorOf(u), m)
+	if err != nil {
+		return vcodigo.MigrationVM{}, err
+	}
+	if ok {
+		vm.LeftOut = &left
 	}
 	vm.CanCancel = vm.Live
 	vm.CanResume = m.State == migrate.StFailed && !s.mig.Off

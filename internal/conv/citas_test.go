@@ -125,6 +125,35 @@ func TestTopeDeCitasPorHora(t *testing.T) {
 	}
 }
 
+// La cita escrita en una descripción no se presenta como hecha «en un comentario»: la página la distingue.
+func TestCitaDiceSiVieneDeUnaDescripcion(t *testing.T) {
+	e := setup(t)
+	all := conv.WithReadable(context.Background(), readsAll)
+	ana := conv.User(e.ana.ID, "ana")
+	sub := conv.Subject{Project: e.proj, Kind: "land", Key: "3"}
+	if err := e.svc.SetDescription(all, sub, ana, "arregla acuario@1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.AddComment(all, sub, ana, conv.CommentInput{Body: "mira acuario@2"}); err != nil {
+		t.Fatal(err)
+	}
+	for key, description := range map[string]bool{"1": true, "2": false} {
+		cv, err := e.svc.LoadPage(all, e.acuario(t, key), conv.Viewer{}, conv.PageRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		whole, err := e.svc.Load(all, e.acuario(t, key), conv.Viewer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entries := range [][]conv.Entry{cv.Entries, whole.Entries} {
+			if len(entries) != 1 || entries[0].Back == nil || entries[0].Back.InDescription != description || !entries[0].Back.FromComment {
+				t.Fatalf("cita en acuario@%s: %+v", key, entries)
+			}
+		}
+	}
+}
+
 // `otra-org/proyecto@N` cita entre organizaciones: se ve al otro lado, con la organización en el nombre, y solo si se lee.
 func TestCitaEntreOrganizaciones(t *testing.T) {
 	e := setup(t)

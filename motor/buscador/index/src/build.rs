@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BinaryHeap};
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Write};
+use std::ops::Range;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,11 +12,12 @@ use std::sync::{Condvar, Mutex};
 
 use anyhow::{Result, anyhow, ensure};
 use find_grams::{Gram, Scratch, doc_grams};
-use find_source::{Hash, Source};
+use find_source::{Hash, LARGEST, Source, is_text};
 
 use crate::codec::{Run, damaged, get_runs, push_run, put, put_runs};
 use crate::definitions::{DEFINITION, Definitions, analyse};
-use crate::units::{Cut, chunk_ends, chunk_hash, layout};
+use crate::delta::{Delta, Span};
+use crate::units::{Chunk, Cut, chunk_ends, chunk_hash, layout};
 use crate::lineage::walk;
 use crate::query::Index;
 use crate::writer::{DictWriter, temp};
@@ -44,8 +46,8 @@ impl Default for BuildOptions<'_> {
 const IN_FLIGHT: u64 = 4 << 20;
 /// Bytes for the sort buffers. Smaller sorts cost no time: the merge takes any number of runs.
 const SORT_BYTES: usize = 8 << 20;
-/// Over this, the buffers a document grew are given back.
-const BIG: u64 = 1 << 20;
+/// Versions of a lineage one thread takes at once. The first one is extracted whole.
+const PIECE: usize = 128;
 /// No content up to this size is cut, so it need not be read to number the units.
 const UNCUT: u64 = 128 << 10;
 
@@ -95,7 +97,7 @@ fn segment(source: &(dyn Source + Sync), base: &Index, out: &Path, opts: BuildOp
         .docs
         .iter()
         .zip(&hashes)
-        .map(|(d, &hash)| Input { hash, size: d.size, path: &meta.paths[d.path as usize], skip: false, define: true })
+        .map(|(d, &hash)| Input { hash, size: d.size, path: &meta.paths[d.path as usize], skip: d.size > LARGEST, define: true })
         .collect();
     let mut inputs = inputs;
     // A first build leaves the past for later; what comes on top of a base is all new.
@@ -112,7 +114,7 @@ fn segment(source: &(dyn Source + Sync), base: &Index, out: &Path, opts: BuildOp
         }
     }
     // Units are numbered before extracting: the big contents are read once more to see where they are cut.
-    let big: Vec<usize> = (0..inputs.len()).filter(|&i| inputs[i].size > UNCUT).collect();
+    let big: Vec<usize> = (0..inputs.len()).filter(|&i| inputs[i].size > UNCUT && !inputs[i].skip).collect();
     let wanted: Vec<Input> = big.iter().map(|&i| Input { define: false, ..inputs[i] }).collect();
     let mut chunks: Vec<Vec<(u32, u64)>> = meta
         .docs
@@ -147,50 +149,89 @@ fn segment(source: &(dyn Source + Sync), base: &Index, out: &Path, opts: BuildOp
         })
         .collect();
     let (units, unit_ids, starts) = layout(&cuts);
+    // Neighbouring versions go together: each one costs what it changes.
+    let mut jobs: Vec<Range<usize>> = Vec::new();
+    for i in 0..cuts.len() {
+        match jobs.last_mut() {
+            Some(job) if job.len() < PIECE && cuts[job.start].root == cuts[i].root => job.end = i + 1,
+            _ => jobs.push(i..i + 1),
+        }
+    }
     drop(cuts);
     let mut binary = vec![false; inputs.len()];
     let mut places = vec![Box::<[u8]>::default(); inputs.len()];
-    let task = || -> Task<'_, Extracted> {
+    let worker = || -> Worker<'_, Job> {
         let mut scratch = Scratch::default();
         let mut define = opts.definitions.map(Definitions::worker);
         let mut chunk = Vec::new();
-        Box::new(move |input, content| {
-            let mut out = Extracted::default();
-            let mut from = 0;
-            for end in chunk_ends(content) {
-                let bytes = &content[std::mem::replace(&mut from, end as usize)..end as usize];
-                doc_grams(bytes, &mut scratch, &mut chunk);
-                out.grams.extend_from_slice(&chunk);
-                out.ends.push(out.grams.len());
+        let (inputs, jobs, unit_ids, starts, chunked) = (&inputs, &jobs, &unit_ids, &starts, &units.chunked);
+        Box::new(move |job| {
+            let docs = jobs[job].clone();
+            // A version on its own is extracted whole.
+            let mut delta = (docs.len() > 1).then(Delta::default);
+            let mut found = Vec::with_capacity(docs.len());
+            for i in docs {
+                check_stop(opts.stop)?;
+                let input = &inputs[i];
+                let Some(content) = text(source, input)? else {
+                    found.push(None);
+                    continue;
+                };
+                // A content that changed under us would not fit the layout.
+                ensure!(content.len() as u64 == input.size, "a content is not what it was");
+                // Where it is cut is known from numbering the units.
+                let whole = [Chunk { unit: 0, end: input.size as u32, hash: 0 }];
+                let cut = chunked.binary_search_by_key(&(i as u32), |c| c.0).map_or(&whole[..], |at| &chunked[at].1);
+                let mut out = Extracted::default();
+                let mut from = 0;
+                for (chunk_at, &unit) in cut.iter().zip(&unit_ids[starts[i]..starts[i + 1]]) {
+                    let bytes = &content[std::mem::replace(&mut from, chunk_at.end as usize)..chunk_at.end as usize];
+                    match &mut delta {
+                        Some(delta) => delta.push(base_units + unit, bytes, &mut scratch),
+                        None => {
+                            doc_grams(bytes, &mut scratch, &mut chunk);
+                            out.grams.extend_from_slice(&chunk);
+                        }
+                    }
+                    out.ends.push(out.grams.len());
+                }
+                if let Some(define) = &mut define
+                    && input.define
+                {
+                    (out.terms, out.places) = analyse(define, input.path, &content)?;
+                }
+                found.push(Some(out));
             }
-            if let Some(define) = &mut define
-                && input.define
-            {
-                (out.terms, out.places) = analyse(define, input.path, content)?;
-            }
-            Ok(Some(out))
+            Ok(Job { docs: found, spans: delta.map(Delta::finish).unwrap_or_default() })
         })
     };
+    // Two versions are held at once: the one at hand and what is kept of the one before.
+    let held = |job: usize| {
+        let docs = &inputs[jobs[job].clone()];
+        let most = docs.iter().map(Input::held).max().unwrap_or(0);
+        if docs.len() > 1 { 2 * most } else { most }
+    };
     let mut text_bytes = 0;
-    extract(source, opts.threads.max(1), opts.stop, &inputs, &task, |i, found| {
-        match found {
-            Some(found) => {
-                text_bytes += inputs[i].size;
-                let units = &unit_ids[starts[i]..starts[i + 1]];
-                // A content that changed under us would not fit the layout.
-                ensure!(found.ends.len() == units.len(), "a content is not what it was");
-                let mut from = 0;
-                for (&end, &unit) in found.ends.iter().zip(units) {
-                    for &g in &found.grams[std::mem::replace(&mut from, end)..end] {
-                        spiller.push(g, base_units + unit)?;
-                    }
+    in_order(jobs.len(), opts.threads.max(1), opts.stop, &held, &worker, |job, done: Job| {
+        for (i, found) in jobs[job].clone().zip(done.docs) {
+            let Some(found) = found else {
+                binary[i] = true;
+                continue;
+            };
+            text_bytes += inputs[i].size;
+            let mut from = 0;
+            for (&end, &unit) in found.ends.iter().zip(&unit_ids[starts[i]..starts[i + 1]]) {
+                for &g in &found.grams[std::mem::replace(&mut from, end)..end] {
+                    spiller.push(g, base_units + unit)?;
                 }
-                for &term in &found.terms {
-                    spiller.push(term, base_docs + i as u32)?;
-                }
-                places[i] = found.places;
             }
-            None => binary[i] = true,
+            for &term in &found.terms {
+                spiller.push(term, base_docs + i as u32)?;
+            }
+            places[i] = found.places;
+        }
+        for span in done.spans {
+            spiller.push_span(span)?;
         }
         Ok(true)
     })?;
@@ -212,6 +253,12 @@ fn segment(source: &(dyn Source + Sync), base: &Index, out: &Path, opts: BuildOp
     dict.finish(definitions, &meta)
 }
 
+/// What a job found: its documents, and the grams of those extracted version against version.
+struct Job {
+    docs: Vec<Option<Extracted>>,
+    spans: Vec<Span>,
+}
+
 /// The grams of a document, chunk after chunk, and its definitions.
 #[derive(Default)]
 struct Extracted {
@@ -222,8 +269,20 @@ struct Extracted {
     places: Box<[u8]>,
 }
 
-/// What one thread does with a document's bytes. `None` stands for a binary.
+/// What one thread does with a document's bytes. `None` stands for a content that is not searched.
 pub(crate) type Task<'a, T> = Box<dyn FnMut(&Input<'_>, &[u8]) -> Result<Option<T>> + 'a>;
+
+/// What one thread does with a job.
+type Worker<'a, T> = Box<dyn FnMut(usize) -> Result<T> + 'a>;
+
+/// The content of a document, unless it is one that is not searched.
+fn text(source: &(dyn Source + Sync), input: &Input<'_>) -> Result<Option<Vec<u8>>> {
+    if input.skip {
+        return Ok(None);
+    }
+    let content = source.read(&input.hash)?;
+    Ok(is_text(&content).then_some(content))
+}
 
 /// Reads and extracts with several threads, handing the results to `sink` in the order of `inputs` until it
 /// returns false. Binaries give `None`.
@@ -233,58 +292,64 @@ pub(crate) fn extract<'a, T: Send>(
     stop: Option<&AtomicBool>,
     inputs: &[Input<'_>],
     task: &(dyn Fn() -> Task<'a, T> + Sync),
-    mut sink: impl FnMut(usize, Option<T>) -> Result<bool>,
+    sink: impl FnMut(usize, Option<T>) -> Result<bool>,
+) -> Result<()> {
+    let worker = || -> Worker<'_, Option<T>> {
+        let mut run = task();
+        Box::new(move |i| match text(source, &inputs[i])? {
+            Some(content) => run(&inputs[i], &content),
+            None => Ok(None),
+        })
+    };
+    in_order(inputs.len(), threads, stop, &|i| inputs[i].held(), &worker, sink)
+}
+
+/// Does `count` jobs with several threads, handing their results to `sink` in order until it returns false.
+/// `held` is the content a job keeps in memory.
+fn in_order<'a, T: Send>(
+    count: usize,
+    threads: usize,
+    stop: Option<&AtomicBool>,
+    held: &(dyn Fn(usize) -> u64 + Sync),
+    worker: &(dyn Fn() -> Worker<'a, T> + Sync),
+    mut sink: impl FnMut(usize, T) -> Result<bool>,
 ) -> Result<()> {
     struct State<T> {
         next: usize,
         taken: usize,
-        /// Sum of the sizes of the contents some thread holds.
+        /// Sum of what the jobs at work hold.
         bytes: u64,
-        done: BTreeMap<usize, Result<Option<T>>>,
+        done: BTreeMap<usize, Result<T>>,
         stop: bool,
     }
-    // Documents extracted ahead of the consumer: what bounds their memory.
+    // Jobs done ahead of the consumer: what bounds their memory.
     let window = threads * 4;
     let state = Mutex::new(State { next: 0, taken: 0, bytes: 0, done: BTreeMap::new(), stop: false });
     let changed = Condvar::new();
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
-                let mut run = task();
+                let mut run = worker();
                 loop {
                     let i = {
                         let mut s = state.lock().unwrap();
                         while !s.stop
-                            && s.next < inputs.len()
-                            && (s.next >= s.taken + window
-                                || (s.bytes > 0 && s.bytes + inputs[s.next].size > IN_FLIGHT))
+                            && s.next < count
+                            && (s.next >= s.taken + window || (s.bytes > 0 && s.bytes + held(s.next) > IN_FLIGHT))
                         {
                             s = changed.wait(s).unwrap();
                         }
-                        if s.stop || s.next >= inputs.len() {
+                        if s.stop || s.next >= count {
                             return;
                         }
-                        s.bytes += inputs[s.next].size;
+                        s.bytes += held(s.next);
                         s.next += 1;
                         s.next - 1
                     };
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let input = &inputs[i];
-                        if input.skip {
-                            return Ok(None);
-                        }
-                        let content = source.read(&input.hash)?;
-                        if content.contains(&0) {
-                            return Ok(None);
-                        }
-                        run(input, &content)
-                    }))
-                    .unwrap_or_else(|_| Err(anyhow!("extraction panicked")));
-                    if inputs[i].size > BIG {
-                        run = task();
-                    }
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(i)))
+                        .unwrap_or_else(|_| Err(anyhow!("extraction panicked")));
                     let mut s = state.lock().unwrap();
-                    s.bytes -= inputs[i].size;
+                    s.bytes -= held(i);
                     s.done.insert(i, result);
                     drop(s);
                     changed.notify_all();
@@ -292,7 +357,7 @@ pub(crate) fn extract<'a, T: Send>(
             });
         }
         let mut consume = || -> Result<()> {
-            for i in 0..inputs.len() {
+            for i in 0..count {
                 check_stop(stop)?;
                 let result = {
                     let mut s = state.lock().unwrap();
@@ -325,10 +390,17 @@ pub(crate) struct Input<'a> {
     pub size: u64,
     /// Where the content first appeared.
     pub path: &'a str,
-    /// Known to be binary: not even read.
+    /// Known not to be searched: not even read.
     pub skip: bool,
     /// Gets definitions, if there is an extractor.
     pub define: bool,
+}
+
+impl Input<'_> {
+    /// Memory it takes while it is extracted.
+    fn held(&self) -> u64 {
+        if self.skip { 0 } else { self.size }
+    }
 }
 
 struct Spiller {
@@ -337,6 +409,9 @@ struct Spiller {
     /// `gram << 32 | id`: a unit for the grams of the text, a document for definition terms.
     pairs: Vec<u64>,
     scratch: Vec<u64>,
+    /// Grams of the text over several units in a row, which share the memory of the pairs.
+    spans: Vec<Span>,
+    span_scratch: Vec<Span>,
     capacity: usize,
     /// The last id of each of the two kinds, and whether the buffer came in that order.
     last: [u32; 2],
@@ -348,27 +423,27 @@ struct Spiller {
     runs: Vec<(u64, u64)>,
 }
 
-/// Sorts by gram and then id. When the ids already come in order, a stable sort by gram is enough.
-fn radix(pairs: &mut Vec<u64>, scratch: &mut Vec<u64>, in_order: bool) {
-    scratch.resize(pairs.len(), 0);
+/// Sorts by a key of gram and then id. When the ids already come in order, a stable sort by gram is enough.
+fn radix<T: Copy + Default>(items: &mut Vec<T>, scratch: &mut Vec<T>, in_order: bool, key: impl Fn(&T) -> u64) {
+    scratch.resize(items.len(), T::default());
     let shifts: &[u32] = if in_order { &[32, 43, 54] } else { &[0, 11, 22, 32, 43, 54] };
     for &shift in shifts {
         let mut count = [0usize; 2048];
         // The third pass over the id ends where the gram begins.
         let mask = if shift == 22 { 1023 } else { 2047 };
-        for &p in pairs.iter() {
-            count[(p >> shift) as usize & mask] += 1;
+        for p in items.iter() {
+            count[(key(p) >> shift) as usize & mask] += 1;
         }
         let mut at = 0;
         for c in &mut count {
             (at, *c) = (at + *c, at);
         }
-        for &p in pairs.iter() {
-            let c = &mut count[(p >> shift) as usize & mask];
-            scratch[*c] = p;
+        for p in items.iter() {
+            let c = &mut count[(key(p) >> shift) as usize & mask];
+            scratch[*c] = *p;
             *c += 1;
         }
-        std::mem::swap(pairs, scratch);
+        std::mem::swap(items, scratch);
     }
 }
 
@@ -398,6 +473,8 @@ impl Spiller {
             base_units,
             pairs: Vec::with_capacity(capacity),
             scratch: Vec::with_capacity(capacity),
+            spans: Vec::new(),
+            span_scratch: Vec::new(),
             capacity,
             last: [0; 2],
             in_order: true,
@@ -407,8 +484,21 @@ impl Spiller {
         }
     }
 
+    /// A span weighs a pair and a half.
+    fn full(&self) -> bool {
+        2 * self.pairs.len() + 3 * self.spans.len() >= 2 * self.capacity
+    }
+
+    fn push_span(&mut self, span: Span) -> Result<()> {
+        if self.full() {
+            self.flush()?;
+        }
+        self.spans.push(span);
+        Ok(())
+    }
+
     fn push(&mut self, gram: Gram, id: u32) -> Result<()> {
-        if self.pairs.len() == self.capacity {
+        if self.full() {
             self.flush()?;
         }
         let last = &mut self.last[usize::from(gram >= DEFINITION)];
@@ -424,10 +514,11 @@ impl Spiller {
 
     /// A run: for each gram, `gram`, posting length, posting.
     fn flush(&mut self) -> Result<()> {
-        if self.pairs.is_empty() {
+        if self.pairs.is_empty() && self.spans.is_empty() {
             return Ok(());
         }
-        radix(&mut self.pairs, &mut self.scratch, self.in_order);
+        radix(&mut self.pairs, &mut self.scratch, self.in_order, |&p| p);
+        radix(&mut self.spans, &mut self.span_scratch, false, |s| u64::from(s.gram) << 32 | u64::from(s.start));
         (self.in_order, self.last) = (true, [0; 2]);
         if self.file.is_none() {
             self.file = Some(File::options().read(true).write(true).create(true).truncate(true).open(&self.path)?);
@@ -436,15 +527,34 @@ impl Spiller {
         let mut end = start;
         let mut w = BufWriter::new(self.file.as_ref().unwrap());
         let (mut runs, mut posting, mut head) = (Vec::new(), Vec::new(), Vec::new());
-        for group in self.pairs.chunk_by(|a, b| a >> 32 == b >> 32) {
+        let (mut pairs, mut spans) = (self.pairs.as_slice(), self.spans.as_slice());
+        loop {
+            let gram = match (pairs.first(), spans.first()) {
+                (Some(&p), Some(s)) => s.gram.min((p >> 32) as u32),
+                (Some(&p), None) => (p >> 32) as u32,
+                (None, Some(s)) => s.gram,
+                (None, None) => break,
+            };
             runs.clear();
-            for &p in group {
-                push_run(&mut runs, (p as u32, p as u32 + 1));
+            // Both are sorted by id: the smaller first.
+            loop {
+                let id = pairs.first().filter(|&&p| (p >> 32) as u32 == gram).map(|&p| p as u32);
+                match spans.first().filter(|s| s.gram == gram) {
+                    Some(s) if id.is_none_or(|id| s.start < id) => {
+                        push_run(&mut runs, (s.start, s.start + s.len));
+                        spans = &spans[1..];
+                    }
+                    _ => {
+                        let Some(id) = id else { break };
+                        push_run(&mut runs, (id, id + 1));
+                        pairs = &pairs[1..];
+                    }
+                }
             }
             posting.clear();
-            put_runs(&mut posting, self.base((group[0] >> 32) as u32), &runs);
+            put_runs(&mut posting, self.base(gram), &runs);
             head.clear();
-            put(&mut head, group[0] >> 32);
+            put(&mut head, u64::from(gram));
             put(&mut head, posting.len() as u64);
             w.write_all(&head)?;
             w.write_all(&posting)?;
@@ -454,12 +564,13 @@ impl Spiller {
         drop(w);
         self.runs.push((start, end));
         self.pairs.clear();
+        self.spans.clear();
         Ok(())
     }
 
     fn merge(&mut self, docs: u32, units: u32, mut f: impl FnMut(Gram, &[Run]) -> Result<()>) -> Result<()> {
-        self.pairs = Vec::new();
-        self.scratch = Vec::new();
+        (self.pairs, self.scratch) = Default::default();
+        (self.spans, self.span_scratch) = Default::default();
         let buffer = (self.capacity * 16 / self.runs.len().max(1)).clamp(4 << 10, 64 << 10);
         let mut files = Vec::new();
         if let Some(file) = &self.file {
@@ -567,6 +678,10 @@ mod tests {
             for i in 0..3000u32 {
                 let unit = 10 + (i * 7 % 100) / 3 + i / 100;
                 spiller.push(i * 31 % 50, unit)?;
+                if i % 5 == 0 {
+                    // Spans that touch, hold and leave apart the pairs of their gram.
+                    spiller.push_span(Span { gram: i % 70, start: 10 + i % 61, len: 1 + i % 4 })?;
+                }
                 spiller.push(DEFINITION | (i % 9), 5 + i / 200)?;
             }
             spiller.flush()?;
@@ -581,7 +696,7 @@ mod tests {
         let (one, whole) = merged(1 << 20)?;
         let (many, pieces) = merged(16 * 64)?;
         assert!(one == 1 && many > 50, "{one} {many}");
-        assert_eq!(whole.len(), 59);
+        assert_eq!(whole.len(), 63);
         assert_eq!(whole, pieces);
         Ok(())
     }

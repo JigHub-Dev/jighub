@@ -139,5 +139,5 @@ func LoadWeek(ctx context.Context, q store.Querier, user uuid.UUID, a Access, s 
 		out.ProjectIDs = append(out.ProjectIDs, id)
 	}
 	slices.SortFunc(out.ProjectIDs, func(x, y uuid.UUID) int { return slices.Compare(x[:], y[:]) })
-	return out, nil
+	return out, l.err
 }

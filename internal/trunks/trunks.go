@@ -88,7 +88,23 @@ func (t Trunk) PurposeIn(ctx context.Context) string {
 	if t.Principal && t.Purpose == DefaultPrincipalPurpose {
 		return textos.ProyectoBaseBPropositoPrincipal.T(ctx)
 	}
-	return t.Purpose
+	return ProposalPurposeIn(ctx, t.Name, t.Purpose)
+}
+
+// proposalPurposeRE es el propósito que jighub escribe en jig al abrir el tronco de una propuesta, con su título o sin él.
+var proposalPurposeRE = regexp.MustCompile(`^Propuesta #([0-9]{1,9})(: .*)?$`)
+
+// ProposalPurposeIn dice el propósito de un tronco de propuesta en el idioma de ctx; cualquier otro queda como está.
+func ProposalPurposeIn(ctx context.Context, name, purpose string) string {
+	m := proposalPurposeRE.FindStringSubmatch(purpose)
+	if m == nil || !strings.HasPrefix(name, "propuesta/") {
+		return purpose
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return purpose
+	}
+	return textos.VistaTroncoDePropuesta.T(ctx, n) + m[2]
 }
 
 // OwnerIn es t.OwnerName en el idioma de ctx: el dueño de `principal` es el proyecto.

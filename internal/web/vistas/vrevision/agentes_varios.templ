@@ -130,7 +130,7 @@ templ agentsBulkFormView(vm AgentsBulkVM) {
 			@ui.Field(ui.FieldProps{ID: "v-rol", Label: textos.RevisionAgentesVariosRol.T(ctx), Hint: textos.RevisionAgentesVariosSustituye.T(ctx)}) {
 				<select class="entrada entrada-corta" id="v-rol" name="rol">
 					for _, r := range vm.Roles {
-						<option value={ string(r) } selected?={ r == vm.Form.Role }>{ r.Label() }</option>
+						<option value={ string(r) } selected?={ r == vm.Form.Role }>{ r.LabelIn(ctx) }</option>
 					}
 				</select>
 			}

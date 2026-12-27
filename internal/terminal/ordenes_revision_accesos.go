@@ -70,11 +70,11 @@ func (p *peticion) accesosRevisar() error {
 			if x.Kind == "cuenta" {
 				nombre = "@" + x.Account
 			}
-			visto := "sin uso anotado"
+			visto := p.tr("sin uso anotado")
 			if x.LastUsed != "" {
 				visto = "usado " + dia(x.LastUsed)
 			}
-			p.di("%s", partes(linea(x.Key), linea(x.Kind), linea(nombre), enClaroRol(x.Role), visto, linea(x.Blocked)))
+			p.di("%s", partes(linea(x.Key), linea(x.Kind), linea(nombre), p.enClaroRol(x.Role), visto, linea(x.Blocked)))
 		}
 		if !r.Remind {
 			p.di("El recordatorio a los dueños está apagado.")

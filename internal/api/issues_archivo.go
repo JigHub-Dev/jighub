@@ -65,6 +65,7 @@ func (a *API) SetIssueFiles(t IssueFileTools) {
 	a.handle("POST "+i, a.need(a.issueImportUpload))
 	a.handle("GET "+i+"/{id}", a.need(a.issueImportGet))
 	a.handle("POST "+i+"/{id}/confirm", a.need(a.issueImportConfirm))
+	a.handle("POST "+i+"/{id}/assignees", a.need(a.issueImportAssignees))
 	a.handle("DELETE "+i+"/{id}", a.need(a.issueImportDiscard))
 }
 

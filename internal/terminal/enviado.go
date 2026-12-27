@@ -44,7 +44,7 @@ func (p *peticion) enviado() error {
 	}) {
 		p.di("Te toca: %d. Esperan respuesta: %d. Terminado: %d.", v.Yours, v.Theirs, v.Done)
 		heads := map[string]string{"yours": "Te toca", "theirs": "Esperan respuesta", "done": "Terminado"}
-		kinds := map[string]string{"proposal": "propuesta", "issue": "issue", "discussion": "discusión", "held": "en espera", "offer": "ofrecimiento", "claim": "apartada"}
+		kinds := map[string]string{"proposal": "propuesta", "issue": "issue", "discussion": p.tr("discusión"), "held": "en espera", "offer": "ofrecimiento", "claim": "apartada"}
 		last := ""
 		for _, it := range v.Items {
 			if it.Turn != last {

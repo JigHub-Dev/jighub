@@ -2,6 +2,7 @@ package codesearch
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,6 +24,111 @@ type File struct {
 type Snapshot struct {
 	Tx    uint64
 	Files []File
+	// Lo que Select daría sin filtros de ruta, apartado una vez al leer la lista: no cambia mientras sea este @N.
+	clean []File
+	noise int
+	// En un árbol grande, las rutas de Files en minúsculas, seguidas y separadas por saltos, y dónde empieza cada una.
+	lower  string
+	starts []int32
+}
+
+// narrowFrom: desde cuántos archivos compensa guardar lower; por debajo, recorrer la lista cuesta menos de un milisegundo.
+const narrowFrom = 10_000
+
+// Narrow acorta files, lo que dio Select, a las rutas que llevan word sin distinguir mayúsculas, para no preparar una por una
+// las demás. Si files es otra lista, o el árbol no es grande, la devuelve tal cual.
+func (s *Snapshot) Narrow(files []File, word string) []File {
+	if len(files) != len(s.clean) || len(files) == 0 || &files[0] != &s.clean[0] {
+		return files
+	}
+	out, ok := s.containing(word, s.noise > 0)
+	if !ok {
+		return files
+	}
+	return out
+}
+
+// containing son los archivos de Files cuya ruta lleva lit, en orden, sin el ruido si se pide; false si no se puede saber así.
+func (s *Snapshot) containing(lit string, quiet bool) (out []File, ok bool) {
+	lit = strings.ToLower(lit)
+	if s.lower == "" || lit == "" || strings.ContainsAny(lit, "*?\n") {
+		return nil, false
+	}
+	for at := 0; ; {
+		hit := strings.Index(s.lower[at:], lit)
+		if hit < 0 {
+			return out, true
+		}
+		i, found := slices.BinarySearch(s.starts, int32(at+hit))
+		if !found {
+			i--
+		}
+		if !quiet || !IsNoise(s.Files[i].Path) {
+			out = append(out, s.Files[i])
+		}
+		if i+1 == len(s.starts) {
+			return out, true
+		}
+		at = int(s.starts[i+1])
+	}
+}
+
+// fold arma lower.
+func (s *Snapshot) fold() {
+	if len(s.Files) < narrowFrom {
+		return
+	}
+	size := 0
+	for _, f := range s.Files {
+		size += len(f.Path) + 1
+	}
+	var b strings.Builder
+	b.Grow(size)
+	s.starts = make([]int32, len(s.Files))
+	for i, f := range s.Files {
+		s.starts[i] = int32(b.Len())
+		b.WriteString(strings.ToLower(f.Path))
+		b.WriteByte('\n')
+	}
+	s.lower = b.String()
+}
+
+// Select es Select sobre la lista entera. Sin filtros de ruta ni de lenguaje ya está apartado y no se vuelve a mirar archivo por
+// archivo.
+func (s *Snapshot) Select(ctx context.Context, f Filters) (files []File, noise int, err error) {
+	if f.byPath() || s.clean == nil {
+		all := s.Files
+		// Un ruta: o archivo: sin comodines lo cumplen solo rutas que lo llevan, y con él puesto el ruido no se aparta.
+		if must := slices.Concat(f.Paths, f.Names); len(must) > 0 {
+			longest := slices.MaxFunc(must, func(a, b string) int { return len(a) - len(b) })
+			if out, ok := s.containing(longest, false); ok {
+				all = out
+			}
+		}
+		return Select(ctx, f, all)
+	}
+	return s.clean, s.noise, ctx.Err()
+}
+
+// tidy aparta el ruido. Sin nada fuera, clean es la misma lista.
+func (s *Snapshot) tidy() *Snapshot {
+	s.fold()
+	for _, f := range s.Files {
+		if IsNoise(f.Path) {
+			s.noise++
+		}
+	}
+	if s.noise == 0 {
+		s.clean = s.Files[:len(s.Files):len(s.Files)]
+		return s
+	}
+	s.clean = make([]File, 0, len(s.Files)-s.noise)
+	for _, f := range s.Files {
+		if !IsNoise(f.Path) {
+			s.clean = append(s.clean, f)
+		}
+	}
+	return s
 }
 
 // Hashes devuelve los hashes distintos del árbol.
@@ -60,8 +166,13 @@ func (s *Snapshot) under(dir string) []File {
 	return s.Files[lo:hi]
 }
 
-// walk recorre el árbol de @tx. `tree` de jig lista una carpeta por llamada (todavía no hay una lista recursiva: ver
-// docs/PETICIONES-A-JIG.md), así que se piden las carpetas en paralelo, un máximo de 8 a la vez. Con prev (la instantánea de un
+// treeLister es quien sabe además pedir la lista entera en páginas (`tree_files`, de `jighubd`).
+type treeLister interface {
+	TreeFiles(ctx context.Context, project string, tx uint64, after string) (jigd.FileList, bool, error)
+}
+
+// walk recorre el árbol de @tx. Sin prev y contra `jighubd`, la lista llega entera en unas pocas páginas. `tree` de jig lista una
+// carpeta por llamada, así que sin eso se piden las carpetas en paralelo, un máximo de 8 a la vez. Con prev (la instantánea de un
 // @N anterior del mismo tronco) no se baja a las carpetas cuyo último cambio es de antes: son iguales y se copian de prev. Así,
 // tras un land, un proyecto de miles de carpetas se relee con las pocas llamadas de las carpetas tocadas.
 //
@@ -150,6 +261,36 @@ func walk(ctx context.Context, jd TreeReader, project string, tx uint64, prev *S
 			}
 		}
 	}
+	// Con prev salen a cuenta las pocas carpetas tocadas; sin él, la lista por páginas, que se cortan en cuanto no cabe.
+	if l, ok := jd.(treeLister); ok && prev == nil {
+		for at, after := tx, ""; firstErr == nil; {
+			var (
+				page  jigd.FileList
+				known bool
+			)
+			if err := jigd.Paced(ctx, func() (err error) {
+				page, known, err = l.TreeFiles(ctx, project, at, after)
+				return err
+			}); err != nil {
+				return nil, err
+			}
+			if !known {
+				break
+			}
+			pending = nil
+			for _, e := range page.Files {
+				f := File{Path: e.Path, Hash: e.Hash, Size: e.Size, LastTx: e.LastTx}
+				files = append(files, f)
+				if charge(fileCost(f)); firstErr != nil {
+					break
+				}
+			}
+			if page.Next == "" {
+				break
+			}
+			at, after = page.Tx, page.Next
+		}
+	}
 	work := func() {
 		mu.Lock()
 		defer mu.Unlock()
@@ -218,5 +359,5 @@ func walk(ctx context.Context, jd TreeReader, project string, tx uint64, prev *S
 		files = append(make([]File, 0, len(files)), files...)
 	}
 	sort.Slice(files, func(i, j int) bool { return strings.Compare(files[i].Path, files[j].Path) < 0 })
-	return &Snapshot{Tx: tx, Files: files}, nil
+	return (&Snapshot{Tx: tx, Files: files}).tidy(), nil
 }

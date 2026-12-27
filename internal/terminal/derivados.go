@@ -1,8 +1,10 @@
 package terminal
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,10 +38,55 @@ func (p *peticion) proyectoDerivar() error {
 	}) {
 		p.di("Derivado creado: %s/%s (privado): %s", linea(v.Org), linea(v.Slug), linea(v.URL))
 		yo, copia, original := terminalid.Nombre, linea(v.Org)+"/"+linea(v.Slug), linea(p.args[0])
-		p.di("Cambia tu copia: %s archivo cambiar %s <ruta> o %s escribir %s; con jig, %s proyecto primeros-pasos %s.", yo, copia, yo, copia, yo, copia)
+		puede, sabe := p.puedeEntrar(rutaProyectoAPI(copia))
+		if sabe && !puede {
+			p.di("Cambia tu copia con jig: %s proyecto primeros-pasos %s dice cómo.", yo, copia)
+			p.di("Con esta sesión, «%s escribir» y «%s archivo cambiar» no entran en la copia: el cambio queda como propuesta dentro de ella y no llega a %s. Para usarlos, vuelve a «%s entrar» y marca «Entrar al tronco».", yo, yo, original, yo)
+		} else {
+			p.di("Cambia tu copia: %s archivo cambiar %s <ruta> o %s escribir %s; con jig, %s proyecto primeros-pasos %s.", yo, copia, yo, copia, yo, copia)
+		}
 		p.di("Cuando el cambio esté en ella, proponlo a %s: %s proponer --derivado %s --titulo T --publicar-privado (quien lea la propuesta verá esos cambios).", original, yo, copia)
-		p.di("Para ponerla al día con el original: %s proyecto por-traer %s.", yo, copia)
+		if sabe && !puede {
+			p.di("Para ponerla al día con el original: el botón «Traer lo nuevo» de %s (o «%s proyecto por-traer %s», con «Entrar al tronco» marcado).", linea(v.URL), yo, copia)
+		} else {
+			p.di("Para ponerla al día con el original: %s proyecto por-traer %s.", yo, copia)
+		}
 	})
+}
+
+// rutaProyectoAPI es la ruta de /api/v1 de «organización/proyecto».
+func rutaProyectoAPI(proyecto string) string {
+	org, nombre, _ := strings.Cut(proyecto, "/")
+	return "/api/v1/projects/" + url.PathEscape(org) + "/" + url.PathEscape(nombre)
+}
+
+// puedeEntrar dice si esta sesión entra cambios en el proyecto; sabe es false si no se pudo preguntar.
+func (p *peticion) puedeEntrar(ruta string) (puede, sabe bool) {
+	var x struct {
+		Can []string `json:"can"`
+	}
+	datos, err := p.api(http.MethodGet, ruta, nil, nil)
+	if err != nil || json.Unmarshal(datos, &x) != nil || len(x.Can) == 0 {
+		return false, false
+	}
+	return slices.Contains(x.Can, "project.land"), true
+}
+
+// avisoDeDerivado acompaña a una propuesta que quedó dentro de un derivado: quien la mandó suele creer que le llegó al
+// original.
+func (p *peticion) avisoDeDerivado(proyecto string) {
+	var x struct {
+		Origin string `json:"origin"`
+	}
+	datos, err := p.api(http.MethodGet, rutaProyectoAPI(proyecto)+"/forks", nil, nil)
+	if err != nil || json.Unmarshal(datos, &x) != nil || !reProyecto.MatchString(x.Origin) {
+		return
+	}
+	yo, original := terminalid.Nombre, linea(x.Origin)
+	p.di("Ojo: la propuesta está dentro de %s, que es un derivado; a %s no le llega. Para proponerlo allí, repite la orden con %s en vez de %s (--base es el @N que diga «%s archivo ver» allí).", proyecto, original, original, proyecto, yo)
+	if puede, sabe := p.puedeEntrar(rutaProyectoAPI(proyecto)); sabe && !puede {
+		p.di("Esta sesión no entra cambios en tu derivado: entra con jig, o vuelve a «%s entrar» y marca «Entrar al tronco». Después, «%s proponer --derivado %s».", yo, yo, proyecto)
+	}
 }
 
 func (p *peticion) proyectoPorTraer() error {
@@ -87,7 +134,7 @@ func (p *peticion) proyectoPorTraer() error {
 		}
 		p.di("De @%d a @%d:", v.From, v.To)
 		for _, c := range v.Changes {
-			p.di("  @%d %s: %s", c.Tx, linea(c.Junto(c.Agent)), linea(c.Motive))
+			p.di("  @%d %s: %s", c.Tx, linea(c.Junto(c.Agent)), p.motivoCorto(c.Motive))
 		}
 		for _, f := range v.Files {
 			p.di("  %s %s", linea(f.Op), linea(f.Path))
@@ -105,7 +152,8 @@ func (p *peticion) proyectoPorTraer() error {
 			p.di("Hay choques y no entra nada. %s", linea(v.Resolve))
 			yo, copia := terminalid.Nombre, linea(p.args[0])
 			p.di("Sin jig, para cada archivo que choca: guarda aparte tu versión (%s archivo ver %s RUTA --a mia), baja la del original (%s archivo ver %s RUTA --cambio @%d --a RUTA),", yo, copia, yo, linea(v.Origin), v.To)
-			p.di("escríbela en tu copia (%s escribir %s --base @N --motivo T --poner RUTA; si allí no existe, --borrar RUTA), trae otra vez y vuelve a aplicar lo tuyo.", yo, copia)
+			p.di("escríbela en tu copia (%s escribir %s --base @N --motivo T --poner RUTA; si allí no existe, --borrar RUTA) y trae otra vez.", yo, copia)
+			p.di("Después haz tu cambio otra vez en esos archivos: no pongas encima la copia que guardaste, desharía lo que cambió el original.")
 		case len(v.Files) == 0 && len(v.Excluded) > 0:
 			p.di("En este tramo solo cambia jig.toml, que por aquí no entra: no se puede traer así.")
 		case len(v.Files) == 0:

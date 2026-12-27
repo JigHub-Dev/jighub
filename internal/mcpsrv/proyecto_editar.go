@@ -55,6 +55,6 @@ func (s *session) editProject(ctx context.Context, in editProjectInput) (string,
 		return "", err
 	}
 	t := &text{}
-	t.line("Proyecto cambiado.")
+	t.line("%s", s.dice("Proyecto cambiado."))
 	return t.finish(), nil
 }

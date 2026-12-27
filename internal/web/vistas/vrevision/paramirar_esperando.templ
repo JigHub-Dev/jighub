@@ -3,6 +3,7 @@ package vrevision
 import (
 	"strconv"
 
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -12,7 +13,7 @@ templ inboxWaitingList(rows []InboxWaiting) {
 		<section class="bandeja-pospuestos bandeja-esperando" aria-labelledby="esperando-t">
 			<h2 id="esperando-t">
 				@ui.Icon("clock")
-				<span>Se unirán solas</span>
+				<span>{ textos.AvisosSeUniranSolas.T(ctx) }</span>
 				<span class="filtro-cuenta">{ strconv.Itoa(len(rows)) }</span>
 			</h2>
 			<ul class="bandeja-lista" role="list">
@@ -22,7 +23,7 @@ templ inboxWaitingList(rows []InboxWaiting) {
 							@ui.Icon("git-compare")
 							<span class="bandeja-texto">
 								<span>{ row.Title }</span>
-								<span class="mut">{ inboxWaitingMeta(row) }</span>
+								<span class="mut">{ inboxWaitingMeta(ctx, row) }</span>
 							</span>
 						</a>
 					</li>

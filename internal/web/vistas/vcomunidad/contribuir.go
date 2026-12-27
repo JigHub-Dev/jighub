@@ -51,10 +51,17 @@ type ContribVM struct {
 	AgentReady   string // dónde verlas
 	Open         []ContribItem
 	OpenN        int
-	OriginName   string
-	OriginHref   string
+	// No se pudieron leer: una lista vacía no dice que no haya.
+	StartersUnread bool
+	OpenUnread     bool
+	OriginName     string
+	OriginHref     string
 	// OtherMachine son `jig login` y `jig clone` en la instalación propia con jigd expuesto; en la nube los da «Primeros pasos».
 	OtherMachine []onboarding.Step
+	CanDerive    bool // el servidor le dejaría derivar el proyecto (sin cuenta, tras entrar)
+	// NeedsFork: quien mira no tiene rol y sin cuenta tampoco se clona, así que jig no le da nada de aquí: va derivando.
+	// CloneOpen: el proyecto se clona sin cuenta.
+	NeedsFork, CloneOpen bool
 	// FromFolder son las órdenes para proponer desde una carpeta de jig; vacío si la instalación no reparte jh.
 	FromFolder []onboarding.Step
 	// AsksHelp: el proyecto marcó que busca ayuda (ofrecimientos.go). ManagesHelp: quien mira puede marcarlo.

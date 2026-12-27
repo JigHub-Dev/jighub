@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
@@ -51,6 +52,8 @@ pub(crate) fn ordered<S, T: Send>(
         stop: false,
     });
     let (space, ready) = (Condvar::new(), Condvar::new());
+    // Nothing more will be consumed: a thread drops the rest of its chunk.
+    let over = AtomicBool::new(false);
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
@@ -90,7 +93,8 @@ pub(crate) fn ordered<S, T: Send>(
                         }
                     };
                     let result = catch_unwind(AssertUnwindSafe(|| {
-                        (from..to).map(|i| work(&mut local, i)).collect()
+                        let wanted = |_: &usize| !over.load(Ordering::Relaxed);
+                        (from..to).take_while(wanted).map(|i| work(&mut local, i)).collect()
                     }))
                     .unwrap_or_else(|_| Err(anyhow!("a search thread panicked")));
                     let held = result
@@ -139,6 +143,7 @@ pub(crate) fn ordered<S, T: Send>(
             Ok(())
         };
         let result = consume();
+        over.store(true, Ordering::Relaxed);
         shared.lock().unwrap().stop = true;
         space.notify_all();
         result

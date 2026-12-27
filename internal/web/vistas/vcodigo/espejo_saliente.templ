@@ -65,10 +65,23 @@ templ PushMirrorPage(vm PushMirrorVM) {
 
 templ pushMirrorForm(vm PushMirrorVM) {
 	<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/envio") } autocomplete="off" novalidate>
-		@ui.TextInput(ui.FieldProps{ID: "v-url", Name: "url", Label: textos.EntregaBDireccionDestino.T(ctx), Required: true, Placeholder: "https://github.com/organizacion/proyecto.git", Hint: textos.EntregaBDestinoPista.T(ctx)})
+		@ui.TextInput(ui.FieldProps{ID: "v-url", Name: "url", Label: textos.EntregaBDireccionDestino.T(ctx), Required: true, Placeholder: textos.ProyectoAjustesNuevoDirEj.T(ctx) + ".git", Hint: textos.EntregaBDestinoPista.T(ctx)})
 		@ui.TextInput(ui.FieldProps{ID: "v-rama", Name: "rama", Label: textos.EntregaBRamaDestino.T(ctx), Value: "main", Required: true})
 		@ui.Field(ui.FieldProps{ID: "v-token", Label: textos.EntregaBTokenEscritura.T(ctx), Optional: true, Hint: textos.EntregaBTokenPista.T(ctx)}) {
 			<input class="entrada mono" id="v-token" name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="v-token-ayuda"/>
+		}
+		if vm.Earlier > 0 {
+			<fieldset class="opciones">
+				<legend>{ textos.EntregaBEtiquetasDeVersion.T(ctx) }</legend>
+				<label class="opcion">
+					<input type="radio" name="etiquetas" value="nuevas" checked/>
+					<span>{ textos.EntregaBEtiquetasSoloNuevas.T(ctx) }</span>
+				</label>
+				<label class="opcion">
+					<input type="radio" name="etiquetas" value="anteriores"/>
+					<span>{ textos.EntregaBEtiquetasTambien.T(ctx, vm.Earlier) }<small>{ textos.EntregaBEtiquetasDisparan.T(ctx) }</small></span>
+				</label>
+			</fieldset>
 		}
 		<div class="form-acciones">
 			@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.EntregaBEnviarDestino.T(ctx), Type: "submit"})
@@ -83,7 +96,7 @@ templ pushMirrorPanel(vm PushMirrorVM) {
 			<p class="imp-estado" role="status">
 				if vm.M.LastTx > 0 {
 					<span>
-						{ textos.EntregaBUltimoEnviado.T(ctx, int(vm.M.LastTx)) }
+						{ textos.EntregaBUltimoEnviado.T(ctx, int(vm.M.LastTx)) + " " }
 						@ui.TimeEl(vm.LastSent)
 					</span>
 				} else {
@@ -98,6 +111,34 @@ templ pushMirrorPanel(vm PushMirrorVM) {
 			@ui.Flash("peligro", vm.M.Error)
 		} else if vm.Paused {
 			@ui.Flash("aviso", textos.EntregaBEnvioRevisa.T(ctx))
+		}
+		if vm.NextTry > 0 {
+			<p class="mut">{ textos.EntregaBEnvioProximo.T(ctx, vm.NextTry) }</p>
+		}
+		if vm.Paused && vm.M.PauseReason == onboarding.PushDiverged && vm.M.LastHead != "" {
+			<p class="mut">{ textos.EntregaBEnvioUltimoCommit.T(ctx) } <span class="mono">{ vm.M.LastHead }</span>.</p>
+		}
+		if len(vm.SkippedTags) > 0 {
+			@ui.Flash("aviso", textos.EntregaBEtiquetasSinPoner.T(ctx))
+			<div class="imp-errores">
+				<ul>
+					for _, t := range vm.SkippedTags {
+						<li><span class="mono">{ t.Tag }</span>: { t.Why }</li>
+					}
+				</ul>
+			</div>
+			if vm.MoreTags > 0 {
+				<p class="mut">{ textos.EntregaBEtiquetasMas.T(ctx, vm.MoreTags) }</p>
+			}
+		}
+		if vm.Earlier > 0 && vm.CanAccess && !vm.Paused && vm.Off == "" {
+			<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/envio/reintentar") } class="form form-ancho">
+				<p>{ textos.EntregaBEtiquetasAntes.T(ctx, vm.Earlier) } { textos.EntregaBEtiquetasDisparan.T(ctx) }</p>
+				<input type="hidden" name="etiquetas" value="anteriores"/>
+				<div class="form-acciones">
+					@ui.Button(ui.ButtonProps{Label: textos.EntregaBEtiquetarAntes.T(ctx), Type: "submit", Disabled: vm.Running})
+				</div>
+			</form>
 		}
 		if vm.Off == "" {
 			<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/envio/reintentar") } class="form form-ancho" autocomplete="off">

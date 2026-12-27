@@ -3,6 +3,7 @@ package terminal
 // jh por-que: las fuentes de «¿por qué esto es así?» (internal/api/porque_codigo.go).
 
 import (
+	"cmp"
 	"net/url"
 	"strconv"
 	"strings"
@@ -33,8 +34,8 @@ func (p *peticion) porQue() error {
 		}
 		q.Set("at", ref)
 	}
-	relations := map[string]string{"wrote_lines": "escribió las líneas", "cites_lines": "cita las líneas",
-		"linked": "enlazado de su cambio", "touched_file": "tocó el archivo", "mentions": "lo nombra"}
+	relations := map[string]string{"wrote_lines": p.tr("escribió las líneas"), "cites_lines": p.tr("cita las líneas"),
+		"linked": p.tr("enlazado de su cambio"), "touched_file": p.tr("tocó el archivo"), "mentions": p.tr("lo nombra")}
 	return leer(p, base+"/why", q, func(x struct {
 		Path     string `json:"path"`
 		FromLine int    `json:"from_line"`
@@ -76,7 +77,20 @@ func (p *peticion) porQue() error {
 			p.di("  %s", linea(f.URL))
 		}
 		if len(x.Partial) > 0 {
-			p.di("No se miró entero: %s.", linea(strings.Join(x.Partial, ", ")))
+			partes := make([]string, len(x.Partial))
+			for i, parte := range x.Partial {
+				partes[i] = p.tr(cmp.Or(partesSinMirar[parte], parte))
+			}
+			p.di("No se miró entero: %s.", linea(strings.Join(partes, "; ")))
 		}
 	})
+}
+
+// partesSinMirar son los nombres que da la API a lo que no se miró entero, dichos como en la web.
+var partesSinMirar = map[string]string{
+	"changes":       "los cambios del archivo",
+	"conversations": "las conversaciones sobre él",
+	"documents":     "los documentos y la wiki",
+	"attempts":      "lo que se intentó y no funcionó",
+	"limit":         "más fuentes de las que caben",
 }

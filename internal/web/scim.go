@@ -31,19 +31,19 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/seguridad/scim/tokens", s.acct(s.fresh(s.orgScimTokenCreate)))
 		g.HandleFunc("POST /orgs/{org}/seguridad/scim/tokens/{id}/revocar", s.acct(s.orgScimTokenRevoke))
 	})
-	for k, v := range map[string]string{
-		audit.ScimTokenCreated:   textos.CuentasEmpresaScimAuditTokenCreado.En(idioma.ES),
-		audit.ScimTokenRevoked:   textos.CuentasEmpresaScimAuditTokenRevocado.En(idioma.ES),
-		audit.ScimTokenRejected:  textos.CuentasEmpresaScimAuditTokenRechazado.En(idioma.ES),
-		audit.ScimUserCreate:     textos.CuentasEmpresaScimAuditAlta.En(idioma.ES),
-		audit.ScimUserUpdate:     textos.CuentasEmpresaScimAuditActualizo.En(idioma.ES),
-		audit.ScimUserDeactivate: textos.CuentasEmpresaScimAuditDesactivo.En(idioma.ES),
-		audit.ScimGroupCreate:    textos.CuentasEmpresaScimAuditEquipoCreado.En(idioma.ES),
-		audit.ScimGroupUpdate:    textos.CuentasEmpresaScimAuditEquipoCambiado.En(idioma.ES),
-		audit.ScimGroupDelete:    textos.CuentasEmpresaScimAuditEquipoBorrado.En(idioma.ES),
-		audit.ScimGroupReject:    textos.CuentasEmpresaScimAuditEquipoFallo.En(idioma.ES),
+	for k, v := range map[string]idioma.Texto{
+		audit.ScimTokenCreated:   textos.CuentasEmpresaScimAuditTokenCreado,
+		audit.ScimTokenRevoked:   textos.CuentasEmpresaScimAuditTokenRevocado,
+		audit.ScimTokenRejected:  textos.CuentasEmpresaScimAuditTokenRechazado,
+		audit.ScimUserCreate:     textos.CuentasEmpresaScimAuditAlta,
+		audit.ScimUserUpdate:     textos.CuentasEmpresaScimAuditActualizo,
+		audit.ScimUserDeactivate: textos.CuentasEmpresaScimAuditDesactivo,
+		audit.ScimGroupCreate:    textos.CuentasEmpresaScimAuditEquipoCreado,
+		audit.ScimGroupUpdate:    textos.CuentasEmpresaScimAuditEquipoCambiado,
+		audit.ScimGroupDelete:    textos.CuentasEmpresaScimAuditEquipoBorrado,
+		audit.ScimGroupReject:    textos.CuentasEmpresaScimAuditEquipoFallo,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 
@@ -78,7 +78,7 @@ func (s *Server) scimVM(w http.ResponseWriter, r *http.Request, u store.User, c 
 		return vm, err
 	}
 	for _, e := range evs {
-		label := vbase.AuditLabel(e.Action)
+		label := vbase.AuditLabelIn(ctx, e.Action)
 		if e.Invitations > 0 {
 			label += textos.CuentasEmpresaScimEnlaces.T(ctx, e.Invitations)
 		}
@@ -123,6 +123,9 @@ func (s *Server) orgScimTokenCreate(w http.ResponseWriter, r *http.Request, u st
 		return
 	}
 	vm.Secret, vm.SecretName = raw, tok.Name
+	if conservado(r) {
+		entered(w, "si")
+	}
 	s.render(w, r, http.StatusOK, vcuentas.ScimPage(vm))
 }
 

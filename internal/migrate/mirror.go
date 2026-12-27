@@ -109,3 +109,36 @@ func NewIndex(tip uint64, shas map[string]uint64) *CommitIndex {
 	}
 	return ix
 }
+
+// AddBranches anota lo que llegó al tronco por una fusión: cada commit de una rama, en el @N del primer commit del tronco que
+// lo trajo y sin ser exacto. parents es la historia de git y tip, su último commit que está en el tronco. Devuelve lo anotado.
+func (ix *CommitIndex) AddBranches(tip string, parents map[string][]string) (shas []string, txs []int64) {
+	var chain []string // la línea de primeros padres, de la punta hacia atrás
+	onChain := map[string]bool{}
+	for c := strings.ToLower(tip); c != "" && !onChain[c]; {
+		chain, onChain[c] = append(chain, c), true
+		p := parents[c]
+		if len(p) == 0 {
+			break
+		}
+		c = p[0]
+	}
+	for _, c := range slices.Backward(chain) { // del más antiguo al más nuevo: gana la fusión que lo trajo primero
+		at := ix.bySHA[c]
+		if at.Tx == 0 || len(parents[c]) < 2 {
+			continue
+		}
+		todo := slices.Clone(parents[c][1:])
+		for len(todo) > 0 {
+			s := todo[len(todo)-1]
+			todo = todo[:len(todo)-1]
+			if _, known := ix.bySHA[s]; known || s == "" || onChain[s] {
+				continue
+			}
+			ix.Add(s, Place{Tx: at.Tx})
+			shas, txs = append(shas, s), append(txs, int64(at.Tx))
+			todo = append(todo, parents[s]...)
+		}
+	}
+	return shas, txs
+}

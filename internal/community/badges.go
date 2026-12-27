@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -238,6 +239,8 @@ type BadgeScope struct {
 	Own      []uuid.UUID  // proyectos propios (de organizaciones en las que la cuenta es dueña): no cuentan como aporte
 	AsPerson bool
 	Stats    *PersonStats // las cifras de Family sobre Visible, si quien llama ya las contó
+	// Handles son los JigNames de Family, si quien llama ya los leyó; nil: se leen aquí.
+	Handles []string
 }
 
 // Badges reúne los hechos de una cuenta y devuelve sus insignias.
@@ -252,12 +255,9 @@ func (s *Service) Badges(ctx context.Context, sc BadgeScope) ([]Badge, error) {
 // BadgeFacts reúne los hechos de los que salen las insignias.
 func (s *Service) BadgeFacts(ctx context.Context, sc BadgeScope) (BadgeFacts, error) {
 	f := BadgeFacts{Person: sc.AsPerson, CreatedAt: sc.Who.CreatedAt.Time}
-	handles := s.JigNames(ctx, sc.Family)
-	var err error
-	if sc.Stats != nil {
-		f.Stats = *sc.Stats
-	} else if f.Stats, err = s.Stats(ctx, handles, sc.Visible); err != nil {
-		return f, err
+	handles := sc.Handles
+	if handles == nil {
+		handles = s.JigNames(ctx, sc.Family)
 	}
 	own := map[uuid.UUID]bool{}
 	for _, id := range sc.Own {
@@ -269,26 +269,36 @@ func (s *Service) BadgeFacts(ctx context.Context, sc BadgeScope) (BadgeFacts, er
 			others = append(others, id)
 		}
 	}
-	if f.Others, err = s.othersLands(ctx, handles, others); err != nil {
-		return f, err
+	reads := []func(context.Context) error{
+		func(ctx context.Context) (err error) { f.Others, err = s.othersLands(ctx, handles, others); return },
+		func(ctx context.Context) (err error) {
+			f.SustainedIDs, err = s.sustainedGreen(ctx, handles, sc.Visible)
+			return
+		},
+	}
+	if sc.Stats != nil {
+		f.Stats = *sc.Stats
+	} else {
+		reads = append(reads, func(ctx context.Context) (err error) { f.Stats, err = s.Stats(ctx, handles, sc.Visible); return })
 	}
 	if sc.AsPerson {
 		// Solo las de proyectos que quien mira puede ver.
-		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM reputation_marks WHERE user_id = $1 AND kind = 'propuesta-unida' AND project_id = ANY($2)`,
-			sc.Who.ID, sc.Visible).Scan(&f.Merged); err != nil {
-			return f, err
-		}
+		reads = append(reads, func(ctx context.Context) error {
+			return db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT count(*) FROM reputation_marks WHERE user_id = $1 AND kind = 'propuesta-unida' AND project_id = ANY($2)`,
+				sc.Who.ID, sc.Visible).Scan(&f.Merged)
+		})
 		if len(sc.Family) > 1 {
 			var agentHandles []string
 			for _, a := range sc.Family[1:] {
 				agentHandles = append(agentHandles, strings.ToLower(a.Handle))
 			}
-			if f.Agents, f.AgentKept, err = s.agentLands(ctx, agentHandles, sc.Visible); err != nil {
-				return f, err
-			}
+			reads = append(reads, func(ctx context.Context) (err error) {
+				f.Agents, f.AgentKept, err = s.agentLands(ctx, agentHandles, sc.Visible)
+				return
+			})
 		}
 	}
-	f.SustainedIDs, err = s.sustainedGreen(ctx, handles, sc.Visible)
+	err := db.Juntas(ctx, reads...)
 	return f, err
 }
 
@@ -301,7 +311,7 @@ func (s *Service) othersLands(ctx context.Context, handles []string, projects []
 	var first *time.Time
 	var in *uuid.UUID
 	var tx *int64
-	err := s.pool.QueryRow(ctx, `
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `
 		WITH mine AS (`+landsOf+`)
 		SELECT count(*), count(DISTINCT project_id),
 		       min(landed_at), (array_agg(project_id ORDER BY landed_at, tx))[1], (array_agg(tx ORDER BY landed_at, tx))[1]
@@ -326,7 +336,7 @@ func (s *Service) agentLands(ctx context.Context, agents []string, projects []uu
 	if len(agents) == 0 || len(projects) == 0 {
 		return 0, 0, nil
 	}
-	err = s.pool.QueryRow(ctx, `
+	err = db.Joined{Pool: s.pool}.QueryRow(ctx, `
 		WITH mine AS (
 		    SELECT cu.handle AS a,
 		           EXISTS (SELECT 1 FROM trunk_index r WHERE r.project_id = t.project_id AND r.kind = 'revert' AND r.of_tx = t.tx) AS rv
@@ -345,7 +355,7 @@ func (s *Service) sustainedGreen(ctx context.Context, handles []string, projects
 	if len(handles) == 0 || len(projects) == 0 {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
 		WITH mine AS (`+landsOf+`  AND t.landed_at > now() - make_interval(days => $3))
 		SELECT m.project_id FROM mine m
 		WHERE NOT m.rv

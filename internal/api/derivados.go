@@ -24,6 +24,7 @@ import (
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/terminalid"
 	"jighub/internal/tope"
 )
 
@@ -191,6 +192,11 @@ func (a *API) forkTargetsHint(ctx context.Context, c caller) string {
 		can = append(can, o.Slug)
 	}
 	if len(can) == 0 {
+		// A una persona casi siempre le falta la casilla, que no es «Crear proyectos»: se la nombra.
+		if t := c.actor.Token; t != nil && c.actor.Kind == "person" && (!t.Carries(authz.ProjectCreate) || len(t.ProjectIDs) > 0) {
+			return "Derivar pide «" + authz.ActionLabel(authz.ProjectCreate) + "» (project.create), sin límite de proyectos: repite «" + terminalid.Nombre +
+				" entrar " + strings.TrimRight(a.d.BaseURL, "/") + "» (o crea otro token), elige «Todos los que puedes ver» y márcalo."
+		}
 		return "Con este token no puedes crear proyectos en ninguna de tus organizaciones: hace falta el permiso de crear proyectos, sin límite de proyectos; pídeselo a quien responda por ti o a quien administre una de ellas."
 	}
 	slices.Sort(can)
@@ -236,6 +242,8 @@ func (a *API) failFork(w http.ResponseWriter, err error) {
 		a.failAccounts(w, err)
 	case jigd.MaybeDone(err):
 		fail(w, http.StatusBadGateway, "unknown_outcome", jigd.Plain(err))
+	case errors.Is(err, authz.ErrDiskFull):
+		fail(w, http.StatusServiceUnavailable, "disk_full", authz.DiskFullMessage)
 	case errors.Is(err, espacio.ErrUnmeasured), errors.Is(err, jigd.ErrUnavailable):
 		fail(w, http.StatusServiceUnavailable, "unavailable", "jigd no responde ahora; reintenta en unos segundos.")
 	case errors.As(err, &je):

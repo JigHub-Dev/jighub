@@ -123,7 +123,7 @@ func (p *peticion) pintaSuceso(e evento) {
 	if e.Count > 1 {
 		veces = "x" + strconv.Itoa(e.Count)
 	}
-	p.di("[%s] %s", linea(id), partes(hora, linea(tipo), enClaro(e.State), linea(e.Project), arroba(e.Actor), numero, cambio, linea(e.Title), veces))
+	p.di("[%s] %s", linea(id), partes(hora, linea(tipo), p.enClaro(e.State), linea(e.Project), arroba(e.Actor), numero, cambio, linea(e.Title), veces))
 	if url != "" {
 		p.di("  %s", linea(url))
 	}
@@ -199,7 +199,7 @@ func (p *peticion) seguirEventos(ruta, de string, q url.Values) error {
 		}
 	}
 	if c := q.Get("cursor"); c != "" {
-		fmt.Fprintf(p.err, "Para seguir: eventos%s --seguir --cursor %s\n", de, linea(c))
+		fmt.Fprintf(p.err, p.tr("Para seguir: eventos%s --seguir --cursor %s\n"), de, linea(c))
 	}
 	return nil
 }

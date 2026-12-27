@@ -358,12 +358,19 @@ templ TrunksPageView(vm TrunksVM) {
 												<span class="tr-motivo mut">{ trunkCloseReason(t) }</span>
 											}
 										} else if t.Principal {
-											@trunkGreenPill(t, "@"+strconv.FormatUint(t.Tip, 10)+" · ")
+											if t.Incident && !t.Principal {
+												<a href={ templ.SafeURL(TrunkHref(vm.Base, t.Name)) }>
+													@trunkGreenPill(t, "@"+strconv.FormatUint(t.Tip, 10)+" · ")
+												</a>
+											} else {
+												@trunkGreenPill(t, "@"+strconv.FormatUint(t.Tip, 10)+" · ")
+											}
 										} else {
 											@ui.PillIcon("accion", "circle-dot", trunkStateText(ctx, t))
 										}
 										if vm.CanLand && !t.Principal && t.State == "open" {
 											<form class="prop-mover" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/troncos/cerrar") }>
+												<button type="submit" disabled hidden></button>
 												<input type="hidden" name="tronco" value={ t.Name }/>
 												<label class="sr" for={ "cm-" + t.Name }>{ textos.RevisionTroncoMotivoCerrar.T(ctx, t.Name) }</label>
 												<input class="entrada" id={ "cm-" + t.Name } type="text" name="motivo" maxlength="200" size="18" placeholder={ textos.RevisionTroncoMotivoOpcional.T(ctx) } autocomplete="off"/>
@@ -528,6 +535,7 @@ templ TrunksPageView(vm TrunksVM) {
 											}
 											if m.Kind == "moving" && (m.Guard == "" || vm.CanSet) {
 												<form class="prop-mover" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/marcadores/mover") }>
+													<button type="submit" disabled hidden></button>
 													<input type="hidden" name="nombre" value={ m.Name }/>
 													<input type="hidden" name="tronco" value={ vm.Sel }/>
 													<label class="sr" for={ "mv-" + m.Name }>{ textos.RevisionTroncoMoverAlCambio.T(ctx, m.Label()) }</label>
@@ -554,6 +562,7 @@ templ TrunksPageView(vm TrunksVM) {
 				if vm.CanLand && vm.SelOpen {
 					<div class="caja-cuerpo">
 						<form class="form-com prop-form-linea" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/marcadores") }>
+							<button type="submit" disabled hidden></button>
 							<input type="hidden" name="tronco" value={ vm.Sel }/>
 							<fieldset class="prop-campos">
 								<div class="campo">

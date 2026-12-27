@@ -1,6 +1,8 @@
 package vcodigo
 
 import (
+	"context"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strings"
 )
@@ -16,10 +18,10 @@ func (vm TextVM) permaURL() string {
 func (vm TextVM) csvURL() string { return vm.permaURL() + "&formato=csv" }
 
 // savedQuery es la consulta tal como se guarda para avisar: ceñida a este proyecto.
-func (vm TextVM) savedQuery() string {
-	q := "proyecto:" + strings.TrimPrefix(vm.Base, "/") + " " + vm.Q
+func (vm TextVM) savedQuery(ctx context.Context) string {
+	q := textos.CodigoBuscaKeyProject.T(ctx) + strings.TrimPrefix(vm.Base, "/") + " " + vm.Q
 	if vm.Trunk != "" {
-		q += " tronco:" + vm.Trunk
+		q += " " + textos.CodigoBuscaKeyTrunk.T(ctx) + vm.Trunk
 	}
 	return q
 }

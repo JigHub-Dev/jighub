@@ -74,7 +74,7 @@ func (s *Server) gated(w http.ResponseWriter, r *http.Request, ref vbase.Project
 
 // refuseGate responde a una escritura que las reglas de participación frenaron (o que no se pudieron comprobar).
 func (s *Server) refuseGate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, err error) {
-	msg := err.Error()
+	msg := idioma.Mensaje(r.Context(), err)
 	code := http.StatusForbidden
 	if !community.IsUser(err) {
 		slog.Error("no se pudieron comprobar los límites de interacción", "proyecto", ref.Project.ID, "error", err)
@@ -88,10 +88,23 @@ func (s *Server) refuseGate(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	http.Redirect(w, r, backTo(r, ref), http.StatusSeeOther)
 }
 
+// gateNote es por qué los límites de interacción, el interruptor o el bloqueo de la organización frenarían hoy un comentario de u;
+// "" si no. Sirve para no ofrecer un formulario que se rechazaría. Si no se pudo comprobar, se ofrece: al escribir decide mayWrite.
+func (s *Server) gateNote(ctx context.Context, ref vbase.ProjectRef, u store.User) string {
+	member, maintainer := s.comAccess(ctx, u, ref.Project)
+	if maintainer {
+		return ""
+	}
+	if err := s.com.GateAs(ctx, ref.Project, u, community.ActComment, member); err != nil && community.IsUser(err) {
+		return idioma.Mensaje(ctx, err)
+	}
+	return ""
+}
+
 // ---------- datos de la pestaña ----------
 
-func limitRow(l community.Limit) vbase.LimitRow {
-	r := vbase.LimitRow{Kind: l.Kind, Label: community.LimitKindLabel(l.Kind), NewDays: l.NewDays, Reason: l.Reason, By: l.By, At: l.CreatedAt, Until: l.ExpiresAt}
+func limitRow(ctx context.Context, l community.Limit) vbase.LimitRow {
+	r := vbase.LimitRow{Kind: l.Kind, Label: community.LimitKindLabelIn(ctx, l.Kind), NewDays: l.NewDays, Reason: l.Reason, By: l.By, At: l.CreatedAt, Until: l.ExpiresAt}
 	if l.LiftedAt != nil {
 		r.Lifted = liftedBy(textos.EntregaAES(), l.LiftedBy)
 	} else if !l.Active(time.Now()) {
@@ -137,7 +150,7 @@ func (s *Server) loadAdv(ctx context.Context, ref vbase.ProjectRef, u *store.Use
 		return nil, err
 	}
 	for _, l := range hist {
-		row := limitRow(l)
+		row := limitRow(ctx, l)
 		if l.Active(time.Now()) && vm.Limit == nil {
 			vm.Limit = &row
 			continue
@@ -176,7 +189,7 @@ func (s *Server) limitSet(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	if idioma.Actual(ctx) != idioma.ES {
 		until = textos.EntregaACuando(ctx, l.ExpiresAt)
 	}
-	s.finish(w, r, to, comErr(err), textos.OrgDLimitSet.T(ctx, community.LimitKindLabel(l.Kind), until))
+	s.finish(w, r, to, comErr(err), textos.OrgDLimitSet.T(ctx, community.LimitKindLabelIn(ctx, l.Kind), until))
 }
 
 func (s *Server) limitLift(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {

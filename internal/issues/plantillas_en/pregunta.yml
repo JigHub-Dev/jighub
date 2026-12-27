@@ -1,0 +1,12 @@
+name: A question
+about: Something that isn’t clear in the code or the documentation.
+kind: pregunta
+body:
+  - type: textarea
+    id: pregunta
+    label: What you want to know
+    required: true
+  - type: textarea
+    id: miraste
+    label: What you already checked
+    description: Documents, files or changes where you looked for the answer.

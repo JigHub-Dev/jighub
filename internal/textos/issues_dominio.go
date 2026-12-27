@@ -172,7 +172,7 @@ var (
 	IssuesEColaAgotado        = t("it used up its attempts: read them and put it back in the queue from its page", "agotó sus intentos: léelos y devuélvelo a la cola desde su ficha")
 	IssuesESinIntento         = t("that attempt does not exist or what it said has already been deleted", "ese intento no existe o ya se borró lo que decía")
 	IssuesECortacircuitos     = t("the circuit breaker takes 1 to 50 reverted changes in 1 to 168 hours; 0 changes turns it off", "el cortacircuitos va de 1 a 50 cambios revertidos en 1 a 168 horas; 0 cambios lo apaga")
-	IssuesEEsperaCambio       = t("its text changed: it has to be queued again", "cambió su texto: hay que volver a ponerlo")
+	IssuesEEsperaCambio       = t("its text changed: a person who manages issues has to read it and queue it again, on its page or with “jh cola poner”", "cambió su texto: una persona que gestiona issues tiene que releerlo y volver a ponerlo, en su ficha o con «jh cola poner»")
 	IssuesEEsperaIntentos     = idioma.NuevoPlural("%s unsuccessful attempt: waiting for a person", "%s unsuccessful attempts: waiting for a person", "%s intentos sin éxito: espera a una persona", "%s intentos sin éxito: espera a una persona")
 	IssuesEEsperaPruebas      = t("delivered, waiting for the tests", "entregado, esperando las pruebas")
 	IssuesEEsperaTope         = t("it went over its limit: waiting for a person to raise it or queue it again", "pasó su tope: espera a que una persona lo suba o vuelva a ponerlo")
@@ -401,6 +401,7 @@ var (
 	IssuesERespFalta        = idioma.Nuevo1[string]("Still to check: %s.", "Falta marcar %s.")
 	IssuesERespYMas         = idioma.Nuevo2[string, int]("%s and %d more", "%s y %d más")
 	IssuesERespComillas     = idioma.Nuevo1[string]("“%s”", "«%s»")
+	IssuesERespVacia        = t("_No response_", "_Sin respuesta_")
 	IssuesERespObligatorio  = t("This field is required.", "Este campo es obligatorio.")
 )
 

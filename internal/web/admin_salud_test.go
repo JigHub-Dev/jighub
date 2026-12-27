@@ -22,7 +22,7 @@ func TestAdminEnsenaLasComprobaciones(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.srv.SetHealth(&salud.Vigia{Pool: e.pl, Disco: func() (int, error) { return 93, nil }})
-	page := expect(t, e.get(t, "/admin"), 200, "Comprobaciones", "Ocupado al 93 %.", "Nadie recibe estos avisos")
+	page := expect(t, e.get(t, "/admin"), 200, "Comprobaciones", "Ocupado al 93 %.", "Qué ocupa sitio", "Nadie recibe estos avisos")
 	if strings.Contains(page, "PostgreSQL no responde") {
 		t.Error("la base responde")
 	}

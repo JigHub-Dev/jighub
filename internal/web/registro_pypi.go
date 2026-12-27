@@ -418,7 +418,7 @@ func pypiError(w http.ResponseWriter, err error) {
 		slog.Error("paquetes: fallo en el registro", "error", err)
 	}
 	if status == http.StatusRequestEntityTooLarge && msg == packages.TooLargeMsg() {
-		msg = "La publicación es demasiado grande. " + packages.Limits() // idioma: no (va al cliente de paquetes)
+		msg = packages.TooLargeMsgFor(packages.PyPI)
 	}
 	http.Error(w, msg, status)
 }

@@ -57,7 +57,7 @@ func questionPath(project, id string) (string, error) {
 	}
 	q, err := uuid.Parse(strings.TrimSpace(id))
 	if err != nil {
-		return "", errors.New("«id» es el que devolvió ask_question")
+		return "", errors.New("«id» es el que devolvió ask_question (también lo enseñan list_questions y my_status)")
 	}
 	return base + "/questions/" + q.String(), nil
 }
@@ -133,5 +133,5 @@ func (s *session) withdrawQuestion(ctx context.Context, in questionInput) (strin
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Pregunta retirada.", nil
+	return s.dice("Pregunta retirada."), nil
 }

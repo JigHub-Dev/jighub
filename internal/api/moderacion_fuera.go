@@ -155,7 +155,7 @@ func (a *API) outsideClose(w http.ResponseWriter, r *http.Request, c caller) {
 				why = closeOne(n)
 			}
 			if why != "" {
-				out.Failed = append(out.Failed, outsideFailureJSON{Kind: kind, Number: n, Message: why})
+				out.Failed = append(out.Failed, outsideFailureJSON{Kind: kind, Number: n, Message: said(w, why)})
 				continue
 			}
 			*done = append(*done, n)

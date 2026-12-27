@@ -40,6 +40,11 @@ var (
 	ManifestPatterns = []string{"requirements%.txt", "%.versions.toml", "%.csproj", "%.fsproj", "%.vbproj"}
 )
 
+// PorPatron acompaña a todo `name_lower LIKE ANY(…)` de manifiestos sobre path_current: es, letra por letra, la condición del
+// índice path_current_manifiestos, y sin ella la seguridad por filas obliga a recorrer todos los archivos del proyecto. Un
+// patrón nuevo que no quepa aquí no encontraría nada: pide otro índice y otra condición (las pruebas lo comprueban).
+const PorPatron = `name_lower ~ '\.(csproj|fsproj|vbproj|gemspec|versions\.toml)$|globalusings\.cs$|^requirements.*\.txt$'`
+
 type constraintList struct {
 	eco  string
 	list []Constraint

@@ -134,7 +134,7 @@ func (p *peticion) avisarVersion() {
 		}
 	}
 	if masNueva(c.Version, Version) {
-		p.avisa(terminalid.Nombre + ": hay una versión nueva (" + linea(c.Version) + "; tienes " + linea(Version) + "). Ponla con: " + terminalid.Nombre + " actualizar")
+		p.avisa(terminalid.Nombre + p.tr(": hay una versión nueva (") + linea(c.Version) + "; tienes " + linea(Version) + p.tr("). Ponla con: ") + terminalid.Nombre + " actualizar")
 	}
 }
 
@@ -200,11 +200,15 @@ func (p *peticion) bajarPaquete(base, ruta string) ([]byte, error) {
 	req.Header.Set("User-Agent", agenteHTTP())
 	cliente := clienteHTTP(base, p.e.Transporte)
 	cliente.Timeout = 0 // manda el plazo del contexto
-	res, err := cliente.Do(req)
+	r, err := mandar(ctx, cliente, claseLectura, req, p.tr("No se pudo bajar la versión nueva."))
 	if err != nil {
-		return nil, fallo(salidaServidor, "No se pudo bajar la versión nueva.")
+		return nil, err
 	}
+	res := r.abierta
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusServiceUnavailable {
+		return nil, errorAPI(r)
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fallo(salidaDe(res.StatusCode), "El servidor no entregó la versión nueva.")
 	}

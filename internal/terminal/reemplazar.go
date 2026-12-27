@@ -94,9 +94,9 @@ func (p *peticion) reemplazar() error {
 		case x.Incomplete != "":
 			p.di("Incompleto, así no se puede aplicar: %s", linea(x.Incomplete))
 		case len(x.Files) > 0:
-			como := "Para escribirlo"
+			como := p.tr("Para escribirlo")
 			if x.AsProposal {
-				como = "Para dejarlo como propuesta"
+				como = p.tr("Para dejarlo como propuesta")
 			}
 			p.di("%s, repite con --aplicar --base @%d.", como, x.BaseTx)
 		}

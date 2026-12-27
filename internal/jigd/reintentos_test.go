@@ -163,10 +163,18 @@ func TestCortarUnaSubidaNoDejaDudas(t *testing.T) {
 	}
 }
 
-// Solo «no hubo conexión» asegura que jig no hizo nada; una escritura cortada, no.
+// «No hubo conexión» y «me estoy parando» aseguran que jig no hizo nada; una escritura cortada o el 503 de un proxy, no.
 func TestNeverSent(t *testing.T) {
 	dial := sinRespuesta(&net.OpError{Op: "dial", Err: errors.New("no hay nadie")})
 	cut := sinRespuesta(&net.OpError{Op: "read", Err: errors.New("cortado")})
+	stopping := &Error{Code: "Unavailable", Details: []byte(`{"reason":"shutting_down"}`)}
+	proxy := &Error{Code: "Unavailable", NotJig: true}
+	if err := quiza("approve", stopping); !NeverSent(err) || !repetible("approve", err) {
+		t.Error("parándose")
+	}
+	if err := quiza("approve", proxy); NeverSent(err) || !MaybeDone(err) || repetible("approve", err) {
+		t.Error("proxy")
+	}
 	if !NeverSent(quiza("land", dial)) || NeverSent(quiza("land", cut)) || NeverSent(quizaHecha{dial}) || NeverSent(errors.New("otra cosa")) {
 		t.Error("NeverSent")
 	}

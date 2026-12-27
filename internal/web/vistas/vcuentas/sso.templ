@@ -38,10 +38,11 @@ templ SsoLinkPage(vm SSOLinkVM) {
 			</header>
 			@ui.Flash("aviso", textos.CuentasEmpresaSSOVincularAviso.T(ctx, vm.Who(ctx)))
 			<p>
-				{ textos.CuentasEmpresaSSOVincularSesion.T(ctx) }
 				if vm.AsksFirst {
+					{ textos.CuentasEmpresaSSOVincularSoloOrg.T(ctx) }
 					{ textos.CuentasEmpresaSSOVincularNoSuma.T(ctx) }
 				} else {
+					{ textos.CuentasEmpresaSSOVincularSesion.T(ctx) }
 					{ textos.CuentasEmpresaSSOVincularSuma.T(ctx) }
 				}
 			</p>

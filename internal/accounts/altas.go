@@ -154,7 +154,7 @@ func waitFor(retry, now time.Time) (in, at string) {
 func dayLimit(oldest, now time.Time, format string, a ...any) error {
 	msg := fmt.Sprintf(format, a...)
 	e := dayLimitVisto(oldest, now, func(context.Context) string { return msg })
-	e.ver = nil
+	e.ver, e.texto = nil, nil
 	return e
 }
 

@@ -86,7 +86,7 @@ func (p *peticion) verAfectados(q url.Values) error {
 			}
 		}
 		p.di("%d de las %d definiciones tocadas se usan fuera (%d proyectos mirados).", usadas, len(x.Symbols), x.Searched)
-		que := map[string]string{"removed": "quitada", "moved": "movida", "signature": "cambia de firma", "changed": "cambiada por dentro"}
+		que := map[string]string{"removed": "quitada", "moved": "movida", "signature": p.tr("cambia de firma"), "changed": p.tr("cambiada por dentro")}
 		for _, s := range x.Symbols {
 			p.di("\n%s", partes(linea(s.Path)+":"+strconv.Itoa(s.Line), linea(s.Kind), s.nombre(), que[s.What]))
 			if s.NewSig != "" {

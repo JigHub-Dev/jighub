@@ -57,6 +57,9 @@ func (p *HelpPage) bestPart(words []string) (best *HelpPart, rest []string) {
 
 // section es un apartado en markdown, con sus subapartados, por su ancla.
 func (p *HelpPage) Section(anchor string) (title, body string, ok bool) {
+	if to, alias := p.Aliases[anchor]; alias {
+		anchor = to
+	}
 	at := -1
 	for i, part := range p.Parts {
 		if part.Id != "" && part.Id == anchor {

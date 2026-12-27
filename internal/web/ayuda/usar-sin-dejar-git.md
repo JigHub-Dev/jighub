@@ -65,7 +65,7 @@ Si prefieres que el proyecto lo envíe solo, mira [Enviar el código a otro git]
 - jighub no es un servidor git: no puedes hacer `git push` ni `git clone` contra su dirección.
 - Nada es automático desde tu lado: lo que envíes a GitHub no llega a jighub hasta que repitas `{{terminal}} subir`, y lo de jighub no llega a tu git hasta que hagas `{{terminal}} bajar --git`.
 - No se sobrescribe historia. Si rehaces confirmaciones que ya subiste, la subida se rechaza.
-- Sube una rama, al tronco principal. Las etiquetas de git no viajan.
+- Sube una rama, al tronco principal. Las etiquetas de git no viajan con el código. Donde se puede migrar desde GitHub, sus etiquetas llegan al traer las versiones.
 - Cada fusión entra como un solo cambio.
 - Los identificadores de `git export` no son los tuyos: en jighub la historia empieza en el proyecto vacío. Por eso se usa `{{terminal}} bajar --git` y no `git pull` ni `git merge` con esa historia.
 - Los submódulos se omiten (al bajar, los tuyos no se tocan). De Git LFS solo llegan los punteros.

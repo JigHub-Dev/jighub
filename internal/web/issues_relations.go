@@ -7,6 +7,7 @@ import "jighub/internal/textos"
 func init() {
 	avisoDeIssues("issue-cerrado-con-hijos", "aviso", textos.IssuesNAvisoIssueCerradoConHijos)
 	avisoDeIssues("rel-ok", "ok", textos.IssuesNAvisoRelOk)
+	avisoDeIssues("rel-quitada", "ok", textos.IssuesNAvisoRelQuitada)
 	avisoDeIssues("rel-hijo-creado", "ok", textos.IssuesNAvisoRelHijoCreado)
 	avisoDeIssues("rel-ordenado", "ok", textos.IssuesNAvisoRelOrdenado)
 	avisoDeIssues("rel-orden", "aviso", textos.IssuesNAvisoRelOrden)

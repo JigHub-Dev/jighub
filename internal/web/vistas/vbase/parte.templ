@@ -74,7 +74,7 @@ templ SwarmReportPeriodForm(vm SwarmReportVM) {
 				<a href={ templ.SafeURL(vm.Base + "?horas=24") }>{ textos.EnjambreParteHoras24.T(ctx) }</a> ·
 				<a href={ templ.SafeURL(vm.Base + "?horas=168") }>{ textos.EnjambreParteDias7.T(ctx) }</a>
 			</p>
-			<form method="get" action={ templ.SafeURL(vm.Base) }>
+			<form class="parte-periodo" method="get" action={ templ.SafeURL(vm.Base) }>
 				<label class="campo-fila">
 					<span>{ textos.EnjambreParteDesdeUTC.T(ctx) }</span>
 					<input type="datetime-local" name="desde" value={ vm.Since }/>
@@ -159,7 +159,7 @@ templ swarmReportRed(path, title string, items []parte.Red) {
 				<li>
 					@SwarmReportWho(x.Agent, x.Opened)
 					<p class="sub-hecho">
-						<a href={ templ.SafeURL(path + "/verificacion") }>{ x.Summary }</a>
+						<a href={ templ.SafeURL(path + "/incidentes/" + strconv.FormatInt(x.ID, 10)) }>{ x.Summary }</a>
 						<span class="mut">
 							if x.Open {
 								{ textos.EnjambreParteSigueEnRojo.T(ctx) }
@@ -226,10 +226,10 @@ templ swarmReportProject(p parte.Project) {
 						<p class="sub-hecho">
 							<a href={ templ.SafeURL(p.Path + "/cambio/" + strconv.FormatUint(x.Tx, 10)) }>{ "@" + strconv.FormatUint(x.Tx, 10) }</a>
 							if x.OfTx != 0 {
-								{ textos.EnjambreParteDeshizoW.T(ctx) } { "@" + strconv.FormatUint(x.OfTx, 10) }: { x.Motive }
+								{ textos.EnjambreParteDeshizoW.T(ctx) } { "@" + strconv.FormatUint(x.OfTx, 10) }: { textos.MotivoGuardado(ctx, x.Motive) }
 							}
 						</p>
-						<p class="sub-hecho">{ textos.EnjambrePartePorQueF.T(ctx) } { x.Why }</p>
+						<p class="sub-hecho">{ textos.EnjambrePartePorQueF.T(ctx) } { textos.MotivoGuardado(ctx, x.Why) }</p>
 						if len(x.Tests) > 0 {
 							<p class="sub-hecho mut">{ textos.EnjambreParteFallabanF.T(ctx) } { strings.Join(x.Tests, ", ") }</p>
 						}
@@ -243,7 +243,7 @@ templ swarmReportProject(p parte.Project) {
 				for _, x := range p.Clashes {
 					<li>
 						@SwarmReportWho(x.Agent, x.At)
-						<p class="sub-hecho">{ parte.ClashLabel(ctx, x.Outcome) }: <a href={ templ.SafeURL(p.Path + "/cola") }>{ x.Task }</a></p>
+						<p class="sub-hecho">{ parte.ClashLabel(ctx, x.Outcome) }: <a href={ templ.SafeURL(p.Path + "/cola") }>{ textos.TareaGuardada(ctx, x.Task) }</a></p>
 					</li>
 				}
 			</ul>
@@ -265,7 +265,7 @@ templ swarmReportProject(p parte.Project) {
 							<p class="sub-hecho">{ textos.EnjambreParteProboF.T(ctx) } { x.Tried }</p>
 						}
 						if x.Why != "" {
-							<p class="sub-hecho">{ textos.EnjambrePartePorQueF.T(ctx) } { x.Why }</p>
+							<p class="sub-hecho">{ textos.EnjambrePartePorQueF.T(ctx) } { textos.AvisoGuardado(ctx, "cola-agentes", x.Why) }</p>
 						}
 					</li>
 				}
@@ -290,7 +290,7 @@ templ swarmReportProject(p parte.Project) {
 						@SwarmReportWho(x.Agent, x.At)
 						<p class="sub-hecho">
 							<a href={ templ.SafeURL(p.Path + "/cambio/" + strconv.FormatUint(x.Tx, 10)) }>{ "@" + strconv.FormatUint(x.Tx, 10) }</a>
-							{ x.Motive }
+							{ textos.MotivoGuardado(ctx, x.Motive) }
 						</p>
 					</li>
 				}

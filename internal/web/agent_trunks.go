@@ -22,7 +22,7 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels[audit.AgentTrunksSet] = "Cambió en qué troncos entra un agente" // idioma: no (etiqueta de auditoría, en vbase)
+	vbase.AuditText(audit.AgentTrunksSet, textos.CuentasRegistroAudAgentTrunksSet)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("GET "+base+"/troncos", s.acct(s.agentTrunksView))

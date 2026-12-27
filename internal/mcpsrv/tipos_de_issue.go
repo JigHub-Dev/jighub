@@ -133,9 +133,9 @@ func (s *session) deleteIssueType(ctx context.Context, in deleteIssueTypeInput) 
 	}
 	t := &text{}
 	if v.Removed {
-		t.line("Borrado: %d issues quedaron sin tipo.", v.Issues)
+		t.line(s.dice("Borrado: %d issues quedaron sin tipo."), v.Issues)
 	} else {
-		t.line("Lo tienen %d issues. No se ha borrado nada: repite con confirm.", v.Issues)
+		t.line(s.dice("Lo tienen %d issues. No se ha borrado nada: repite con confirm."), v.Issues)
 	}
 	return t.finish(), nil
 }

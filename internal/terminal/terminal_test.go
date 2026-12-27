@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -217,13 +218,13 @@ func TestDireccionDelServidor(t *testing.T) {
 	for raw, quiero := range map[string]string{
 		"jighub.ejemplo.com": "https://jighub.ejemplo.com", "HTTPS://JigHub.Ejemplo.com:443/": "https://jighub.ejemplo.com",
 		"https://j.test:8443": "https://j.test:8443", "http://localhost:8080/": "http://localhost:8080", "http://127.0.0.1:80": "http://127.0.0.1",
-		"http://[::1]:9": "http://[::1]:9",
+		"http://[::1]:9": "http://[::1]:9", "http://Prueba.localhost:9": "http://prueba.localhost:9",
 	} {
 		if got, err := servidor(raw); err != nil || got != quiero {
 			t.Errorf("%s: %q %v", raw, got, err)
 		}
 	}
-	for _, raw := range []string{"", "http://jighub.ejemplo.com", "http://localhost.malo.com", "http://127.0.0.2", "ftp://a.com", "https://u:p@a.com", "https://a.com@b.com",
+	for _, raw := range []string{"", "http://jighub.ejemplo.com", "http://localhost.malo.com", "http://prueba.localhost.malo.com", "http://malolocalhost", "http://127.0.0.2", "ftp://a.com", "https://u:p@a.com", "https://a.com@b.com",
 		"https://a.com/ruta", "https://a.com?x=1", "https://a.com#f", tokenAgente, "https://" + tokenAgente} {
 		got, err := servidor(raw)
 		if err == nil {
@@ -231,6 +232,23 @@ func TestDireccionDelServidor(t *testing.T) {
 		} else if raw != "" && strings.Contains(err.Error(), raw) {
 			t.Errorf("el error repite lo escrito: %v", err)
 		}
+	}
+}
+
+// Un nombre bajo .localhost se marca contra esta máquina; los demás, tal cual.
+func TestNombreBajoLocalhostVaAEstaMaquina(t *testing.T) {
+	var marcadas []string
+	marcar := marcarEnLocal(func(_ context.Context, _, dir string) (net.Conn, error) {
+		marcadas = append(marcadas, dir)
+		return nil, nil
+	})
+	for _, dir := range []string{"prueba.localhost:9", "localhost:9"} {
+		if _, err := marcar(context.Background(), "tcp", dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(marcadas, " ") != "127.0.0.1:9 localhost:9" {
+		t.Errorf("marcadas: %v", marcadas)
 	}
 }
 
@@ -326,7 +344,7 @@ func TestLaVersionDeLaQuePartesLaDicesTu(t *testing.T) {
 	}
 }
 
-// «editar» no rellena la marca por ti, y etiquetas y responsables van de uno en uno o como altas y bajas: nunca la lista entera.
+// «editar» no rellena la marca por ti, y etiquetas y responsables van como altas y bajas: nunca la lista entera.
 func TestEditarYListas(t *testing.T) {
 	var mu sync.Mutex
 	var pedidas []string
@@ -340,7 +358,7 @@ func TestEditarYListas(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "text_changed", "message": "cambió"}})
 			return
 		}
-		if strings.Contains(r.URL.Path, "/labels/") {
+		if strings.HasSuffix(r.URL.Path, "/labels") {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -367,7 +385,7 @@ func TestEditarYListas(t *testing.T) {
 		{[]string{"issue", "etiquetas", "o/p", "1", "--poner", "a, b", "--quitar", "c"}, []string{"PATCH " + p + `/issues/1 {"add_labels":["a","b"],"remove_labels":["c"]}`}},
 		{[]string{"issue", "responsables", "o/p", "1", "--poner", "ana"}, []string{"PATCH " + p + `/issues/1 {"add_assignees":["ana"]}`}},
 		{[]string{"propuesta", "etiquetas", "o/p", "1", "--poner", "mal fallo", "--quitar", "a/b"},
-			[]string{"DELETE " + p + "/proposals/1/labels/a%2Fb", "PUT " + p + "/proposals/1/labels/mal%20fallo", "GET " + p + "/proposals/1"}},
+			[]string{"PATCH " + p + `/proposals/1/labels {"add":["mal fallo"],"remove":["a/b"]}`, "GET " + p + "/proposals/1"}},
 		{[]string{"propuesta", "borrador", "o/p", "1"}, []string{"POST " + p + "/proposals/1/draft"}},
 		{[]string{"propuesta", "desencadenar", "o/p", "1", "--de", "2"}, []string{"POST " + p + `/proposals/1/unstack {"version":2}`}},
 		{[]string{"propuesta", "aprobar-pruebas", "o/p", "1", "--version", "2"}, []string{"POST " + p + `/proposals/1/approve-run {"version":2}`}},

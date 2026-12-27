@@ -15,14 +15,14 @@ var confirmarEn = func() map[string]string {
 	out := map[string]string{}
 	for why, handlers := range map[string]string{
 		"cambia cómo entras a la cuenta": "passkeyBegin passkeyFinish passkeyRemove secureAccount identityRemove socialLink ssoComplete " +
-			"dosPasosBegin dosPasosConfirm dosPasosRegenerate dosPasosDisable avisosSave closeAccountPost",
+			"sessionsRevokeOthers dosPasosBegin dosPasosConfirm dosPasosRegenerate dosPasosDisable avisosSave closeAccountPost",
 		"crea o renueva una credencial": "tokenCreate tokenRotate agentTokenCreate agentTokenRotate orgScimTokenCreate " +
 			"oauthAppCreate orgAppCreate oauthAppRotate oauthAuthorize oauthDecide deviceApprove ciCreate ciState ciConfirm " +
 			// El alta de agentes en lote crea sus tokens y «configurar varios» los renueva.
 			"agentBatchRun agentsBulkRun",
 		"no tiene vuelta atrás": "versionDelete oldTitleDelete propTitleDelete trashPurge reviewTextDelete batchSummaryDelete " +
 			"adminQuarantinePurge adminRestoredDelete orgDeletePost transferPost transferAsk transferIncomingPost orgMemberAdd orgMemberRole orgMemberRemove " +
-			"agentTransferAsk agentTransferAccept orgTokenAccessCut",
+			"agentTransferAsk agentTransferAccept orgTokenAccessCut orgTokenAccessCutAll",
 		"SSO": "ssoSave ssoActivate ssoDeactivate ssoDelete ssoRequire ssoRotateEntry ssoDomainAdd ssoDomainVerify ssoDomainRemove " +
 			"samlSave samlKeyPrepare samlKeyActivate samlKeyDiscard ssoGroupAdd ssoGroupsAttr ssoGroupRemove",
 		"hace administrador o cambia su correo": "adminSetAdmin adminSetEmail",

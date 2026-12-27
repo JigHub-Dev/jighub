@@ -16,6 +16,13 @@ func TestPushMirrorEstadoYReintento(t *testing.T) {
 	if _, err := s.pushMirror(ctx, pushMirrorInput{Project: "a/b", Retry: true}); err != nil || seen != "POST /api/v1/projects/a/b/push-mirror/retry" {
 		t.Errorf("%v %q", err, seen)
 	}
+	ctx, s = codeSession(http.StatusOK, `{"configured":true,"url":"https://git.ejemplo.com/x.git","branch":"main","status":"active","next_retry_at":"2026-12-27T12:00:00Z","skipped_tags":[{"tag":"v2.0","message":"otro tronco"}],"skipped_tags_more":3}`, &seen)
+	got, err = s.pushMirror(ctx, pushMirrorInput{Project: "a/b"})
+	for _, want := range []string{"Todavía no se ha enviado nada.", "Próximo intento automático: 2026-12-27 12:00.", "- v2.0: otro tronco", "Y 3 más."} {
+		if err != nil || !strings.Contains(got, want) {
+			t.Errorf("falta %q: %v\n%s", want, err, got)
+		}
+	}
 }
 
 func TestListAppsDirectorioYDeOrganizacion(t *testing.T) {

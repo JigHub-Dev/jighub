@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -54,6 +53,8 @@ func (a *API) SetProposals(t ProposalTools) {
 	a.handle("DELETE /api/v1/projects/{org}/{project}/review-queue", a.need(a.reviewDecline))
 	a.handle("GET /api/v1/proposal-sources", a.need(a.propSources)) // propuestas_origen.go
 	b := "/api/v1/projects/{org}/{project}/proposals"
+	a.handle("POST "+b+"/import", a.need(a.propImport))
+	a.handle("POST "+projectGroup+"/changes/{tx}/import-comments", a.need(a.changeImport)) // propuestas_importar.go
 	a.handle("GET "+b, a.any(a.propList))
 	a.handle("POST "+b, a.need(a.propCreate))
 	a.handle("GET "+b+"/settings", a.need(a.propSettingsGet))
@@ -76,6 +77,7 @@ func (a *API) SetProposals(t ProposalTools) {
 	a.handle("GET "+b+"/{number}/missing", a.any(a.propMissing))   // propuestas_falta.go
 	a.handle("GET "+b+"/{number}/split", a.any(a.propSplitFiles))  // propuestas_repartir.go
 	a.handle("POST "+b+"/{number}/split", a.need(a.propSplit))
+	a.handle("PATCH "+b+"/{number}/labels", a.need(a.propLabelsPatch)) // etiquetas_juntas.go
 	a.handle("PUT "+b+"/{number}/labels/{label}", a.need(a.propLabelPut))
 	a.handle("DELETE "+b+"/{number}/labels/{label}", a.need(a.propLabelDelete))
 	a.handle("POST "+b+"/{number}/merge", a.need(a.propMerge))
@@ -181,6 +183,8 @@ func (l *fileList) UnmarshalJSON(b []byte) error {
 type propVersionIn struct {
 	propIn
 	Version int `json:"version"` // la versión de la que parte (`version` de la propuesta): si ya hay otra, no se sube
+	// KeepRest: con `files`, lo que no vaya se conserva de la versión anterior en vez de salir de la propuesta.
+	KeepRest bool `json:"keep_rest,omitempty"`
 }
 
 type mergeIn struct {
@@ -279,12 +283,16 @@ type propJSON struct {
 	AutoMerge *autoMergeJSON `json:"auto_merge,omitempty"`
 	// AutoMergePending, en las listas y en el detalle: espera para unirse sola. No dice quién lo pidió.
 	AutoMergePending bool `json:"auto_merge_pending,omitempty"`
+	// Source, en el detalle y solo para quien puede leer ese proyecto: de dónde salió (por ejemplo, un derivado).
+	Source *propOriginJSON `json:"source,omitempty"`
 	// OriginMoved, en el detalle y solo para quien puede traer a la copia de la que salió: el original avanzó y choca con ella.
 	OriginMoved *originMovedJSON `json:"origin_moved,omitempty"`
 	// MyReviewedVersion, en el detalle con sesión: la última versión en la que quien pregunta comentó una línea.
 	MyReviewedVersion int `json:"my_reviewed_version,omitempty"`
 	// Subscription, en el detalle con sesión: subscribed, muted o muted_all; no va si quien pregunta no tiene nada.
 	Subscription string `json:"subscription,omitempty"`
+	// Incomplete, en el detalle y en las listas: las partes que no se pudieron leer. Que no vengan no dice que no haya.
+	Incomplete []string `json:"incomplete,omitempty"`
 }
 
 type overlapJSON struct {
@@ -293,6 +301,15 @@ type overlapJSON struct {
 	Author string   `json:"author"`
 	Draft  bool     `json:"draft,omitempty"`
 	Files  []string `json:"files"`
+}
+
+type propOriginJSON struct {
+	Project string `json:"project"`         // organización/proyecto
+	Trunk   string `json:"trunk,omitempty"` // sin él, `principal`
+	From    uint64 `json:"from"`
+	To      uint64 `json:"to"`
+	// NewVersionCommand: solo para quien la propuso: la orden de jh que sube otra versión desde ese derivado.
+	NewVersionCommand string `json:"new_version_command,omitempty"`
 }
 
 type originMovedJSON struct {
@@ -388,6 +405,9 @@ func (a *API) failProp(w http.ResponseWriter, err error) {
 			code = "too_large"
 		}
 		fail(w, mem.Status(), code, mem.UserMessage())
+	case errors.As(err, &user) && user.Busy:
+		tope.SetRetryAfter(w.Header(), user.Retry)
+		fail(w, http.StatusServiceUnavailable, "server_busy", err.Error())
 	case errors.As(err, &user) && user.Retry > 0:
 		tope.SetRetryAfter(w.Header(), user.Retry)
 		fail(w, http.StatusTooManyRequests, "rate_limited", err.Error())
@@ -414,6 +434,8 @@ func (a *API) failProp(w http.ResponseWriter, err error) {
 		failField(w, http.StatusUnprocessableEntity, "invalid", err.Error(), err)
 	case jigd.MaybeDone(err): // la escritura salió hacia jig y no hubo respuesta: no se dice que no se hizo
 		fail(w, http.StatusBadGateway, "unknown_outcome", jigd.Plain(err))
+	case errors.Is(err, authz.ErrDiskFull):
+		fail(w, http.StatusServiceUnavailable, "disk_full", authz.DiskFullMessage)
 	case errors.Is(err, jigd.ErrUnavailable):
 		fail(w, http.StatusServiceUnavailable, "unavailable", jigd.Plain(err))
 	default:
@@ -531,8 +553,9 @@ func (a *API) propGet(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		r = hold(w, r, ctx, 0, release)
 	}
-	j.AutoMerge = a.autoMergeView(r.Context(), c, p, pr)
-	j.AutoMergePending = j.AutoMerge != nil
+	auto, err := a.autoMergeView(r.Context(), c, p, pr)
+	falta(r.Context(), &j.Incomplete, "la unión pedida", err)
+	j.AutoMerge, j.AutoMergePending = auto, auto != nil
 	if !c.actor.IsAnonymous() { // si no se puede leer, el campo no va
 		if seen, err := a.prop.Props.LastReviewed(r.Context(), p, store.User{ID: c.actor.ID}, pr.Number); err == nil {
 			j.MyReviewedVersion = seen[pr.Number].Line
@@ -542,30 +565,38 @@ func (a *API) propGet(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 	if a.t.Conv != nil {
-		if d, err := a.t.Conv.Description(r.Context(), proposals.Subject(cp, pr.Number)); err == nil {
+		d, err := a.t.Conv.Description(r.Context(), proposals.Subject(cp, pr.Number))
+		if falta(r.Context(), &j.Incomplete, "el texto", err); err == nil {
 			j.Body, j.TextVersion = d.Raw, textVersion(j.Title, d.Raw)
 			j.HiddenText = j.HiddenText || hiddenMarkdown(j.Body, d.HTML)
 		}
 		sub := proposals.Subject(cp, pr.Number)
-		if n, err := a.t.Conv.Counts(r.Context(), sub.Project, sub.Kind, []string{sub.Key}); err == nil { // sin cuenta, el campo no va
-			j.Comments = n[sub.Key]
-		}
+		n, err := a.t.Conv.Counts(r.Context(), sub.Project, sub.Kind, []string{sub.Key})
+		falta(r.Context(), &j.Incomplete, "los comentarios", err)
+		j.Comments = n[sub.Key]
 	}
-	j.Labels = a.propLabels(r.Context(), cp, pr.Number)
-	j.Milestone = a.propMilestoneOf(r.Context(), p, cp, pr.Number)
-	if d, err := a.dependenciesOf(r.Context(), pr); err == nil { // si no se pueden leer, el campo no va
-		j.DependsOn = d.DependsOn
+	if o := a.originOf(r, c, p, pr); o != nil {
+		j.Source = &propOriginJSON{Project: o.Project, Trunk: o.Trunk, From: o.From, To: o.To, NewVersionCommand: o.NextVersion}
 	}
+	j.Labels, err = a.propLabels(r.Context(), cp, pr.Number)
+	falta(r.Context(), &j.Incomplete, "las etiquetas", err)
+	j.Milestone, err = a.propMilestoneOf(r.Context(), p, cp, pr.Number)
+	falta(r.Context(), &j.Incomplete, "el hito", err)
+	deps, err := a.dependenciesOf(r.Context(), pr)
+	falta(r.Context(), &j.Incomplete, "las dependencias", err)
+	j.DependsOn = deps.DependsOn
 	j.AwaitsRunApproval = a.prop.Props.NeedsRunApproval(r.Context(), p, pr)
-	j.Versions = a.propVersions(r.Context(), pr)
-	if others, more, err := a.prop.Props.Overlaps(r.Context(), pr); err == nil { // si no se pueden leer, el campo no va
-		for _, o := range others {
-			j.Overlaps = append(j.Overlaps, overlapJSON{Number: o.Number, Title: o.Title, Author: o.Author, Draft: o.Draft, Files: o.Files})
-		}
-		j.MoreOverlaps = more
+	j.Versions, err = a.propVersions(r.Context(), pr)
+	falta(r.Context(), &j.Incomplete, "las versiones", err)
+	others, more, err := a.prop.Props.Overlaps(r.Context(), pr)
+	falta(r.Context(), &j.Incomplete, "los solapes con otras propuestas", err)
+	for _, o := range others {
+		j.Overlaps = append(j.Overlaps, overlapJSON{Number: o.Number, Title: o.Title, Author: o.Author, Draft: o.Draft, Files: o.Files})
 	}
+	j.MoreOverlaps = more
 	// La lista no carga contenidos ni diffs; se trae solo el diff que se pide.
-	if cs, err := a.prop.Props.Files(r.Context(), pr, 0); err == nil {
+	cs, err := a.prop.Props.Files(r.Context(), pr, 0)
+	if falta(r.Context(), &j.Incomplete, "los cambios", err); err == nil {
 		for _, ch := range cs {
 			one := propChg{Path: ch.Path, Op: ch.Op, Added: ch.Added, Removed: ch.Removed, Binary: ch.Binary, Purged: ch.Purged}
 			if ch.NotCompared() {
@@ -590,6 +621,7 @@ func (a *API) propGet(w http.ResponseWriter, r *http.Request, c caller) {
 					}
 				}
 			}
+			one.Note = said(w, one.Note)
 			j.Changes = append(j.Changes, one)
 		}
 	}
@@ -599,9 +631,11 @@ func (a *API) propGet(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failProp(w, err)
 		return
 	}
-	if err == nil {
+	if falta(r.Context(), &j.Incomplete, "las comprobaciones", err); err == nil {
 		j.OriginMoved = a.originMoved(r, c, p, pr, cks)
+		in := a.accountLanguage(r, c)
 		for _, ck := range proposals.ForViewer(cks, pr, a.member(r.Context(), c, p)) {
+			ck = ck.In(in)
 			j.Checks = append(j.Checks, propChk{Name: ck.Name, State: ck.State, Detail: ck.Detail, Conflicts: clashesJSON(ck.Clashes)})
 		}
 	}
@@ -673,7 +707,7 @@ func (a *API) inputOf(w http.ResponseWriter, r *http.Request, project string, ou
 		return out, 0, "", nil, false
 	}
 	out.Title, out.Body, out.BaseTx, out.Note, out.Draft = in.Title, in.Body, in.BaseTx, in.Note, in.Draft
-	out.RequireBase = true
+	out.RequireBase, out.KeepRest = true, in.KeepRest
 	out.AllowSecrets = in.AllowSecrets
 	out.On = in.On
 	out.Patch = strings.ReplaceAll(in.Patch, "\r\n", "\n")
@@ -907,7 +941,10 @@ func (a *API) propReopen(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failProp(w, err)
 		return
 	}
-	out, _ := a.prop.Props.Get(r.Context(), p, pr.Number)
+	out, good := a.releida(w, r, p, pr.Number, "La propuesta se reabrió")
+	if !good {
+		return
+	}
 	ok(w, a.propView(a.projectBase(org.Slug, p.Slug), out))
 }
 
@@ -971,6 +1008,11 @@ func (a *API) propRevise(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if version <= 0 {
 		failDetails(w, http.StatusUnprocessableEntity, "version_required", "Di en `version` de qué versión de la propuesta partiste.", versionRequired)
+		return
+	}
+	if in.KeepRest && (source != nil || in.Patch != "") {
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "`keep_rest` va con `files`: un parche o un derivado ya son el cambio entero.",
+			campoerr.Dato{Field: "keep_rest", Expected: "solo con files"})
 		return
 	}
 	if !a.fromDerived(w, r, c, p, u, source, pr.Source, &in) {
@@ -1065,21 +1107,20 @@ func (a *API) propPatch(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 // propLabels son las etiquetas puestas en la propuesta n, para su detalle.
-func (a *API) propLabels(ctx context.Context, cp conv.Project, n int) []labelJSON {
+func (a *API) propLabels(ctx context.Context, cp conv.Project, n int) ([]labelJSON, error) {
 	if a.t.Labels == nil {
-		return nil
+		return nil, nil
 	}
 	key := strconv.Itoa(n)
 	byKey, err := a.t.Labels.ForSubjects(ctx, cp, "proposal", []string{key})
 	if err != nil {
-		slog.Warn("api: no se pudieron leer las etiquetas de la propuesta", "error", err)
-		return nil
+		return nil, err
 	}
 	var out []labelJSON
 	for _, l := range byKey[key] {
 		out = append(out, labelJSON{Name: l.Name, Color: l.Color})
 	}
-	return out
+	return out, nil
 }
 
 func (a *API) propLabelPut(w http.ResponseWriter, r *http.Request, c caller) {
@@ -1090,31 +1131,46 @@ func (a *API) propLabelDelete(w http.ResponseWriter, r *http.Request, c caller) 
 	a.propLabel(w, r, c, false)
 }
 
-// propLabel pone o quita una etiqueta, con el permiso de la web (project.land).
-func (a *API) propLabel(w http.ResponseWriter, r *http.Request, c caller, on bool) {
+// propLabelTarget es la propuesta a la que se le cambian etiquetas, con el permiso de la web (project.land).
+func (a *API) propLabelTarget(w http.ResponseWriter, r *http.Request, c caller) (conv.Subject, bool) {
 	_, pr, good := a.propFor(w, r, c)
 	if !good {
-		return
+		return conv.Subject{}, false
 	}
 	_, p, cp, _ := a.projectFor(w, r, c)
 	if !a.can(r.Context(), c, authz.ProjectLand, p) {
 		a.deny(w, r, c, authz.ProjectLand, "proposal", strconv.Itoa(pr.Number))
-		return
+		return conv.Subject{}, false
 	}
 	if a.t.Labels == nil {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa etiqueta en el proyecto.")
+		return conv.Subject{}, false
+	}
+	return proposals.Subject(cp, pr.Number), true
+}
+
+func (a *API) propLabelsPatch(w http.ResponseWriter, r *http.Request, c caller) {
+	if sub, good := a.propLabelTarget(w, r, c); good {
+		a.labelsChange(w, r, c, a.t.Labels, sub)
+	}
+}
+
+// propLabel pone o quita una etiqueta.
+func (a *API) propLabel(w http.ResponseWriter, r *http.Request, c caller, on bool) {
+	sub, good := a.propLabelTarget(w, r, c)
+	if !good {
 		return
 	}
-	id, found := a.labelByName(r.Context(), cp, r.PathValue("label"))
+	id, found := a.labelByName(r.Context(), sub.Project, r.PathValue("label"))
 	if !found {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa etiqueta en el proyecto.")
 		return
 	}
 	var err error
 	if on {
-		_, err = a.t.Labels.Apply(r.Context(), proposals.Subject(cp, pr.Number), id, c.convActor())
+		_, err = a.t.Labels.Apply(r.Context(), sub, id, c.convActor())
 	} else {
-		_, err = a.t.Labels.Remove(r.Context(), proposals.Subject(cp, pr.Number), id, c.convActor())
+		_, err = a.t.Labels.Remove(r.Context(), sub, id, c.convActor())
 	}
 	if err != nil {
 		a.failConv(w, err)
@@ -1164,7 +1220,10 @@ func (a *API) propClose(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failProp(w, err)
 		return
 	}
-	out, _ := a.prop.Props.Get(r.Context(), p, pr.Number)
+	out, good := a.releida(w, r, p, pr.Number, "La propuesta se cerró")
+	if !good {
+		return
+	}
 	ok(w, a.propView(a.projectBase(org.Slug, p.Slug), out))
 }
 
@@ -1209,7 +1268,10 @@ func (a *API) propMerge(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failProp(w, err)
 		return
 	}
-	out, _ := a.prop.Props.Get(r.Context(), p, pr.Number)
+	out, good := a.releida(w, r, p, pr.Number, mergeDone(res.Pending, res.Tx))
+	if !good {
+		return
+	}
 	j := a.propView(base, out)
 	done := mergeOut{Proposal: j, Tx: res.Tx, PendingApproval: res.Pending, Fixes: fixes, FixesNote: note, Warnings: res.Warnings}
 	if res.Pending {
@@ -1229,16 +1291,27 @@ func confirmFixes(fixes []mergeFix, asked []string) ([]issues.Confirmado, string
 		want[x] = true
 	}
 	var out []issues.Confirmado
+	var unasked []string // lo que el texto pedía cerrar
 	for i, f := range fixes {
 		ref := f.Project + "#" + strconv.Itoa(f.Number)
+		if f.Closes {
+			unasked = append(unasked, ref)
+		}
 		if fixes[i].Closes = f.Closes && want[ref]; fixes[i].Closes {
 			out = append(out, issues.Confirmado{Project: f.project, Number: f.Number})
 			delete(want, ref)
 		}
 	}
 	switch {
+	case len(asked) == 0 && len(unasked) > 0:
+		nums := make([]string, len(unasked))
+		for i, ref := range unasked {
+			nums[i] = strings.TrimPrefix(ref, "#")
+		}
+		return out, "No se cierra " + strings.Join(unasked, ", ") + ": al unir solo se cierra lo que confirmas en `close_fixes` (con jh, `--cierra " +
+			strings.Join(nums, ",") + "`). Si ya quedó hecho, ciérralo (`jh issue cerrar`)."
 	case len(asked) == 0 && len(fixes) > 0:
-		return out, "No se cierra ningún issue: la unión solo cierra los que vengan en `close_fixes`."
+		return out, "No se cierra ningún issue: no puedes cerrar los que pide el texto."
 	case len(want) > 0:
 		return out, "No se cierran " + strings.Join(slices.Sorted(maps.Keys(want)), ", ") + ": el título y la descripción no los piden o no puedes cerrarlos."
 	}
@@ -1307,7 +1380,10 @@ func (a *API) propReady(ready bool) func(http.ResponseWriter, *http.Request, cal
 			a.failProp(w, err)
 			return
 		}
-		out, _ := a.prop.Props.Get(r.Context(), p, pr.Number)
+		out, good := a.releida(w, r, p, pr.Number, "El cambio de borrador se guardó")
+		if !good {
+			return
+		}
 		ok(w, a.propView(a.projectBase(org.Slug, p.Slug), out))
 	}
 }

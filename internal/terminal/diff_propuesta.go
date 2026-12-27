@@ -49,37 +49,37 @@ func (p *peticion) propuestaDiff() error {
 			for _, r := range x.Omitted {
 				rutas = append(rutas, linea(r))
 			}
-			io.WriteString(p.err, "No van en el diff (binarios o demasiado grandes): "+strings.Join(rutas, ", ")+"\n")
+			io.WriteString(p.err, p.tr("No van en el diff (binarios o demasiado grandes): ")+strings.Join(rutas, ", ")+"\n")
 		}
 		if x.Since > 0 {
 			if x.Since == x.Version {
-				io.WriteString(p.err, "No cambió nada: la versión "+strconv.Itoa(x.Since)+" es la actual.\n")
+				io.WriteString(p.err, p.tr("No cambió nada: la versión ")+strconv.Itoa(x.Since)+p.tr(" es la actual.\n"))
 				if destino != "" {
 					return
 				}
 			} else if x.Diff == "" && len(x.Omitted) == 0 {
-				io.WriteString(p.err, "De la versión "+strconv.Itoa(x.Since)+" a la "+strconv.Itoa(x.Version)+" los archivos quedan igual.\n")
+				io.WriteString(p.err, p.tr("De la versión ")+strconv.Itoa(x.Since)+p.tr(" a la ")+strconv.Itoa(x.Version)+p.tr(" los archivos quedan igual.\n"))
 			}
 			if len(x.Mixed) > 0 {
 				var rutas []string
 				for _, r := range x.Mixed {
 					rutas = append(rutas, linea(r))
 				}
-				io.WriteString(p.err, "El tronco también cambió estos archivos entre las dos versiones; su diff trae líneas suyas: "+strings.Join(rutas, ", ")+"\n")
+				io.WriteString(p.err, p.tr("El tronco también cambió estos archivos entre las dos versiones; su diff trae líneas suyas: ")+strings.Join(rutas, ", ")+"\n")
 			}
 		}
 		if recortado {
-			io.WriteString(p.err, "Diff recortado para leerlo: no lo apliques como parche.\n")
-			if n := notaEspacios(x.Hidden, false); n != "" {
+			io.WriteString(p.err, p.tr("Diff recortado para leerlo: no lo apliques como parche.\n"))
+			if n := p.notaEspacios(x.Hidden, false); n != "" {
 				io.WriteString(p.err, n+"\n")
 			}
 			for _, r := range x.Only {
-				io.WriteString(p.err, "Solo cambió en espacios, sin diff: "+linea(r)+"\n")
+				io.WriteString(p.err, p.tr("Solo cambió en espacios, sin diff: ")+linea(r)+"\n")
 			}
 		}
 		if destino == "" {
 			if limpiar(x.Diff) != x.Diff {
-				io.WriteString(p.err, "Se quitaron caracteres de control: para aplicarlo usa --a ARCHIVO, que lo guarda tal cual.\n")
+				io.WriteString(p.err, p.tr("Se quitaron caracteres de control: para aplicarlo usa --a ARCHIVO, que lo guarda tal cual.\n"))
 			}
 			io.WriteString(p.out, x.Diff)
 			return

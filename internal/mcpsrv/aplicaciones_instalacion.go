@@ -82,7 +82,7 @@ func (s *session) rejectAppListing(ctx context.Context, in rejectAppListingIn) (
 	if err := s.call(ctx, http.MethodPost, "/api/v1/instance/app-reviews/"+url.PathEscape(in.ID)+"/reject", body, nil); err != nil {
 		return "", err
 	}
-	return "Ficha devuelta a quien la presentó.", nil
+	return s.dice("Ficha devuelta a quien la presentó."), nil
 }
 
 func (s *session) withdrawInstanceApp(ctx context.Context, in withdrawInstanceAppIn) (string, error) {
@@ -90,5 +90,5 @@ func (s *session) withdrawInstanceApp(ctx context.Context, in withdrawInstanceAp
 	if err := s.call(ctx, http.MethodPost, "/api/v1/instance/app-reviews/withdraw", body, nil); err != nil {
 		return "", err
 	}
-	return "Aplicación retirada.", nil
+	return s.dice("Aplicación retirada."), nil
 }

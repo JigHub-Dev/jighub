@@ -11,7 +11,7 @@ templ relReady(vm RelVM) {
 		if c.State == "warn" {
 			<p class="prop-aviso">
 				@ui.Icon("triangle-alert")
-				<span>{ c.Text }</span>
+				<span>{ c.TextIn(ctx) }</span>
 			</p>
 		} else {
 			<p class="mut panel-nota">
@@ -20,7 +20,7 @@ templ relReady(vm RelVM) {
 				} else {
 					@ui.Icon("info")
 				}
-				<span>{ c.Text }</span>
+				<span>{ c.TextIn(ctx) }</span>
 			</p>
 		}
 	}

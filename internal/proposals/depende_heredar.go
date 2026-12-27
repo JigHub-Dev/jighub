@@ -7,7 +7,6 @@ package proposals
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -128,7 +127,7 @@ func (s *Service) tellHeirs(ctx context.Context, p store.Project, by store.User,
 			_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), h.number), convActor(by), eventDependsOn, map[string]any{"on": on})
 		}
 		if h.open {
-			s.autoOff(ctx, p, h.id, fmt.Sprintf("ahora depende de %s", numberList(parts)), &by.ID) // idioma: no (se guarda con el evento)
+			s.autoOff(ctx, p, h.id, says1(textos.UnionAutoMotivoDependeDe, numberList(parts)), &by.ID)
 		}
 		s.changed(p, h.number)
 	}

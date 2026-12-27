@@ -99,7 +99,12 @@ func Limits() string {
 			out = append(out, l)
 		}
 	}
-	return strings.Join(out, " ") + fmt.Sprintf(" Por paquete: %s y %d versiones, contando las retiradas. Una versión publicada no se sobrescribe.", // idioma: no (lo recibe el cliente de paquetes o la API)
+	return strings.Join(out, " ") + " " + packageLimits()
+}
+
+// packageLimits son los topes que valen para todos los formatos.
+func packageLimits() string {
+	return fmt.Sprintf("Por paquete: %s y %d versiones, contando las retiradas. Una versión publicada no se sobrescribe.", // idioma: no (lo recibe el cliente de paquetes o la API)
 		human(MaxPackageBytes), MaxVersions)
 }
 

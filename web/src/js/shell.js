@@ -4,11 +4,12 @@ import { muestraSecreto } from './secreto.js'
 import { tx } from './idioma.js'
 import { anclaDeHash } from './ancla.js'
 import { enfocaError, errorTrasEnvio } from './navegacion.js'
+import { estilosListos } from './estilos.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
 const H = document.documentElement
-const enCampo = (t) => t && t.closest && t.closest('input,textarea,select,[contenteditable],dialog')
+const enCampo = (t) => t?.closest?.('input,textarea,select,[contenteditable],dialog')
 
 const jighub = (window.jighub = window.jighub || {})
 
@@ -51,7 +52,7 @@ const leeAtajos = () => localStorage.getItem('jighub_atajos') !== '0'
 jighub.atajos = leeAtajos
 const pintaAtajos = () => $$('[data-atajos-toggle]').forEach((c) => (c.checked = leeAtajos()))
 document.addEventListener('change', (e) => {
-  const c = e.target.closest && e.target.closest('[data-atajos-toggle]')
+  const c = e.target.closest?.('[data-atajos-toggle]')
   if (c) localStorage.setItem('jighub_atajos', +c.checked)
 })
 
@@ -59,7 +60,7 @@ document.addEventListener('change', (e) => {
 // El formulario puede llevar un campo «foco» para volver al mismo control; data-auto-marca marca antes esa casilla.
 document.addEventListener('change', (e) => {
   const c = e.target
-  if (!c.matches || !c.matches('[data-auto]') || !c.form) return
+  if (!c.matches?.('[data-auto]') || !c.form) return
   const marca = c.dataset.autoMarca && c.form.elements[c.dataset.autoMarca]
   if (marca) marca.checked = true
   if (c.form.elements.foco) c.form.elements.foco.value = c.id
@@ -95,7 +96,7 @@ const ajustaTiras = () => {
 document.addEventListener('scroll', (e) => {
   if (e.target.matches?.(SE_MARCAN)) return bordes(e.target)
   const t = e.target.parentElement
-  if (t && t.matches && t.matches('[data-tira]')) bordes(t)
+  if (t?.matches?.('[data-tira]')) bordes(t)
 }, true)
 window.addEventListener('resize', ajustaTiras)
 
@@ -142,7 +143,7 @@ jighub.toast = (msg, tipo = 'info', enlace = null) => {
 
 // Avisos solo para lectores de pantalla (cambios en vivo que no merecen un toast visible).
 jighub.anuncia = (msg) => {
-  const r = $('#anuncios')
+  const r = $('#jh-anuncios')
   if (r) (r.textContent = '', setTimeout(() => (r.textContent = msg), 50))
 }
 
@@ -181,11 +182,11 @@ const copiaArchivo = async (url, aviso) => {
   }
 }
 document.addEventListener('click', (e) => {
-  const ar = e.target.closest && e.target.closest('[data-copiar-archivo]')
+  const ar = e.target.closest?.('[data-copiar-archivo]')
   if (ar) return copiaArchivo(ar.dataset.copiarArchivo, ar.dataset.copiado)
-  const cp = e.target.closest && e.target.closest('[data-copiar-enlace]')
+  const cp = e.target.closest?.('[data-copiar-enlace]')
   if (cp) return copia(location.origin + cp.dataset.base + location.hash, cp.dataset.copiado)
-  const fijo = e.target.closest && e.target.closest('[data-copiar],[data-copiar-lista]')
+  const fijo = e.target.closest?.('[data-copiar],[data-copiar-lista]')
   // data-copiar lleva una ruta del sitio (se le pone el origen) o, si no empieza por «/», un texto que se copia tal cual;
   // data-copiar-lista copia la lista de su sección línea a línea (los códigos de recuperación no se repiten en el HTML)
   if (!fijo) return
@@ -199,6 +200,10 @@ document.addEventListener('click', (e) => {
 })
 
 // ---------- clics ----------
+const abreAyuda = () => {
+  const d = $('#ayuda')
+  if (d && !d.open) d.showModal()
+}
 document.addEventListener('click', (e) => {
   const t = e.target
   // «Volver» de una página de rechazo: atrás en el historial conserva lo escrito; sin historial, sigue el enlace.
@@ -210,11 +215,7 @@ document.addEventListener('click', (e) => {
   if (tema) return guardaTema(tema.dataset.temaSet)
   cierraMenus(t)
   if (t.closest('.cab a[href], .cab [data-paleta]')) cierraMenus()
-  if (t.closest('[data-ayuda]')) {
-    const d = $('#ayuda')
-    if (d && !d.open) d.showModal()
-    return
-  }
+  if (t.closest('[data-ayuda]')) return abreAyuda()
   const cerrar = t.closest('[data-cerrar-dialogo]')
   if (cerrar) cerrar.closest('dialog').close()
 })
@@ -223,7 +224,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
   if (e.key === 'Escape') {
-    const d = (e.target.closest && e.target.closest(MENUS)) || $(MENUS)
+    const d = e.target.closest?.(MENUS) || $(MENUS)
     if (d) {
       d.open = false
       $('summary', d).focus()
@@ -231,11 +232,7 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (e.metaKey || e.ctrlKey || e.altKey || enCampo(e.target) || !leeAtajos()) return
-  if (e.key === '?') {
-    const d = $('#ayuda')
-    if (d && !d.open) d.showModal()
-    return
-  }
+  if (e.key === '?') return abreAyuda()
   if (e.repeat) return
   if (e.key === 't' && $('[data-island=paleta]')?.dataset.proyecto) {
     e.preventDefault() // sin esto la «t» se escribe en el cuadro que se abre
@@ -282,7 +279,7 @@ document.addEventListener('htmx:afterSettle', (e) => errorTrasEnvio(e, document)
 // abierto o una respuesta a medias (data-responder, como en islands/vivo-sse.js).
 document.addEventListener('htmx:beforeRequest', (e) => {
   const ocupado = '[data-posponer][open], [data-responder]:focus-within, [data-responder] textarea:not(:placeholder-shown), [data-responder] input:checked'
-  if ((document.hidden || document.querySelector(ocupado)) && e.target.closest && e.target.closest('[data-pausa-oculta]')) e.preventDefault()
+  if ((document.hidden || document.querySelector(ocupado)) && e.target.closest?.('[data-pausa-oculta]')) e.preventDefault()
 })
 
 // ---------- islas: carga bajo demanda de JS y CSS ----------
@@ -306,7 +303,7 @@ const cargaIsla = (nombre) => {
   if (!cargas.has(nombre)) {
     const def = mapaIslas()[nombre]
     if (!def) return Promise.reject(new Error('isla desconocida: ' + nombre))
-    const p = Promise.all([def.css ? hoja(def.css) : null, import(def.js)]).then(([, m]) => m)
+    const p = Promise.all([def.css ? hoja(def.css) : null, import(def.js), estilosListos]).then(([, m]) => m)
     p.catch(() => cargas.delete(nombre))
     cargas.set(nombre, p)
   }
@@ -494,7 +491,8 @@ const anclasDeSeccion = () => {
     h.append(a)
   }
 }
-addEventListener('htmx:load', anclasDeSeccion)
+// Con la hoja entera puesta: antes, la marca saldría un momento sin su estilo (estilos.js).
+addEventListener('htmx:load', () => estilosListos.then(anclasDeSeccion))
 
 // Una conversación larga llega por tramos, igual que las revisiones de un cambio: un enlace a un comentario o a una revisión
 // que no vino en la página pide el suyo (`?comentario=`, `?revision=`).

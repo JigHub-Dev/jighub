@@ -46,7 +46,7 @@ var indiceOrg = []ajEntrada{
 
 	{pagina: "reglas", ancla: "reglas-t", titulo: idioma.Nuevo("Maximum visibility of projects", "Visibilidad máxima de los proyectos"), mas: "prohibir publicos public private tope minimos", soloDueno: true},
 	{pagina: "reglas", ancla: "reglas-t", titulo: idioma.Nuevo("Require another person to merge each change", "Exigir que otra persona una cada cambio"), mas: "revision review aprobacion approval merge land", soloDueno: true},
-	{pagina: "reglas", ancla: "vistos_org", titulo: idioma.Nuevo("Approvals needed to merge a proposal", "Vistos buenos para unir una propuesta"), mas: "revision review conversaciones resueltas resolved caducar dismiss merge", soloDueno: true},
+	{pagina: "reglas", ancla: "vistos_org", titulo: idioma.Nuevo("Approvals needed to merge a proposal", "Vistos buenos para unir una propuesta"), mas: "revision review conversaciones resueltas resolved caducar dismiss merge quien puede aprobar who can approve", soloDueno: true},
 	{pagina: "reglas", ancla: "reglas-t", titulo: idioma.Nuevo("Forbid pushing to external repositories", "Prohibir el envío a repositorios externos"), mas: "espejo mirror git push github", soloDueno: true},
 	{pagina: "reglas", ancla: "dias", titulo: idioma.Nuevo("Maximum token lifetime", "Caducidad máxima de tokens"), mas: "expira expiry dias days vida", soloDueno: true},
 	{pagina: "reglas", ancla: "miembros-t", titulo: idioma.Nuevo("Only owners create projects or teams or give outside access", "Solo los dueños crean proyectos o equipos o dan acceso a gente de fuera"), mas: "privilegios miembros privileges externos invitar invite", soloDueno: true},

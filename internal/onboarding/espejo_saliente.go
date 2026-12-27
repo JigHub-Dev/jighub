@@ -2,12 +2,14 @@ package onboarding
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +24,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/motivo"
 	"jighub/internal/notify"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 )
@@ -101,6 +104,8 @@ type PushMirrorRequest struct {
 	Project            store.Project
 	URL, Branch, Token string
 	AllowSecrets       []string // rutas confirmadas en el aviso de claves (claves.Stop)
+	// TagEarlier: etiquetar también las versiones ya publicadas. Sin pedirlo, solo las que se publiquen desde ahora.
+	TagEarlier bool
 }
 
 // PushMirrorsHere dice si en esta instalación se puede enviar: el interruptor (JIGHUB_GIT_PUSH_MIRROR), un git utilizable y un jigd
@@ -126,6 +131,44 @@ func (s *Service) PushMirrorsHere(ctx context.Context) error {
 func (s *Service) PushMirrorForbidden(ctx context.Context, orgID uuid.UUID) (bool, error) {
 	org, err := s.Q.GetOrg(ctx, orgID)
 	return org.ForbidPushMirror, err
+}
+
+// PushBlocked es por qué ahora no se puede enviar (la instalación, o la regla de la organización), en el idioma de ctx; vacío
+// si se puede. Es lo que dicen la pantalla y la API.
+func (s *Service) PushBlocked(ctx context.Context, orgID uuid.UUID) (string, error) {
+	no, err := s.PushMirrorForbidden(ctx, orgID)
+	if err != nil {
+		return "", err
+	}
+	if err := s.PushMirrorsHere(ctx); err != nil {
+		var ae *accounts.Error
+		if !errors.As(err, &ae) {
+			return "", err
+		}
+		return textos.EntregaAMensaje(ctx, err), nil
+	}
+	if no {
+		return textos.EntregaBEnvioProhibido.T(ctx), nil
+	}
+	return "", nil
+}
+
+// PushRunning dice si hay un envío en marcha; una reserva de hace más de una hora se dio por perdida.
+func PushRunning(m store.ProjectPushMirror) bool {
+	return m.RunningSince.Valid && time.Since(m.RunningSince.Time) < time.Hour
+}
+
+// PushRetryAt es cuándo se vuelve a probar solo un envío que falló; cero si no hay reintento pendiente.
+func PushRetryAt(m store.ProjectPushMirror, blocked string) time.Time {
+	if m.Status == MirrorPaused || PushRunning(m) || blocked != "" || m.Failures <= 0 {
+		return time.Time{}
+	}
+	return m.NextRunAt.Time
+}
+
+// PushError es lo que se enseña del último fallo, en el idioma de ctx: sin detalles del servidor ni credenciales.
+func PushError(ctx context.Context, m store.ProjectPushMirror) string {
+	return textos.EntregaEGuardado(ctx, textos.EntregaBEnvioGuardado(ctx, motivo.Limpio(m.Error)))
 }
 
 // pushPolicy son las defensas de red del envío, las mismas que las de los webhooks: nada interno, salvo que la instalación lo
@@ -309,6 +352,12 @@ func (s *Service) EnablePushMirror(ctx context.Context, c accounts.Caller, in Pu
 		return none, err
 	}
 	detail := map[string]any{"destino": Remote(u), "rama": branch, "con_token": token != "", "con_llave": bySSH}
+	if in.TagEarlier {
+		if err := q.PushMirrorTagEarlier(ctx, id); err != nil {
+			return none, err
+		}
+		detail["etiquetas_anteriores"] = true
+	}
 	confirmed.Audit(detail)
 	if err := s.mirrorAudit(ctx, q, &c, p, ActPushEnabled, detail); err != nil {
 		return none, err
@@ -479,10 +528,14 @@ func (s *Service) DisablePushMirror(ctx context.Context, c accounts.Caller, p st
 	})
 }
 
-// DuePushMirrors devuelve los destinos cuyo tronco avanzó desde lo último enviado. Mira la punta sin exportar nada.
+// DuePushMirrors devuelve los destinos cuyo tronco avanzó desde lo último enviado o cuyo último intento falló. Mira la punta sin
+// exportar nada.
 func (s *Service) DuePushMirrors(ctx context.Context) ([]uuid.UUID, error) {
 	if s.PushMirrorsHere(ctx) != nil {
 		return nil, nil
+	}
+	if err := s.tellStoppedPushes(ctx); err != nil {
+		return nil, err
 	}
 	due, err := s.Q.ListDuePushMirrors(ctx)
 	if err != nil {
@@ -496,18 +549,55 @@ func (s *Service) DuePushMirrors(ctx context.Context) ([]uuid.UUID, error) {
 			continue
 		}
 		mir, err := s.JD.GitMirror(ctx, p.JigdProject, false)
+		// Sin poder mirar la punta se intenta el envío, que anota el fallo y avisa: si no, se quedaba parado sin decirlo. Y uno
+		// que falló se vuelve a intentar aunque no haya nada nuevo, como dice su mensaje.
 		if err != nil {
 			slog.Warn("envío: no se pudo mirar la punta", "envío", m.ID, "error", err)
-		}
-		if err != nil || mir.Tip == 0 || int64(mir.Tip) == m.LastTx {
-			if err := s.Q.PushMirrorIdle(ctx, m.ID); err != nil {
-				return out, err
+		} else if mir.Tip == 0 || int64(mir.Tip) == m.LastTx && m.Error == "" {
+			// Publicar una versión no mueve el tronco.
+			tags, err := s.tagsDue(rls.WithOrg(ctx, m.OrgID), m)
+			if err != nil {
+				slog.Warn("envío: no se pudieron mirar las versiones", "envío", m.ID, "error", err)
 			}
-			continue
+			if !tags || mir.Tip == 0 {
+				if err := s.Q.PushMirrorIdle(ctx, m.ID); err != nil {
+					return out, err
+				}
+				continue
+			}
 		}
 		out = append(out, m.ID)
 	}
 	return out, nil
+}
+
+// tellStoppedPushes avisa de los envíos que se pararon sin que corriera ninguno: una regla de la organización o la cuenta que lo
+// configuró borrada. Sin esto se quedaban parados sin que nadie lo supiera.
+func (s *Service) tellStoppedPushes(ctx context.Context) error {
+	stopped, err := s.Q.ListUntoldPushMirrors(ctx)
+	if err != nil {
+		return err
+	}
+	for _, m := range stopped {
+		p, err := s.Q.GetProjectByID(ctx, m.ProjectID)
+		if err != nil {
+			slog.Warn("envío: no se pudo leer el proyecto", "envío", m.ID, "error", err)
+			continue
+		}
+		// Primero se marca: con dos pasadas a la vez avisa una sola.
+		if n, err := s.Q.PushMirrorTold(ctx, m.ID); err != nil {
+			return err
+		} else if n == 0 {
+			continue
+		}
+		own := rls.WithOrg(ctx, m.OrgID)
+		s.tellPush(own, m, p, "Se pausó el envío a un repositorio", m.Error) // idioma: no (se guarda en el aviso)
+		if s.OnPushPaused != nil {
+			s.OnPushPaused(own, p, m.PauseReason)
+		}
+		s.pushAudit(own, p, ActPushPaused, map[string]any{"motivo": m.PauseReason, "destino": m.Url})
+	}
+	return nil
 }
 
 // pushResult es lo que un envío dejó en el destino.
@@ -515,6 +605,11 @@ type pushResult struct {
 	Sent bool
 	Tx   int64
 	Head string
+	// Tags: lo que hay que anotar de las etiquetas (nil: nada). TagsErr: el código llegó y ellas no todas. TagsOnly: no
+	// había código nuevo.
+	Tags     *tagState
+	TagsErr  error
+	TagsOnly bool
 }
 
 // RunPushMirror hace un envío. `manual`: lo pidió una persona, y se envía aunque el tronco no se haya movido. Devuelve error solo si
@@ -607,11 +702,34 @@ func (s *Service) RunPushMirror(ctx context.Context, id uuid.UUID, manual bool) 
 	case err == nil && !res.Sent:
 		return s.Q.PushMirrorIdle(wctx, id) // la reserva la suelta el defer
 	case err == nil:
+		detail := map[string]any{"destino": m.Url, "rama": m.Branch, "hasta": "@" + strconv.FormatInt(res.Tx, 10)}
+		if t := res.Tags; t != nil {
+			skipped, err := json.Marshal(append([]SkippedTag{}, t.skipped...))
+			if err != nil {
+				return err
+			}
+			if err := s.Q.PushMirrorTags(wctx, store.PushMirrorTagsParams{ID: id, TagsSeen: append([]string{}, t.seen...), TagsSkipped: skipped}); err != nil {
+				return err
+			}
+			if len(t.sent) > 0 {
+				detail["etiquetas"] = t.sent
+			}
+		}
+		if res.TagsOnly && res.TagsErr == nil && detail["etiquetas"] == nil {
+			return s.Q.PushMirrorIdle(wctx, id) // nada salió; la reserva la suelta el defer
+		}
+		if res.TagsErr != nil {
+			if err := s.Q.PushMirrorAdvanced(wctx, store.PushMirrorAdvancedParams{ID: id, LastTx: res.Tx, LastHead: res.Head}); err != nil {
+				return err
+			}
+			s.pushAudit(wctx, project, ActPushSent, detail)
+			return s.pushFailed(wctx, m, project, res.TagsErr, &settled)
+		}
 		if err := s.Q.PushMirrorSent(wctx, store.PushMirrorSentParams{ID: id, LastTx: res.Tx, LastHead: res.Head}); err != nil {
 			return err
 		}
 		settled = true
-		s.pushAudit(wctx, project, ActPushSent, map[string]any{"destino": m.Url, "rama": m.Branch, "hasta": "@" + strconv.FormatInt(res.Tx, 10)})
+		s.pushAudit(wctx, project, ActPushSent, detail)
 		return nil
 	case errors.As(err, &f) && f.Permanent:
 		return pause(wctx, f.Code, motivo.Limpio(f.Msg))
@@ -657,7 +775,9 @@ func pushJigd(err error) error {
 
 var commitRe = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
-// classifyPush traduce lo que dijeron git y el destino. Nada de su texto se guarda ni se enseña: va al registro.
+// classifyPush traduce lo que dijeron git y el destino. Nada de su texto se guarda ni se enseña: va al registro. El orden
+// importa: un «[remote rejected]» quiere decir que la credencial sirvió, así que lo que el destino explique al rechazar (una rama
+// protegida que dice «not allowed to push») no se confunde con no poder entrar.
 func classifyPush(out string, u *url.URL) *Failure {
 	low := strings.ToLower(out)
 	has := func(parts ...string) bool {
@@ -671,21 +791,39 @@ func classifyPush(out string, u *url.URL) *Failure {
 	stop := func(code, msg string) *Failure {
 		return &Failure{Code: code, Permanent: true, Msg: oculto(msg, lastLine(out))}
 	}
+	again := func(code, msg string) *Failure {
+		return &Failure{Code: code, Msg: oculto(msg, lastLine(out))}
+	}
 	noWrite := textos.EntregaBEnvioNoEscribe.En(idioma.ES)
 	if u.Scheme == "ssh" {
 		where, _ := DeployKeyPlace(Remote(u))
 		noWrite = textos.EntregaBNoEscribeLlave.T(textos.EntregaAES(), where)
 	}
+	rejected := has("[remote rejected]")
 	switch {
 	case has("remote host identification has changed", "host key verification failed"):
 		return stop(CodeHostKey, textos.EntregaBClaveServidor.T(textos.EntregaAES(), u.Hostname()))
+	case has("gh001", "file size limit", "pack exceeds maximum", "returned error: 413", "request entity too large", "payload too large") ||
+		rejected && has("larger than"): // idioma: no (lo que dice git)
+		return stop(PushRefused, textos.EntregaBEnvioDestinoGrande.En(idioma.ES))
+	case diskWords(low):
+		if remoteDiskWords(low) {
+			return again(CodeGit, textos.EntregaBEnvioDestinoNoGuardo.En(idioma.ES))
+		}
+		return again(CodeGit, textos.EntregaBEnvioDiscoServidor.En(idioma.ES))
+	case has("unpacker error", "unpack-objects abnormal exit", "index-pack abnormal exit"):
+		return again(CodeGit, textos.EntregaBEnvioDestinoNoGuardo.En(idioma.ES))
+	case rejected && has("failed to lock", "cannot lock ref", "failed to update ref") && !has("cannot create"): // con «cannot create» no se arregla solo
+		return again(CodeGit, textos.EntregaBEnvioDestinoOcupado.En(idioma.ES))
+	case has("[rejected]") && has("non-fast-forward", "fetch first", "stale info", "already exists") || rejected && has("(non-fast-forward)"):
+		return stop(PushDiverged, pushDivergedMsg)
+	case rejected:
+		return stop(PushRefused, textos.EntregaBEnvioRechazado.En(idioma.ES))
 	case has("marked as read only", "read-only", "not allowed to push", "write access to repository not granted", "returned error: 403", "authentication failed",
 		"could not read username", "could not read password", "invalid username or password", "http basic: access denied", "returned error: 401",
 		"permission denied", "too many authentication failures") || has("permission to ") && has(" denied"):
 		return stop(CodeAuth, noWrite)
-	case has("[rejected]") && has("non-fast-forward", "fetch first", "stale info", "already exists"):
-		return stop(PushDiverged, pushDivergedMsg)
-	case has("[remote rejected]", "[rejected]"):
+	case has("[rejected]"):
 		return stop(PushRefused, textos.EntregaBEnvioRechazado.En(idioma.ES))
 	case has("repository not found", "returned error: 404", "does not appear to be a git repository", "repository does not exist", "could not be found"):
 		return stop(CodeNotFound, textos.EntregaBEnvioNoExisteRepo.En(idioma.ES))
@@ -694,6 +832,31 @@ func classifyPush(out string, u *url.URL) *Failure {
 		return &Failure{Code: CodeNetwork, Msg: oculto(redCaida(low), lastLine(out))}
 	}
 	return &Failure{Code: CodeGit, Msg: oculto(textos.EntregaBEnvioGitFallo.En(idioma.ES), lastLine(out))}
+}
+
+// diskWords dice si un texto en minúsculas habla de un disco lleno.
+func diskWords(low string) bool {
+	return strings.Contains(low, "no space left on device") || strings.Contains(low, "disk quota exceeded") // idioma: no (lo que dice el sistema)
+}
+
+// remoteDiskWords: el disco lleno es el del destino, que lo cuenta en sus líneas («remote:») o al no poder abrir lo recibido.
+func remoteDiskWords(low string) bool {
+	for _, line := range strings.Split(low, "\n") {
+		if diskWords(line) && strings.HasPrefix(strings.TrimSpace(line), "remote:") {
+			return true
+		}
+	}
+	return strings.Contains(low, "unpacker error")
+}
+
+// diskFull: el fallo es que a esta máquina no le queda sitio.
+func diskFull(err error) bool {
+	return err != nil && (errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) || diskWords(strings.ToLower(err.Error())))
+}
+
+// diskFailure es el fallo pasajero de un envío sin sitio en el servidor.
+func diskFailure(err error) *Failure {
+	return &Failure{Code: CodeGit, Msg: oculto(textos.EntregaBEnvioDiscoServidor.En(idioma.ES), err)}
 }
 
 // tellPush deja un aviso en la bandeja de quien puede arreglar el envío (notify.IntegrationOwners).

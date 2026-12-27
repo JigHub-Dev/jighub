@@ -76,6 +76,7 @@ templ propReviewBox(vm vbase.PropVM) {
 								<details class="editor">
 									<summary class="btn btn-fantasma btn-pequeno">{ textos.RevisionPropuestasDescartar.T(ctx) }<span class="sr">{ " " + textos.RevisionPropuestasElVeredictoDe.T(ctx, v.Handle) }</span></summary>
 									<form class="form-com" method="post" action={ templ.SafeURL(vm.Base() + "/veredicto/descartar") }>
+										<button type="submit" disabled hidden></button>
 										<input type="hidden" name="id" value={ v.ID.String() }/>
 										<label for={ "motivo-" + v.ID.String() }>{ textos.RevisionPropuestasPorQueDescartas.T(ctx) }</label>
 										<input class="entrada" id={ "motivo-" + v.ID.String() } name="motivo" type="text" required maxlength={ strconv.Itoa(proposals.MaxDismissReason) }/>
@@ -92,8 +93,6 @@ templ propReviewBox(vm vbase.PropVM) {
 			}
 			if vm.Rev.CanReview {
 				@propVerdictForm(vm)
-			} else if vm.P.State == proposals.StateOpen && !vm.SignedIn {
-				<p class="mut">{ textos.RevisionPropuestasEntraParaRevisarla.T(ctx) }</p>
 			}
 		</div>
 	</section>
@@ -103,7 +102,7 @@ templ propReviewBox(vm vbase.PropVM) {
 // y data-avisa ofrece «Actualizar» cuando entra otra (visto.js).
 templ propVerdictForm(vm vbase.PropVM) {
 	<div data-visto={ vm.Base() + "#revisar" } data-avisa>
-		<form id="prop-veredicto" class="form-com prop-form-linea" method="post" action={ templ.SafeURL(vm.Base() + "/veredicto?de=" + strconv.Itoa(vm.P.Rev)) }>
+		<form id="prop-veredicto" class="form-com prop-form-linea" hx-boost="false" method="post" action={ templ.SafeURL(vm.Base() + "/veredicto?de=" + strconv.Itoa(vm.P.Rev)) } data-conserva>
 			<input type="hidden" name="version" value={ strconv.Itoa(vm.P.Rev) }/>
 			<h3>{ textos.RevisionPropuestasTuRevisionVersion.T(ctx, strconv.Itoa(vm.P.Rev)) }</h3>
 			if vm.Seen < vm.P.Rev {

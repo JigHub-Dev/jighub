@@ -81,10 +81,10 @@ func (s *session) authorStanding(ctx context.Context, t *text, base, handle, sub
 	}
 	r := v.Data[0]
 	if r.Label != "" {
-		said = " · en este proyecto: " + t.inline(r.Label, 40)
+		said = t.dice(" · en este proyecto: ") + t.inline(r.Label, 40)
 	}
 	if r.AgentOf != "" {
-		said += " · agente de @" + t.inline(r.AgentOf, 80)
+		said += t.dice(" · agente de @") + t.inline(r.AgentOf, 80)
 	}
 	return said, said != "" && r.Relation != "maintains" && r.Relation != "member"
 }

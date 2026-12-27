@@ -40,11 +40,11 @@ func (p *peticion) organizacionEsperan() error {
 			return
 		}
 		for _, x := range d.Data {
-			cosa := clasesDeEspera[x.Kind]
+			cosa := p.tr(clasesDeEspera[x.Kind])
 			if x.Number > 0 {
 				cosa += " " + strconv.Itoa(x.Number)
 			}
-			p.di("%s", partes(linea(x.Project), cosa, motivosDeEspera[x.Reason], "desde "+fecha(x.Since), linea(x.Title), arroba(x.Author), linea(x.URL)))
+			p.di("%s", partes(linea(x.Project), cosa, p.tr(motivosDeEspera[x.Reason]), "desde "+fecha(x.Since), linea(x.Title), arroba(x.Author), linea(x.URL)))
 		}
 		if d.More {
 			p.di("Hay más: sube --dias para ver solo lo más antiguo.")

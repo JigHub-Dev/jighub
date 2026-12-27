@@ -146,7 +146,7 @@ func (s *Server) takedownRows(ctx context.Context, list []community.Takedown, u 
 }
 
 // appealRows es la cola de apelaciones de lo oculto. Si no se puede leer, el resto de la cola se enseña igual.
-func (s *Server) appealRows(ctx context.Context, u store.User, projectID *uuid.UUID) []vbase.TakedownRow {
+func (s *Server) appealRows(ctx context.Context, u store.User, projectID *uuid.UUID) (appeals []vbase.TakedownRow, unread bool) {
 	list, err := s.com.PendingAppeals(ctx, u, projectID)
 	var rows []vbase.TakedownRow
 	if err == nil {
@@ -155,7 +155,7 @@ func (s *Server) appealRows(ctx context.Context, u store.User, projectID *uuid.U
 	if err != nil {
 		slog.ErrorContext(ctx, "moderación: no se leyeron las apelaciones de lo oculto", "error", err)
 	}
-	return rows
+	return rows, err != nil
 }
 
 func (s *Server) myTakedowns(w http.ResponseWriter, r *http.Request, u store.User) {

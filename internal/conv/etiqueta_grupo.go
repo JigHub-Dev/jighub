@@ -6,39 +6,44 @@ import (
 	"jighub/internal/store"
 )
 
-// LabelSwap es LabelChange para una etiqueta de grupo exclusivo (labels.Group): change pone la nueva y quita las otras de su
-// grupo, todo en la misma transacción. added son las filas que puso; removed, los datos de cada etiqueta que quitó. Deja una
-// entrada «unlabeled» por cada quitada y después la «labeled», y cuenta una sola escritura en el cupo de actor.
-func (s *Service) LabelSwap(ctx context.Context, sub Subject, actor Actor, data map[string]any,
-	change func(ctx context.Context, q *store.Queries) (added int64, removed []map[string]any, err error)) (bool, error) {
+// LabelStep es una etiqueta puesta («labeled») o quitada («unlabeled»), con los datos de su entrada en la línea de tiempo.
+type LabelStep struct {
+	Kind string
+	Data map[string]any
+}
+
+// LabelSteps es LabelChange para varias etiquetas a la vez: una de grupo exclusivo (labels.Group) que quita las otras de su
+// grupo, o un pedido de poner y quitar varias. change las aplica todas en la misma transacción y devuelve cuántas escrituras
+// cuentan en el cupo de actor y qué cambió, que deja una entrada por paso en ese orden.
+func (s *Service) LabelSteps(ctx context.Context, sub Subject, actor Actor,
+	change func(ctx context.Context, q *store.Queries) (writes int, steps []LabelStep, err error)) (bool, error) {
 	if err := s.subjectOK(sub); err != nil {
 		return false, err
 	}
 	var happened []Occurrence
 	err := s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		happened = nil
-		added, removed, err := change(ctx, q)
-		if err != nil || added == 0 && len(removed) == 0 {
+		writes, steps, err := change(ctx, q)
+		if err != nil {
 			return err
 		}
-		if err := s.ChargeIn(ctx, q, actor, sub.Project.ID, WriteLabel, 0); err != nil {
-			return err
-		}
-		record := func(kind string, data map[string]any) error {
-			happened = append(happened, Occurrence{Subject: sub, Actor: actor, Kind: kind, Data: data})
-			undone, err := undoLabel(ctx, q, sub, actor, kind, data)
-			if err != nil || undone {
-				return err
-			}
-			return s.event(ctx, q, sub, actor, kind, data)
-		}
-		for _, d := range removed {
-			if err := record("unlabeled", d); err != nil {
+		for range writes {
+			if err := s.ChargeIn(ctx, q, actor, sub.Project.ID, WriteLabel, 0); err != nil {
 				return err
 			}
 		}
-		if added > 0 {
-			return record("labeled", data)
+		for _, st := range steps {
+			happened = append(happened, Occurrence{Subject: sub, Actor: actor, Kind: st.Kind, Data: st.Data})
+			undone, err := undoLabel(ctx, q, sub, actor, st.Kind, st.Data)
+			if err != nil {
+				return err
+			}
+			if undone {
+				continue
+			}
+			if err := s.event(ctx, q, sub, actor, st.Kind, st.Data); err != nil {
+				return err
+			}
 		}
 		return nil
 	})

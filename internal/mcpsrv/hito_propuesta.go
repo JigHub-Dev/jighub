@@ -42,11 +42,11 @@ func (s *session) setProposalMilestone(ctx context.Context, in proposalMilestone
 	name := in.Project + "#" + strconv.Itoa(in.Proposal)
 	switch {
 	case out.Milestone == nil:
-		t.line("%s no tiene hito.", name)
+		t.line(s.dice("%s no tiene hito."), name)
 	case out.Milestone.State == "closed":
-		t.line("%s está en el hito «%s» (cerrado).", name, t.inline(out.Milestone.Title, 80))
+		t.line(s.dice("%s está en el hito «%s» (cerrado)."), name, t.inline(out.Milestone.Title, 80))
 	default:
-		t.line("%s está en el hito «%s».", name, t.inline(out.Milestone.Title, 80))
+		t.line(s.dice("%s está en el hito «%s»."), name, t.inline(out.Milestone.Title, 80))
 	}
 	return t.finish(), nil
 }

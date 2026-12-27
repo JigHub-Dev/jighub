@@ -119,7 +119,7 @@ func (s *Server) pkgList(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		s.pkgFail(w, r, err)
 		return
 	}
-	vm := vcodigo.PkgListVM{Page: pg, Org: ref.Org.Slug, Project: ref.Project.Slug, Help: s.pkgPublishHelp(r.Context(), ref)}
+	vm := vcodigo.PkgListVM{Page: pg, Org: ref.Org.Slug, Project: ref.Project.Slug, Publish: s.pkgPublishHelp(r.Context(), ref)}
 	for _, x := range list {
 		vm.Items = append(vm.Items, vcodigo.PkgRow{Name: pkgFullName(x.Format, ref.Org.Slug, x.Name), Format: x.Format, Latest: x.Latest, Downloads: x.Downloads,
 			Href: ref.Base() + "/paquetes/" + x.Format + "/" + url.PathEscape(x.Name)})
@@ -215,7 +215,7 @@ func (s *Server) pkgPage(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 	if !ok {
 		return
 	}
-	vs, err := s.pkgs.Versions(ctx, pkg.ID)
+	vs, err := s.pkgs.VersionsToShow(ctx, pkg)
 	if err != nil {
 		s.pkgFail(w, r, err)
 		return
@@ -272,26 +272,27 @@ func (s *Server) pkgPlace(ref vbase.ProjectRef) packages.Place {
 	return packages.Place{Base: s.cfg.BaseURL, Org: ref.Org.Slug, Project: ref.Project.Slug, Private: ref.Project.Visibility != authz.VisPublic}
 }
 
-// pkgPublishHelp es cómo publicar en cada formato.
-func (s *Server) pkgPublishHelp(ctx context.Context, ref vbase.ProjectRef) string {
-	var out []string
+// pkgPublishHelp es cómo publicar en cada formato. Config es solo lo que va en un archivo antes de publicar: el
+// requirements.txt de PyPI es para instalar, y el `docker login` es una orden más.
+func (s *Server) pkgPublishHelp(ctx context.Context, ref vbase.ProjectRef) []vcodigo.PkgPublish {
+	var out []vcodigo.PkgPublish
 	for _, f := range packages.Formats() {
 		h := packages.HelpForIn(ctx, f, s.pkgPlace(ref))
 		if h.Publish == "" {
 			continue
 		}
-		label := h.Label
-		if f == packages.Generic {
-			label = textos.EntregaDPkgFiles.T(ctx)
+		p := vcodigo.PkgPublish{Format: f, Label: h.Label, ConfigName: h.ConfigName, Config: h.Config, Commands: h.Publish}
+		switch f {
+		case packages.PyPI:
+			p.Config = ""
+		case packages.OCI:
+			p.Config, p.Commands = "", h.Config+"\n"+h.Publish
 		}
-		block := "# " + label
-		if h.Config != "" {
-			block += textos.EntregaDPkgConfigIn.T(ctx, h.ConfigName) + h.Config
-		}
-		out = append(out, block+"\n"+h.Publish)
+		out = append(out, p)
 	}
-	return strings.Join(out, "\n\n")
+	return out
 }
+
 func (s *Server) pkgDownload(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	if !s.can(r.Context(), u, authz.PackageRead, ref) {
 		s.notFound(w, r)

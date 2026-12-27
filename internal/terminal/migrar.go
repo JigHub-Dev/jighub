@@ -20,7 +20,7 @@ func ordenesMigrar() []orden {
 			ayuda: "Cómo va una migración; «ultima» es la más reciente del proyecto."},
 		{ruta: "migrar", args: "<org/proyecto> <github|gitlab|gitea|bitbucket> <repo>", opts: "[--instancia URL] [--piezas A,B] [--solo-abiertos]", n: 3,
 			valores: []string{"instancia", "piezas"}, marcas: []string{"solo-abiertos"}, hacer: (*peticion).migrar,
-			ayuda: "Trae a un proyecto que ya existe las etiquetas, hitos, issues, versiones, pull requests y wiki de un repositorio público (el código se sube con «jh subir»).\n--piezas: labels,milestones,issues,releases,pulls,wiki (wiki solo de GitLab, Gitea y Forgejo; sin ella, todas las del origen). --instancia: un GitLab, Gitea o Forgejo propio.\nCorre en segundo plano: míralo con «migracion ver». No admite token: un repositorio privado se migra en la web. La pide una persona que ajuste el proyecto\n(un agente trae los issues con «issue importar»).\nNo viajan: la wiki de GitHub y Bitbucket (clónala y «pagina importar»), los pull requests abiertos ni las etiquetas de git sin versión («marcador crear»)."},
+			ayuda: "Trae a un proyecto que ya existe las etiquetas, hitos, issues, versiones, pull requests y wiki de un repositorio público (el código se sube con «jh subir»).\n--piezas: labels,milestones,issues,releases,pulls,wiki (wiki solo de GitLab, Gitea y Forgejo; sin ella, todas las del origen). --instancia: un GitLab, Gitea o Forgejo propio.\nCorre en segundo plano: míralo con «migracion ver». No admite token: un repositorio privado se migra en la web. La pide una persona que ajuste el proyecto\n(un agente trae los issues con «issue importar»).\nNo viajan: la wiki de GitHub y Bitbucket (clónala y «pagina importar») ni, salvo de GitHub, las etiquetas de git sin versión (las deja «subir» como marcadores)."},
 	}
 }
 
@@ -60,9 +60,9 @@ type migracionJSON struct {
 }
 
 func (p *peticion) pintarMigracion(v migracionJSON) {
-	p.di("%s  %s  %s", linea(v.ID), linea(v.Source), enClaraF(v.State))
+	p.di("%s  %s  %s", linea(v.ID), linea(v.Source), p.enClaraF(v.State))
 	for _, x := range v.Pieces {
-		p.di("  %-10s %-8s %d nuevos, %d ya estaban, %d sin enlazar, %d con error", linea(x.Piece), enClaraF(x.State), x.Created, x.Existing, x.Unlinked, x.Failed)
+		p.di("  %-10s %-8s %d nuevos, %d ya estaban, %d sin enlazar, %d con error", linea(x.Piece), p.enClaraF(x.State), x.Created, x.Existing, x.Unlinked, x.Failed)
 		for _, m := range []string{x.Detail, x.Error} {
 			if m != "" {
 				p.di("    %s", linea(m))
@@ -105,7 +105,7 @@ func (p *peticion) pintarMigracion(v migracionJSON) {
 			p.di("  Hay más textos de los que se miran: puede haber otros.")
 		}
 		// El informe no lo sabe todo: lo que falta por mirar antes de borrar se dice aquí.
-		p.di("Antes de borrar el repositorio viejo: los pull requests abiertos no se traen, y el código se mira aparte con «%s buscar %q --proyecto %s». La lista entera está en la ayuda, «De GitHub a jighub».", terminalid.Nombre, linea(v.Source), p.args[0])
+		p.di("Antes de borrar el repositorio viejo: el código se mira aparte con «%s buscar %q --proyecto %s». La lista entera está en la ayuda, «De GitHub a jighub».", terminalid.Nombre, linea(v.Source), p.args[0])
 	}
 	if v.State == "queued" || v.State == "running" || v.State == "waiting" {
 		p.di("Sigue en marcha: «%s migracion ver %s ultima».", terminalid.Nombre, p.args[0])

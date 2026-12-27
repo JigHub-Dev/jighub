@@ -87,18 +87,21 @@ func ClashLineIn(ctx context.Context, list []Clash) string {
 	return strings.Join(parts, "; ")
 }
 
-// ClashText es lo que el encargo dice de quién más está ahí; "" si nadie. Los nombres son de agente y las carpetas, las que una
+// ClashText es ClashTextIn en español.
+func ClashText(list []Clash) string { return ClashTextIn(textos.IssuesEEspanol(), list) }
+
+// ClashTextIn es lo que el encargo dice de quién más está ahí; "" si nadie. Los nombres son de agente y las carpetas, las que una
 // persona puso en el issue: nada de texto libre de otro.
-func ClashText(list []Clash) string {
+func ClashTextIn(ctx context.Context, list []Clash) string {
 	if len(list) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\nOjo, hay otros en las mismas carpetas (lo dice jighub):\n")
+	b.WriteString("\n\n" + textos.EncargoChoques.T(ctx) + "\n")
 	for _, c := range list {
-		b.WriteString("- " + c.Line() + "\n")
+		b.WriteString("- " + c.LineIn(ctx) + "\n")
 	}
-	b.WriteString("Antes de editar ahí mira quién está (`jh quien-esta`), toca lo justo y entra en trozos pequeños.")
+	b.WriteString(textos.EncargoChoquesPie.T(ctx))
 	return b.String()
 }
 

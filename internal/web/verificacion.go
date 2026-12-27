@@ -13,6 +13,8 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/enclaro"
 	"jighub/internal/idioma"
 	"jighub/internal/incidentes"
@@ -86,18 +88,7 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		s.jigdFail(w, r, err)
 		return vcuentas.VerifyVM{}, false
 	}
-	if jigd.TrunkOf(ctx) == "" {
-		var green, full uint64
-		if v.Green != nil {
-			green = v.Green.Tx
-		}
-		if v.GreenFull != nil {
-			full = v.GreenFull.Tx
-		}
-		v.Unverified, _ = s.undeclaredPending(ctx, p.ID, v.Tip, max(green, full), v.Unverified)
-		v.Unfull, _ = s.undeclaredPending(ctx, p.ID, v.Tip, full, v.Unfull)
-	}
-	vm := vcuentas.VerifyVM{Page: pg, Verify: v, Mode: v.Mode}
+	vm := vcuentas.VerifyVM{Page: pg, Mode: v.Mode}
 	if on, since, _ := v.Running(); on {
 		vm.Running = true
 		if since > 0 {
@@ -109,7 +100,36 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	actor := actorOf(u)
 	vm.CanCancel = u != nil && s.authz.Can(ctx, actor, authz.ProjectSettings, authz.ProjectRes(p))
-	vm.Cancel = s.cancelNote(ctx, p, vm, u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p)))
+	member := u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
+	var green, full uint64
+	if v.Green != nil {
+		green = v.Green.Tx
+	}
+	if v.GreenFull != nil {
+		full = v.GreenFull.Tx
+	}
+	if r := vm.LastRun; r != nil && !r.OK && !community.RedStands(r.OK, r.Tip, green) {
+		r.Superseded = true
+	}
+	// Lo que no depende de lo demás, en una ida. Lo declarado solo se descuenta en el tronco principal.
+	unverified, unfull := v.Unverified, v.Unfull
+	reads := []func(context.Context) error{
+		func(ctx context.Context) error { vm.Cancel = s.cancelNote(ctx, p, vm, member); return nil },
+	}
+	if jigd.TrunkOf(ctx) == "" {
+		reads = append(reads,
+			func(ctx context.Context) error {
+				unverified, _ = s.undeclaredPending(ctx, p.ID, v.Tip, max(green, full), v.Unverified)
+				return nil
+			},
+			func(ctx context.Context) error {
+				unfull, _ = s.undeclaredPending(ctx, p.ID, v.Tip, full, v.Unfull)
+				return nil
+			})
+	}
+	_ = db.Juntas(ctx, reads...)
+	v.Unverified, v.Unfull = unverified, unfull
+	vm.Verify = v
 	vm.Outcome = r.URL.Query().Get("corrida")
 	if v.Green != nil {
 		vm.GreenAge = time.UnixMilli(v.Green.TimeMs)
@@ -123,11 +143,41 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		vm.Quality = textos.EntregaDGreenRuns.T(ctx, v.Stats.GreenRuns, v.Stats.Runs)
 	}
 	s.refreshInline(ctx, p, pg.Status.Tip)
+	// El tronco de los sospechosos y de lo retenido, de una vez: son tantos como cambios haya en duda. Si no se lee, salen sin él.
+	var doubted []int64
+	if v.Incident != nil {
+		for _, tx := range v.Incident.Suspects {
+			doubted = append(doubted, int64(tx))
+		}
+	}
+	for _, h := range v.Held {
+		doubted = append(doubted, int64(h.Tx))
+	}
+	records := map[uint64]store.TrunkIndex{}
+	var owner store.GetIncidentOwnerRow
+	var noOwner error
+	reads = []func(context.Context) error{func(ctx context.Context) error {
+		if len(doubted) == 0 {
+			return nil
+		}
+		rows, _ := s.q.GetTrunkRecords(ctx, store.GetTrunkRecordsParams{ProjectID: p.ID, Txs: doubted})
+		for _, rec := range rows {
+			records[uint64(rec.Tx)] = rec
+		}
+		return nil
+	}}
+	if in := v.Incident; in != nil {
+		reads = append(reads, func(ctx context.Context) error {
+			owner, noOwner = s.q.GetIncidentOwner(ctx, store.GetIncidentOwnerParams{ProjectID: p.ID, IncidentID: in.ID})
+			return nil
+		})
+	}
+	_ = db.Juntas(ctx, reads...)
 	if in := v.Incident; in != nil {
 		iv := &vcuentas.IncidentVM{Incident: *in, Opened: time.UnixMilli(in.OpenedMs), Broken: vadmin.DurIn(ctx, vbase.FmtDur(time.Now().UnixMilli()-in.OpenedMs))}
 		for _, tx := range in.Suspects {
 			sp := vbase.Suspect{Tx: tx}
-			if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(tx)}); err == nil {
+			if rec, ok := records[tx]; ok {
 				sp.Agent, sp.Motive, sp.At, sp.Known = rec.Agent, rec.Motive, rec.LandedAt.Time, true
 			}
 			iv.Suspects = append(iv.Suspects, sp)
@@ -135,9 +185,13 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		if rs := in.Responsible; rs != nil {
 			iv.Culprit = &vbase.Suspect{Tx: rs.Tx, Agent: rs.Agent, Motive: rs.Motive, Known: true}
 		}
-		if o, err := s.q.GetIncidentOwner(ctx, store.GetIncidentOwnerParams{ProjectID: p.ID, IncidentID: in.ID}); err == nil {
+		switch o, err := owner, noOwner; {
+		case err == nil:
 			iv.OwnerName, iv.Claimed = o.DisplayName, true
 			iv.Stale = incidentes.Caducada(o.RenewedAt.Time, time.Now())
+		case !errors.Is(err, pgx.ErrNoRows):
+			s.logErr(r, err)
+			iv.OwnerUnread = true
 		}
 		if len(in.Suspects) > 0 {
 			if cov, err := memo(s.cache, fmt.Sprintf("tests:%s:%d", s.llave(ctx, p), in.Suspects[0]), 10*time.Second, func() (jigd.Coverage, error) { return s.jd.Tests(ctx, p.JigdProject, in.Suspects[0]) }); err == nil {
@@ -145,7 +199,7 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 			}
 		}
 		iv.Fails = vcuentas.Failures(in.Tests, iv.Fails)
-		iv.CanClaim = u != nil && (!iv.Claimed || iv.Stale) && s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(p))
+		iv.CanClaim = u != nil && !iv.OwnerUnread && (!iv.Claimed || iv.Stale) && s.authz.Can(ctx, actorOf(u), authz.ProjectLand, authz.ProjectRes(p))
 		vm.Incident = iv
 	}
 	canAct := u != nil && s.authz.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p))
@@ -155,7 +209,7 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		if x.Back == "" {
 			x.RevertHref = s.revertHref(r, ref, u, h.Tx)
 		}
-		if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(h.Tx)}); err == nil {
+		if rec, ok := records[h.Tx]; ok {
 			x.Motive = rec.Motive
 		}
 		vm.Held = append(vm.Held, x)
@@ -179,7 +233,11 @@ func (s *Server) verifyVM(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	s.titleMotives(ctx, p.ID, motives...)
 	before, _ := strconv.ParseUint(r.URL.Query().Get("antes"), 10, 64)
-	if rs, err := memo(s.cache, fmt.Sprintf("runs:%s:%d", s.llave(ctx, p), before), 3*time.Second, func() (jigd.Runs, error) { return s.jd.Runs(ctx, p.JigdProject, 12, before) }); err == nil {
+	rs, err := memo(s.cache, fmt.Sprintf("runs:%s:%d", s.llave(ctx, p), before), 3*time.Second, func() (jigd.Runs, error) { return s.jd.Runs(ctx, p.JigdProject, 12, before) })
+	if err != nil {
+		s.logErr(r, err)
+		vm.RunsUnread = true
+	} else {
 		for _, ru := range rs.Runs {
 			vm.Runs = append(vm.Runs, vcuentas.RunVM{ID: ru.RunID, At: time.UnixMilli(ru.FinishedMs), OK: ru.OK, Scope: ru.Scope, Tip: ru.Tip, Duration: vadmin.DurIn(ctx, vbase.FmtDur(ru.FinishedMs-ru.StartedMs)),
 				From: ru.Covers.From, To: ru.Covers.To, Fail: ru.Counts.Fail, Flaky: ru.Counts.Flaky})
@@ -255,14 +313,14 @@ func (s *Server) claimIncident(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	if !rows[i].Open {
-		s.fail(w, r, http.StatusConflict, textos.EntregaDIncidentClosed.T(r.Context()), textos.EntregaDNothingToClaim.T(r.Context()))
+		s.failKept(w, r, incidentHref(ref, id), http.StatusConflict, textos.EntregaDIncidentClosed.T(r.Context()), textos.EntregaDNothingToClaim.T(r.Context()))
 		return
 	}
 	_, _, err = incidentes.Tomar(ctx, s.q, ref.Project.ID, id, u.ID, "", time.Now())
 	var taken *incidentes.Tomado
 	switch {
 	case errors.As(err, &taken):
-		s.fail(w, r, http.StatusConflict, textos.EntregaDTakenByOther.T(r.Context()), taken.Mensaje(r.Context()))
+		s.failKept(w, r, incidentHref(ref, id), http.StatusConflict, textos.EntregaDTakenByOther.T(r.Context()), taken.Mensaje(r.Context()))
 		return
 	case err != nil:
 		s.fail(w, r, http.StatusInternalServerError, textos.EntregaDClaimFailed.T(r.Context()), err.Error())
@@ -271,6 +329,9 @@ func (s *Server) claimIncident(w http.ResponseWriter, r *http.Request, ref vbase
 	s.audit.Log(ctx, audit.Event{OrgID: &ref.Project.OrgID, Action: "incident.claim", ResourceKind: "incident", ResourceID: ref.Project.Slug + "/" + strconv.FormatInt(id, 10), IP: clientIP(r),
 		Detail: map[string]any{"proyecto": ref.Project.Slug, "incidente": id}}.By(authz.ActorOf(*u)))
 	s.incidentClaimed(ctx, ref.Project, id)
+	if _, ok := desdeInicio(r); ok { // en la página del incidente se ve; en Inicio hay que decirlo
+		s.avisoSet(w, "ok", textos.EsperaTomasteIncidente.T(ctx, id))
+	}
 	if r.PostFormValue("volver") == "incidente" {
 		http.Redirect(w, r, incidentHref(ref, id), http.StatusSeeOther)
 		return

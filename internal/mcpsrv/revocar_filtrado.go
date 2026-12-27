@@ -66,5 +66,5 @@ func (s *session) revokeExposedToken(ctx context.Context, in exposedSecretInput)
 	if err := s.post(ctx, "/api/v1/user/leaked-tokens/"+url.PathEscape(strings.TrimSpace(in.ID))+"/revoke", nil, nil); err != nil {
 		return "", err
 	}
-	return "Anulada: ese secreto ya no vale.", nil
+	return s.dice("Anulada: ese secreto ya no vale."), nil
 }

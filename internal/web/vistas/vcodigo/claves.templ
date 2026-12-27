@@ -131,6 +131,7 @@ templ secretSettings(vm SecretsVM) {
 				<strong>{ textos.CuentasTokensNoRetiene.T(ctx) }</strong> { textos.CuentasTokensNoRetieneQue.T(ctx) }
 				{ textos.CuentasTokensTampocoMira.T(ctx) } <code>vendor</code>, <code>node_modules</code> { textos.CuentasTokensNiDependencias.T(ctx) }
 			</p>
+			<p class="campo-ayuda">{ textos.CuentasTokensAlcance.T(ctx) }</p>
 			<div class="form-acciones">
 				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasTokensGuardarAjustes.T(ctx), Type: "submit"})
 			</div>

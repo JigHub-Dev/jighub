@@ -22,6 +22,18 @@ import (
 // maxFileHops son las redirecciones que se siguen al descargar un adjunto.
 const maxFileHops = 3
 
+// errRefused es un adjunto que el servidor negó o no encontró, no uno que llegó mal.
+var errRefused = fmt.Errorf("%w", ErrAttachment)
+
+func refusedErr(msg string) error { return &plainErr{msg: msg, cause: errRefused} }
+
+// Lo que se sabe de quién lee el proyecto de GitLab.
+const (
+	glUnknown int32 = iota
+	glPublic
+	glNotPublic
+)
+
 var (
 	assetIDRE      = regexp.MustCompile(`^[0-9]{1,20}$`)
 	uploadSecretRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -52,6 +64,40 @@ func (g *GitHub) Attachment(ctx context.Context, id string, save func(io.Reader)
 		"GitHub no lo encontró (con un repositorio privado hace falta un token que pueda leerlo)", save)
 }
 
+// ReleaseAsset descarga el adjunto de una versión. Sin token y con su dirección web en este repositorio se baja por la web,
+// que no gasta cupo (por la API cada uno es una de las 60 peticiones de la hora). Con token, sin esa dirección o si la web no
+// lo entrega, se pide por la API con su identificador, como Attachment.
+func (g *GitHub) ReleaseAsset(ctx context.Context, id, web string, save func(io.Reader) error) error {
+	if g.token != "" || !g.ownRelease(web) {
+		return g.Attachment(ctx, id, save)
+	}
+	started := false
+	l := leaseOf(ctx)
+	l.drop()
+	err := g.follow(ctx, web, func(r io.Reader) error {
+		started = true
+		return save(r)
+	})
+	if herr := l.hold(ctx); herr != nil && err == nil {
+		return herr
+	}
+	if err != nil && !started && ctx.Err() == nil {
+		return g.Attachment(ctx, id, save)
+	}
+	return err
+}
+
+// ownRelease dice si link es la descarga web de un adjunto de una versión de este repositorio.
+func (g *GitHub) ownRelease(link string) bool {
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		strings.Contains(u.Path+"/", "/../") || strings.Contains(u.Path+"/", "/./") {
+		return false
+	}
+	prefix := "/" + g.repo.Owner + "/" + g.repo.Name + "/releases/download/"
+	return len(u.Path) > len(prefix) && strings.EqualFold(u.Path[:len(prefix)], prefix)
+}
+
 // Upload reconoce en el enlace de una versión un archivo subido al propio proyecto y devuelve con qué pedirlo
 // («secreto/nombre»). GitLab los escribe como `/grupo/proyecto/uploads/…` o `/-/project/<id>/uploads/…`; cualquier otro
 // enlace (otro servidor, otro proyecto, un paquete) no lo es.
@@ -80,14 +126,79 @@ func (p GitLabProject) Upload(link string, projectID int64) (string, bool) {
 func plainName(s string) bool { return s != "" && s != "." && s != ".." }
 
 // Attachment descarga un archivo subido al proyecto (el identificador de GitLabProject.Upload) por la API
-// `GET /projects/:id/uploads/:secret/:filename` (GitLab 17.4 o posterior).
+// `GET /projects/:id/uploads/:secret/:filename` (GitLab 17.4 o posterior), que solo atiende a miembros. De un proyecto
+// público, lo que la API niega (sin token, sin ser miembro, una versión anterior) se baja sin credencial por su dirección web,
+// que abre cualquiera.
 func (g *GitLab) Attachment(ctx context.Context, id string, save func(io.Reader) error) error {
 	secret, name, ok := strings.Cut(id, "/")
 	if !ok || !uploadSecretRE.MatchString(secret) || !plainName(name) || strings.Contains(name, "/") {
 		return attachmentErr("el origen no dio un identificador de adjunto válido")
 	}
-	return g.releaseFile(ctx, g.projectPath("/uploads/"+secret+"/"+url.PathEscape(name), nil),
+	web := g.project.Server + "/" + g.project.Path + "/uploads/" + secret + "/" + url.PathEscape(name)
+	if g.token == "" && g.visibility.Load() == glPublic {
+		return g.webUpload(ctx, web, save)
+	}
+	err := g.releaseFile(ctx, g.projectPath("/uploads/"+secret+"/"+url.PathEscape(name), nil),
 		"GitLab no lo entregó (hace falta un token con permiso read_api y, en una instalación propia, GitLab 17.4 o posterior)", save)
+	if !errors.Is(err, errRefused) || !g.public(ctx) {
+		return err
+	}
+	if werr := g.webUpload(ctx, web, save); werr == nil || !errors.Is(werr, ErrAttachment) {
+		return werr
+	}
+	return err
+}
+
+// public dice si el proyecto lo lee cualquiera; ante la duda, no.
+func (g *GitLab) public(ctx context.Context) bool {
+	if v := g.visibility.Load(); v != glUnknown {
+		return v == glPublic
+	}
+	var p struct {
+		Visibility string `json:"visibility"`
+	}
+	if _, err := g.get(ctx, g.projectPath("", nil), &p); err != nil {
+		return false
+	}
+	g.seeVisibility(p.Visibility)
+	return p.Visibility == "public"
+}
+
+func (g *GitLab) seeVisibility(v string) {
+	switch v {
+	case "public":
+		g.visibility.Store(glPublic)
+	case "private", "internal":
+		g.visibility.Store(glNotPublic)
+	}
+}
+
+// webUpload baja un archivo por su dirección web, sin credencial. Si el servidor manda a iniciar sesión, no se guarda esa
+// página en su lugar.
+func (g *GitLab) webUpload(ctx context.Context, address string, save func(io.Reader) error) error {
+	u, err := url.Parse(address)
+	if err != nil {
+		return attachmentErr("la dirección del adjunto no se entiende")
+	}
+	l := leaseOf(ctx)
+	l.drop()
+	err = func() error {
+		for hop := 0; hop <= maxFileHops; hop++ {
+			next, err := g.fileHop(ctx, u, false, "GitLab no lo entregó", save)
+			if next == nil {
+				return err
+			}
+			if strings.HasSuffix(next.Path, "/users/sign_in") {
+				return refusedErr("GitLab pide iniciar sesión para entregarlo")
+			}
+			u = next
+		}
+		return attachmentErr("demasiadas redirecciones")
+	}()
+	if herr := l.hold(ctx); herr != nil && err == nil {
+		return herr
+	}
+	return err
 }
 
 // releaseFile es la descarga de un adjunto de la API de este Core. Como en fetch, mientras llega no se retiene el turno ni
@@ -155,7 +266,7 @@ func (c *Core) fileHop(ctx context.Context, u *url.URL, origin bool, notFound st
 		if ctx.Err() != nil {
 			return nil, c.transport(ctx, err)
 		}
-		return nil, attachmentErr(c.transport(ctx, err).Error())
+		return nil, unreachable{attachmentErr(c.transport(ctx, err).Error())}
 	}
 	defer resp.Body.Close()
 	remaining, reset := -1, time.Time{}
@@ -191,9 +302,13 @@ func (c *Core) fileHop(ctx context.Context, u *url.URL, origin bool, notFound st
 		}
 		return nil, rl
 	case code == http.StatusNotFound:
-		return nil, attachmentErr(notFound)
+		return nil, refusedErr(notFound)
 	case code == http.StatusUnauthorized || code == http.StatusForbidden:
-		return nil, attachmentErr("el servidor no dejó descargarlo")
+		return nil, refusedErr("el servidor no dejó descargarlo")
 	}
-	return nil, attachmentErr(c.name + " respondió " + strconv.Itoa(resp.StatusCode))
+	failed := attachmentErr(c.name + " respondió " + strconv.Itoa(resp.StatusCode))
+	if resp.StatusCode >= http.StatusInternalServerError {
+		failed = unreachable{failed}
+	}
+	return nil, failed
 }

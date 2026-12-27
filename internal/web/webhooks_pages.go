@@ -19,7 +19,6 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
-	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -32,9 +31,9 @@ import (
 // Las dos comparten lógica y vistas; solo cambia el alcance y las migas. El secreto de firma se muestra una sola vez.
 
 func init() {
-	vbase.AuditLabels[audit.OrgWebhookNotice] = textos.CuentasTokensAuditWebhookOrg.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgWebhookReview] = textos.CuentasTokensAuditRevisar.En(idioma.ES)
-	vbase.AuditLabels[audit.WebhookRedelivered] = textos.CuentasTokensAuditReenvio.En(idioma.ES)
+	vbase.AuditText(audit.OrgWebhookNotice, textos.CuentasTokensAuditWebhookOrg)
+	vbase.AuditText(audit.OrgWebhookReview, textos.CuentasTokensAuditRevisar)
+	vbase.AuditText(audit.WebhookRedelivered, textos.CuentasTokensAuditReenvio)
 }
 
 // hookCtx es lo que comparten los manejadores: quién pide, dónde y con qué alcance.
@@ -113,7 +112,7 @@ func hookErr(err error) error {
 		return refuse(accounts.KindInvalid)
 	case errors.Is(err, webhooks.ErrDailyDenied):
 		return refuse(accounts.KindForbidden)
-	case errors.Is(err, webhooks.ErrLimit):
+	case errors.Is(err, webhooks.ErrLimit), errors.Is(err, webhooks.ErrOff):
 		return refuse(accounts.KindConflict)
 	case errors.Is(err, webhooks.ErrNotFound):
 		return refuse(accounts.KindNotFound)
@@ -140,7 +139,7 @@ func (s *Server) hookRow(ctx context.Context, h webhooks.Hook, base string) vcue
 		row.EventText = strings.Join(names, ", ")
 	}
 	if len(h.Labels) > 0 {
-		row.EventText += textos.CuentasTokensSoloEtiqueta.T(ctx, strings.Join(h.Labels, ", "))
+		row.EventText += textos.CuentasTokensSoloEtiqueta.T(ctx, textos.NombresEtiquetas(ctx, h.Labels))
 	}
 	if len(h.Paths) > 0 {
 		row.EventText += textos.CuentasTokensSoloRutas.T(ctx, strings.Join(h.Paths, ", "))
@@ -437,6 +436,24 @@ func (s *Server) hookRedeliver(h *hookCtx) {
 	s.notFound(h.w, h.r)
 }
 
+// hookRedeliverFailed vuelve a mandar las que no llegaron en las últimas 24 horas, como la API sin `since`.
+func (s *Server) hookRedeliverFailed(h *hookCtx) {
+	hk, ok := s.hookFromPath(h)
+	if !ok {
+		return
+	}
+	ctx := h.r.Context()
+	batch, err := s.hooks.RedeliverFailed(ctx, hk.ID, time.Now().Add(-24*time.Hour), false)
+	msg := textos.WebhookWebReenviadas.T(ctx, len(batch.Sent))
+	switch {
+	case len(batch.Sent) == 0:
+		msg = textos.WebhookWebSinFallidas.T(ctx)
+	case batch.Remaining > 0 || batch.More:
+		msg = textos.WebhookWebQuedan.T(ctx, len(batch.Sent), batch.Remaining)
+	}
+	s.finish(h.w, h.r, h.base+"/"+hk.ID.String(), hookErr(err), msg)
+}
+
 func (s *Server) routesWebhooksProject(p *http.ServeMux) {
 	b := "/{org}/{proj}/ajustes/webhooks"
 	p.HandleFunc("GET "+b, s.projHook(s.hookList))
@@ -450,6 +467,7 @@ func (s *Server) routesWebhooksProject(p *http.ServeMux) {
 	p.HandleFunc("POST "+b+"/{id}/prueba", s.projHook(s.hookPing))
 	p.HandleFunc("POST "+b+"/{id}/borrar", s.projHook(s.hookDelete))
 	p.HandleFunc("POST "+b+"/{id}/entregas/{entrega}/reenviar", s.projHook(s.hookRedeliver))
+	p.HandleFunc("POST "+b+"/{id}/reenviar-fallidas", s.projHook(s.hookRedeliverFailed))
 }
 
 func (s *Server) routesWebhooksOrg(g *http.ServeMux) {
@@ -464,4 +482,5 @@ func (s *Server) routesWebhooksOrg(g *http.ServeMux) {
 	g.HandleFunc("POST "+b+"/{id}/prueba", s.orgHook(s.hookPing))
 	g.HandleFunc("POST "+b+"/{id}/borrar", s.orgHook(s.hookDelete))
 	g.HandleFunc("POST "+b+"/{id}/entregas/{entrega}/reenviar", s.orgHook(s.hookRedeliver))
+	g.HandleFunc("POST "+b+"/{id}/reenviar-fallidas", s.orgHook(s.hookRedeliverFailed))
 }

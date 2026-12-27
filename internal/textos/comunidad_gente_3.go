@@ -215,7 +215,7 @@ var (
 	ComunidadGenteProyectoNoFijable        = t("That project can’t be pinned here: only public ones, from your organizations or where changes of yours have already landed.", "Ese proyecto no se puede fijar aquí: solo públicos, de tus organizaciones o donde ya entraron cambios tuyos.")
 	ComunidadGenteIntroGuardada            = t("Introduction saved.", "Presentación guardada.")
 	ComunidadGentePresentacionPersona      = t("Only whoever is responsible for the account edits that", "Eso lo edita quien responde por la cuenta")
-	ComunidadGentePresentacionPersonaAyuda = t("A person’s introduction is their own; an agent’s belongs to its responsible.", "La presentación de una persona es suya; la de un agente, de su responsable.")
+	ComunidadGentePresentacionPersonaAyuda = t("A person’s introduction is their own; an agent’s belongs to the person responsible for it.", "La presentación de una persona es suya; la de un agente, de su responsable.")
 	ComunidadGentePresentacionOrg          = t("Only the organization’s owners edit that", "Eso lo editan los dueños de la organización")
 	ComunidadGentePresentacionOrgAyuda     = t("An organization’s introduction is changed by its owners.", "La presentación de una organización la cambian sus dueños.")
 	ComunidadGenteQuienNoLeido             = t("We couldn’t read who contributes", "No pudimos leer quién contribuye")

@@ -182,6 +182,12 @@ type issueJSON struct {
 
 	// Solo en el detalle y para miembros: su sitio en la cola de agentes (issues_cola_estado.go).
 	Queue *queueItemJSON `json:"queue,omitempty"`
+
+	// Solo en el detalle pedido con `author_relation`: qué es en el proyecto quien lo abrió (relacion_autor.go).
+	AuthorRelation *authorRelationJSON `json:"author_relation,omitempty"`
+
+	// Solo en el detalle: las partes que no se pudieron leer. Que no vengan no dice que no haya.
+	Incomplete []string `json:"incomplete,omitempty"`
 }
 
 type commentJSON struct {
@@ -246,6 +252,9 @@ func (a *API) projectFor(w http.ResponseWriter, r *http.Request, c caller) (stor
 				return org, p, conv.Project{ID: p.ID, OrgID: org.ID, OrgSlug: org.Slug, Slug: p.Slug}, true
 			}
 		}
+	}
+	if sinLeer(w, r, err) {
+		return org, store.Project{}, conv.Project{}, false
 	}
 	fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto o no tienes acceso.")
 	return org, store.Project{}, conv.Project{}, false
@@ -312,8 +321,8 @@ func (a *API) base(org store.Organization, p store.Project) string {
 
 // Issues y propuestas comparten numeración: al no encontrar uno, el número bien puede ser de lo otro.
 const (
-	noIssue    = "No existe ese issue. Comparten numeración con las propuestas: puede que ese número sea una propuesta (en jh, «jh propuesta ver»)."
-	noProposal = "No existe esa propuesta. Comparten numeración con los issues: puede que ese número sea un issue (en jh, «jh issue ver»)."
+	noIssue    = "No existe ese issue. Comparten numeración con las propuestas: puede que ese número sea una propuesta (en MCP, get_review con proposal; en jh, «jh propuesta ver»)."
+	noProposal = "No existe esa propuesta. Comparten numeración con los issues: puede que ese número sea un issue (en MCP, get_issue; en jh, «jh issue ver»)."
 )
 
 func (a *API) issueNumber(w http.ResponseWriter, r *http.Request) (int, bool) {
@@ -468,7 +477,8 @@ func (a *API) issueGet(w http.ResponseWriter, r *http.Request, c caller) {
 	if i.ClosedByProject != "" {
 		j.ClosedByTx, j.ClosedByProject = i.ClosedByTx, i.ClosedByProject
 	}
-	if m, moved, err := a.iss.Issues.MovedTo(r.Context(), cp.ID, n); err == nil && moved && conv.CanRead(r.Context(), cp.ID, m.ToProjectID) {
+	m, moved, err := a.iss.Issues.MovedTo(r.Context(), cp.ID, n)
+	if falta(r.Context(), &j.Incomplete, "si se transfirió", err); err == nil && moved && conv.CanRead(r.Context(), cp.ID, m.ToProjectID) {
 		j.MovedTo = &movedJSON{Project: m.ToProject, Number: m.ToNumber, URL: a.base(org, store.Project{Slug: m.ToProject}) + "/issues/" + strconv.Itoa(m.ToNumber)}
 	}
 	if err := a.relationsInto(r.Context(), cp, n, &j); err != nil {
@@ -484,7 +494,7 @@ func (a *API) issueGet(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	lands, err := a.iss.Issues.Lands(r.Context(), cp, n)
-	if err == nil {
+	if falta(r.Context(), &j.Incomplete, "lo entregado", err); err == nil {
 		for _, l := range lands {
 			if l.Hidden { // de un proyecto que no se lee: ni su número ni el que lo revirtió
 				j.Lands = append(j.Lands, landJSON{Rel: l.Rel, State: l.State, Hidden: true})
@@ -500,7 +510,12 @@ func (a *API) issueGet(w http.ResponseWriter, r *http.Request, c caller) {
 			j.Lands = append(j.Lands, x)
 		}
 	}
-	j.Queue = a.issueInQueue(r.Context(), c, p, cp, i)
+	j.Queue, err = a.issueInQueue(r.Context(), c, p, cp, i)
+	falta(r.Context(), &j.Incomplete, "su sitio en la cola", err)
+	if unreadProjects(r.Context()) {
+		j.Incomplete = append(j.Incomplete, "lo de otros proyectos")
+	}
+	a.authorRelationInto(r, c, p, &j)
 	ok(w, j)
 }
 
@@ -705,7 +720,9 @@ func (a *API) issueCreate(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
-	j.Warnings = append(j.Warnings, warnings...)
+	for _, warning := range warnings {
+		j.Warnings = append(j.Warnings, said(w, warning))
+	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(j)
 }

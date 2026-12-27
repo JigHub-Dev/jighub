@@ -137,15 +137,15 @@ func (p *peticion) buscarRepos(pedidas []rutaPedida) (repos []*repoDeLote, ignor
 		info, err := os.Stat(x.ruta)
 		switch {
 		case err != nil || !info.IsDir():
-			repos = append(repos, &repoDeLote{Carpeta: x.ruta, Estado: loteNoCabe, Porque: "No es una carpeta."})
+			repos = append(repos, &repoDeLote{Carpeta: x.ruta, Estado: loteNoCabe, Porque: p.tr("No es una carpeta.")})
 		case hayRepo(x.ruta):
 			mete(x.ruta, x.nombre)
 		case x.nombre != "":
-			repos = append(repos, &repoDeLote{Carpeta: x.ruta, Estado: loteNoCabe, Porque: "En --lista el nombre vale para un repositorio, no para una carpeta."})
+			repos = append(repos, &repoDeLote{Carpeta: x.ruta, Estado: loteNoCabe, Porque: p.tr("En --lista el nombre vale para un repositorio, no para una carpeta.")})
 		default:
 			dentro, err := os.ReadDir(x.ruta)
 			if err != nil {
-				repos = append(repos, &repoDeLote{Carpeta: x.ruta, Estado: loteNoCabe, Porque: "No se pudo leer la carpeta."})
+				repos = append(repos, &repoDeLote{Carpeta: x.ruta, Estado: loteNoCabe, Porque: p.tr("No se pudo leer la carpeta.")})
 				continue
 			}
 			for _, d := range dentro {
@@ -214,7 +214,7 @@ func (p *peticion) ponerNombres(repos []*repoDeLote, t topesSubida) {
 			continue
 		}
 		org, nombre, rec, err := p.copiaPara(r).destinoDe(r.comoEs, t)
-		otro := " Dale otro nombre en --lista (ruta, un tabulador y el nombre), o súbelo aparte: jh subir " + citar(r.Carpeta) + " --nombre NOMBRE"
+		otro := p.tr(" Dale otro nombre en --lista (ruta, un tabulador y el nombre), o súbelo aparte: jh subir ") + citar(r.Carpeta) + " --nombre NOMBRE"
 		if err != nil {
 			r.descarta(err.Error() + otro)
 			continue
@@ -222,9 +222,9 @@ func (p *peticion) ponerNombres(repos []*repoDeLote, t topesSubida) {
 		r.Org, r.Nombre, r.recordado = org, nombre, rec.Org != ""
 		switch clave := strings.ToLower(org + "/" + nombre); {
 		case len(nombre) > maxNombreProyecto:
-			r.descarta(fmt.Sprintf("El nombre pasa de %d caracteres.", maxNombreProyecto) + otro)
+			r.descarta(fmt.Sprintf(p.tr("El nombre pasa de %d caracteres."), maxNombreProyecto) + otro)
 		case strings.EqualFold(nombre, "tarjeta.png"):
-			r.descarta("«" + nombre + "» está reservado: jighub ya usa esa dirección." + otro)
+			r.descarta("«" + nombre + p.tr("» está reservado: jighub ya usa esa dirección.") + otro)
 		default:
 			juntos[clave] = append(juntos[clave], r)
 		}
@@ -251,8 +251,8 @@ func (p *peticion) ponerNombres(repos []*repoDeLote, t topesSubida) {
 					otras = append(otras, o.Carpeta+" ("+o.Nombre+")")
 				}
 			}
-			r.descarta("El nombre choca con " + strings.Join(otras, ", ") + ": para jighub, dos que solo cambian en mayúsculas son el mismo proyecto. " +
-				"Dale otro en --lista (ruta, un tabulador y el nombre).")
+			r.descarta(p.tr("El nombre choca con ") + strings.Join(otras, ", ") + p.tr(": para jighub, dos que solo cambian en mayúsculas son el mismo proyecto. ") +
+				p.tr("Dale otro en --lista (ruta, un tabulador y el nombre)."))
 		}
 	}
 }
@@ -272,6 +272,7 @@ type vistaSubida struct {
 			Why  string `json:"why"`
 		} `json:"excluded"`
 	} `json:"upload"`
+	Etiquetas *etiquetasSubidas `json:"tags"`
 }
 
 // diRevision es donde «jh subir» se para cuando solo se le pide mirar: pasó todas las comprobaciones y no ha creado nada.
@@ -325,7 +326,7 @@ func (p *peticion) mirarRepoDeLote(r *repoDeLote) {
 		}
 	case estadoJigAvanzo:
 		r.Estado = loteAlDia
-		r.Porque = "jighub tiene cambios que tu copia no: jh bajar " + citar(r.Carpeta) + " --git"
+		r.Porque = p.tr("jighub tiene cambios que tu copia no: jh bajar ") + citar(r.Carpeta) + " --git"
 	default:
 		r.Estado = loteAlDia
 	}
@@ -366,7 +367,7 @@ func (p *peticion) mirarCupos(l *lote) {
 			}
 		}
 		if mb := (bytesGit + 1<<20 - 1) >> 20; mb > int64(*c.EspacioLibreMB) {
-			l.AvisoCupo = append(l.AvisoCupo, fmt.Sprintf("Espacio: a %s le quedan %d MiB y los repositorios nuevos ocupan en git unos %d MiB. Los que no quepan fallarán y los demás seguirán.",
+			l.AvisoCupo = append(l.AvisoCupo, fmt.Sprintf(p.tr("Espacio: a %s le quedan %d MiB y los repositorios nuevos ocupan en git unos %d MiB. Los que no quepan fallarán y los demás seguirán."),
 				org, *c.EspacioLibreMB, mb))
 		}
 	}
@@ -381,10 +382,10 @@ func (p *peticion) mirarCupos(l *lote) {
 		n, limitada := quedan[r.Org]
 		switch {
 		case limitada && n <= 0:
-			r.descarta("No cabe en el cupo de proyectos del plan de " + r.Org + ". Libera cupo o pide un plan mayor (Plan y facturación) y repite.")
+			r.descarta(p.tr("No cabe en el cupo de proyectos del plan de ") + r.Org + p.tr(". Libera cupo o pide un plan mayor (Plan y facturación) y repite."))
 			continue
 		case hoy == 0:
-			r.descarta("Ya no quedan altas de proyectos en las últimas 24 horas. Repite la orden más tarde: lo ya subido no se repite.")
+			r.descarta(p.tr("Ya no quedan altas de proyectos en las últimas 24 horas. Repite la orden más tarde: lo ya subido no se repite."))
 			continue
 		}
 		if limitada {
@@ -487,9 +488,9 @@ func (p *peticion) pintarRepoDeLote(r *repoDeLote) {
 	case r.Estado == loteCrear || r.Estado == loteSubir:
 		cuanto = fmt.Sprintf(" (%d confirmaciones)", r.Pendientes)
 	case (r.Estado == loteCreado || r.Estado == loteSubido) && r.Tx > 0:
-		cuanto = fmt.Sprintf(" (tronco en @%d) %s", r.Tx, linea(r.URL))
+		cuanto = fmt.Sprintf(p.tr(" (tronco en @%d) %s"), r.Tx, linea(r.URL))
 	}
-	p.di("  %-8s %s  %s%s", tituloDeLote[r.Estado], linea(r.donde()), linea(r.Carpeta), cuanto)
+	p.di("  %-8s %s  %s%s", p.tr(tituloDeLote[r.Estado]), linea(r.donde()), linea(r.Carpeta), cuanto)
 	if r.Porque != "" {
 		p.di("      %s", strings.ReplaceAll(limpiar(r.Porque), "\n", "\n      "))
 	}
@@ -519,7 +520,7 @@ func (p *peticion) ignoradosYCupos(l *lote) {
 		p.di("En las últimas 24 horas te quedan %d altas de proyectos.", *l.AltasHoy)
 	}
 	for _, a := range l.AvisoCupo {
-		p.di("Aviso: %s", limpiar(a))
+		p.di("Aviso: %s", limpiar(p.enIdioma(a)))
 	}
 }
 
@@ -566,7 +567,7 @@ func (p *peticion) subirVarios() error {
 		return err
 	}
 	if p.valores["dueno"] == "" && t.Personal == "" {
-		return uso(sinEspacioPersonal("dónde"))
+		return p.sinEspacioPersonal(p.tr("dónde"))
 	}
 	if err := p.entraJig(t); err != nil {
 		return err
@@ -608,7 +609,7 @@ func (p *peticion) subirVarios() error {
 		p.ignoradosYCupos(l)
 		p.di("Por crear: %d. Por subir a lo que ya existe: %d. Al día: %d. No caben: %d.",
 			l.cuantos(loteCrear), l.cuantos(loteSubir), l.cuantos(loteAlDia), l.cuantos(loteNoCabe))
-		p.diIssues(l, "Cuando estén subidos")
+		p.diIssues(l, p.tr("Cuando estén subidos"))
 		if porHacer > 0 {
 			p.di("Para hacerlo:\n  %s", limpiar(l.Siguiente))
 		}
@@ -681,7 +682,7 @@ func (p *peticion) subirDelLote(r *repoDeLote) {
 		var f *falla
 		r.Estado, r.Porque = loteFallo, err.Error()
 		if errors.As(err, &f) && f.salida == salidaSesion {
-			r.Porque += "\nEntra otra vez y repite la orden."
+			r.Porque += p.tr("\nEntra otra vez y repite la orden.")
 		}
 		return
 	}
@@ -703,6 +704,10 @@ func (p *peticion) subirDelLote(r *repoDeLote) {
 			fuera = append(fuera, x.Path+" ("+x.Why+")")
 		}
 		r.Avisos = append(r.Avisos, fmt.Sprintf("Quedaron fuera %d archivos: %s", n, algunas(fuera, 10)))
+	}
+	if t := v.Etiquetas; t != nil { // en un lote, de las etiquetas solo se cuenta lo que no quedó puesto
+		t.Puestas = nil
+		r.Avisos = append(r.Avisos, t.lineas(linea(r.Org+"/"+r.Nombre))...)
 	}
 }
 

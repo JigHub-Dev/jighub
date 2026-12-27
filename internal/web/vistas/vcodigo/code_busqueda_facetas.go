@@ -5,12 +5,14 @@ package vcodigo
 
 import (
 	"cmp"
+	"context"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -31,12 +33,13 @@ type FacetItem struct {
 
 // searchFacets propone acotar por lo que de verdad reparte: si todo lo hallado cae en el mismo grupo, o la consulta ya filtra
 // por eso, no hay nada que proponer.
-func (vm TextVM) SearchFacets(res []codesearch.FileResult) []Facet {
+func (vm TextVM) SearchFacets(ctx context.Context, res []codesearch.FileResult) []Facet {
 	if len(res) < 2 {
 		return nil
 	}
 	_, filt := codesearch.ParseQuery(vm.Q)
 	var out []Facet
+	langKey, pathKey := textos.CodigoBuscaKeyLang.T(ctx), textos.CodigoBuscaKeyPath.T(ctx)
 	add := func(label, filter string, of func(path string) string) {
 		count := map[string]int{}
 		for _, fr := range res {
@@ -54,7 +57,7 @@ func (vm TextVM) SearchFacets(res []codesearch.FileResult) []Facet {
 		f := Facet{Label: label}
 		for _, k := range keys[:min(len(keys), maxFacetItems)] {
 			value := k
-			if filter == "ruta:" {
+			if filter == pathKey {
 				value += "**"
 			}
 			f.Items = append(f.Items, FacetItem{Text: k, Files: strconv.Itoa(count[k]), Href: vm.TextURL(vm.Q+" "+filter+QuoteFilter(value), 1)})
@@ -64,10 +67,10 @@ func (vm TextVM) SearchFacets(res []codesearch.FileResult) []Facet {
 		}
 	}
 	if len(filt.Langs) == 0 {
-		add("Lenguaje", "lenguaje:", codesearch.Language)
+		add("Lenguaje", langKey, codesearch.Language)
 	}
 	if len(filt.Paths) == 0 {
-		add("Carpeta", "ruta:", func(p string) string {
+		add("Carpeta", pathKey, func(p string) string {
 			dir, _, nested := strings.Cut(p, "/")
 			if !nested {
 				return ""
@@ -87,11 +90,11 @@ func QuoteFilter(v string) string {
 }
 
 // onlyFileURL es la misma búsqueda solo en un archivo.
-func (vm TextVM) OnlyFileURL(path string) string {
+func (vm TextVM) OnlyFileURL(ctx context.Context, path string) string {
 	if strings.ContainsAny(path, `"*?`) {
 		return ""
 	}
-	return vm.TextURL(vm.Q+" archivo:"+QuoteFilter(path), 1)
+	return vm.TextURL(vm.Q+" "+textos.CodigoBuscaKeyFile.T(ctx)+QuoteFilter(path), 1)
 }
 
 // folderSearchHref abre la búsqueda de texto acotada a una carpeta, en el @N que se mira.

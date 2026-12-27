@@ -48,6 +48,8 @@ type pathIntentOut struct {
 	// Notes: lo que dejaron para quien trabaje en esa ruta (solo miembros).
 	Notes     []swarmNoteJSON `json:"notes,omitempty"`
 	MoreNotes int             `json:"more_notes,omitempty"`
+	// Incomplete: lo que no se pudo leer; que others o notes vengan vacíos no dice que no haya.
+	Incomplete []string `json:"incomplete,omitempty"`
 }
 
 func intentView(i autoria.Intent) pathIntentJSON {
@@ -149,20 +151,17 @@ func (a *API) declareIntent(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	out := pathIntentOut{Intent: intentView(got), Others: []pathIntentJSON{}}
-	// El aviso ya está puesto: si no se pueden leer los demás, se entrega sin ellos.
+	// El aviso ya está puesto: si no se pueden leer los demás, se entrega sin ellos y se dice.
 	all, err := autoria.IntentsOn(r.Context(), a.t.SearchDB, p.ID, now, rel)
-	if err != nil {
-		slog.WarnContext(r.Context(), "api: otros avisos de una ruta", "proyecto", p.Slug, "error", err)
-	}
+	falta(r.Context(), &out.Incomplete, "los avisos de otros", err)
 	for _, i := range all {
 		if !strings.EqualFold(i.Agent, agent) || !strings.EqualFold(i.Account, c.actor.Handle) {
 			out.Others = append(out.Others, intentView(i))
 		}
 	}
 	if a.member(r.Context(), c, p) && a.can(r.Context(), c, authz.ProjectRead, p) {
-		if out.Notes, out.MoreNotes, err = a.pathNotes(r.Context(), cp, rel); err != nil {
-			slog.WarnContext(r.Context(), "api: notas de una ruta", "proyecto", p.Slug, "error", err)
-		}
+		out.Notes, out.MoreNotes, err = a.pathNotes(r.Context(), cp, rel)
+		falta(r.Context(), &out.Incomplete, "las notas de la ruta", err)
 	}
 	ok(w, out)
 }

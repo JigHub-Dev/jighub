@@ -3,6 +3,7 @@ package notify_test
 import (
 	"testing"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -31,10 +32,10 @@ func TestSilenciarAUnaPersonaCallaASusAgentes(t *testing.T) {
 	if _, err := hub.Publish(ctx, notify.Event{Project: p, Kind: notify.KindIncident, Actor: "robot", Subject: "incidente:1", Title: "main en rojo", Key: "silencio:1"}); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := q.CountOpenNotifications(ctx, carmen.ID); c != 0 {
+	if c := dbtest.Avisos(t, q, carmen.ID); c != 0 {
 		t.Fatalf("carmen silenció a quien responde por robot: %d", c)
 	}
-	if c, _ := q.CountOpenNotifications(ctx, bea.ID); c != 1 {
+	if c := dbtest.Avisos(t, q, bea.ID); c != 1 {
 		t.Fatalf("a bea sí le llega: %d", c)
 	}
 }

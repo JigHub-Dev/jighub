@@ -101,11 +101,15 @@ func (p *peticion) subirAdjunto(origen string) error {
 	req.Header.Set("Expect", "100-continue") // lo que se va a rechazar se sabe antes de mandar el archivo
 	cliente := clienteHTTP(s.Servidor, p.e.Transporte)
 	cliente.Timeout = 0 // manda el plazo del contexto, como al bajar
-	res, err := cliente.Do(req)
+	r, err := mandar(ctx, cliente, claseSubida, req, p.tr("La subida de ")+linea(nombre)+p.tr(" se cortó. Mira «version ver» antes de repetirla."))
 	if err != nil {
-		return fallo(salidaServidor, "La subida de "+linea(nombre)+" se cortó. Mira «version ver» antes de repetirla.")
+		return err
 	}
+	res := r.abierta
 	defer res.Body.Close()
+	if res.StatusCode >= http.StatusMultipleChoices {
+		return errorAPI(r)
+	}
 	datos, err := io.ReadAll(io.LimitReader(res.Body, maxRespuesta))
 	if err != nil {
 		return fallo(salidaServidor, "La respuesta del servidor se cortó. Mira «version ver» antes de repetirla.")

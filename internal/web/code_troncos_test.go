@@ -422,9 +422,14 @@ func TestTroncoArchivoTraeAutoriaDeJig(t *testing.T) {
 	}
 	mustContain(t, "autoría de v1", b, `id="L3"`, "Miras el tronco",
 		`class="bl-n" href="/equipo/jig/comparar/v1@1..2">@2`, `class="bl-n" href="/equipo/jig/comparar/v1@0..1">@1`, "arregla A en v1", "maria",
-		"/equipo/jig/archivo/v1@1/a.go#L3", `data-base="/equipo/jig/archivo/v1@2/a.go"`, `/equipo/jig/historia/a.go?hasta=v1@2`)
+		"/equipo/jig/historia-lineas/v1@2/a.go?l=3&amp;antes=2", `data-base="/equipo/jig/archivo/v1@2/a.go"`, `/equipo/jig/historia/a.go?hasta=v1@2`)
 	if n := strings.Count(b, `class="bl-n"`); n != 2 {
 		t.Errorf("la columna debe agrupar bloques: %d cabeceras, quería 2", n)
+	}
+	// «ver antes» se queda en el tronco que se mira
+	antes := e.get(t, "/equipo/jig/historia-lineas/v1@2/a.go?l=3&antes=2")
+	if to := antes.Header().Get("Location"); antes.Code != http.StatusSeeOther || !strings.HasPrefix(to, "/equipo/jig/archivo/v1@1/a.go#L") {
+		t.Errorf("antes de v1@2: %d %q", antes.Code, to)
 	}
 	// los nombres definidos en el tronco son pulsables y abren su índice, no el de principal
 	mustContain(t, "símbolos en la vista de v1", b, "data-sim-abrir", `class="sim" href="/equipo/jig/simbolos?q=A&amp;tronco=v1&amp;en=v1@2"`,

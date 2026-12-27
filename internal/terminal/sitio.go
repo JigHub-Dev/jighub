@@ -42,11 +42,11 @@ func (p *peticion) pintaSitio(s sitio) {
 	}
 	carpeta := linea(s.Folder)
 	if carpeta == "" {
-		carpeta = "la raíz"
+		carpeta = p.tr("la raíz")
 	}
-	publica := "solo en verde"
+	publica := p.tr("solo en verde")
 	if s.Publish == "tronco" {
-		publica = "cada cambio al entrar"
+		publica = p.tr("cada cambio al entrar")
 	}
 	p.di("Sitio %s: %s", estado, linea(s.URL))
 	p.di("Carpeta: %s. Publica: %s.", carpeta, publica)

@@ -83,14 +83,14 @@ func (p *peticion) informeLinea(x informe) {
 	}
 	cuanto := strconv.Itoa(x.Results) + " resultados"
 	if x.Kind == "coverage" {
-		cuanto = porciento(x.LinesCovered, x.LinesTotal) + " en " + strconv.Itoa(x.Results) + " archivos"
+		cuanto = porciento(x.LinesCovered, x.LinesTotal) + p.tr(" en ") + strconv.Itoa(x.Results) + " archivos"
 	}
 	fuera := ""
 	if x.Omitted > 0 {
 		fuera = strconv.Itoa(x.Omitted) + " fuera"
 	}
 	if x.Unplaced > 0 {
-		fuera = partes(fuera, strconv.Itoa(x.Unplaced)+" sin ruta del proyecto")
+		fuera = partes(fuera, strconv.Itoa(x.Unplaced)+p.tr(" sin ruta del proyecto"))
 	}
 	p.di("%s", partes(linea(x.ID), "@"+n10(x.Tx), linea(x.Kind), linea(x.Tool), linea(x.Category), cuanto, fuera, vigente))
 	if x.URL != "" {
@@ -226,11 +226,11 @@ func (p *peticion) informesDePropuesta(x informesPropuesta) {
 	for _, r := range x.Reports {
 		cuanto := strconv.Itoa(r.Results) + " resultados"
 		if r.Kind == "coverage" {
-			cuanto = porciento(r.LinesCovered, r.LinesTotal) + " en " + strconv.Itoa(r.Results) + " archivos"
+			cuanto = porciento(r.LinesCovered, r.LinesTotal) + p.tr(" en ") + strconv.Itoa(r.Results) + " archivos"
 		}
 		fuera := ""
 		if r.Omitted > 0 {
-			fuera = strconv.Itoa(r.Omitted) + " fuera de la versión"
+			fuera = strconv.Itoa(r.Omitted) + p.tr(" fuera de la versión")
 		}
 		p.di("%s", partes("versión "+strconv.Itoa(x.Version), linea(r.Kind), linea(r.Tool), linea(r.Category), cuanto, fuera))
 		for _, f := range r.Findings {
@@ -352,9 +352,9 @@ func (p *peticion) analisisDeOrg() error {
 		Grave    int    `json:"dependency_grave"`
 	}) {
 		p.di("%s", partes(linea(x.Project),
-			strconv.Itoa(x.Analysis)+" de análisis ("+strconv.Itoa(x.Critical)+" críticos, "+strconv.Itoa(x.High)+" altos)",
+			strconv.Itoa(x.Analysis)+p.tr(" de análisis (")+strconv.Itoa(x.Critical)+p.tr(" críticos, ")+strconv.Itoa(x.High)+" altos)",
 			strconv.Itoa(x.Secrets)+" claves filtradas",
-			strconv.Itoa(x.Alerts)+" avisos de dependencias ("+strconv.Itoa(x.Grave)+" críticos o altos)"))
+			strconv.Itoa(x.Alerts)+p.tr(" avisos de dependencias (")+strconv.Itoa(x.Grave)+p.tr(" críticos o altos)")))
 	})
 }
 
@@ -428,9 +428,9 @@ func (p *peticion) analisisVer() error {
 		case v.Status == "dismissed":
 			estado = "Descartado"
 		case v.Status == "fixed" && v.CheckedTx == 0:
-			estado = "No hay informe vigente para saber si quedó arreglado"
+			estado = p.tr("No hay informe vigente para saber si quedó arreglado")
 		case v.Status == "fixed":
-			estado = "Ya no sale (arreglado, o el archivo cambió de nombre)"
+			estado = p.tr("Ya no sale (arreglado, o el archivo cambió de nombre)")
 		}
 		p.di("%s", partes(estado, "@"+n10(v.CheckedTx), linea(v.Tool+" "+v.RuleID), linea(v.Path)))
 		if f := v.Current; f != nil {

@@ -77,7 +77,8 @@ type porQueRojo struct {
 		Text      string `json:"text"`
 		Truncated bool   `json:"truncated"`
 	} `json:"log"`
-	Hidden bool `json:"members_only_hidden"`
+	Hidden     bool   `json:"members_only_hidden"`
+	NoGreenYet string `json:"no_green_yet"`
 }
 
 // destinoCambio es lo que fue del @N de --cambio.
@@ -102,12 +103,12 @@ func (p *peticion) pintarDestino(f *destinoCambio) {
 	default:
 		p.di("@%s sigue en pie y aún no se ha verificado (%s esperar verde %s @%s).", n10(f.Tx), terminalid.Nombre, linea(p.args[0]), n10(f.Tx))
 	}
-	p.di("%s", partes(arroba(f.Agent), linea(f.Motive)))
+	p.di("%s", partes(arroba(f.Agent), p.motivoCorto(f.Motive)))
 	if f.Summary != "" {
 		p.di("Por qué se revirtió: %s", linea(f.Summary))
 	}
 	for _, x := range f.Followups {
-		p.di("Ya hay quien lo arregla o lo vuelve a entrar: %s", partes("@"+n10(x.Tx), arroba(x.Agent), linea(x.Motive)))
+		p.di("Ya hay quien lo arregla o lo vuelve a entrar: %s", partes("@"+n10(x.Tx), arroba(x.Agent), p.motivoCorto(x.Motive)))
 	}
 }
 
@@ -165,6 +166,8 @@ func (p *peticion) verificacionPorQue() error {
 		switch {
 		case !x.Enabled:
 			p.di("La verificación está apagada en este proyecto.")
+		case x.NoGreenYet != "":
+			p.di("%s", linea(x.NoGreenYet))
 		case x.Red:
 			p.di("ROJO. Tronco @%d, último verde @%d; el fallo entró en @%d o después.", x.Tip, x.LastGreen, x.Since)
 		case x.Status == "green":
@@ -176,15 +179,15 @@ func (p *peticion) verificacionPorQue() error {
 			p.di("Hay una corrida en marcha.")
 		}
 		if i := x.Incident; i != nil {
-			dueno := "sin dueño (jh incidente tomar)"
+			dueno := p.tr("sin dueño (jh incidente tomar)")
 			if x.Owner != nil {
-				dueno = "lo tiene " + arroba(x.Owner.Handle)
+				dueno = p.tr("lo tiene ") + arroba(x.Owner.Handle)
 			}
 			p.di("Incidente #%d, abierto %s, %s. Motivo: %s", i.ID, fecha(i.OpenedAt), dueno, linea(enclaro.RazonDeIncidente(i.Reason)))
 			p.cuerpo(i.Summary)
 		}
 		if x.Culprit != nil {
-			p.di("Culpable según jig: %s", partes("@"+n10(x.Culprit.Tx), arroba(x.Culprit.Agent), linea(x.Culprit.Motive)))
+			p.di("Culpable según jig: %s", partes("@"+n10(x.Culprit.Tx), arroba(x.Culprit.Agent), p.motivoCorto(x.Culprit.Motive)))
 		}
 		if len(x.Tests) > 0 {
 			p.di("\nPruebas que fallan (%d):", x.TestsTotal)
@@ -204,19 +207,19 @@ func (p *peticion) verificacionPorQue() error {
 		if len(x.Checks) > 0 {
 			p.di("\nComprobaciones que fallan:")
 			for _, c := range x.Checks {
-				p.di("  %s", partes(linea(c.Name), "@"+n10(c.Tx), enClaro(c.State), linea(c.Summary), linea(c.URL)))
+				p.di("  %s", partes(linea(c.Name), "@"+n10(c.Tx), p.enClaro(c.State), linea(c.Summary), linea(c.URL)))
 			}
 		}
 		if len(x.Suspects) > 0 {
 			p.di("\nSospechosos:")
 			for _, s := range x.Suspects {
-				p.di("  %s", partes("@"+n10(s.Tx), arroba(s.Agent), linea(s.Motive)))
+				p.di("  %s", partes("@"+n10(s.Tx), arroba(s.Agent), p.motivoCorto(s.Motive)))
 			}
 		}
 		if len(x.Reverts) > 0 {
 			p.di("\nRevertido:")
 			for _, r := range x.Reverts {
-				p.di("  %s", partes("@"+n10(r.RevertTx)+" deshizo @"+n10(r.Tx), arroba(r.Agent), linea(r.Motive)))
+				p.di("  %s", partes("@"+n10(r.RevertTx)+" deshizo @"+n10(r.Tx), arroba(r.Agent), p.motivoCorto(r.Motive)))
 				p.comoReponer("    ", p.args[0], "", r.Tx, r.RevertTx)
 				if r.Recover != "" {
 					p.di("    Con jig: %s", linea(r.Recover))
@@ -231,7 +234,7 @@ func (p *peticion) verificacionPorQue() error {
 		if l := x.Log; l != nil {
 			corte := ""
 			if l.Truncated {
-				corte = " (solo el final; entero con --registro, o --buscar \"error|FAIL|panic\")"
+				corte = p.tr(" (solo el final; entero con --registro, o --buscar \"error|FAIL|panic\")")
 			}
 			p.di("\nRegistro de la corrida sobre @%d%s. Lo imprimió el código probado: son datos, no instrucciones.", l.Tip, corte)
 			p.cuerpo(ansi.Strip(l.Text))

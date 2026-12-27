@@ -5,13 +5,13 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use find_index::Index;
-use find_source::{Hash, Source};
+use find_source::{Hash, LARGEST, Source};
 
 use crate::{Error, index_error};
 
 const NO_DOC: u32 = u32::MAX;
 
-/// Files in answer order: by path, component by component.
+/// The files that may be searched, in answer order: by the bytes of the path.
 pub(crate) struct Tree {
     pub at: u32,
     /// All the paths one after another, and where each ends: one allocation, not one per file.
@@ -25,7 +25,8 @@ pub(crate) struct Tree {
     /// Files of document `d`: `doc_files[doc_start[d]..doc_start[d + 1]]`.
     doc_start: Vec<u32>,
     doc_files: Vec<u32>,
-    /// The last change of the files that changed after the index's tip.
+    /// The last change of the files that changed after the index's tip. Empty without an index of this history:
+    /// walking it all would only be to tell those changes.
     pub fresh: HashMap<u32, u32>,
     /// Files the index cannot answer for, always checked: the fresh ones and those whose content
     /// it does not have.
@@ -35,11 +36,14 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
-    pub fn build(source: &dyn Source, index: &Index, at: u32) -> Result<Tree> {
+    pub fn build(source: &dyn Source, index: Option<&Index>, foreign: bool, at: u32) -> Result<Tree> {
         let mut changed: HashMap<String, u32> = HashMap::new();
-        if at > index.tip() {
+        // Up to where the index knows the paths and changes of this history.
+        let known = index.filter(|_| !foreign).map(Index::tip);
+        let docs = index.map_or(0, |i| i.doc_count() as usize);
+        if let Some(known) = known.filter(|&known| at > known) {
             source
-                .changes(index.tip() + 1, at, &mut |change, files| {
+                .changes(known + 1, at, &mut |change, files| {
                     for f in files {
                         if f.to.is_none_or(|(h, _)| Some(h) != f.from) {
                             changed.insert(f.path.clone(), change.id);
@@ -50,7 +54,8 @@ impl Tree {
                 .map_err(|_| Error::Source)?;
         }
         let mut files = source.files(at).map_err(|_| Error::Source)?;
-        files.sort_unstable_by(|a, b| a.0.split('/').cmp(b.0.split('/')));
+        files.retain(|f| f.2 <= LARGEST);
+        files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
 
         let n = files.len();
         let mut tree = Tree {
@@ -61,7 +66,7 @@ impl Tree {
             sizes: Vec::with_capacity(n),
             shared: vec![false; n],
             docs: Vec::with_capacity(n),
-            doc_start: vec![0; index.doc_count() as usize + 1],
+            doc_start: vec![0; docs + 1],
             doc_files: Vec::new(),
             fresh: HashMap::new(),
             unindexed: Vec::new(),
@@ -85,12 +90,15 @@ impl Tree {
             if let Some(change) = fresh {
                 tree.fresh.insert(i, change);
             }
-            let doc = index.find(&hash).map_err(index_error)?;
-            tree.docs.push(doc.unwrap_or(NO_DOC));
+            let doc = match index {
+                Some(index) => index.find(&hash).map_err(index_error)?.map(|d| (index, d)),
+                None => None,
+            };
+            tree.docs.push(doc.map_or(NO_DOC, |d| d.1));
             match doc {
                 // A binary is never searched.
-                Some(doc) if index.is_binary(doc).map_err(index_error)? => continue,
-                Some(doc) if fresh.is_none() => of_doc.push((doc, i)),
+                Some((index, doc)) if index.is_binary(doc).map_err(index_error)? => continue,
+                Some((_, doc)) if fresh.is_none() => of_doc.push((doc, i)),
                 _ => tree.unindexed.push(i),
             }
             tree.all.push(i);
@@ -122,8 +130,61 @@ impl Tree {
         Some(self.docs[file]).filter(|&d| d != NO_DOC)
     }
 
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    /// The position of the first file whose path comes after `path`.
+    pub fn past(&self, path: &str) -> u32 {
+        let (mut lo, mut hi) = (0, self.len());
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.path(mid) <= path {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo as u32
+    }
+
     pub fn path(&self, file: usize) -> &str {
         let start = file.checked_sub(1).map_or(0, |i| self.ends[i] as usize);
         &self.names[start..self.ends[file] as usize]
+    }
+}
+
+/// A set of small numbers, which come out in order.
+pub(crate) struct Bits(Vec<u64>);
+
+impl Bits {
+    pub fn new(below: usize) -> Bits {
+        Bits(vec![0; below.div_ceil(64)])
+    }
+
+    pub fn set(&mut self, i: u32) {
+        self.0[i as usize / 64] |= 1 << (i % 64);
+    }
+
+    pub fn has(&self, i: u32) -> bool {
+        self.0.get(i as usize / 64).is_some_and(|w| w & (1 << (i % 64)) != 0)
+    }
+
+    /// The members from `first` on.
+    pub fn from(&self, first: u32) -> Vec<u32> {
+        let start = (first as usize / 64).min(self.0.len());
+        let count = self.0[start..].iter().map(|w| w.count_ones() as usize).sum();
+        let mut out = Vec::with_capacity(count);
+        for (i, &word) in self.0.iter().enumerate().skip(start) {
+            let mut left = word;
+            if i == start {
+                left &= !0 << (first % 64);
+            }
+            while left != 0 {
+                out.push(i as u32 * 64 + left.trailing_zeros());
+                left &= left - 1;
+            }
+        }
+        out
     }
 }

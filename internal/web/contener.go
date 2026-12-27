@@ -45,7 +45,7 @@ func init() {
 		g.HandleFunc("GET /agentes/{handle}/contener", s.acct(s.containView))
 		g.HandleFunc("POST /agentes/{handle}/contener", s.acct(s.containRun))
 	})
-	vbase.AuditLabels[audit.AgentContained] = textos.OrgBAuditContuvo.En(idioma.ES)
+	vbase.AuditText(audit.AgentContained, textos.OrgBAuditContuvo)
 }
 
 const (

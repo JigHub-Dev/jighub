@@ -36,8 +36,8 @@ type Card struct {
 	Reviewed         int // lands de la ventana con una revisión posterior en «ok»
 	Runs, RunsOK     int // corridas del verificador en la ventana
 	Agents24h        int
-	People           int // personas distintas detrás de lo verificado de la ventana (un agente cuenta como su responsable)
-	LastRunOK        *bool
+	People           int   // personas distintas detrás de lo verificado de la ventana (un agente cuenta como su responsable)
+	LastRunOK        *bool // false solo si la última corrida sigue en rojo (RedStands); nil: ninguna corrida
 	LastOKAt         *time.Time
 	SinCubrir        bool    // el tronco avanzó desde el último verde: lo último que entró no está probado
 	Health           float64 // 0..1
@@ -98,13 +98,17 @@ type ExploreQuery struct {
 
 	Language  string // un lenguaje de LanguagesOf, tal como se escribe («Go»)
 	License   string // un SPDX («MIT»), LicenseOther o LicenseNone
-	GreenOnly bool   // la última corrida del verificador del tronco salió en verde
+	GreenOnly bool   // hay corridas del verificador y el tronco no está en rojo (RedStands)
 	Agents    string // "", AgentsWith o AgentsWithout
 
 	HelpWanted bool             // con tareas para empezar libres («busca ayuda», busca_ayuda.go)
 	Active     issues.DateRange // cuándo entró lo último en su tronco
 	Viewer     *uuid.UUID       // raíz de quien mira, para no contar las tareas de cuentas que bloqueó
 }
+
+// coveredTip es hasta dónde está probado el tronco de p: la última corrida verde o el @verde de jig, lo que llegue más lejos.
+const coveredTip = `greatest((SELECT v.tip FROM verify_runs v WHERE v.project_id = p.id AND v.ok ORDER BY v.run_ms DESC LIMIT 1),
+               (SELECT n.green FROM project_now n WHERE n.project_id = p.id))`
 
 // cardSelect toma lo que pide recorrer el tronco y las corridas de project_figures cuando vale (del @N indexado y de hace menos
 // de dos horas); si no, k es nulo y se calcula aquí. Lo barato (estrellas, seguidores, derivados, agentes de hoy, última
@@ -128,13 +132,14 @@ SELECT p.id, p.org_id, p.slug, p.name, p.description, p.jigd_project, p.visibili
        CASE WHEN k.project_id IS NOT NULL THEN k.runs_ok ELSE
            (SELECT count(*) FROM verify_runs v WHERE v.project_id = p.id AND v.run_ms > $2 AND v.ok) END,
        (SELECT count(DISTINCT lower(t.agent)) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land' AND t.landed_at > now() - interval '24 hours'),
-       (SELECT v.ok FROM verify_runs v WHERE v.project_id = p.id ORDER BY v.run_ms DESC LIMIT 1),
+       (SELECT NOT ` + redStandsSQL + ` FROM verify_runs v LEFT JOIN project_now n ON n.project_id = v.project_id
+           WHERE v.project_id = p.id ORDER BY v.run_ms DESC LIMIT 1),
        CASE WHEN k.project_id IS NOT NULL THEN k.last_ok_ms ELSE
            (SELECT max(v.run_ms + v.duration_ms) FROM verify_runs v WHERE v.project_id = p.id AND v.ok) END,
        coalesce(coalesce(k.tip, (SELECT s.indexed_tip FROM trunk_index_state s WHERE s.project_id = p.id))
-           > (SELECT v.tip FROM verify_runs v WHERE v.project_id = p.id AND v.ok ORDER BY v.run_ms DESC LIMIT 1), false)
+           > ` + coveredTip + `, false)
        AND EXISTS (SELECT 1 FROM trunk_index u WHERE u.project_id = p.id AND u.declared_at IS NULL -- lo declarado no está pendiente
-           AND u.tx > (SELECT v.tip FROM verify_runs v WHERE v.project_id = p.id AND v.ok ORDER BY v.run_ms DESC LIMIT 1))
+           AND u.tx > ` + coveredTip + `)
 FROM projects p JOIN organizations o ON o.id = p.org_id
 LEFT JOIN project_figures k ON k.project_id = p.id AND k.computed_at > now() - interval '2 hours'
      AND k.tip = (SELECT s.indexed_tip FROM trunk_index_state s WHERE s.project_id = p.id)`
@@ -184,7 +189,8 @@ const exploreFacets = `
   AND ($3::text = '' OR EXISTS (SELECT 1 FROM project_facets f, unnest(f.languages) AS lang WHERE f.project_id = p.id AND lower(lang) = lower($3::text)))
   AND ($4::text = '' OR EXISTS (SELECT 1 FROM project_facets f WHERE f.project_id = p.id
                                 AND lower(f.license) = CASE WHEN lower($4::text) = 'ninguna' THEN '' ELSE lower($4::text) END))
-  AND (NOT $5::boolean OR coalesce((SELECT v.ok FROM verify_runs v WHERE v.project_id = p.id ORDER BY v.run_ms DESC LIMIT 1), false))
+  AND (NOT $5::boolean OR coalesce((SELECT NOT ` + redStandsSQL + ` FROM verify_runs v LEFT JOIN project_now n ON n.project_id = v.project_id
+                                    WHERE v.project_id = p.id ORDER BY v.run_ms DESC LIMIT 1), false))
   AND ($6::text = '' OR ($6::text = 'con') = EXISTS (SELECT 1 FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land'
                                                      AND t.landed_at > now() - interval '24 hours'))
   AND ($7::timestamptz IS NULL OR (SELECT max(t.landed_at) FROM trunk_index t WHERE t.project_id = p.id AND t.kind = 'land') >= $7::timestamptz)
@@ -397,15 +403,19 @@ func (s *Service) CardsOf(ctx context.Context, ids []uuid.UUID) ([]Card, error) 
 	}
 	win := time.Now().AddDate(0, 0, -WindowDays)
 	// Lo cerrado a todos no tiene portada, venga de donde venga la lista de ids.
-	rows, err := db.Joined{Pool: s.pool}.Query(ctx, cardSelect+` WHERE p.id = ANY($3) AND `+openProject, win, win.UnixMilli(), ids)
-	if err != nil {
-		return nil, err
-	}
-	cards, err := scanCards(rows)
-	if err != nil {
-		return nil, err
-	}
-	behind, err := s.behind(ctx, ids, win)
+	var cards []Card
+	var behind map[uuid.UUID]Week
+	err := db.Juntas(ctx,
+		func(ctx context.Context) error {
+			rows, err := db.Joined{Pool: s.pool}.Query(ctx, cardSelect+` WHERE p.id = ANY($3) AND `+openProject, win, win.UnixMilli(), ids)
+			if err != nil {
+				return err
+			}
+			cards, err = scanCards(rows)
+			return err
+		},
+		func(ctx context.Context) (err error) { behind, err = s.behind(ctx, ids, win); return },
+	)
 	if err != nil {
 		return nil, err
 	}

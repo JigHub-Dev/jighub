@@ -45,7 +45,7 @@ func (p *peticion) aprobacionVer() error {
 			Diff    string `json:"diff"`
 		} `json:"files"`
 	}) {
-		p.di("%s", partes(linea(x.ID), enClaro(x.State), arroba(x.Agent), "sobre @"+n10(x.BaseTx), linea(x.Motive)))
+		p.di("%s", partes(linea(x.ID), p.enClaro(x.State), arroba(x.Agent), "sobre @"+n10(x.BaseTx), p.motivoCorto(x.Motive)))
 		if x.Task != "" {
 			p.di("Tarea: %s", linea(x.Task))
 		}

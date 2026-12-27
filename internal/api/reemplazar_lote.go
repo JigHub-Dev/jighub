@@ -265,6 +265,7 @@ func (a *API) replaceBatchPreview(w http.ResponseWriter, r *http.Request, c call
 		default:
 			item.State = reemplazo.StateFailed
 			_, item.Detail = innerMessage(body)
+			item.Detail = said(w, item.Detail)
 			stopped = status == http.StatusTooManyRequests
 		}
 		out.Results = append(out.Results, item)
@@ -314,7 +315,7 @@ func (a *API) replaceBatchApply(w http.ResponseWriter, r *http.Request, c caller
 	}
 	in.Motive = strings.TrimSpace(in.Motive)
 	if in.Motive == "" {
-		in.Motive = o.Motive()
+		in.Motive = o.MotiveEn(a.accountLanguage(r, c))
 	}
 	if len([]rune(in.Motive)) > 200 || strings.ContainsAny(in.Motive, "\r\n") {
 		fail(w, http.StatusUnprocessableEntity, "invalid", "motive es una línea de hasta 200 caracteres.")

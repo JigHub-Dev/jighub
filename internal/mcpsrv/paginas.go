@@ -194,7 +194,7 @@ func (s *session) commentsPage(ctx context.Context, sheet, cursor string, in tex
 	if err := s.get(ctx, withCursor(sheet+"?limit=20", cursor), &d); err != nil {
 		return "", err
 	}
-	t := newText(ctx, in)
+	t := s.sheet(ctx, in)
 	t.inProject(d.URL)
 	if len(d.Thread) == 0 {
 		t.line("No hay comentarios.")
@@ -204,9 +204,8 @@ func (s *session) commentsPage(ctx context.Context, sheet, cursor string, in tex
 		if c.Reply {
 			arrow = "↳ "
 		}
-		t.line("\n%sComentario %s, %s:", arrow, c.ID, c.CreatedAt.Format(time.DateOnly))
 		t.open()
-		t.line("de %s:", t.who(c.Author))
+		t.line("%sComentario %s, %s, de %s:", arrow, c.ID, c.CreatedAt.Format(time.DateOnly), t.who(c.Author))
 		t.longMarkdown(c.Body, 0, 1200, c.ID)
 		t.close()
 		s.issueImages(ctx, t, c.Body)

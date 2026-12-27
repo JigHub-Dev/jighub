@@ -33,7 +33,7 @@ func (p *peticion) instalacionIntegridad() error {
 			}
 			for _, q := range g.Problems {
 				if q.ID == "" {
-					q.ID = "(el nombre sale en el servidor)"
+					q.ID = p.tr("(el nombre sale en el servidor)")
 				}
 				p.di("  %s %s", linea(q.Problem), linea(q.ID))
 			}

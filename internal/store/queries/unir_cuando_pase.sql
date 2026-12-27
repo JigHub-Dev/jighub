@@ -17,7 +17,7 @@ WHERE a.proposal_id = $1;
 
 -- name: ListProposalAutoMergesAmong :many
 -- Cuáles de estas propuestas (una página de la lista) tienen la unión pedida: una consulta para todas.
-SELECT proposal_id FROM proposal_auto_merges WHERE project_id = sqlc.arg(project_id) AND proposal_id = ANY(sqlc.arg(ids)::uuid[]);
+SELECT proposal_id FROM proposal_auto_merges WHERE project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND proposal_id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: DeleteProposalAutoMerge :execrows
 DELETE FROM proposal_auto_merges WHERE proposal_id = $1;

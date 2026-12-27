@@ -79,7 +79,7 @@ func (p *peticion) orgExportarProyectos() error {
 	if fallidos > 0 {
 		return fallo(salidaOtro, fmt.Sprintf("Faltan %d de %d proyectos: repite la orden para intentar solo esos.", fallidos, len(x.Projects)))
 	}
-	p.avisa("Abre el LEEME.md de cada zip: dice qué se recortó. No traen la historia del código (su LEEME.md dice cómo sacarla), ni los " +
+	p.avisa(p.tr("Abre el LEEME.md de cada zip: dice qué se recortó. No traen la historia del código (su LEEME.md dice cómo sacarla), ni los ") +
 		"paquetes (jh paquete bajar " + linea(org) + "/proyecto). Los datos de la organización: jh org exportar " + linea(org) + ".")
 	return nil
 }
@@ -127,7 +127,7 @@ func (p *peticion) exportarYBajar(base, destino, nombre string) error {
 		}
 	}
 	if x.State != "ready" {
-		return fallo(salidaOtro, "La exportación quedó "+enClaraF(x.State)+" "+linea(x.Error))
+		return fallo(salidaOtro, "La exportación quedó "+p.enClaraF(x.State)+" "+linea(x.Error))
 	}
 	return p.bajarUno(base+"/"+x.ID+"/file", destino, archivoVersion{Name: nombre, Size: x.Bytes, sinHuella: true})
 }

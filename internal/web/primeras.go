@@ -62,7 +62,7 @@ func (s *Server) heldList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	q := s.heldQueue()
 	for _, h := range items {
-		row := vcomunidad.HeldRow{ID: h.ID.String(), Author: h.Author, Where: q.Where(h), Title: h.Title, Body: h.Body, State: h.State, Note: h.Note,
+		row := vcomunidad.HeldRow{ID: h.ID.String(), Author: h.Author, Where: q.Where(ctx, h), Title: h.Title, Body: h.Body, State: h.State, Note: h.Note,
 			DecidedBy: h.DecidedBy, At: h.CreatedAt}
 		if hp := h.Extra.Proposal; hp != nil {
 			row.Changes = hp.Changes
@@ -128,7 +128,7 @@ func (s *Server) heldApprove(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.heldAudit(ctx, r, ref, u, "moderation.held.approve", map[string]any{"id": id.String()})
 	}
 	if conv.IsHeld(err) { // ya decidido: se cuenta y se queda en la cola
-		err = errString(idioma.Mensaje(ctx, err))
+		err = errString(heldMessageIn(ctx, err))
 	}
 	s.finish(w, r, ref.Base()+"/en-espera", heldErr(ctx, err), textos.ComunidadPortalEsperaPublicado.T(ctx))
 }
@@ -144,7 +144,7 @@ func (s *Server) heldReject(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.heldAudit(ctx, r, ref, u, "moderation.held.reject", map[string]any{"id": id.String()})
 	}
 	if conv.IsHeld(err) {
-		err = errString(idioma.Mensaje(ctx, err))
+		err = errString(heldMessageIn(ctx, err))
 	}
 	s.finish(w, r, ref.Base()+"/en-espera", err, textos.ComunidadPortalEsperaRechazado.T(ctx))
 }
@@ -189,12 +189,7 @@ func (s *Server) orgHeldSetting(w http.ResponseWriter, r *http.Request, u store.
 	s.finish(w, r, "/orgs/"+org.Slug+"/moderacion", err, done)
 }
 
-// heldMessage es lo que se le dice a quien escribe cuando la cola dejó lo suyo en espera o no lo admitió.
-func heldMessage(err error) string {
-	return heldMessageIn(idioma.Con(context.Background(), string(idioma.ES)), err)
-}
-
-// heldMessageIn es heldMessage en el idioma de ctx.
+// heldMessageIn es lo que se le dice a quien escribe cuando la cola dejó lo suyo en espera o no lo admitió.
 func heldMessageIn(ctx context.Context, err error) string {
 	msg := idioma.Mensaje(ctx, err)
 	first, n := utf8.DecodeRuneInString(msg)

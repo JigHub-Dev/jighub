@@ -112,7 +112,7 @@ templ TaskRunBody(vm TaskRunVM) {
 				<p><a href={ templ.SafeURL(vm.Ahead) }>{ textos.ProyectoAjustesEjVerDelante.T(ctx) }</a></p>
 			}
 			if vm.Run.Detail != "" {
-				@ui.Flash("aviso", vm.Run.Detail)
+				@ui.Flash("aviso", textos.AvisoGuardado(ctx, "ejecucion", vm.Run.Detail))
 			}
 			if len(vm.Diagnosis) > 0 {
 				<h3>{ textos.ProyectoAjustesEjPorQue.T(ctx) }</h3>

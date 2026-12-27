@@ -161,6 +161,11 @@ textarea.entrada { height: auto; min-height: 96px; padding: 8px 10px; resize: ve
 .via-fila.e-revertido .via-nodo { border-color: var(--peligro-texto); background: var(--peligro-fondo); color: var(--peligro-texto) }
 .via-fila.e-reversion .via-nodo { border-style: dashed; color: var(--texto-2) }
 .via-linea { display: flex; align-items: baseline; gap: var(--e3); min-width: 0 }
+/* Con el dedo toda la fila abre el cambio, no solo la pastilla @N; lo que ya se podía tocar en ella queda por encima. */
+@media (pointer: coarse) {
+  .via-linea > a.via-n:first-child::after { content: ''; position: absolute; inset: 0 }
+  .via-fila:has(> div > .via-linea > a.via-n) :is(a:not(.via-n), button, summary, input, label, select) { position: relative; z-index: 1 }
+}
 .via-n { flex: none; padding: 1px 6px; border-radius: 5px; background: var(--sup-hover); font: 600 13px/1.4 var(--f-codigo); text-decoration: none }
 a.via-n:hover { background: var(--sup-activa) }
 .via-motivo { font-size: 15px; line-height: 1.45; font-weight: 500; text-wrap: pretty; min-width: 0; overflow-wrap: anywhere }

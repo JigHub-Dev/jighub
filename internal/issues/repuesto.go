@@ -39,6 +39,47 @@ func (s *Service) revertStates(ctx context.Context, p conv.Project, txs []int64)
 			}
 		}
 	}
+	return revertStatesFrom(of, txs), nil
+}
+
+// revertStatesOf es revertStates de varios proyectos a la vez: una consulta por cada nivel de reversiones, sean cuantos sean.
+func (s *Service) revertStatesOf(ctx context.Context, txs map[uuid.UUID][]int64) (map[uuid.UUID]map[int64]revertState, error) {
+	of := map[uuid.UUID]map[int64][]int64{}
+	for level := txs; len(level) > 0; {
+		var arg store.RevertsOfProjectsParams
+		asked := map[uuid.UUID]map[int64]bool{}
+		for id, list := range level {
+			arg.ProjectIds = append(arg.ProjectIds, id)
+			arg.Txs = append(arg.Txs, list...)
+			asked[id] = map[int64]bool{}
+			for _, tx := range list {
+				asked[id][tx] = true
+			}
+		}
+		rows, err := s.q.RevertsOfProjects(ctx, arg)
+		if err != nil {
+			return nil, err
+		}
+		level = map[uuid.UUID][]int64{}
+		for _, r := range rows {
+			if r.OfTx != nil && r.Tx > *r.OfTx && asked[r.ProjectID][*r.OfTx] {
+				if of[r.ProjectID] == nil {
+					of[r.ProjectID] = map[int64][]int64{}
+				}
+				of[r.ProjectID][*r.OfTx] = append(of[r.ProjectID][*r.OfTx], r.Tx)
+				level[r.ProjectID] = append(level[r.ProjectID], r.Tx)
+			}
+		}
+	}
+	out := map[uuid.UUID]map[int64]revertState{}
+	for id, list := range txs {
+		out[id] = revertStatesFrom(of[id], list)
+	}
+	return out, nil
+}
+
+// revertStatesFrom es lo que les pasó a txs según of: qué cambios deshacen cada @N.
+func revertStatesFrom(of map[int64][]int64, txs []int64) map[int64]revertState {
 	var walk func(tx int64) revertState
 	walk = func(tx int64) revertState {
 		var st revertState
@@ -57,7 +98,7 @@ func (s *Service) revertStates(ctx context.Context, p conv.Project, txs []int64)
 			out[tx] = st
 		}
 	}
-	return out, nil
+	return out
 }
 
 // standingFix busca otro `fixes` del issue que entró después de la reversión @by, ya le tocó (no cerró nada porque estaba

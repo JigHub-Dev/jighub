@@ -2,14 +2,12 @@ package web
 
 import (
 	"context"
-	"errors"
+	"math"
 	"net/http"
 	"time"
 
-	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/idioma"
-	"jighub/internal/motivo"
 	"jighub/internal/onboarding"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -55,30 +53,37 @@ func pushPill(ctx context.Context, m store.ProjectPushMirror, running bool) (kin
 func (s *Server) pushVM(r *http.Request, base vbase.ProjectSettingsVM, ref vbase.ProjectRef) (vcodigo.PushMirrorVM, error) {
 	ctx := r.Context()
 	vm := vcodigo.PushMirrorVM{ProjectSettingsVM: base, Private: ref.Project.Visibility != authz.VisPublic}
-	no, err := s.onb.PushMirrorForbidden(ctx, ref.Project.OrgID)
+	var err error
+	if vm.Off, err = s.onb.PushBlocked(ctx, ref.Project.OrgID); err != nil {
+		return vm, err
+	}
+	m, ok, err := s.onb.PushMirrorOf(ctx, ref.Project.ID)
 	if err != nil {
 		return vm, err
 	}
-	if no {
-		vm.Off = textos.EntregaBEnvioProhibido.T(ctx)
-	}
-	if err := s.onb.PushMirrorsHere(ctx); err != nil {
-		var ae *accounts.Error
-		if !errors.As(err, &ae) {
-			return vm, err
-		}
-		vm.Off = textos.EntregaAMensaje(ctx, err)
-	}
-	m, ok, err := s.onb.PushMirrorOf(ctx, ref.Project.ID)
-	if err != nil || !ok {
+	if !ok {
+		vm.Earlier, err = s.onb.EarlierReleases(ctx, ref.Project.ID, nil)
 		return vm, err
 	}
-	m.Error = textos.EntregaEGuardado(ctx, textos.EntregaBEnvioGuardado(ctx, motivo.Limpio(m.Error)))
+	if vm.Earlier, err = s.onb.EarlierReleases(ctx, ref.Project.ID, &m); err != nil {
+		return vm, err
+	}
+	m.Error = onboarding.PushError(ctx, m)
 	vm.Enabled, vm.M = true, m
 	vm.Paused = m.Status == onboarding.MirrorPaused
-	vm.Running = m.RunningSince.Valid && time.Since(m.RunningSince.Time) < time.Hour
+	vm.Running = onboarding.PushRunning(m)
 	vm.Pill, vm.PillLabel = pushPill(ctx, m, vm.Running)
 	vm.LastSent = m.LastSentAt.Time
+	if at := onboarding.PushRetryAt(m, vm.Off); !at.IsZero() {
+		vm.NextTry = max(1, int(math.Ceil(time.Until(at).Minutes())))
+	}
+	for i, t := range onboarding.SkippedTags(m) {
+		if i == onboarding.ShownSkippedTags {
+			vm.MoreTags = len(onboarding.SkippedTags(m)) - i
+			break
+		}
+		vm.SkippedTags = append(vm.SkippedTags, vcodigo.SkippedTag{Tag: t.Tag, Why: t.Reason(ctx)})
+	}
 	vm.BySSH = onboarding.IsSSH(m.Url)
 	if vm.BySSH {
 		if vm.PublicKey, _, err = s.onb.DeployKey(ctx, ref.Project.ID); err != nil {
@@ -115,7 +120,7 @@ func (s *Server) pushEnable(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	m, err := s.onb.EnablePushMirror(r.Context(), c, onboarding.PushMirrorRequest{Project: ref.Project, URL: formVal(r, "url"), Branch: formVal(r, "rama"),
-		Token: formVal(r, "token"), AllowSecrets: allowedSecrets(r)})
+		Token: formVal(r, "token"), AllowSecrets: allowedSecrets(r), TagEarlier: formVal(r, "etiquetas") == "anteriores"})
 	if s.claveStop(w, r, ref, u, err, textos.EntregaBEnvioAGit.T(r.Context()), ref.Base()+"/ajustes/envio") {
 		return
 	}
@@ -131,7 +136,12 @@ func (s *Server) pushRetry(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	if !ok || !s.onbReady(w, r) || !s.formOrFail(w, r) {
 		return
 	}
-	err := s.onb.RetryPushMirror(r.Context(), c, ref.Project, formVal(r, "token"), allowedSecrets(r)...)
+	var err error
+	if formVal(r, "etiquetas") == "anteriores" { // el botón de las versiones publicadas antes
+		err = s.onb.TagEarlierReleases(r.Context(), c, ref.Project)
+	} else {
+		err = s.onb.RetryPushMirror(r.Context(), c, ref.Project, formVal(r, "token"), allowedSecrets(r)...)
+	}
 	if s.claveStop(w, r, ref, u, err, textos.EntregaBEnvioAGit.T(r.Context()), ref.Base()+"/ajustes/envio") {
 		return
 	}

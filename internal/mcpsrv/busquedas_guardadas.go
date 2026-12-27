@@ -108,5 +108,5 @@ func (s *session) deleteSavedSearch(ctx context.Context, in savedSearchRef) (str
 	if err := s.call(ctx, http.MethodDelete, savedSearchesPath+"/"+url.PathEscape(in.ID), nil, nil); err != nil {
 		return "", err
 	}
-	return "Quitada.", nil
+	return s.dice("Quitada."), nil
 }

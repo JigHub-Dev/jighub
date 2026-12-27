@@ -15,4 +15,5 @@ type IssueQueueState struct {
 	// Waiting y Why: si está libre, por qué no se reparte y por qué no se lo lleva nadie, como en la cola.
 	Waiting string
 	Why     []string
+	Changed bool // libre y con el texto cambiado desde que se puso: el botón lo vuelve a poner
 }

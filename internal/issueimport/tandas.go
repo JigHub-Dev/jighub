@@ -27,7 +27,7 @@ type prepared struct {
 	in      issues.ImportInput
 	links   issueLinks
 	cuts    Cuts
-	escaped bool // trae `#N` neutralizados
+	escaped bool // trae `#N` neutralizados o direcciones de issues del origen
 	over    bool // alguna lista pasaba de maxNested
 	pending bool // una importación anterior no llegó a completarlo
 }
@@ -180,6 +180,11 @@ func (m *Manager) flush(ctx context.Context, x *run, prov Provider, p conv.Proje
 			}
 		}
 		texts = m.textsOf(ctx, p, made)
+		if w, ok := prov.(interface {
+			warmPictures(context.Context, map[int][]ImportedText, []int)
+		}); ok && m.Pictures != nil {
+			w.warmPictures(ctx, texts, made)
+		}
 	}
 	for k, pr := range items {
 		if errs[k] == nil {

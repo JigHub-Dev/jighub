@@ -14,6 +14,17 @@ type QueueLimitsVM struct {
 	WaitOnClash bool
 	// Breaker es el cortacircuitos guardado; apagado, sus dos cifras van a cero.
 	Breaker issues.Breaker
+	// BreakerAlert dice por qué no se guardó; BreakerTyped es lo que se había escrito (revertidos y horas).
+	BreakerAlert string
+	BreakerTyped [2]string
+}
+
+// BreakerInput es lo que lleva la casilla i del cortacircuitos: lo escrito si no se guardó; si no, lo guardado.
+func (vm QueueLimitsVM) BreakerInput(i int) string {
+	if vm.BreakerAlert != "" {
+		return vm.BreakerTyped[i]
+	}
+	return breakerValue([2]int{vm.Breaker.Reverts, vm.Breaker.Hours}[i])
 }
 
 // QueueLimitField es una de las cifras: lo guardado (o lo escrito), su margen y la de fábrica.

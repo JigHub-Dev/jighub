@@ -31,8 +31,6 @@ const (
 	telegramMaxTitle = 500
 	telegramMaxFoot  = 200
 	telegramMaxLink  = 2048
-	// maxRetryAfter es lo más que se espera porque lo pida el destino.
-	maxRetryAfter = time.Hour
 )
 
 // Errores de un webhook de Telegram. Ninguno repite lo que se escribió.
@@ -132,10 +130,7 @@ func telegramReply(raw []byte) (description string, retryAfter time.Duration) {
 		return "", 0
 	}
 	if n := r.Parameters.RetryAfter; n > 0 {
-		retryAfter = maxRetryAfter
-		if n < int64(maxRetryAfter/time.Second) {
-			retryAfter = time.Duration(n) * time.Second
-		}
+		retryAfter = time.Duration(min(n, 1<<30)) * time.Second // el tope lo pone nextWait
 	}
 	return r.Description, retryAfter
 }

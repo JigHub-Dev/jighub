@@ -50,7 +50,7 @@ func relationWords(rel string) string {
 
 func (t *text) projectRelations(rs []projectRelation) {
 	for _, r := range rs {
-		t.line("%s %s#%d (%s):", relationWords(r.Relation), t.inline(r.Project, 80), r.Number, enClaro(r.State))
+		t.line("%s %s#%d (%s):", t.dice(relationWords(r.Relation)), t.inline(r.Project, 80), r.Number, t.claro(r.State))
 		t.open() // el título lo escribió alguien
 		t.line("  %s", t.inline(r.Title, 80))
 		t.close()
@@ -81,9 +81,9 @@ func (t *text) previousBlockers(ps []previousBlocker) {
 
 func (t *text) previousParents(ps []previousParent) {
 	for _, p := range ps {
-		how := "lo sustituyó"
+		how := t.dice("lo sustituyó")
 		if p.Removed {
-			how = "lo quitó"
+			how = t.dice("lo quitó")
 		}
 		t.line("Antes fue sub-issue de %s#%d; %s %s (%s).", t.inline(p.Project, 80), p.Number, how, t.inline(p.ReplacedBy, 80), t.inline(p.ReplacedAt, 40))
 	}
@@ -120,7 +120,7 @@ func (s *session) setProjectRelation(ctx context.Context, in projectRelationInpu
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("Guardado. %s#%d tiene %d relaciones con otros proyectos.", in.Project, in.Number, len(out.Relations))
+	t.line(s.dice("Guardado. %s#%d tiene %d relaciones con otros proyectos."), in.Project, in.Number, len(out.Relations))
 	t.projectRelations(out.Relations)
 	return t.finish(), nil
 }

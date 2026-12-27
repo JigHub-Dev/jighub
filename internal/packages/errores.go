@@ -12,11 +12,37 @@ import (
 	"jighub/internal/tope"
 )
 
-// shrink es qué hacer cuando lo que se sube no cabe.
-const shrink = "Quita del paquete lo que no haga falta («files» en package.json o .npmignore; `npm pack --dry-run` enseña qué va) o parte el archivo." // idioma: no, va al cliente de paquetes
+// Qué hacer cuando lo que se sube no cabe: en npm, con sus archivos; en los demás, sin nombrar los de npm.
+const (
+	shrinkNPM = "Quita del paquete lo que no haga falta («files» en package.json o .npmignore; `npm pack --dry-run` enseña qué va) o parte el archivo." // idioma: no, va al cliente de paquetes
+	shrinkAny = "Quita lo que no haga falta o parte el archivo."                                                                                        // idioma: no, va al cliente de paquetes
+)
 
-// TooLargeMsg es lo que se contesta a una publicación que no cabe: qué hacer y los topes.
-func TooLargeMsg() string { return "La publicación es demasiado grande. " + shrink + " " + Limits() } // idioma: no, va al cliente de paquetes
+func shrinkFor(format string) string {
+	if format == NPM {
+		return shrinkNPM
+	}
+	return shrinkAny
+}
+
+// TooLargeMsg es lo que se contesta a una publicación que no cabe cuando no se sabe de qué registro es.
+func TooLargeMsg() string {
+	return "La publicación es demasiado grande. " + shrinkAny + " " + Limits()
+} // idioma: no, va al cliente de paquetes
+
+// TooLargeMsgFor es TooLargeMsg con solo los topes de ese formato.
+func TooLargeMsgFor(format string) string {
+	own := formats[format].limits
+	if own == "" {
+		return TooLargeMsg()
+	}
+	return "La publicación es demasiado grande. " + shrinkFor(format) + " " + own + " " + packageLimits() // idioma: no, va al cliente de paquetes
+}
+
+// NoVersion es el «no está» de una versión de un paquete que quien pide ya ve: falta la versión, no el paquete.
+func NoVersion(name, version string) error {
+	return fail(http.StatusNotFound, "not_found", "«%s» no tiene la versión %s, o se retiró. Las que hay están en la página del paquete.", name, clip(version)) // idioma: no, va al cliente de paquetes
+}
 
 // Classify dice cómo se contesta un fallo: estado HTTP, código estable y texto para la persona. Un fallo que no es de quien
 // pide sale como 500 sin detalles.

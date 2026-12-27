@@ -42,12 +42,12 @@ func (s *session) myCodeWatches(ctx context.Context, in myCodeWatchesInput) (str
 	}
 	t := newText(ctx, textInput{})
 	if len(d.Watches) == 0 {
-		t.line("No sigues rutas, funciones ni líneas.")
+		t.line("%s", s.dice("No sigues rutas, funciones ni líneas."))
 		return t.finish(), nil
 	}
 	for _, w := range d.Watches {
 		if w.Hidden {
-			t.line("- %s: en un proyecto que ya no puedes leer", w.ID)
+			t.line(s.dice("- %s: en un proyecto que ya no puedes leer"), w.ID)
 			continue
 		}
 		what := ""

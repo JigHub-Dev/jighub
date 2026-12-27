@@ -117,7 +117,7 @@ templ ProjectRenamePage(vm ProjectRenameVM) {
 
 // renameForm pide el nombre nuevo y el de ahora, escrito para confirmar.
 templ renameForm(action, current, label, hint, button string) {
-	<form method="post" action={ templ.SafeURL(action) } class="form" autocomplete="off" hx-boost="false">
+	<form method="post" action={ templ.SafeURL(action) } class="form" autocomplete="off" hx-boost="false" data-conserva>
 		@ui.Field(ui.FieldProps{ID: "n-nuevo", Label: label, Hint: hint}) {
 			<input class="entrada mono" id="n-nuevo" name="nombre" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="n-nuevo-ayuda"/>
 		}

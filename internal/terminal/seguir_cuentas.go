@@ -159,7 +159,7 @@ func (p *peticion) cuentaSeguir() error {
 }
 
 func (p *peticion) cuentaDejar() error {
-	return p.seguir("/api/v1/users/", http.MethodDelete, "Ya no sigues a %s.")
+	return p.seguir("/api/v1/users/", http.MethodDelete, p.tr("Ya no sigues a %s."))
 }
 
 func (p *peticion) orgSeguir() error {
@@ -173,9 +173,9 @@ func (p *peticion) orgSeguir() error {
 	if err != nil {
 		return err
 	}
-	q, dicho := url.Values{"announcements": {"false"}}, "Sigues a %s, sin aviso de sus anuncios."
+	q, dicho := url.Values{"announcements": {"false"}}, p.tr("Sigues a %s, sin aviso de sus anuncios.")
 	if p.marcas["anuncios"] {
-		q, dicho = url.Values{"announcements": {"true"}}, "Sigues a %s y te avisaremos de sus anuncios."
+		q, dicho = url.Values{"announcements": {"true"}}, p.tr("Sigues a %s y te avisaremos de sus anuncios.")
 	}
 	return hecho(p, http.MethodPut, "/api/v1/orgs/"+name+"/follow", q, nil, func(f struct {
 		Handle string `json:"handle"`
@@ -185,7 +185,7 @@ func (p *peticion) orgSeguir() error {
 }
 
 func (p *peticion) orgDejar() error {
-	return p.seguir("/api/v1/orgs/", http.MethodDelete, "Ya no sigues a %s.")
+	return p.seguir("/api/v1/orgs/", http.MethodDelete, p.tr("Ya no sigues a %s."))
 }
 
 func (p *peticion) destacados() error {
@@ -262,5 +262,5 @@ func (p *peticion) observar() error {
 }
 
 func (p *peticion) observarQuitar() error {
-	return p.propio("/watch", http.MethodDelete, nil, "Ya no observas %s.")
+	return p.propio("/watch", http.MethodDelete, nil, p.tr("Ya no observas %s."))
 }

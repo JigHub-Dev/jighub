@@ -26,7 +26,7 @@ func sinPermiso(t *testing.T) (*env, store.User) {
 
 func TestSinOrganizacionLaListaDiceLaCuentaYQueHacer(t *testing.T) {
 	e, _ := sinPermiso(t)
-	b := expect(t, e.get(t, "/proyectos"), http.StatusOK, "Tu cuenta @beto no está en ninguna organización", "Pide una invitación", "«Salir»")
+	b := expect(t, e.get(t, "/proyectos"), http.StatusOK, "Tu cuenta @beto no está en ninguna organización", "puedes abrir issues, comentar y proponer cambios", "derivar un proyecto necesitas", "Pide una invitación", "«Salir»")
 	if strings.Contains(b, "Nuevo proyecto</") || strings.Contains(b, "Crea uno desde cero") {
 		t.Error("no tiene dónde crear: no se le ofrece crear")
 	}

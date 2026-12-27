@@ -34,7 +34,7 @@ func (p *peticion) decirMarca(m string) {
 	if p.json() {
 		salida = p.err
 	}
-	fmt.Fprintf(salida, "Marca de lo que ves (para cambiarlo sin pisar a otro): --visto %s\n", linea(m))
+	fmt.Fprintf(salida, p.tr("Marca de lo que ves (para cambiarlo sin pisar a otro): --visto %s\n"), linea(m))
 }
 
 // leerParaCambiar lee ruta en out y devuelve la marca de lo leído, para quien va a escribir encima (escribirSiSigue).
@@ -81,9 +81,9 @@ func escribirSiSigue[T any](p *peticion, metodo, ruta string, cuerpo any, leida,
 	if err != nil {
 		var f *falla
 		if errors.As(err, &f) && f.estado == http.StatusPreconditionFailed {
-			f.msg += "\nVuelve a leerlo («" + releer + "») y repite el cambio sobre lo de ahora"
+			f.msg += p.tr("\nVuelve a leerlo («") + releer + p.tr("») y repite el cambio sobre lo de ahora")
 			if dada {
-				f.msg += ", con su --visto"
+				f.msg += p.tr(", con su --visto")
 			}
 			f.msg += "."
 		}

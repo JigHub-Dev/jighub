@@ -40,7 +40,7 @@ func (p *peticion) participantes() error {
 				marcas = append(marcas, "agente")
 			}
 			if x.Author {
-				marcas = append(marcas, "la abrió")
+				marcas = append(marcas, p.tr("la abrió"))
 			}
 			if x.Reviewed {
 				marcas = append(marcas, "dio veredicto")

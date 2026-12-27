@@ -42,12 +42,12 @@ func (p *peticion) tokenUsos() error {
 		return nil
 	}
 	for _, x := range res.Credentials {
-		de, uso := "", "sin usar"
+		de, uso := "", p.tr("sin usar")
 		if x.Organization != "" {
 			de = " de " + x.Organization
 		}
 		if x.LastUsedAt != nil {
-			uso = "último uso " + x.LastUsedAt.UTC().Format("2006-01-02 15:04 UTC")
+			uso = p.tr("último uso ") + x.LastUsedAt.UTC().Format("2006-01-02 15:04 UTC")
 			if x.LastIP != "" {
 				uso += " desde " + x.LastIP
 			}

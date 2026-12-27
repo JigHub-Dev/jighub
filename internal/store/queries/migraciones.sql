@@ -94,11 +94,16 @@ SELECT * FROM pull_imports WHERE project_id = $1 AND source = $2 AND source_numb
 INSERT INTO pull_imports (project_id, source, source_number, tx, title, source_updated_at, imported_by) VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT DO NOTHING;
 
+-- name: InsertOpenPullImport :exec
+-- El abierto que entró como propuesta: no cuelga de ningún @N (tx 0).
+INSERT INTO pull_imports (project_id, source, source_number, tx, proposal, title, source_updated_at, imported_by)
+VALUES ($1, $2, $3, 0, sqlc.arg(proposal)::integer, $4, $5, $6);
+
 -- name: TouchPullImport :exec
 UPDATE pull_imports SET source_updated_at = $4, imported_at = now(), imported_by = $5 WHERE project_id = $1 AND source = $2 AND source_number = $3;
 
 -- name: ListPullImportedComments :many
-SELECT kind, source_comment_id FROM pull_import_comments WHERE project_id = $1 AND source = $2 AND source_number = $3;
+SELECT kind, source_comment_id, comment_id FROM pull_import_comments WHERE project_id = $1 AND source = $2 AND source_number = $3;
 
 -- name: InsertPullImportComment :exec
 INSERT INTO pull_import_comments (project_id, source, source_number, kind, source_comment_id, comment_id) VALUES ($1, $2, $3, $4, $5, $6)
@@ -106,6 +111,14 @@ ON CONFLICT DO NOTHING;
 
 -- name: PullImportsOfLand :many
 SELECT * FROM pull_imports WHERE project_id = $1 AND tx = $2 ORDER BY source_number;
+
+-- Comentario importado de un pull request que responde a otro o va anclado a una línea del cambio.
+-- name: InsertImportedPullComment :one
+INSERT INTO conv_comments (project_id, subject_kind, subject_key, role, author_kind, author_name, body, created_at,
+                           thread_id, anchor_tx, anchor_path, anchor_side, anchor_line, anchor_start, anchor_ctx)
+VALUES (sqlc.arg(project_id), 'land', sqlc.arg(subject_key), 'comment', 'system', sqlc.arg(author_name), sqlc.arg(body), sqlc.arg(created_at),
+        sqlc.narg(thread_id), sqlc.narg(anchor_tx), sqlc.narg(anchor_path), sqlc.narg(anchor_side), sqlc.narg(anchor_line), sqlc.narg(anchor_start), sqlc.narg(anchor_ctx))
+RETURNING id;
 
 -- Comentario con la fecha de origen sobre cualquier sujeto de conversación (InsertImportedComment es solo de issues).
 -- name: InsertImportedConvComment :one

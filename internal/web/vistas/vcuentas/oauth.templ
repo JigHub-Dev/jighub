@@ -247,9 +247,15 @@ templ OauthGrantsPage(vm OAuthGrantsVM) {
 										}
 									</small>
 									<small>{ g.Reach }</small>
+									if g.Expired {
+										<small>{ textos.CuentasConectarYaNoActua.T(ctx) }</small>
+									}
 								</div>
 							</div>
 							<div class="fila-datos">
+								if g.Expired {
+									@ui.Pill("neutro", textos.CuentasConectarCaducada.T(ctx))
+								}
 								<span>{ textos.CuentasOauthAutorizadaEl.T(ctx, cuentasOauthDia(ctx, g.Created)) }</span>
 								<span>
 									if g.LastUsed.IsZero() {
@@ -360,7 +366,11 @@ templ appList(base string, rows []OAuthAppRow, empty string) {
 							} else {
 								@ui.Pill("neutro", textos.CuentasOauthPublica.T(ctx))
 							}
-							<span>{ textos.CuentasOauthPersonas.T(ctx, int(a.Users)) }</span>
+							if a.Users < 0 {
+								<span>{ textos.ErrPPersonasSinLeer.T(ctx) }</span>
+							} else {
+								<span>{ textos.CuentasOauthPersonas.T(ctx, int(a.Users)) }</span>
+							}
 						</div>
 					</li>
 				}
@@ -385,7 +395,11 @@ templ OauthAppPage(vm OAuthAppVM) {
 							} else {
 								{ textos.CuentasOauthEsPublica.T(ctx) }
 							}
-							{ textos.CuentasOauthPersonasLaTienen.T(ctx, int(vm.Users)) }
+							if vm.Users < 0 {
+								{ textos.ErrPAutorizadaSin.T(ctx) }
+							} else {
+								{ textos.CuentasOauthPersonasLaTienen.T(ctx, int(vm.Users)) }
+							}
 						</p>
 					</div>
 				</div>
@@ -409,9 +423,9 @@ templ OauthAppPage(vm OAuthAppVM) {
 							<span class="mono">{ vm.App.SecretHint }…</span>
 							<small class="mut">
 								if vm.App.SecretLastUsedAt.Valid {
-									{ textos.CuentasOauthUltimoUso.T(ctx) }
+									{ textos.CuentasOauthUltimoUso.T(ctx) + " " }
 									@ui.TimeEl(vm.App.SecretLastUsedAt.Time)
-									{ textos.CuentasOauthDesdeLaIP.T(ctx) } { vm.App.SecretLastUsedIp }
+									{ " " + textos.CuentasOauthDesdeLaIP.T(ctx) } { vm.App.SecretLastUsedIp }
 								} else {
 									{ textos.CuentasOauthSinUsoAnotado.T(ctx) }
 								}
@@ -466,7 +480,7 @@ templ OauthAppPage(vm OAuthAppVM) {
 				<h2 id="app-borrar-t">{ textos.CuentasOauthBorrarLaApp.T(ctx) }</h2>
 				<p class="mut">{ textos.CuentasOauthBorrarTexto.T(ctx) }</p>
 				<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.App.ID.String() + "/borrar") } hx-boost="false">
-					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasOauthBorrarApp.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasOauthPreguntaBorrar.T(ctx, vm.App.Name) + " " + textos.CuentasOauthPerderanAcceso.T(ctx, int(vm.Users))}})
+					@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasOauthBorrarApp.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasOauthPreguntaBorrar.T(ctx, vm.App.Name) + " " + quienPierdeAcceso(ctx, vm.Users)}})
 				</form>
 			</section>
 		</div>

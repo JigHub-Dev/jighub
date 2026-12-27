@@ -68,7 +68,7 @@ func (p *peticion) rutaDeRespuesta() (string, error) {
 }
 
 func (p *peticion) pintarRespuestaGuardada(x respuestaJSON) {
-	de := map[string]string{"project": "del proyecto", "organization": "de la organización"}[x.Scope]
+	de := map[string]string{"project": "del proyecto", "organization": p.tr("de la organización")}[x.Scope]
 	p.di("%s", partes(linea(x.ID), linea(x.Title), de))
 }
 

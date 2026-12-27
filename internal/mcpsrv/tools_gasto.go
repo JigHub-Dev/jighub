@@ -204,7 +204,7 @@ func (s *session) reportTokenUsage(ctx context.Context, in reportTokenUsageIn) (
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("Anotadas %d entradas.", out.Accepted)
+	t.line(s.dice("Anotadas %d entradas."), out.Accepted)
 	return t.finish(), nil
 }
 
@@ -229,6 +229,6 @@ func (s *session) deleteTokenUsage(ctx context.Context, in deleteTokenUsageIn) (
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("Borradas %d entradas.", out.Deleted)
+	t.line(s.dice("Borradas %d entradas."), out.Deleted)
 	return t.finish(), nil
 }

@@ -1531,10 +1531,11 @@ class Blame(_BlameRequired, total=False):
 
     skipped_changes: List[int]
     authors: List[LineShare]
+    partial: bool
 
 
 # Esquema `BlameRange` de la API.
-BlameRange = TypedDict("BlameRange", {"from": "int", "to": "int", "tx": "Optional[int]", "agent": "str", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "skipped": "Optional[int]", "moved_in": "Optional[int]", "moved_from": "str", "proposal": "int", "merged_by": "str", "co_authors": "List[str]"}, total=False)
+BlameRange = TypedDict("BlameRange", {"from": "int", "to": "int", "tx": "Optional[int]", "agent": "str", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "git_author": "str", "skipped": "Optional[int]", "moved_in": "Optional[int]", "moved_from": "str", "restored_in": "Optional[int]", "reverted_change": "Optional[int]", "proposal": "int", "merged_by": "str", "co_authors": "List[str]"}, total=False)
 
 
 class Block(TypedDict):
@@ -1660,6 +1661,25 @@ class CategoryPatch(TypedDict, total=False):
     description: Optional[str]
     archived: Optional[bool]
     move: str
+
+
+class _CellRequired(TypedDict):
+    t: str
+
+
+class Cell(_CellRequired, total=False):
+    """Esquema `Cell` de la API."""
+
+    o: str
+    c: bool
+
+
+class CellLine(TypedDict, total=False):
+    """Esquema `CellLine` de la API."""
+
+    op: str
+    t: str
+    n: int
 
 
 class _ChainRequired(TypedDict):
@@ -1818,6 +1838,20 @@ class ChangeDetailServerSaw(TypedDict, total=False):
 ChangeDetailLinks = TypedDict("ChangeDetailLinks", {"in": "List[JigLink]", "out": "List[JigLink]"}, total=False)
 
 
+class ChangeImport(TypedDict):
+    """Esquema `ChangeImport` de la API."""
+
+    added: int
+    existing: int
+
+
+class ChangeImportInput(TypedDict):
+    """Esquema `ChangeImportInput` de la API."""
+
+    origin: str
+    comments: List[PropImportCommentInput]
+
+
 class _ChangeMissingRequired(TypedDict):
     tx: int
     verification: str
@@ -1940,12 +1974,16 @@ class ChangeViewedInput(TypedDict, total=False):
     viewed: Optional[bool]
 
 
-class ChangedFile(TypedDict):
-    """Esquema `ChangedFile` de la API."""
-
+class _ChangedFileRequired(TypedDict):
     op: str
     path: str
     size: int
+
+
+class ChangedFile(_ChangedFileRequired, total=False):
+    """Esquema `ChangedFile` de la API."""
+
+    old_path: str
 
 
 class _CheckRequired(TypedDict):
@@ -2271,6 +2309,10 @@ class CodeownersCheck(_CodeownersCheckRequired, total=False):
     coverage_unavailable: str
 
 
+# Esquema `Col` de la API.
+Col = TypedDict("Col", {"name": "str", "old": "str", "op": "str", "from": "int"}, total=False)
+
+
 class _CollectionRequired(TypedDict):
     slug: str
     title: str
@@ -2457,7 +2499,7 @@ Companion = TypedDict("Companion", {"path": "str", "with": "str", "together": "i
 
 
 # Esquema `Comparison` de la API.
-Comparison = TypedDict("Comparison", {"project": "str", "at": "int", "with": "str", "with_at": "int", "truncated": "List[str]", "files": "List[ComparisonFile]", "trunk": "str", "with_trunk": "str", "added": "Optional[int]", "removed": "Optional[int]", "changed": "Optional[int]", "renamed": "Optional[int]", "renamed_edited": "Optional[int]", "propose": "Optional[ProposeHint]"}, total=False)
+Comparison = TypedDict("Comparison", {"project": "str", "at": "int", "with": "str", "with_at": "int", "truncated": "List[str]", "files": "List[ComparisonFile]", "trunk": "str", "with_trunk": "str", "added": "Optional[int]", "removed": "Optional[int]", "changed": "Optional[int]", "renamed": "Optional[int]", "renamed_edited": "Optional[int]", "propose": "Optional[ProposeHint]", "tx": "int", "from": "int", "to": "int", "number": "int", "version": "int", "path": "str", "old_path": "str", "kind": "str", "why": "str", "notes": "List[str]", "table": "Optional[Table]", "notebook": "Optional[NB]", "text": "str"}, total=False)
 
 
 class _ComparisonFileRequired(TypedDict):
@@ -2524,6 +2566,10 @@ class ComplianceSummary(TypedDict):
     broad_access: List[ComplianceAccess]
     requires_verified_domain: bool
     members_outside_domain: List[str]
+
+
+# Esquema `ConfigChange` de la API.
+ConfigChange = TypedDict("ConfigChange", {"id": "str", "section": "str", "setting": "str", "label": "str", "from": "str", "to": "str", "not_copied_because": "str", "note": "str"}, total=False)
 
 
 class _ConfigCheckRequired(TypedDict):
@@ -2617,8 +2663,8 @@ class Contributing(_ContributingRequired, total=False):
 class _ContributionAccountRequired(TypedDict):
     account: str
     kind: str
-    totals: ContributionCounts
-    projects: List[ContributionProject]
+    totals: OrgContributionCounts
+    projects: List[OrgContributionProject]
 
 
 class ContributionAccount(_ContributionAccountRequired, total=False):
@@ -2660,7 +2706,7 @@ class ContributionProject(TypedDict):
 
 
 # Esquema `ContributionReport` de la API.
-ContributionReport = TypedDict("ContributionReport", {"org": "str", "from": "str", "to": "str", "totals": "ContributionCounts", "accounts": "List[ContributionAccount]", "projects": "List[ContributionProject]", "visible": "int", "project": "str"}, total=False)
+ContributionReport = TypedDict("ContributionReport", {"org": "str", "from": "str", "to": "str", "totals": "OrgContributionCounts", "accounts": "List[ContributionAccount]", "projects": "List[OrgContributionProject]", "visible": "int", "project": "str"}, total=False)
 
 
 class ContributionWeek(TypedDict):
@@ -3016,6 +3062,9 @@ class Delivery(_DeliveryRequired, total=False):
     attempt_log: List[Attempt]
     request_headers: Dict[str, str]
     response_headers: Dict[str, str]
+    attempts_left: int
+    next_attempt_at: Optional[str]
+    hint: str
 
 
 class DepAlert(TypedDict):
@@ -3243,6 +3292,7 @@ class _DepStatusRequired(TypedDict):
     computed: bool
     tx: int
     computed_at: Optional[str]
+    archived: bool
     omitted_files: int
     files: List[DepFile]
     database: Dict[str, str]
@@ -3407,7 +3457,7 @@ class DesignState(_DesignStateRequired, total=False):
 
 
 # Esquema `Diff` de la API.
-Diff = TypedDict("Diff", {"added": "int", "removed": "int", "files": "List[DiffFile]", "tx": "int", "from": "int", "to": "int", "from_trunk": "str", "to_trunk": "str", "hidden_lines": "int", "history": "Optional[Divergence]"}, total=False)
+Diff = TypedDict("Diff", {"added": "int", "removed": "int", "files": "List[DiffFile]", "tx": "int", "from": "int", "to": "int", "from_trunk": "str", "to_trunk": "str", "hidden_lines": "int", "history": "Optional[Divergence]", "number": "int", "version": "int", "path": "str", "old_path": "str", "kind": "str", "why": "str", "notes": "List[str]", "table": "Optional[Table]", "notebook": "Optional[NB]", "text": "str"}, total=False)
 
 
 class _DiffFileRequired(TypedDict):
@@ -4438,6 +4488,8 @@ class GlobalIssue(_GlobalIssueRequired, total=False):
     warnings: List[str]
     subscription: str
     queue: Optional[QueueItem]
+    author_relation: Optional[AuthorRelation]
+    incomplete: List[str]
 
 
 class _GlobalPropRequired(TypedDict):
@@ -4490,9 +4542,11 @@ class GlobalProp(_GlobalPropRequired, total=False):
     fixes: List[MergeFix]
     auto_merge: Optional[AutoMerge]
     auto_merge_pending: bool
+    source: Optional[PropOrigin]
     origin_moved: Optional[OriginMoved]
     my_reviewed_version: int
     subscription: str
+    incomplete: List[str]
 
 
 class _GlobalSymbolRequired(TypedDict):
@@ -5942,6 +5996,28 @@ class Issue(_IssueRequired, total=False):
     warnings: List[str]
     subscription: str
     queue: Optional[QueueItem]
+    author_relation: Optional[AuthorRelation]
+    incomplete: List[str]
+
+
+class IssueAssign(TypedDict):
+    """Esquema `IssueAssign` de la API."""
+
+    assigned: int
+    left: List[str]
+
+
+class IssueAssignInput(TypedDict):
+    """Esquema `IssueAssignInput` de la API."""
+
+    assignees: List[IssueAssigneesInput]
+
+
+class IssueAssigneesInput(TypedDict):
+    """Esquema `IssueAssigneesInput` de la API."""
+
+    number: int
+    handles: List[str]
 
 
 class IssueBulkFailure(TypedDict):
@@ -6653,6 +6729,13 @@ class LabelsAdded(TypedDict):
     added: List[str]
 
 
+class LabelsInput(TypedDict, total=False):
+    """Esquema `LabelsInput` de la API."""
+
+    add: List[str]
+    remove: List[str]
+
+
 class _LandRequired(TypedDict):
     tx: int
     rel: str
@@ -6850,6 +6933,13 @@ class LastDelivery(_LastDeliveryRequired, total=False):
     error: str
 
 
+class LeftOutFile(TypedDict):
+    """Esquema `LeftOutFile` de la API."""
+
+    path: str
+    why: str
+
+
 class LimitImpact(TypedDict):
     """Esquema `LimitImpact` de la API."""
 
@@ -6890,7 +6980,7 @@ class Line(TypedDict):
 
 
 # Esquema `LineChange` de la API.
-LineChange = TypedDict("LineChange", {"tx": "int", "agent": "str", "path": "str", "from": "int", "to": "int", "added": "int", "removed": "int", "born": "bool", "rows": "List[LineRow]", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "old_path": "str", "moved_from": "Optional[LineMoved]", "format_only": "bool", "more_rows": "int", "proposal": "int", "merged_by": "str", "co_authors": "List[str]"}, total=False)
+LineChange = TypedDict("LineChange", {"tx": "int", "agent": "str", "path": "str", "from": "int", "to": "int", "added": "int", "removed": "int", "born": "bool", "rows": "List[LineRow]", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "old_path": "str", "reverted_change": "Optional[int]", "moved_from": "Optional[LineMoved]", "format_only": "bool", "more_rows": "int", "proposal": "int", "merged_by": "str", "co_authors": "List[str]"}, total=False)
 
 
 # Esquema `LineHistory` de la API.
@@ -7188,6 +7278,7 @@ class MergeNeed(_MergeNeedRequired, total=False):
     who: str
     action: str
     optional: bool
+    paths: List[str]
 
 
 class _MergeOutRequired(TypedDict):
@@ -7550,6 +7641,31 @@ class MyWatches(TypedDict):
     watches: List[MyWatch]
 
 
+class NB(TypedDict):
+    """Esquema `NB` de la API."""
+
+    cells: List[NBCell]
+    added: int
+    removed: int
+    changed: int
+
+
+class NBCell(TypedDict, total=False):
+    """Esquema `NBCell` de la API."""
+
+    op: str
+    type: str
+    a: int
+    b: int
+    n: int
+    lines: List[CellLine]
+    outputs: bool
+    before: List[Out]
+    after: List[Out]
+    md_before: str
+    md_after: str
+
+
 class NamedFile(TypedDict):
     """Esquema `NamedFile` de la API."""
 
@@ -7639,7 +7755,7 @@ class NoteSection(TypedDict):
 
 
 class _NotesRequired(TypedDict):
-    migrations: List[Migration]
+    migrations: List[SchemaMigration]
     settings: List[Setting]
     run_files: List[str]
     breaking: List[Breaking]
@@ -7722,6 +7838,17 @@ class NotificationMarked(_NotificationMarkedRequired, total=False):
 
     snoozed_until: Optional[str]
     muted: Optional[bool]
+
+
+class NotificationPage(TypedDict, total=False):
+    """Esquema `NotificationPage` de la API."""
+
+    data: List[Notification]
+    next_cursor: Optional[str]
+    total: int
+    by_type: Dict[str, int]
+    by_project: Dict[str, int]
+    truncated: bool
 
 
 class NotifySettings(TypedDict):
@@ -7872,6 +7999,28 @@ class OrgCause(TypedDict):
     cause: str
     label: str
     count: int
+
+
+class OrgContributionCounts(TypedDict):
+    """Esquema `OrgContributionCounts` de la API."""
+
+    changes: int
+    reverted: int
+    proposals_opened: int
+    proposals_merged: int
+    reviews: int
+    issues_opened: int
+    issues_closed: int
+    comments: int
+    runs: int
+    tokens: int
+
+
+class OrgContributionProject(TypedDict):
+    """Esquema `OrgContributionProject` de la API."""
+
+    project: str
+    counts: OrgContributionCounts
 
 
 class _OrgCreateInputRequired(TypedDict):
@@ -8424,6 +8573,17 @@ class OtherWork(_OtherWorkRequired, total=False):
     note: str
     number: int
     no_signal: bool
+
+
+class _OutRequired(TypedDict):
+    kind: str
+
+
+class Out(_OutRequired, total=False):
+    """Esquema `Out` de la API."""
+
+    text: str
+    src: str
 
 
 class _OutlineSymbolRequired(TypedDict):
@@ -9014,6 +9174,7 @@ class PathIntentOut(_PathIntentOutRequired, total=False):
 
     notes: List[SwarmNote]
     more_notes: int
+    incomplete: List[str]
 
 
 class PathOwner(TypedDict):
@@ -9749,9 +9910,11 @@ class Prop(_PropRequired, total=False):
     fixes: List[MergeFix]
     auto_merge: Optional[AutoMerge]
     auto_merge_pending: bool
+    source: Optional[PropOrigin]
     origin_moved: Optional[OriginMoved]
     my_reviewed_version: int
     subscription: str
+    incomplete: List[str]
 
 
 # Esquema `PropBackport` de la API.
@@ -9840,21 +10003,8 @@ class PropDependency(TypedDict):
     state: str
 
 
-class _PropDiffRequired(TypedDict):
-    number: int
-    version: int
-    base_tx: int
-    diff: str
-
-
-class PropDiff(_PropDiffRequired, total=False):
-    """Esquema `PropDiff` de la API."""
-
-    omitted: List[str]
-    since: int
-    mixed: List[str]
-    hidden_lines: int
-    space_only: List[str]
+# Esquema `PropDiff` de la API.
+PropDiff = TypedDict("PropDiff", {"number": "int", "version": "int", "base_tx": "int", "diff": "str", "omitted": "List[str]", "since": "int", "mixed": "List[str]", "hidden_lines": "int", "space_only": "List[str]", "tx": "int", "from": "int", "to": "int", "path": "str", "old_path": "str", "kind": "str", "why": "str", "notes": "List[str]", "table": "Optional[Table]", "notebook": "Optional[NB]", "text": "str"}, total=False)
 
 
 class _PropFileRequired(TypedDict):
@@ -9873,6 +10023,8 @@ class PropFile(_PropFileRequired, total=False):
     """Esquema `PropFile` de la API."""
 
     old_path: str
+    marked: bool
+    moved_from: str
 
 
 class _PropFileInputRequired(TypedDict):
@@ -9886,6 +10038,42 @@ class PropFileInput(_PropFileInputRequired, total=False):
     content_base64: str
     delete: bool
     executable: bool
+
+
+class PropImport(TypedDict):
+    """Esquema `PropImport` de la API."""
+
+    number: int
+    existing: bool
+
+
+class PropImportCommentInput(TypedDict):
+    """Esquema `PropImportCommentInput` de la API."""
+
+    author: str
+    body: str
+    created_at: str
+
+
+class _PropImportInputRequired(TypedDict):
+    origin: str
+    number: int
+    title: str
+    author: str
+    body: str
+    base_tx: int
+    patch: str
+    draft: bool
+    created_at: str
+    comments: List[PropImportCommentInput]
+
+
+class PropImportInput(_PropImportInputRequired, total=False):
+    """Esquema `PropImportInput` de la API."""
+
+    state: str
+    merged_tx: int
+    by: str
 
 
 # Esquema `PropInTrunk` de la API.
@@ -9929,6 +10117,10 @@ class PropMilestoneOut(TypedDict):
     """Esquema `PropMilestoneOut` de la API."""
 
     milestone: Optional[PropMilestone]
+
+
+# Esquema `PropOrigin` de la API.
+PropOrigin = TypedDict("PropOrigin", {"project": "str", "from": "int", "to": "int", "trunk": "str", "new_version_command": "str"}, total=False)
 
 
 class PropPatchInput(TypedDict, total=False):
@@ -10009,6 +10201,7 @@ class PropVersionInput(_PropVersionInputRequired, total=False):
     template: str
     source: Optional[PropSourceInput]
     allow_secrets: List[str]
+    keep_rest: bool
 
 
 class _PropertyRequired(TypedDict):
@@ -10214,6 +10407,21 @@ class PushMirror(_PushMirrorRequired, total=False):
     last_change: int
     last_sent_at: Optional[str]
     last_error: str
+    unavailable_reason: str
+    sending: bool
+    notice: str
+    next_retry_at: Optional[str]
+    last_commit: str
+    skipped_tags: List[PushSkippedTag]
+    skipped_tags_more: int
+
+
+class PushSkippedTag(TypedDict):
+    """Esquema `PushSkippedTag` de la API."""
+
+    tag: str
+    why: str
+    message: str
 
 
 class _QuestionRequired(TypedDict):
@@ -10338,6 +10546,18 @@ class QueueAttempt(_QueueAttemptRequired, total=False):
     hidden_text: bool
     erased: bool
     taken_at: Optional[str]
+
+
+class _QueueAttemptPageRequired(TypedDict):
+    data: List[QueueAttempt]
+    next_cursor: Optional[str]
+
+
+class QueueAttemptPage(_QueueAttemptPageRequired, total=False):
+    """Esquema `QueueAttemptPage` de la API."""
+
+    reverted: List[RevertedTry]
+    reverted_total: int
 
 
 class QueueBreaker(TypedDict):
@@ -11472,7 +11692,7 @@ class ReplyTemplate(_ReplyTemplateRequired, total=False):
 
 
 # Esquema `Report` de la API.
-Report = TypedDict("Report", {"from": "str", "to": "str", "changes": "List[Change]", "only_in_target": "List[str]", "teams_in_both": "List[str]"}, total=False)
+Report = TypedDict("Report", {"from": "str", "to": "str", "changes": "List[ConfigChange]", "only_in_target": "List[str]", "teams_in_both": "List[str]"}, total=False)
 
 
 class _ReportAttemptRequired(TypedDict):
@@ -11673,6 +11893,7 @@ class _RequestRequired(TypedDict):
     tasks: List[RequestTask]
     changes: List[RequestChange]
     changes_unseen: int
+    proposals: List[RequestProposal]
     member: bool
     working: List[RequestWorker]
     questions: List[RequestQuestion]
@@ -11708,6 +11929,7 @@ class RequestChange(_RequestChangeRequired, total=False):
     task: str
     reverted_by: int
     also_outside_request: bool
+    open_concern: bool
 
 
 class RequestCounts(TypedDict):
@@ -11797,6 +12019,20 @@ class RequestFiles(TypedDict):
     files: List[RequestFile]
 
 
+class _RequestProposalRequired(TypedDict):
+    number: int
+    title: str
+    url: str
+    tasks: List[RequestRef]
+
+
+class RequestProposal(_RequestProposalRequired, total=False):
+    """Esquema `RequestProposal` de la API."""
+
+    project: str
+    hidden_text: bool
+
+
 class _RequestQuestionRequired(TypedDict):
     number: int
     id: str
@@ -11828,8 +12064,6 @@ class RequestSeen(TypedDict):
     """Esquema `RequestSeen` de la API."""
 
     seen: int
-    approved: int
-    not_approved: List[RequestSkipped]
     changes_unseen: int
 
 
@@ -11847,17 +12081,6 @@ class RequestSeenInput(TypedDict, total=False):
     """Esquema `RequestSeenInput` de la API."""
 
     changes: List[RequestSeenChange]
-
-
-class _RequestSkippedRequired(TypedDict):
-    tx: int
-    reason: str
-
-
-class RequestSkipped(_RequestSkippedRequired, total=False):
-    """Esquema `RequestSkipped` de la API."""
-
-    project: str
 
 
 class RequestSpend(TypedDict):
@@ -12747,6 +12970,16 @@ class RotatedToken(TypedDict):
     info: Token
 
 
+class Row(TypedDict, total=False):
+    """Esquema `Row` de la API."""
+
+    op: str
+    a: int
+    b: int
+    n: int
+    c: List[Cell]
+
+
 class _RuleEventRequired(TypedDict):
     at: str
     action: str
@@ -12909,6 +13142,17 @@ class SavedSearchList(TypedDict):
     searches: List[SavedSearch]
 
 
+class _SchemaMigrationRequired(TypedDict):
+    path: str
+    change: str
+
+
+class SchemaMigration(_SchemaMigrationRequired, total=False):
+    """Esquema `SchemaMigration` de la API."""
+
+    warnings: List[str]
+
+
 class _SearchEvolutionRequired(TypedDict):
     id: str
     query: str
@@ -12977,6 +13221,17 @@ class Secret(_SecretRequired, total=False):
     human: str
     marked_by: str
     marked_at: Optional[str]
+
+
+class _SecretPageRequired(TypedDict):
+    data: List[Secret]
+    next_cursor: Optional[str]
+
+
+class SecretPage(_SecretPageRequired, total=False):
+    """Esquema `SecretPage` de la API."""
+
+    truncated: bool
 
 
 class SecretSettings(TypedDict):
@@ -14299,6 +14554,20 @@ class SymbolUsesProject(_SymbolUsesProjectRequired, total=False):
     pending: int
 
 
+class _TableRequired(TypedDict):
+    cols: List[Col]
+    rows: List[Row]
+    added: int
+    removed: int
+    changed: int
+
+
+class Table(_TableRequired, total=False):
+    """Esquema `Table` de la API."""
+
+    moved: int
+
+
 class _TakedownRequired(TypedDict):
     id: str
     kind: str
@@ -14478,6 +14747,13 @@ class Team(_TeamRequired, total=False):
     description: str
     parent: str
     url: str
+
+
+class TeamAsked(TypedDict):
+    """Esquema `TeamAsked` de la API."""
+
+    status: str
+    message: str
 
 
 class _TeamDetailRequired(TypedDict):
@@ -14849,14 +15125,29 @@ class Ticket(_TicketRequired, total=False):
     proposal: Optional[Prop]
 
 
-class ToMerge(TypedDict):
-    """Esquema `ToMerge` de la API."""
+class _TicketPageRequired(TypedDict):
+    data: List[Ticket]
+    next_cursor: Optional[str]
 
+
+class TicketPage(_TicketPageRequired, total=False):
+    """Esquema `TicketPage` de la API."""
+
+    hint: str
+
+
+class _ToMergeRequired(TypedDict):
     number: int
     version: int
     state: str
     ready: bool
     items: List[MergeNeed]
+
+
+class ToMerge(_ToMergeRequired, total=False):
+    """Esquema `ToMerge` de la API."""
+
+    new_version_command: str
 
 
 class TodayEmail(TypedDict):
@@ -15038,6 +15329,8 @@ class TransferOut(_TransferOutRequired, total=False):
     warnings: List[str]
     subscription: str
     queue: Optional[QueueItem]
+    author_relation: Optional[AuthorRelation]
+    incomplete: List[str]
     lost_labels: List[str]
     lost_milestone: str
 
@@ -15092,9 +15385,7 @@ class TriedItem(_TriedItemRequired, total=False):
     date: str
 
 
-class Trunk(TypedDict):
-    """Esquema `Trunk` de la API."""
-
+class _TrunkRequired(TypedDict):
     project: str
     tip: int
     green: Optional[int]
@@ -15107,6 +15398,12 @@ class Trunk(TypedDict):
     agents_working: int
     status: str
     url: str
+
+
+class Trunk(_TrunkRequired, total=False):
+    """Esquema `Trunk` de la API."""
+
+    no_green_yet: str
 
 
 class _TrunkChangeRequired(TypedDict):
@@ -15188,6 +15485,15 @@ class TrunkItem(_TrunkItemRequired, total=False):
     closed_at: str
     close_reason: str
     grafted_to: str
+
+
+class TrunkList(TypedDict):
+    """Esquema `TrunkList` de la API."""
+
+    trunks: List[TrunkItem]
+    open: int
+    max: int
+    tip: int
 
 
 # Esquema `TrunkRange` de la API.
@@ -15454,6 +15760,13 @@ class Untested(TypedDict):
     since: Optional[str]
 
 
+class UploadExcludedInput(TypedDict):
+    """Esquema `UploadExcludedInput` de la API."""
+
+    excluded_count: int
+    excluded: List[LeftOutFile]
+
+
 class _UploadInfoRequired(TypedDict):
     jig_remote: str
     max_upload_bytes: int
@@ -15665,6 +15978,7 @@ class User(_UserRequired, total=False):
     responsible: Optional[Resp]
     token: Optional[Token]
     orgs: List[OrgRole]
+    incomplete: List[str]
 
 
 class _UserQueueItemRequired(TypedDict):
@@ -15807,6 +16121,7 @@ class Verify(_VerifyRequired, total=False):
 
     running_since: Optional[str]
     running_tip: int
+    no_green_yet: str
 
 
 class _VerifyCancelRequired(TypedDict):
@@ -16230,6 +16545,7 @@ class WhyRed(_WhyRedRequired, total=False):
 
     change: Optional[WhyFate]
     since: int
+    no_green_yet: str
 
 
 class _WhyTestRequired(TypedDict):
@@ -16464,6 +16780,26 @@ class WikiImportSkipped(TypedDict):
     why: str
 
 
+class WikiPageImport(TypedDict):
+    """Esquema `WikiPageImport` de la API."""
+
+    created: bool
+    existing: bool
+
+
+class _WikiPageImportInputRequired(TypedDict):
+    title: str
+    body: str
+
+
+class WikiPageImportInput(_WikiPageImportInputRequired, total=False):
+    """Esquema `WikiPageImportInput` de la API."""
+
+    note: str
+    author: str
+    older: List[WikiVersionInput]
+
+
 class _WikiPageRefRequired(TypedDict):
     slug: str
     title: str
@@ -16630,6 +16966,18 @@ class WikiVersionDoc(_WikiVersionDocRequired, total=False):
     note: str
     body: str
     hidden_text: bool
+
+
+class _WikiVersionInputRequired(TypedDict):
+    body: str
+
+
+class WikiVersionInput(_WikiVersionInputRequired, total=False):
+    """Esquema `WikiVersionInput` de la API."""
+
+    title: str
+    note: str
+    author: str
 
 
 class ZoneSimulation(TypedDict):

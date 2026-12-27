@@ -3,6 +3,7 @@ package web_test
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +39,7 @@ func TestMCPConClienteReal(t *testing.T) {
 	jd.Create("demo", map[string]string{"README.md": "# demo\n", "main.go": "package main\n"})
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
-	cfg := config.Config{Mode: config.ModeSingle, BaseURL: "http://localhost:8080", OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, SyncAll: true, DataDir: t.TempDir()}
+	cfg := config.Config{Mode: config.ModeSingle, BaseURL: "http://localhost:8080", OrgSlug: "equipo", OrgName: "Equipo", OrgPublic: true, SyncAll: true, DataDir: t.TempDir(), PhotoUpload: true}
 	srv, err := web.New(ctx, cfg, pool, jigd.New(jd.Socket))
 	if err != nil {
 		t.Fatal(err)
@@ -492,6 +493,36 @@ func TestMCPConClienteReal(t *testing.T) {
 		if !strings.Contains(page, n) {
 			t.Errorf("conectar agente: falta %q", n)
 		}
+	}
+
+	// Las configuraciones de la página, tal cual: la dirección es /mcp y el token sale de JIGHUB_TOKEN.
+	example := func(id string) string {
+		_, rest, _ := strings.Cut(page, `aria-labelledby="`+id+`"><code>`)
+		code, _, _ := strings.Cut(rest, `</code>`)
+		return html.UnescapeString(code)
+	}
+	var cursor struct {
+		Servers map[string]struct {
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(example("con-cursor")), &cursor); err != nil {
+		t.Fatalf("la configuración de Cursor no es JSON: %v", err)
+	}
+	cur := cursor.Servers["jighub"]
+	if !strings.HasSuffix(cur.URL, "/mcp") || cur.Headers["Authorization"] != "Bearer ${env:JIGHUB_TOKEN}" {
+		t.Errorf("Cursor: %+v", cur)
+	}
+	if want := "claude mcp add --transport http jighub " + cur.URL + ` --header "Authorization: Bearer $JIGHUB_TOKEN"`; example("con-claude") != want {
+		t.Errorf("Claude Code: %q", example("con-claude"))
+	}
+	if want := "[mcp_servers.jighub]\nurl = \"" + cur.URL + "\"\nbearer_token_env_var = \"JIGHUB_TOKEN\""; example("con-codex") != want {
+		t.Errorf("Codex: %q", example("con-codex"))
+	}
+	// Con el registro cerrado, la aplicación hecha a mano tiene que llevar todo lo que pide el cliente: la página lo dice.
+	if scopes := "project.read project.comment project.propose project.land org.read user.read"; !strings.Contains(page, "<code>"+scopes+"</code>") {
+		t.Errorf("conectar agente: faltan los permisos de la aplicación %q", scopes)
 	}
 
 	// Los permisos son los del token: con solo lectura no se abre nada, y el error lo dice.

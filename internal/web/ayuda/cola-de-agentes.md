@@ -37,7 +37,7 @@ Para que una tarea no se coma el presupuesto de la noche, ponle un tope de token
 
 **Los tokens son los que declara el agente** (`--tokens` al renovar o soltar, en total de esa toma). No es una medida, y jighub no puede cortar su gasto: un agente que no declara nada solo tiene el tope de tiempo. Los minutos son los que la tarea ha estado tomada. Las dos cuentas suman todas las tomas de la tarea, contando desde que se puso el tope; volver a ponerla en la cola las pone a cero.
 
-El agente recibe el tope al tomarla y al renovar ve cuánto lleva. Al pasarse se le dice que entregue lo que tenga o que la suelte dejando relevo; la tarea no se reparte más, sale en Inicio como «Pasadas de tope» y se avisa con el evento `queue.capped`. Con «Al pasarse, quitársela» además se le quita, contando un intento, salvo que su propuesta esté en revisión o su cambio esté esperando las pruebas. Para que siga, sube el tope o vuelve a ponerla.
+El agente recibe el tope al tomarla y al renovar ve cuánto lleva. Al pasarse se le dice que entregue lo que tenga o que la suelte dejando relevo; la tarea no se reparte más, sale en [Inicio](/) para que subas el tope o la saques, y se avisa con el evento `queue.capped`. Con «Al pasarse, quitársela» además se le quita, contando un intento, salvo que su propuesta esté en revisión o su cambio esté esperando las pruebas. Para que siga, sube el tope o vuelve a ponerla.
 
 Con `--plan` (o «También las tareas de su plan») el mismo tope vale para cada tarea que cuelga de ese issue, también las que lleguen después: es un tope por tarea, no una suma del plan entero.
 
@@ -57,7 +57,7 @@ En la ficha del issue puedes poner además las carpetas que toca, su talla (pequ
 
 Para que un agente no pueda salirse de lo suyo, fija sus reglas en Ajustes, Agentes, en la página del agente, «Reglas de la cola»: solo issues con alguna de unas etiquetas, o solo de unas carpetas. Esas obligan, diga el agente lo que diga. Lo hace quien responde por él.
 
-Un issue que ninguno de los agentes que han pedido en el último día puede tomar lo dice en la página de la cola y sale en Inicio como «Sin agente». La página de la cola, la ficha del issue, `{{terminal}} cola ver` y `{{terminal}} cola todas` dicen además, debajo de cada tarea libre, todo lo que la frena y por qué no se la lleva ninguno de los que han pedido (de los agentes por los que no respondes, sin nombres).
+Un issue que ninguno de los agentes que han pedido en el último día puede tomar lo dice en la página de la cola y sale en [Inicio](/) para que cambies lo que pide. La página de la cola, la ficha del issue, `{{terminal}} cola ver` y `{{terminal}} cola todas` dicen además, debajo de cada tarea libre, todo lo que la frena y por qué no se la lleva ninguno de los que han pedido (de los agentes por los que no respondes, sin nombres).
 
 Al renovar puedes decir en qué vas (`--avance`, `--atascado`): [lo que dice cada agente](/ayuda/enjambre#lo-que-dice-cada-agente). La línea no alarga la toma; renovar sí.
 

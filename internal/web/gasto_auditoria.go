@@ -2,11 +2,12 @@ package web
 
 import (
 	"jighub/internal/audit"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	vbase.AuditLabels[audit.TokenUsageDeleted] = "Borró gasto de tokens que había enviado"        // idioma: no (AuditLabels es de otra zona; traducción en textos)
-	vbase.AuditLabels[audit.TokenUsageBadgeOn] = "Encendió la imagen pública del gasto de tokens" // idioma: no (AuditLabels es de otra zona; traducción en textos)
-	vbase.AuditLabels[audit.TokenUsageBadgeOff] = "Apagó la imagen pública del gasto de tokens"   // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditText(audit.TokenUsageDeleted, textos.EnjambreParteAudBorroGasto)
+	vbase.AuditText(audit.TokenUsageBadgeOn, textos.EnjambreParteAudImagenSi)
+	vbase.AuditText(audit.TokenUsageBadgeOff, textos.EnjambreParteAudImagenNo)
 }

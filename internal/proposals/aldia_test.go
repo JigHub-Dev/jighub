@@ -133,7 +133,7 @@ func TestTraerConChoqueDiceLosArchivos(t *testing.T) {
 	}
 	_, err = e.svc.ApplyPull(e.ctx, e.fork, e.orig, request(nil))
 	var clash *proposals.ClashError
-	if !errors.As(err, &clash) || len(e.jig.lands) != 0 || !strings.Contains(err.Error(), "jig cat @2") {
+	if !errors.As(err, &clash) || len(e.jig.lands) != 0 || !strings.Contains(err.Error(), "…/archivo/@2/RUTA") {
 		t.Fatalf("choque: %v, %d land", err, len(e.jig.lands))
 	}
 }

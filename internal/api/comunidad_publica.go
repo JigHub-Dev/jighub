@@ -173,7 +173,7 @@ type exploreProjectJSON struct {
 	Forks       int        `json:"forks"`
 	Agents24h   int        `json:"agents_24h"`
 	Health      float64    `json:"health"` // 0 a 1
-	Green       *bool      `json:"green"`  // última corrida del verificador; null: ninguna
+	Green       *bool      `json:"green"`  // última corrida del verificador, true si ya no está en rojo (community.RedStands); null: ninguna
 	LastGreenAt *time.Time `json:"last_green_at,omitempty"`
 	URL         string     `json:"url"`
 	// Week solo viene con orden=semana: por qué el proyecto sale esta semana.
@@ -277,6 +277,7 @@ func (a *API) starList(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	orgs := map[uuid.UUID]store.Organization{}
 	out := []projectJSON{}
+	closing := a.closingInList()
 	for _, id := range ids {
 		p, found := byID[id]
 		if !found {
@@ -289,7 +290,7 @@ func (a *API) starList(w http.ResponseWriter, r *http.Request, c caller) {
 			}
 			orgs[p.OrgID] = org
 		}
-		out = append(out, a.projectView(ctx, c, org, p, false))
+		out = append(out, a.projectViewWith(ctx, c, org, p, false, closing))
 	}
 	if pg, good := paginate(w, r, out, func(p projectJSON) string { return p.Org + "/" + p.Slug }, seqKey); good {
 		ok(w, pg)

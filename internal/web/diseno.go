@@ -145,7 +145,7 @@ func (s *Server) anonProfile(ctx context.Context, who store.User) (vbase.PublicP
 	s.profileIdentity(ctx, &vm, nil, who, fam, ids)
 	vm.Intro = s.accountIntro(ctx, nil, who)
 	s.profileSummary(ctx, &vm, who, fam, handles, ids, byID)
-	vm.Logros = s.logrosOf(ctx, who, fam, projects, ids, &vm.Stats)
+	vm.Logros = s.logrosOf(ctx, who, fam, handles, projects, ids, &vm.Stats)
 	vm.Logros = slices.DeleteFunc(vm.Logros, func(l vbase.LogroVM) bool { return l.Key == "cuenta-desde" })
 	vm.Agents = s.withStatus(ctx, vm.Agents)
 	return vm, nil

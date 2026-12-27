@@ -172,7 +172,7 @@ func (p *peticion) propuestaDescargar() error {
 		fmt.Fprintln(p.err, linea(c.Status))
 	}
 	if len(enlaces) > 0 {
-		fmt.Fprintf(p.err, "No se crean enlaces simbólicos; faltan %d:\n", len(enlaces))
+		fmt.Fprintf(p.err, p.tr("No se crean enlaces simbólicos; faltan %d:\n"), len(enlaces))
 		for _, e := range enlaces[:min(len(enlaces), 20)] {
 			fmt.Fprintf(p.err, "  %s\n", linea(e))
 		}

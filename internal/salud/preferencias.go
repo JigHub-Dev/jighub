@@ -55,6 +55,7 @@ var nombres = []struct {
 	{RespaldoAtrasado, textos.OrgFCheckBackup},
 	{RespaldoFallido, textos.OrgFCheckBackupLast},
 	{RespaldoSitio, textos.OrgFCheckBackupSpace},
+	{Danado, textos.OrgFCheckDamaged},
 	{Disco, textos.OrgFCheckDisk},
 	{Memoria, textos.OrgFCheckMemory},
 	{Certificado, textos.OrgFCheckCert},

@@ -5,6 +5,7 @@
 //! Comparte con el `jigd` de una persona el hogar, el socket, `jigd.toml` y los argumentos: cambiar de uno a otro
 //! es cambiar el binario.
 
+mod arbol;
 pub mod buscador;
 mod enganche;
 mod net;

@@ -152,31 +152,32 @@ type OrgPerson struct {
 // OrgPeople son los miembros listables y los agentes públicos de una organización, hasta max miembros. Quién ve la página lo
 // decide antes quien llama (OrgShown).
 func (s *Service) OrgPeople(ctx context.Context, orgID uuid.UUID, max int) ([]OrgPerson, error) {
-	members, err := s.q.ListOrgMembers(ctx, orgID)
-	if err != nil {
-		return nil, err
-	}
-	concealed, err := s.concealedMembers(ctx, orgID)
+	// Tres lecturas en una ida, tenga la organización una persona o muchas.
+	var members []store.ListOrgMembersRow
+	var flags map[uuid.UUID]memberFlags
+	var agents []store.User
+	err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { members, err = s.q.ListOrgMembers(ctx, orgID); return },
+		func(ctx context.Context) (err error) { flags, err = s.memberFlags(ctx, orgID); return },
+		func(ctx context.Context) (err error) { agents, err = s.q.ListAgentsOfOrg(ctx, &orgID); return },
+	)
 	if err != nil {
 		return nil, err
 	}
 	var out []OrgPerson
 	for _, m := range members {
-		if m.DisabledAt.Valid || concealed[m.UserID] || len(out) >= max {
+		f, ok := flags[m.UserID]
+		if !ok || m.DisabledAt.Valid || f.concealed || f.quarantined || len(out) >= max {
 			continue
 		}
-		u, err := s.q.GetUser(ctx, m.UserID)
-		if err != nil || u.QuarantinedAt.Valid || !s.listedPerson(ctx, u) {
+		u := store.User{Kind: m.Kind, ProfileHidden: f.hidden, AgentPublic: f.agentPublic, ResponsibleOrgID: f.responsibleOrg}
+		if !s.listedPerson(ctx, u) {
 			continue
 		}
-		out = append(out, OrgPerson{Handle: u.Handle, Name: u.DisplayName, Kind: u.Kind, Role: authz.Role(m.Role)})
-	}
-	agents, err := s.q.ListAgentsOfOrg(ctx, &orgID)
-	if err != nil {
-		return nil, err
+		out = append(out, OrgPerson{Handle: m.Handle, Name: m.DisplayName, Kind: m.Kind, Role: authz.Role(m.Role)})
 	}
 	for _, a := range agents {
-		if a.AgentPublic && !a.DisabledAt.Valid && !a.QuarantinedAt.Valid && !concealed[a.ID] && !slices.ContainsFunc(out, func(p OrgPerson) bool { return p.Handle == a.Handle }) {
+		if a.AgentPublic && !a.DisabledAt.Valid && !a.QuarantinedAt.Valid && !flags[a.ID].concealed && !slices.ContainsFunc(out, func(p OrgPerson) bool { return p.Handle == a.Handle }) {
 			out = append(out, OrgPerson{Handle: a.Handle, Name: a.DisplayName, Kind: "agent"})
 		}
 	}
@@ -267,21 +268,26 @@ func setMemberReadme(ctx context.Context, db pageDB, orgID uuid.UUID, text strin
 	return err
 }
 
-// concealedMembers son los miembros que pidieron no salir en la página.
-func (s *Service) concealedMembers(ctx context.Context, orgID uuid.UUID) (map[uuid.UUID]bool, error) {
-	rows, err := s.pool.Query(ctx, `SELECT user_id FROM org_members WHERE org_id = $1 AND concealed`, orgID)
+// memberFlags es lo que de cada miembro decide si sale en la página.
+type memberFlags struct {
+	concealed, hidden, agentPublic, quarantined bool
+	responsibleOrg                              *uuid.UUID
+}
+
+func (s *Service) memberFlags(ctx context.Context, orgID uuid.UUID) (map[uuid.UUID]memberFlags, error) {
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT m.user_id, m.concealed, u.profile_hidden, u.agent_public, u.quarantined_at IS NOT NULL,
+		u.responsible_org_id FROM org_members m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1`, orgID)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[uuid.UUID]bool, len(ids))
-	for _, id := range ids {
-		out[id] = true
-	}
-	return out, nil
+	out := map[uuid.UUID]memberFlags{}
+	var id uuid.UUID
+	var f memberFlags
+	_, err = pgx.ForEachRow(rows, []any{&id, &f.concealed, &f.hidden, &f.agentPublic, &f.quarantined, &f.responsibleOrg}, func() error {
+		out[id] = f
+		return nil
+	})
+	return out, err
 }
 
 // Listing dice si la cuenta es miembro y si sale en la página de la organización.

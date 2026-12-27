@@ -109,6 +109,7 @@ templ FreezePageView(vm FreezeVM) {
 						@ui.Flash("peligro", vm.Error)
 					}
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion") }>
+						<button type="submit" disabled hidden></button>
 						@ui.Field(ui.FieldProps{ID: "cg-tronco", Label: textos.EntregaAQueSeCongela.T(ctx)}) {
 							<select class="entrada" id="cg-tronco" name="tronco">
 								<option value="">{ textos.EntregaATodoProyecto.T(ctx) }</option>
@@ -182,6 +183,7 @@ templ freezeRow(vm FreezeVM, row FreezeRow) {
 			}
 			if row.CanPass && row.MyPass == "" {
 				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/congelacion/" + row.ID + "/pase") }>
+					<button type="submit" disabled hidden></button>
 					@ui.TextInput(ui.FieldProps{ID: "cg-pase-" + row.ID, Name: "motivo", Label: textos.EntregaAPorQueSaltas.T(ctx), Required: true, Autocomplete: "off", Hint: textos.EntregaAQuedaAuditoria.T(ctx)})
 					<div class="form-acciones">
 						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.EntregaAAbrirMiPase.T(ctx), Type: "submit", Small: true})

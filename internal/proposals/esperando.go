@@ -14,21 +14,12 @@ import (
 // AutoMergesAcross es AutoMergesOf para una página que junta varios proyectos: una consulta por proyecto. list tiene que ser lo
 // que quien mira ya puede ver.
 func (s *Service) AutoMergesAcross(ctx context.Context, list []AcrossItem) (map[uuid.UUID]bool, error) {
-	byProject := map[uuid.UUID][]Proposal{}
-	for _, it := range list {
-		byProject[it.Project] = append(byProject[it.Project], it.Proposal)
+	var projects []uuid.UUID
+	proposals := make([]Proposal, len(list))
+	for i, it := range list {
+		projects, proposals[i] = append(projects, it.Project), it.Proposal
 	}
-	out := map[uuid.UUID]bool{}
-	for project, items := range byProject {
-		waiting, err := s.AutoMergesOf(ctx, store.Project{ID: project}, items)
-		if err != nil {
-			return nil, err
-		}
-		for id := range waiting {
-			out[id] = true
-		}
-	}
-	return out, nil
+	return s.autoMerges(ctx, projects, proposals)
 }
 
 // Waiting es una unión que alguien dejó pedida y todavía espera.

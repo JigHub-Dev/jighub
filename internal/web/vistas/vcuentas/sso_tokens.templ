@@ -76,7 +76,7 @@ templ ssoTokenSection(o SSOTokenOrg, one bool) {
 								<span>{ textos.CuentasEmpresaTokSSOSinAutorizar.T(ctx) }</span>
 							} else {
 								<span>
-									{ textos.CuentasEmpresaTokSSOAutorizado.T(ctx) }
+									{ textos.CuentasEmpresaTokSSOAutorizado.T(ctx) + " " }
 									@ui.TimeEl(row.Authorized)
 								</span>
 							}

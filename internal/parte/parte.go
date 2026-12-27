@@ -20,6 +20,7 @@ import (
 	"jighub/internal/autoria"
 	"jighub/internal/claves"
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/incidentes"
 	"jighub/internal/issues"
@@ -188,6 +189,8 @@ type Project struct {
 	// Forecast no es del periodo sino de ahora: a qué hora se acabaría el trabajo o el presupuesto; nil, nada que decir.
 	Forecast *prevision.Forecast
 	Missing  []string // las fuentes que no se pudieron leer
+	// SinVerde: ahora mismo las pruebas fallan y nunca hubo verde (jigd.NeverGreen). Solo lo llena Wrongs.
+	SinVerde bool
 }
 
 // quiet dice si no hay nada que contar.
@@ -256,7 +259,7 @@ func (s Sources) Wrongs(ctx context.Context, actor authz.Actor, projects []store
 		marks, _, _ = s.JD.DiaryMarks(ctx)
 	}
 	found := make([]Project, len(projects))
-	g, gctx := errgroup.WithContext(ctx)
+	g, gctx := errgroup.WithContext(db.Sola(ctx)) // quien llama puede estar juntando lecturas: a otras goroutines no se reparte
 	g.SetLimit(allWorkers)
 	for i, p := range projects {
 		g.Go(func() (err error) {
@@ -274,7 +277,7 @@ func (s Sources) Wrongs(ctx context.Context, actor authz.Actor, projects []store
 		return out, err
 	}
 	for _, p := range found {
-		if !p.quiet() {
+		if !p.quiet() || p.SinVerde {
 			out.Projects = append(out.Projects, p)
 		}
 	}
@@ -290,6 +293,7 @@ func (s Sources) wrong(ctx context.Context, p store.Project, org string, per Per
 		g.missing(textos.EnjambreParteVerificacion.T(ctx), err)
 	} else {
 		g.verification(&v)
+		g.out.SinVerde = v.NeverGreen()
 	}
 	if q, err := g.JD.QueueAt(ctx, p.JigdProject, mark); err != nil {
 		g.missing(textos.EnjambreParteColaDeLand.T(ctx), err)

@@ -2,7 +2,7 @@ package terminal
 
 // `jh org importar`: monta en esta instalación lo que otra exportó («org exportar» y «org exportar-proyectos»), para mudarse
 // entre la nube y una instalación propia en los dos sentidos. Todo pasa por /api/v1 con los permisos de quien lo corre; sin
-// --si solo dice qué haría. Lo que ninguna API puede rehacer (miembros, accesos, webhooks, propuestas) se lista al final.
+// --si solo dice qué haría. Lo que no se rehace (miembros, accesos, webhooks, propuestas ya unidas o cerradas) se lista al final.
 
 import (
 	"archive/zip"
@@ -41,8 +41,12 @@ var ordenOrgImportar = orden{ruta: "org importar", args: "<carpeta> <organizaci�
 		"a medias). El código pide jig y git (--sin-codigo lo salta); trae la historia si el zip la lleva (casilla de la web) y, si no, la última versión.\n" +
 		"De los ajustes de cada proyecto monta la revisión, los troncos y las referencias, sin aflojar nada; el resto lo lista.\n" +
 		"Las versiones de principal se montan si el zip lleva la historia: sin webhooks ni avisos, sin pisar ninguna y sin programar nada.\n" +
+		"Con la historia van también los marcadores, las propuestas (abiertas, unidas y cerradas, cada una como quedó) y lo hablado de cada cambio:\n" +
+		"el autor queda como texto («zip:…»), sus reseñas como comentarios\n" +
+		"y ningún visto bueno viaja, ni el tuyo cuenta como el de otra persona. Traer propuestas pide mantener el proyecto. Lo que no se monta se nombra.\n" +
 		"El reparto de revisiones de cada equipo se pone donde no haya ninguno.\n" +
-		"--cuentas es un archivo de líneas origen=destino para meter a la gente en sus equipos. Usa org.profile, org.properties, org.defaults,\n" +
+		"--cuentas es un archivo de líneas origen=destino para meter a la gente en sus equipos y asignarle sus issues (sin avisos). Usa org.profile,\n" +
+		"org.properties, org.defaults, " +
 		"org.teams, org.announce, crear y ajustar proyectos, entrar cambios e importar issues."}
 
 type mudanzaProyecto struct {
@@ -135,6 +139,8 @@ type mudanza struct {
 	cuentas map[string]string
 	datos   mudanzaDatos
 	informe mudanzaInforme
+
+	numerosVistos map[string]mudanzaNumeros // los @N de cada proyecto, calculados una vez
 }
 
 func (m *mudanza) apunta(lista *[]string, formato string, a ...any) {
@@ -149,7 +155,7 @@ func (m *mudanza) planear(formato string, a ...any) { m.apunta(&m.informe.Plan, 
 func (m *mudanza) listo(formato string, a ...any)   { m.apunta(&m.informe.Hecho, formato, a...) }
 
 func (m *mudanza) fallo(que string, err error) {
-	m.apunta(&m.informe.Fallos, "No salió %s: %s", que, err.Error())
+	m.apunta(&m.informe.Fallos, m.p.tr("No salió %s: %s"), que, err.Error())
 }
 
 func (m *mudanza) aMano(formato string, a ...any) {
@@ -182,11 +188,11 @@ func (m *mudanza) paso(que, metodo, ruta string, cuerpo any) bool {
 	var f *falla
 	switch {
 	case err == nil && quedaPedido(datos):
-		m.aMano("%s: queda pedido, porque da accesos; acéptalo en la ficha del equipo.", que)
+		m.aMano(m.p.tr("%s: queda pedido, porque da accesos; acéptalo en la ficha del equipo."), que)
 	case err == nil:
 		m.listo("%s", que)
 	case errors.As(err, &f) && f.estado == http.StatusConflict:
-		m.listo("%s: ya estaba", que)
+		m.listo(m.p.tr("%s: ya estaba"), que)
 	default:
 		m.fallo(que, err)
 		return false
@@ -449,7 +455,7 @@ func (m *mudanza) codigo(slug string, z *zip.Reader) {
 		return
 	}
 	if !vacio {
-		m.listo("%s: ya tenía código, no se toca", ref)
+		m.listo(m.p.tr("%s: ya tenía código, no se toca"), ref)
 		return
 	}
 	tmp, err := os.MkdirTemp("", "jh-mudanza-*")
@@ -458,13 +464,13 @@ func (m *mudanza) codigo(slug string, z *zip.Reader) {
 		return
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	dir, historia, fuera, err := m.mudanzaRepo(z, tmp, "Código traído de "+m.datos.Direccion+"/"+slug)
+	dir, historia, fuera, err := m.mudanzaRepo(z, tmp, m.p.tr("Código traído de ")+m.datos.Direccion+"/"+slug)
 	if err != nil {
 		m.fallo("el código de "+ref, err)
 		return
 	}
 	if fuera > 0 {
-		m.aMano("%s: %d archivos del código no se pudieron escribir aquí (nombre que no cabe en este disco o que toca .git).", ref, fuera)
+		m.aMano(m.p.tr("%s: %d archivos del código no se pudieron escribir aquí (nombre que no cabe en este disco o que toca .git)."), ref, fuera)
 	}
 	if dir == "" {
 		return
@@ -477,12 +483,12 @@ func (m *mudanza) codigo(slug string, z *zip.Reader) {
 	var v vistaSubida
 	_ = json.Unmarshal(salida.Bytes(), &v)
 	if v.Subida.Excluidos > 0 {
-		m.aMano("%s: %d archivos no entraron al subir el código (claves o demasiado grandes).", ref, v.Subida.Excluidos)
+		m.aMano(m.p.tr("%s: %d archivos no entraron al subir el código (claves o demasiado grandes)."), ref, v.Subida.Excluidos)
 	}
 	if historia {
-		m.listo("%s: código con su historia", ref)
+		m.listo(m.p.tr("%s: código con su historia"), ref)
 	} else {
-		m.listo("%s: última versión del código, en un solo cambio", ref)
+		m.listo(m.p.tr("%s: última versión del código, en un solo cambio"), ref)
 	}
 }
 
@@ -533,7 +539,7 @@ func (m *mudanza) esperarIssues(ruta string, x archivoIssuesJSON, estado string)
 
 func (m *mudanza) issues(slug, ruta string, z *zip.Reader) {
 	ref := m.destino + "/" + slug
-	que := "los issues de " + ref
+	que := m.p.tr("los issues de ") + ref
 	datos, err := mudanzaLeer(z, "issues/manifest.json", 1<<20)
 	if err != nil {
 		m.fallo(que, err)
@@ -570,7 +576,7 @@ func (m *mudanza) issues(slug, ruta string, z *zip.Reader) {
 	err = m.otra(&salida, []string{ref, tmp.Name()}, map[string]string{}).issueImportarArchivo()
 	var f *falla
 	if errors.As(err, &f) && f.estado == http.StatusConflict {
-		m.listo("%s: no se importan los issues: %s", ref, f.msg)
+		m.listo(m.p.tr("%s: no se importan los issues: %s"), ref, f.msg)
 		return
 	}
 	if err != nil {
@@ -600,12 +606,13 @@ func (m *mudanza) issues(slug, ruta string, z *zip.Reader) {
 		m.fallo(que, errors.New("quedaron en «"+enclaro.M(x.State)+"» "+x.Error))
 	default:
 		m.listo("%s: %d issues y %d comentarios", ref, x.Issues, x.Comments)
+		m.asignados(slug, archivo, z)
 	}
 }
 
 func (m *mudanza) wiki(slug, ruta string, z *zip.Reader) {
 	ref := m.destino + "/" + slug
-	que := "la wiki de " + ref
+	que := m.p.tr("la wiki de ") + ref
 	datos, err := mudanzaLeer(z, "wiki/paginas.json", 64<<20)
 	if err != nil || datos == nil {
 		if err != nil {
@@ -632,7 +639,8 @@ func (m *mudanza) wiki(slug, ruta string, z *zip.Reader) {
 	for _, h := range hay {
 		existe[h.Slug] = true
 	}
-	var textos [][2]string // título y texto de las que faltan
+	var textos [][2]string      // título y texto de las que faltan
+	var antes []mudanzaHistoria // en el mismo orden: sus versiones
 	for _, pg := range paginas {
 		if existe[pg.Slug] || !strings.HasPrefix(pg.Ruta, "wiki/") {
 			continue
@@ -643,13 +651,19 @@ func (m *mudanza) wiki(slug, ruta string, z *zip.Reader) {
 			continue
 		}
 		textos = append(textos, [2]string{pg.Titulo, string(cuerpo)})
+		h, err := mudanzaHistoriaWiki(z, pg.Slug)
+		if err != nil {
+			m.fallo("la historia de «"+pg.Titulo+"» de "+ref, err)
+		}
+		antes = append(antes, h)
 	}
 	// Solo se suben las imágenes que nombran las páginas que se van a crear: repetir no las duplica.
 	var cambios []string
 	for _, f := range z.File {
 		viejo, ok := strings.CutPrefix(f.Name, "wiki/-/imagen/")
 		marca := "-/imagen/" + viejo
-		if !ok || viejo == "" || !slices.ContainsFunc(textos, func(t [2]string) bool { return strings.Contains(t[1], marca) }) {
+		if !ok || viejo == "" || !slices.ContainsFunc(textos, func(t [2]string) bool { return strings.Contains(t[1], marca) }) &&
+			!slices.ContainsFunc(antes, func(h mudanzaHistoria) bool { return h.nombra(marca) }) {
 			continue
 		}
 		imagen, err := mudanzaLeer(z, f.Name, 8<<20)
@@ -668,9 +682,13 @@ func (m *mudanza) wiki(slug, ruta string, z *zip.Reader) {
 		cambios = append(cambios, marca, "-/imagen/"+nueva.ID)
 	}
 	nombres := strings.NewReplacer(cambios...)
-	for _, t := range textos {
-		m.paso(ref+": página «"+t[0]+"»", http.MethodPost, ruta+"/wiki/pages",
-			map[string]string{"title": t[0], "body": nombres.Replace(t[1]), "note": "Traída de otra instalación"})
+	for i, t := range textos {
+		if len(antes[i].older) > 0 {
+			m.paginaConHistoria(ref, ruta, t[0], nombres.Replace(t[1]), antes[i], nombres)
+			continue
+		}
+		m.paso(ref+m.p.tr(": página «")+t[0]+"»", http.MethodPost, ruta+"/wiki/pages",
+			map[string]string{"title": t[0], "body": nombres.Replace(t[1]), "note": m.p.tr("Traída de otra instalación")})
 	}
 }
 
@@ -684,7 +702,7 @@ func (m *mudanza) proyecto(x mudanzaProyecto, zipRuta string) {
 		return
 	}
 	if ya != nil && !m.p.marcas["completar"] {
-		m.listo("%s: ya existe y no se toca (con --completar se le añade lo que falte)", ref)
+		m.listo(m.p.tr("%s: ya existe y no se toca (con --completar se le añade lo que falte)"), ref)
 		return
 	}
 	if ya == nil && !m.paso(ref+": creado, privado", http.MethodPost, m.base+"/projects/empty",
@@ -694,7 +712,7 @@ func (m *mudanza) proyecto(x mudanzaProyecto, zipRuta string) {
 	// Encendidas mientras se llenan; al final quedan como estaban.
 	_, _ = m.pedir(http.MethodPatch, ruta, map[string]any{"sections": map[string]bool{"issues": true, "wiki": true, "discussions": true}})
 	if zipRuta == "" {
-		m.aMano("%s: no hay zip en la carpeta, va sin código, issues ni wiki (jh org exportar-proyectos).", ref)
+		m.aMano(m.p.tr("%s: no hay zip en la carpeta, va sin código, issues ni wiki (jh org exportar-proyectos)."), ref)
 	} else if z, err := zip.OpenReader(zipRuta); err != nil {
 		m.fallo("abrir el zip de "+ref, err)
 	} else {
@@ -707,6 +725,10 @@ func (m *mudanza) proyecto(x mudanzaProyecto, zipRuta string) {
 		m.discusiones(x.Slug, ruta, &z.Reader)
 		m.ajustes(x.Slug, ruta, &z.Reader)
 		m.versiones(x.Slug, ruta, &z.Reader)
+		m.marcadores(x.Slug, ruta, &z.Reader)
+		m.propuestas(x.Slug, ruta, &z.Reader)
+		m.cambios(x.Slug, ruta, &z.Reader)
+		m.noViaja(x.Slug, &z.Reader)
 	}
 	if len(x.Temas) > 0 || x.Web != "" {
 		m.paso(ref+": temas y web", http.MethodPatch, ruta+"/presentation", map[string]any{"topics": append([]string{}, x.Temas...), "homepage": x.Web})
@@ -738,17 +760,17 @@ func (m *mudanza) organizacion() {
 	if len(m.datos.ParaMiembros) > 0 {
 		pagina["member_readme"] = m.datos.ParaMiembros[0].Texto
 	}
-	m.paso("la página de la organización", http.MethodPatch, m.base+"/profile", pagina)
+	m.paso(m.p.tr("la página de la organización"), http.MethodPatch, m.base+"/profile", pagina)
 	for _, x := range m.datos.Propiedades {
-		m.paso("la propiedad "+x.Nombre, http.MethodPost, m.base+"/properties",
+		m.paso(m.p.tr("la propiedad ")+x.Nombre, http.MethodPost, m.base+"/properties",
 			map[string]any{"name": x.Nombre, "type": x.Clase, "options": x.Valores, "required": x.Obligatoria, "default": x.PorOmision})
 	}
 	for _, x := range m.datos.Referencias {
-		m.paso("la referencia "+x.Prefijo, http.MethodPost, m.base+"/autolinks", map[string]string{"prefix": x.Prefijo, "url_template": x.Direccion})
+		m.paso(m.p.tr("la referencia ")+x.Prefijo, http.MethodPost, m.base+"/autolinks", map[string]string{"prefix": x.Prefijo, "url_template": x.Direccion})
 	}
 	for _, x := range m.datos.Equipos {
 		if mudanzaTramo(x.Slug) {
-			m.paso("el equipo "+x.Slug, http.MethodPost, m.base+"/teams", map[string]string{"slug": x.Slug, "name": x.Nombre, "description": x.Descripcion})
+			m.paso(m.p.tr("el equipo ")+x.Slug, http.MethodPost, m.base+"/teams", map[string]string{"slug": x.Slug, "name": x.Nombre, "description": x.Descripcion})
 		}
 	}
 	for _, x := range m.datos.Equipos {
@@ -757,18 +779,18 @@ func (m *mudanza) organizacion() {
 		}
 		equipo := m.base + "/teams/" + url.PathEscape(x.Slug)
 		if x.DentroDe != nil && *x.DentroDe != "" {
-			m.paso("colgar el equipo "+x.Slug+" de "+*x.DentroDe, http.MethodPatch, equipo, map[string]string{"parent": *x.DentroDe})
+			m.paso(m.p.tr("colgar el equipo ")+x.Slug+" de "+*x.DentroDe, http.MethodPatch, equipo, map[string]string{"parent": *x.DentroDe})
 		}
 		var sinCuenta []string
 		for _, quien := range x.Miembros {
 			if a, ok := m.cuentas[quien.Usuario]; ok {
-				m.paso(a+" en el equipo "+x.Slug, http.MethodPut, equipo+"/members/"+url.PathEscape(a), nil)
+				m.paso(a+m.p.tr(" en el equipo ")+x.Slug, http.MethodPut, equipo+"/members/"+url.PathEscape(a), nil)
 			} else {
 				sinCuenta = append(sinCuenta, quien.Usuario)
 			}
 		}
 		if len(sinCuenta) > 0 {
-			m.aMano("Equipo %s: suma a %s (o di quién es cada quien con --cuentas).", x.Slug, strings.Join(sinCuenta, ", "))
+			m.aMano(m.p.tr("Equipo %s: suma a %s (o di quién es cada quien con --cuentas)."), x.Slug, strings.Join(sinCuenta, ", "))
 		}
 		if x.Reparto != nil {
 			m.reparto(x.Slug, equipo, *x.Reparto)
@@ -785,9 +807,9 @@ type mudanzaReparto struct {
 // reparto pone el reparto de revisiones en un equipo que no tenga ninguno. No da poder: no cambia quién puede revisar,
 // aprobar ni unir. El que ya haya en el destino no se pisa.
 func (m *mudanza) reparto(slug, ruta string, r mudanzaReparto) {
-	que := "el reparto de revisiones del equipo " + slug
+	que := m.p.tr("el reparto de revisiones del equipo ") + slug
 	if (r.Forma != "turno" && r.Forma != "carga") || r.Cuantas < 1 {
-		m.aMano("%s: no se entiende el del archivo; ponlo tú.", que)
+		m.aMano(m.p.tr("%s: no se entiende el del archivo; ponlo tú."), que)
 		return
 	}
 	var hay struct {
@@ -800,14 +822,14 @@ func (m *mudanza) reparto(slug, ruta string, r mudanzaReparto) {
 	switch hay.ReviewAssignment.Method {
 	case quiero.Method:
 		if hay.ReviewAssignment.Count == quiero.Count {
-			m.listo("%s: ya estaba", que)
+			m.listo(m.p.tr("%s: ya estaba"), que)
 			return
 		}
 	case "", "off":
 		m.ajuste(que, http.MethodPatch, ruta, map[string]any{"review_assignment": quiero})
 		return
 	}
-	m.aMano("%s: aquí ya reparte de otra forma y se deja (venía por %s, a %d).", que, r.Forma, r.Cuantas)
+	m.aMano(m.p.tr("%s: aquí ya reparte de otra forma y se deja (venía por %s, a %d)."), que, r.Forma, r.Cuantas)
 }
 
 type mudanzaRepartoAPI struct {
@@ -830,15 +852,15 @@ func (m *mudanza) despues() {
 		if len(x.Etiquetas) > 0 {
 			cuerpo["labels"] = x.Etiquetas
 		}
-		m.paso("con qué nacen los proyectos nuevos", http.MethodPut, m.base+"/new-projects", cuerpo)
+		m.paso(m.p.tr("con qué nacen los proyectos nuevos"), http.MethodPut, m.base+"/new-projects", cuerpo)
 	}
 	if len(m.datos.Discusiones) > 0 {
-		m.paso("las discusiones de la organización", http.MethodPut, m.base+"/discussions-project", map[string]string{"project": m.datos.Discusiones[0].Proyecto})
+		m.paso(m.p.tr("las discusiones de la organización"), http.MethodPut, m.base+"/discussions-project", map[string]string{"project": m.datos.Discusiones[0].Proyecto})
 	}
 	if len(m.datos.Anuncio) > 0 {
 		if a := m.datos.Anuncio[0]; a.Hasta != nil && a.Hasta.After(m.p.e.Ahora()) {
 			dias := int(math.Ceil(a.Hasta.Sub(m.p.e.Ahora()).Hours() / 24))
-			m.paso("el anuncio a los miembros", http.MethodPut, m.base+"/announcement", map[string]any{"text": a.Texto, "days": min(max(dias, 1), 30)})
+			m.paso(m.p.tr("el anuncio a los miembros"), http.MethodPut, m.base+"/announcement", map[string]any{"text": a.Texto, "days": min(max(dias, 1), 30)})
 		}
 	}
 }
@@ -859,9 +881,9 @@ func (m *mudanza) restos(crudo []byte) {
 		if slices.Contains(mudanzaHechas, nombre) || nombre == "recortado" || json.Unmarshal(secciones[nombre], &filas) != nil || len(filas) == 0 {
 			continue
 		}
-		que := "Sin montar, está en el JSON"
+		que := m.p.tr("Sin montar, está en el JSON")
 		if slices.Contains(mudanzaSinTableros, nombre) {
-			que = "Se ignora, porque jighub ya no tiene tableros de planificación"
+			que = m.p.tr("Se ignora, porque jighub ya no tiene tableros de planificación")
 		}
 		m.aMano("%s: %s (%d).", que, strings.ReplaceAll(nombre, "_", " "), len(filas))
 	}
@@ -869,23 +891,24 @@ func (m *mudanza) restos(crudo []byte) {
 		Recortado []string `json:"recortado"`
 	}
 	if json.Unmarshal(crudo, &recortado) == nil && len(recortado.Recortado) > 0 {
-		m.aMano("La exportación venía recortada en: %s.", strings.Join(recortado.Recortado, ", "))
+		m.aMano(m.p.tr("La exportación venía recortada en: %s."), strings.Join(recortado.Recortado, ", "))
 	}
-	m.aMano("Secretos, webhooks, tokens y llaves no viajan: créalos aquí. A la gente, invítala.")
+	m.aMano("%s", m.p.tr("Secretos, webhooks, tokens y llaves no viajan: créalos aquí. A la gente, invítala."))
+	m.aMano("%s", m.p.tr("Los paquetes no van en la exportación: bájalos con «paquete bajar» y publícalos aquí."))
 }
 
 // mirar dice qué se haría con cada proyecto, y si alguno trae código.
 func (m *mudanza) mirar(zips map[string]string) (conCodigo bool) {
-	m.planear("Organización %s: página, %d propiedades, %d referencias y %d equipos.", m.destino, len(m.datos.Propiedades), len(m.datos.Referencias), len(m.datos.Equipos))
+	m.planear(m.p.tr("Organización %s: página, %d propiedades, %d referencias y %d equipos."), m.destino, len(m.datos.Propiedades), len(m.datos.Referencias), len(m.datos.Equipos))
 	for _, x := range m.datos.Proyectos {
 		ref := m.destino + "/" + x.Slug
-		que := "se crea, privado"
+		que := m.p.tr("se crea, privado")
 		if ya, err := m.p.buscarProyecto(m.destino, x.Slug); err != nil {
-			que = "no se pudo mirar"
+			que = m.p.tr("no se pudo mirar")
 		} else if ya != nil && m.p.marcas["completar"] {
-			que = "ya existe: se le añade lo que falte y se le ponen temas, propiedades y secciones"
+			que = m.p.tr("ya existe: se le añade lo que falte y se le ponen temas, propiedades y secciones")
 		} else if ya != nil {
-			m.planear("%s: ya existe, no se toca.", ref)
+			m.planear(m.p.tr("%s: ya existe, no se toca."), ref)
 			continue
 		}
 		c := mudanzaContenido{}
@@ -896,46 +919,50 @@ func (m *mudanza) mirar(zips map[string]string) (conCodigo bool) {
 			sinMontar, conAjustes = mudanzaSinMontar(&z.Reader)
 			_ = z.Close()
 		}
-		codigo := "sin código"
+		codigo := m.p.tr("sin código")
 		switch {
 		case m.p.marcas["sin-codigo"]:
-			codigo = "sin código (--sin-codigo)"
+			codigo = m.p.tr("sin código (--sin-codigo)")
 		case c.historia:
-			codigo, conCodigo = "código con su historia", true
+			codigo, conCodigo = m.p.tr("código con su historia"), true
 		case c.codigo:
-			codigo, conCodigo = "última versión del código", true
+			codigo, conCodigo = m.p.tr("última versión del código"), true
 		}
-		m.planear("%s: %s; %s, %d issues, %d páginas de wiki.", ref, que, codigo, c.issues, c.paginas)
+		m.planear(m.p.tr("%s: %s; %s, %d issues, %d páginas de wiki."), ref, que, codigo, c.issues, c.paginas)
 		if zips[x.Slug] == "" {
-			m.planear("%s: no hay zip suyo en la carpeta.", ref)
+			m.planear(m.p.tr("%s: no hay zip suyo en la carpeta."), ref)
 		}
 		if conAjustes {
-			m.planear("%s: de sus ajustes, la revisión de propuestas, los troncos y las referencias, sin aflojar nada de lo que haya.", ref)
+			m.planear(m.p.tr("%s: de sus ajustes, la revisión de propuestas, los troncos y las referencias, sin aflojar nada de lo que haya."), ref)
 		}
 		if c.tableros {
-			m.aMano("%s: se ignora la carpeta tableros/ de su zip: jighub ya no tiene tableros de planificación.", ref)
+			m.aMano(m.p.tr("%s: se ignora la carpeta tableros/ de su zip: jighub ya no tiene tableros de planificación."), ref)
 		}
 		if len(sinMontar) > 0 {
-			m.aMano("%s: en su ajustes.json y sin montar: %s.", ref, strings.Join(sinMontar, ", "))
+			m.aMano(m.p.tr("%s: en su ajustes.json y sin montar: %s."), ref, strings.Join(sinMontar, ", "))
 		}
 		if c.conversacion > 0 {
-			m.planear("%s: %d discusiones, con el autor como texto y sin avisos.", ref, c.conversacion)
+			m.planear(m.p.tr("%s: %d discusiones, con el autor como texto y sin avisos."), ref, c.conversacion)
 		}
-		if c.propuestas > 0 {
-			m.aMano("%s: %d propuestas no se montan; quedan en el zip.", ref, c.propuestas)
+		switch {
+		case c.propuestas == 0:
+		case c.historia:
+			m.planear(m.p.tr("%s: %d propuestas: se montan como quedaron, con el autor como texto, sin avisos ni vistos buenos."), ref, c.propuestas)
+		default:
+			m.aMano(m.p.tr("%s: %d propuestas no se montan porque el zip no lleva la historia del código; quedan en el zip."), ref, c.propuestas)
 		}
 		switch {
 		case c.versiones == 0:
 		case c.historia:
-			m.planear("%s: %d versiones: las de principal que falten se montan sin avisar a nadie; las programadas quedan en borrador.", ref, c.versiones)
+			m.planear(m.p.tr("%s: %d versiones: las de principal que falten se montan sin avisar a nadie; las programadas quedan en borrador."), ref, c.versiones)
 		default:
-			m.aMano("%s: %d versiones no se montan porque el zip no lleva la historia del código; quedan en el zip.", ref, c.versiones)
+			m.aMano(m.p.tr("%s: %d versiones no se montan porque el zip no lleva la historia del código; quedan en el zip."), ref, c.versiones)
 		}
 		if x.Visibilidad != "private" {
-			m.aMano("%s era %s: cambia su visibilidad cuando lo hayas revisado.", ref, enClaroVisibilidad(x.Visibilidad))
+			m.aMano(m.p.tr("%s era %s: cambia su visibilidad cuando lo hayas revisado."), ref, m.p.enClaroVisibilidad(x.Visibilidad))
 		}
 		if x.Archivado != nil {
-			m.aMano("%s estaba archivado: archívalo cuando lo hayas revisado.", ref)
+			m.aMano(m.p.tr("%s estaba archivado: archívalo cuando lo hayas revisado."), ref)
 		}
 	}
 	return conCodigo
@@ -995,7 +1022,7 @@ func (p *peticion) orgImportar() error {
 			return fallo(salidaOtro, "No se puede subir el código, así que no se montó nada: "+err.Error()+"\nO repite con --sin-codigo.")
 		}
 		if err != nil {
-			m.planear("Aviso: ahora no se podría subir el código: %s", err.Error())
+			m.planear(p.tr("Aviso: ahora no se podría subir el código: %s"), err.Error())
 		}
 	}
 	if aplicar {

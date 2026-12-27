@@ -89,16 +89,16 @@ const linea = (f) => (f.id ? +f.id.slice(1) : +f.querySelector(':scope>.n').data
 const BUSCABLE = typeof document !== 'undefined' && 'onbeforematch' in document.documentElement
 
 const tipo = (clase) => (/^hl-(c|c1|cm|cs|ch)$/.test(clase) ? 'c' : /^hl-(s[a-z0-9]?|dl)$/.test(clase) ? 's' : '')
-export const lee = (l) => {
-  const texto = l?.textContent ?? ''
+const lee = (l) => {
+  const texto = l.textContent
   let pintado = ''
   let notas = ''
-  for (const e of l?.children ?? []) {
+  for (const e of l.children) {
     const t = tipo(e.className)
     if (t) pintado += e.textContent
     if (t === 'c') notas += e.textContent
   }
-  const primero = l?.firstChild
+  const primero = l.firstChild
   const sin = (x) => x.replace(/\s/g, '')
   return { texto, pintado, arranca: !!primero && primero === l.firstElementChild && tipo(primero.className) !== '', comentario: notas !== '' && sin(notas) === sin(texto) }
 }
@@ -136,7 +136,7 @@ const botonTodo = () => document.querySelector('[data-plegar-todo]')
 const pintaTodo = (c) => {
   const b = botonTodo()
   if (!b) return
-  b.hidden = !c || !c.querySelector('.pliegue')
+  b.hidden = !(c?.dataset.plegable > 0)
   const texto = b.querySelector('span')
   if (texto && !b.hidden) texto.textContent = c.querySelector('.f-plegada') ? tx('Expand all', 'Desplegar todo') : tx('Collapse all', 'Plegar todo')
 }
@@ -144,6 +144,8 @@ const pintaTodo = (c) => {
 // aplica esconde lo que cae dentro de un bloque cerrado. Un trozo con líneas escondidas deja de omitirse fuera de la vista: su
 // altura ya no es la que el CSS supone.
 const aplica = (c) => {
+  // Lo cerrado puede alcanzar filas que aún van en bloque.
+  if (c.querySelector('.f-plegada')) window.jighub.abreTodo?.()
   let hasta = 0
   for (const f of filas(c)) {
     const oculta = linea(f) <= hasta
@@ -175,18 +177,19 @@ export const recuerda = () => {
   guardado = { perma: c.closest('#vista-codigo').dataset.perma, lineas: [...c.querySelectorAll('.f-plegada')].map(linea) }
 }
 
-const monta = (c) => {
-  for (const b of c.querySelectorAll('.pliegue')) b.remove()
-  const f = filas(c)
-  const fin = bloques(sangrias(f.map((x) => lee(x.querySelector(':scope>.l') || x))))
-  c.dataset.plegable = String(fin.size)
-  const cerradas = guardado.perma === c.closest('#vista-codigo').dataset.perma ? new Set(guardado.lineas) : new Set()
-  for (const [i, j] of fin) {
-    const fila = f[i]
+// El texto de una fila: su .l o, si va en texto plano, ella misma.
+const cuerpoDe = (f) => f.querySelector(':scope>.l') || f
+
+// lineasDe son las líneas de la caja en orden, cada una con su número y lo que lee de ella: de su fila, o de su bloque (llanas.js).
+export const lineasDe = (c) =>
+  [...c.querySelectorAll('.f, .llano')].flatMap((e) => (e.matches('.llano') ? window.jighub.lineas(e) : { fila: e, n: linea(e), l: lee(cuerpoDe(e)) }))
+
+// Las filas en texto plano no llevan botón (no se vería y en un archivo largo son miles): se pone al pintarlas.
+const botones = (c) => {
+  for (const fila of c.querySelectorAll('.f[data-fin]:not(.llana)')) {
+    if (fila.querySelector(':scope>.pliegue')) continue
     const n = linea(fila)
-    const dentro = linea(f[j]) - n
-    fila.dataset.fin = String(linea(f[j]))
-    fila.classList.toggle('f-plegada', cerradas.has(n))
+    const dentro = +fila.dataset.fin - n
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'pliegue'
@@ -194,20 +197,44 @@ const monta = (c) => {
     // El nombre no cambia: el estado lo dice aria-expanded.
     const nombre = txn(dentro, [`Block at line ${n}, %s line`, `Block at line ${n}, %s lines`], [`Bloque de la línea ${n}, %s línea`, `Bloque de la línea ${n}, %s líneas`])
     b.setAttribute('aria-label', nombre)
-    b.setAttribute('aria-expanded', 'true')
-    fila.insertBefore(b, fila.querySelector(':scope>.l')) // en una fila en texto plano queda al final y no se ve
+    b.setAttribute('aria-expanded', String(!fila.classList.contains('f-plegada')))
+    fila.insertBefore(b, fila.querySelector(':scope>.l'))
   }
-  aplica(c)
+}
+
+const monta = (c) => {
+  for (const b of c.querySelectorAll('.pliegue')) b.remove()
+  const cerradas = guardado.perma === c.closest('#vista-codigo').dataset.perma ? new Set(guardado.lineas) : new Set()
+  if (cerradas.size) window.jighub.abreTodo?.()
+  const todas = lineasDe(c)
+  const fin = bloques(sangrias(todas.map((x) => x.l)))
+  c.dataset.plegable = String(fin.size)
+  for (const [i, j] of fin) {
+    const { fila, pon, n } = todas[i]
+    const hasta = todas[j].n
+    // Lo de un bloque se apunta en él y pasa a sus filas cuando se arman o se pintan.
+    if (pon) pon(hasta)
+    else {
+      fila.dataset.fin = hasta
+      fila.classList.toggle('f-plegada', cerradas.has(n))
+    }
+  }
+  botones(c)
+  // Sin nada cerrado ni escondido no hay por qué recorrer todas las filas.
+  if (cerradas.size || c.querySelector('.f-plegada, .f-oculta, .bl-copia')) aplica(c)
+  else pintaTodo(c)
 }
 
 // prepara pone los botones si la vista aún no los tiene; se puede llamar tras cada cambio de la página.
 export const prepara = () => {
   const c = caja()
-  if (c && (c.dataset.plegable === undefined || (c.dataset.plegable !== '0' && !c.querySelector('.pliegue')))) {
+  if (c && (c.dataset.plegable === undefined || (c.dataset.plegable !== '0' && !c.querySelector('.f[data-fin], .llano')))) {
     // En un archivo largo (filas en texto plano) calcular los bloques espera a que la página esté pintada.
-    if (!c.querySelector('.llana')) return monta(c)
+    if (!c.querySelector('.llana, .llano')) return monta(c)
     c.dataset.plegable = '0'
-    requestAnimationFrame(() => setTimeout(() => c.isConnected && monta(c)))
+    // Los bloques los lee tramos.js: si aún no llegó, se le espera.
+    const ya = () => c.isConnected && (window.jighub.lineas ? monta(c) : setTimeout(ya, 99))
+    requestAnimationFrame(() => setTimeout(ya))
   } else pintaTodo(c)
 }
 
@@ -235,6 +262,7 @@ export const alterna = (boton) => {
 export const pliegaTodo = () => {
   const c = caja()
   if (!c) return false
+  window.jighub.abreTodo?.()
   const cerrar = !c.querySelector('.f-plegada')
   for (const f of c.querySelectorAll('.f[data-fin]')) f.classList.toggle('f-plegada', cerrar)
   aplica(c)
@@ -243,8 +271,13 @@ export const pliegaTodo = () => {
 
 // Lo encontrado con «Buscar en la página» dentro de un bloque cerrado lo abre.
 if (typeof document !== 'undefined') {
-  // Un tramo recién pintado (tramos.js) con bloques cerrados.
-  document.addEventListener('jh:tramo', (e) => e.detail && aplica(caja()))
+  // Un tramo recién pintado (tramos.js): sus botones y, si tenía bloques cerrados, esconderlos.
+  document.addEventListener('jh:tramo', (e) => {
+    const c = caja()
+    if (!c) return
+    botones(c)
+    if (e.detail) aplica(c)
+  })
   document.addEventListener('beforematch', (e) => {
     const f = e.target.closest?.('.f')
     if (f) revela(linea(f))

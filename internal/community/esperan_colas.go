@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/db"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 )
@@ -54,7 +55,7 @@ const projectsWithQueues = `
 
 // ProjectsWithQueues son, de ids, hasta most proyectos con algo en sus colas. No mira quién pregunta: en cada uno lo decide Queues.
 func (s *Service) ProjectsWithQueues(ctx context.Context, ids []uuid.UUID, most int) ([]uuid.UUID, error) {
-	rows, err := s.pool.Query(ctx, projectsWithQueues, ids, most)
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, projectsWithQueues, ids, most) // se junta con las demás de «lo que espera»
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +89,7 @@ func (s *Service) awaitingQueues(ctx context.Context, p store.Project, before ti
 	const most = awaitingShown + 1
 	archived := p.ArchivedAt.Valid
 
-	if may.Account != nil && !archived {
+	if may.Account != nil && !archived && !may.Empty.Offers {
 		offers, err := s.HelpOffers(ctx, p, *may.Account)
 		if err != nil {
 			return nil, err
@@ -116,7 +117,7 @@ func (s *Service) awaitingQueues(ctx context.Context, p store.Project, before ti
 		}
 	}
 
-	if may.Wiki && !archived {
+	if may.Wiki && !archived && !may.Empty.Suggestions {
 		rows, err := s.pool.Query(ctx, awaitingSuggestions, p.ID, before, most)
 		if err != nil {
 			return nil, err
@@ -137,60 +138,68 @@ func (s *Service) awaitingQueues(ctx context.Context, p store.Project, before ti
 	}
 	me := may.Account.ID
 
-	appeals, err := s.PendingAppeals(ctx, *may.Account, &p.ID)
-	if err != nil {
-		return nil, err
-	}
-	for _, t := range appeals {
-		if t.AppealedAt != nil && t.AppealedAt.Before(before) {
-			ours(AwaitingAppeal, t.ID.String(), textos.ComunidadDominioEsperaApelaOculto.T, "", "/moderacion", 0, *t.AppealedAt)
+	if !may.Empty.Takedowns {
+		appeals, err := s.PendingAppeals(ctx, *may.Account, &p.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range appeals {
+			if t.AppealedAt != nil && t.AppealedAt.Before(before) {
+				ours(AwaitingAppeal, t.ID.String(), textos.ComunidadDominioEsperaApelaOculto.T, "", "/moderacion", 0, *t.AppealedAt)
+			}
 		}
 	}
 	if archived {
 		return out, nil
 	}
 
-	rows, err := s.pool.Query(ctx, awaitingReports, p.ID, before, me, most)
-	if err != nil {
-		return nil, err
-	}
-	var id, reason string
+	var id, reason, handle string
 	var at time.Time
-	if _, err := pgx.ForEachRow(rows, []any{&id, &reason, &at}, func() error {
-		why := reason // la clausura se guarda: no puede leer la variable que la fila siguiente pisa
-		ours(AwaitingReport, id, func(ctx context.Context) string {
-			return textos.ComunidadDominioEsperaReporte.T(ctx, ReasonLabelIn(ctx, why))
-		}, "", "/moderacion", 0, at)
-		return nil
-	}); err != nil {
-		return nil, err
+	if !may.Empty.Reports {
+		rows, err := s.pool.Query(ctx, awaitingReports, p.ID, before, me, most)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := pgx.ForEachRow(rows, []any{&id, &reason, &at}, func() error {
+			why := reason // la clausura se guarda: no puede leer la variable que la fila siguiente pisa
+			ours(AwaitingReport, id, func(ctx context.Context) string {
+				return textos.ComunidadDominioEsperaReporte.T(ctx, ReasonLabelIn(ctx, why))
+			}, "", "/moderacion", 0, at)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
 	}
 
-	// La apelación de una sanción la resuelve quien modera y no la puso; si no queda nadie más, quien la puso (AppealReviewers).
-	moderators, _, err := s.AppealReviewers(ctx, p, store.Sanction{})
-	if err != nil {
-		return nil, err
-	}
-	rows, err = s.pool.Query(ctx, awaitingSanctionAppeals, p.ID, before, most)
-	if err != nil {
-		return nil, err
-	}
-	var by *uuid.UUID
-	var handle string
-	if _, err := pgx.ForEachRow(rows, []any{&id, &by, &handle, &at}, func() error {
-		mine := slices.Contains(moderators, me)
-		if by != nil && *by == me {
-			mine = !slices.ContainsFunc(moderators, func(id uuid.UUID) bool { return id != me })
+	if !may.Empty.Appeals {
+		// La apelación de una sanción la resuelve quien modera y no la puso; si no queda nadie más, quien la puso (AppealReviewers).
+		moderators, _, err := s.AppealReviewers(ctx, p, store.Sanction{})
+		if err != nil {
+			return nil, err
 		}
-		if mine {
-			ours(AwaitingAppeal, id, textos.ComunidadDominioEsperaApelaSancion.T, handle, "/moderacion", 0, at)
+		rows, err := s.pool.Query(ctx, awaitingSanctionAppeals, p.ID, before, most)
+		if err != nil {
+			return nil, err
 		}
-		return nil
-	}); err != nil {
-		return nil, err
+		var by *uuid.UUID
+		if _, err := pgx.ForEachRow(rows, []any{&id, &by, &handle, &at}, func() error {
+			mine := slices.Contains(moderators, me)
+			if by != nil && *by == me {
+				mine = !slices.ContainsFunc(moderators, func(id uuid.UUID) bool { return id != me })
+			}
+			if mine {
+				ours(AwaitingAppeal, id, textos.ComunidadDominioEsperaApelaSancion.T, handle, "/moderacion", 0, at)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
 	}
 
-	rows, err = s.pool.Query(ctx, awaitingHeldPosts, p.ID, before, most)
+	if may.Empty.Held {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, awaitingHeldPosts, p.ID, before, most)
 	if err != nil {
 		return nil, err
 	}

@@ -8,7 +8,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 )
 
-// Lo que pide el destino (429) solo alarga la espera, y vale para un reintento.
+// La espera que diga la entrega vale para un reintento; después vuelve la del escalón.
 func TestLaEsperaPedidaPorElDestino(t *testing.T) {
 	w := &deliverWebhookWorker{}
 	job := &river.Job[DeliverWebhookArgs]{JobRow: &rivertype.JobRow{ID: 7, Attempt: 1}}

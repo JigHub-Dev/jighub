@@ -17,7 +17,7 @@ templ NoteSettingsView(vm NoteSettingsVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ textos.RevisionUnionNVAjustesDe.T(ctx, vm.PS.Ref.Project.Name) }</h1>
-					<p>{ textos.RevisionUnionNVTuRol.T(ctx, vm.PS.MyRole.Label()) }</p>
+					<p>{ textos.RevisionUnionNVTuRol.T(ctx, vm.PS.MyRole.LabelIn(ctx)) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.PS)

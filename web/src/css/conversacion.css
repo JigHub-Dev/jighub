@@ -33,18 +33,21 @@
 
 /* ---------- cambio: notas de cada caja ---------- */
 .caja-nota { margin: 0 0 var(--e3); color: var(--texto-3); font-size: var(--t-pequeno) }
-.conversacion { display: grid; gap: var(--e4); min-width: 0 }
+.conversacion { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e4); min-width: 0 }
 .conv-titulo { display: flex; align-items: center; gap: var(--e2); font: 600 var(--t-subtitulo)/1.3 var(--f-titulo); letter-spacing: -.015em }
 .conv-vacia { font-size: var(--t-cuerpo) }
 .desc-editor { margin-top: var(--e4) }
 
 /* ---------- línea de tiempo: hilos como tarjetas, eventos como líneas ---------- */
-.linea-tiempo { display: grid; gap: var(--e3); min-width: 0 }
+.linea-tiempo { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e3); min-width: 0 }
 .hilo { border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); overflow: clip; min-width: 0 }
 .hilo-resuelto { background: var(--sup-panel-2) }
 .hilo .com + .com { border-top: 1px solid var(--borde) }
 .com { padding: var(--e3) var(--e4); scroll-margin-top: var(--e16); min-width: 0 }
 .com:target { background: var(--accion-suave) }
+/* «Cambiar el tope…» desde Inicio baja al formulario del tope y lo marca. */
+#tope { scroll-margin-top: var(--e16) }
+#tope:target { margin-top: var(--e3); outline: 2px solid var(--foco); outline-offset: var(--e1) }
 .com-cab { display: flex; align-items: center; flex-wrap: wrap; gap: var(--e2); font-size: var(--t-pequeno); margin-bottom: var(--e2) }
 .com-cab b { font-weight: 600; font-size: var(--t-cuerpo) }
 .com-cab .avatar { width: 22px; height: 22px; font-size: 9.5px }
@@ -86,7 +89,7 @@ a.ref:hover { text-decoration: underline; text-underline-offset: 3px }
 .ev { display: flex; align-items: flex-start; gap: var(--e2); padding: 0 var(--e2); color: var(--texto-2); font-size: var(--t-pequeno); line-height: 1.5 }
 .ev-i { display: grid; place-items: center; flex: none; width: 22px; height: 22px; color: var(--texto-3) }
 .ev-i .i { width: 15px; height: 15px }
-.ev-t { display: flex; align-items: center; flex-wrap: wrap; gap: 3px var(--e2); padding-top: 2px; min-width: 0 }
+.ev-t { display: flex; align-items: center; flex-wrap: wrap; gap: 3px var(--e2); padding-top: 2px; min-width: 0; overflow-wrap: anywhere }
 .ev-t b { color: var(--texto); font-weight: 600 }
 .ev-t time { color: var(--texto-3) }
 
@@ -127,6 +130,7 @@ span.reac { cursor: default }
 .composer { display: flex; flex-direction: column; gap: var(--e2); padding: var(--e3); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
 .composer-nota { padding: var(--e3) var(--e4); border: 1px dashed var(--borde-fuerte); border-radius: var(--r-panel); font-size: var(--t-cuerpo) }
 .composer-ayuda { margin-left: auto; font-size: var(--t-micro) }
+@media (pointer: coarse) { .composer .composer-ayuda, .cm-form .composer-ayuda { display: none } } /* son atajos de teclado */
 .vista-previa:empty { display: none }
 .vista-previa { padding: var(--e3); border: 1px dashed var(--borde-fuerte); border-radius: var(--r-control); max-width: none }
 .vista-previa.prosa { font-size: var(--t-cuerpo) }
@@ -256,7 +260,8 @@ span.reac { cursor: default }
 
 /* Teléfono: el primer cambio del Tronco tiene que verse sin desplazar; la explicación sobra y los filtros van en dos filas. */
 @media (max-width: 700px) {
-  .pagina-tronco .filtro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; margin-top: var(--e3) }
+  .pagina-tronco .filtro { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; margin-top: var(--e3) }
+  .pagina-tronco .filtro-extra select { padding: 0 var(--e2) }
   .pagina-tronco .filtro-campo { grid-column: 1 / -1; max-width: none }
   .pagina-tronco .filtro-extra select, .pagina-tronco .filtro-extra input { width: 100%; max-width: none }
 }

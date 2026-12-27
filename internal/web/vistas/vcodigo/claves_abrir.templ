@@ -35,6 +35,7 @@ templ ClaveStopView(vm ClaveStopVM) {
 				}
 			}
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Action) }>
+				<button type="submit" disabled hidden></button>
 				for _, f := range vm.Hidden {
 					<input type="hidden" name={ f.Name } value={ f.Value }/>
 				}

@@ -64,23 +64,26 @@ func propTabs(ctx context.Context, vm vbase.PropVM) []ui.TabItem {
 func propsHref(base, q string) string { return base + "?q=" + vbase.Qs(q) }
 
 // propQueryWith devuelve el enlace a la lista después de cambiar algo de la búsqueda de ahora (vuelve a la primera página).
-func propQueryWith(vm vbase.PropListVM, f func(*proposals.Query)) string {
+func propQueryWith(ctx context.Context, vm vbase.PropListVM, f func(*proposals.Query)) string {
 	q := vm.Q
 	q.Page, q.Me = 0, ""
 	q.Labels = append([]string{}, q.Labels...)
 	f(&q)
-	return propsHref(vm.Base, q.String())
+	return propsHref(vm.Base, q.StringIn(ctx))
 }
 
-func propStateHref(vm vbase.PropListVM, state string) string {
-	return propQueryWith(vm, func(q *proposals.Query) { q.State, q.Draft, q.Stale = state, "", false })
+// propOpen es la búsqueda con la que se abre la lista.
+func propOpen(ctx context.Context) string { return proposals.Query{State: proposals.StateOpen}.StringIn(ctx) }
+
+func propStateHref(ctx context.Context, vm vbase.PropListVM, state string) string {
+	return propQueryWith(ctx, vm, func(q *proposals.Query) { q.State, q.Draft, q.Stale = state, "", false })
 }
 
 func propFilterTabs(ctx context.Context, vm vbase.PropListVM) []ui.TabItem {
 	return []ui.TabItem{
-		{Key: "open", Label: textos.RevisionPropuestasAbiertas.T(ctx), Href: propStateHref(vm, proposals.StateOpen), Count: strconv.Itoa(vm.Res.Open)},
-		{Key: "merged", Label: textos.RevisionPropuestasUnidas.T(ctx), Href: propStateHref(vm, proposals.StateMerged), Count: strconv.Itoa(vm.Res.Merged)},
-		{Key: "closed", Label: textos.RevisionPropuestasCerradasPestana.T(ctx), Href: propStateHref(vm, proposals.StateClosed), Count: strconv.Itoa(vm.Res.Closed)},
+		{Key: "open", Label: textos.RevisionPropuestasAbiertas.T(ctx), Href: propStateHref(ctx, vm, proposals.StateOpen), Count: strconv.Itoa(vm.Res.Open)},
+		{Key: "merged", Label: textos.RevisionPropuestasUnidas.T(ctx), Href: propStateHref(ctx, vm, proposals.StateMerged), Count: strconv.Itoa(vm.Res.Merged)},
+		{Key: "closed", Label: textos.RevisionPropuestasCerradasPestana.T(ctx), Href: propStateHref(ctx, vm, proposals.StateClosed), Count: strconv.Itoa(vm.Res.Closed)},
 	}
 }
 
@@ -213,7 +216,10 @@ templ PropListView(vm vbase.PropListVM) {
 					}
 				</div>
 			}
-			if vm.CanSet {
+			if vm.CanSet && vm.SettingsUnread {
+				<p class="aviso-bloque" role="alert">{ textos.ErroresHAjustesPropuesta.T(ctx) }</p>
+			}
+			if vm.CanSet && !vm.SettingsUnread {
 				<section class="caja prop-ajustes" aria-labelledby="unir-t">
 					<header class="caja-cab"><h2 id="unir-t">{ textos.RevisionPropuestasAntesDeUnir.T(ctx) }</h2></header>
 					<div class="caja-cuerpo">
@@ -330,7 +336,7 @@ templ PropListView(vm vbase.PropListVM) {
 }
 
 templ propClearAction(vm vbase.PropListVM) {
-	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionPropuestasQuitarFiltros.T(ctx), Href: propsHref(vm.Base, "is:abierta"), Icon: "x"})
+	@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionPropuestasQuitarFiltros.T(ctx), Href: propsHref(vm.Base, propOpen(ctx)), Icon: "x"})
 }
 
 templ propPager(vm vbase.PropListVM) {
@@ -363,7 +369,7 @@ templ propFilter(vm vbase.PropListVM) {
 					<p class="iss-menu-t">{ textos.RevisionPropuestasVistas.T(ctx) }</p>
 					<ul role="list">
 						for _, v := range propViews(ctx, vm) {
-							<li><a href={ templ.SafeURL(propsHref(vm.Base, v.Q)) } aria-current={ vbase.BoolStr(propViewCurrent(vm, v)) }>@ui.Icon(v.Icon)<span>{ v.Label }</span></a></li>
+							<li><a href={ templ.SafeURL(propsHref(vm.Base, proposals.ParseQuery(v.Q).StringIn(ctx))) } aria-current={ vbase.BoolStr(propViewCurrent(vm, v)) }>@ui.Icon(v.Icon)<span>{ v.Label }</span></a></li>
 						}
 					</ul>
 				</div>
@@ -374,33 +380,33 @@ templ propFilter(vm vbase.PropListVM) {
 							<li class="mut">{ textos.RevisionPropuestasSinEtiquetas.T(ctx) }</li>
 						}
 						for _, l := range vm.Labels {
-							<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Labels = append(q.Labels, l.Name) })) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
+							<li><a href={ templ.SafeURL(propQueryWith(ctx, vm, func(q *proposals.Query) { q.Labels = append(q.Labels, l.Name) })) }>@ui.LabelChip(vbase.LabelProps(l))</a></li>
 						}
 					</ul>
 				</div>
 				<div>
 					<p class="iss-menu-t">{ textos.RevisionPropuestasRevision.T(ctx) }</p>
 					<ul role="list">
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Draft = proposals.StateOpen, "lista" })) }>{ textos.RevisionPropuestasListasParaUnir.T(ctx) }</a></li>
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Review = "comentada" })) }>{ textos.RevisionPropuestasConComentarios.T(ctx) }</a></li>
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Review = proposals.StateOpen, "cambios-pedidos" })) }>{ textos.RevisionPropuestasConCambiosPedidos.T(ctx) }</a></li>
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.State, q.Review = proposals.StateOpen, "aprobada" })) }>{ textos.RevisionPropuestasConVistoBueno.T(ctx) }</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(ctx, vm, func(q *proposals.Query) { q.State, q.Draft = proposals.StateOpen, "lista" })) }>{ textos.RevisionPropuestasListasParaUnir.T(ctx) }</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(ctx, vm, func(q *proposals.Query) { q.Review = "comentada" })) }>{ textos.RevisionPropuestasConComentarios.T(ctx) }</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(ctx, vm, func(q *proposals.Query) { q.State, q.Review = proposals.StateOpen, "cambios-pedidos" })) }>{ textos.RevisionPropuestasConCambiosPedidos.T(ctx) }</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(ctx, vm, func(q *proposals.Query) { q.State, q.Review = proposals.StateOpen, "aprobada" })) }>{ textos.RevisionPropuestasConVistoBueno.T(ctx) }</a></li>
 					</ul>
 				</div>
 				<div>
 					<p class="iss-menu-t">{ textos.ComunAutor.T(ctx) }</p>
 					<ul role="list">
 						if vm.LoggedIn {
-							<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Author = "yo" })) }>{ textos.RevisionPropuestasMias.T(ctx) }</a></li>
+							<li><a href={ templ.SafeURL(propQueryWith(ctx, vm, func(q *proposals.Query) { q.Author = "yo" })) }>{ textos.RevisionPropuestasMias.T(ctx) }</a></li>
 						}
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.AuthorKind = "agent" })) }>{ textos.RevisionPropuestasDeAgentes.T(ctx) }</a></li>
-						<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.AuthorKind = "user" })) }>{ textos.RevisionPropuestasDePersonas.T(ctx) }</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(ctx, vm, func(q *proposals.Query) { q.AuthorKind = "agent" })) }>{ textos.RevisionPropuestasDeAgentes.T(ctx) }</a></li>
+						<li><a href={ templ.SafeURL(propQueryWith(ctx, vm, func(q *proposals.Query) { q.AuthorKind = "user" })) }>{ textos.RevisionPropuestasDePersonas.T(ctx) }</a></li>
 					</ul>
 				</div>
 			</div>
 		</details>
-		if vm.QText != "is:abierta" {
-			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Href: propsHref(vm.Base, "is:abierta"), Icon: "x"})
+		if vm.QText != propOpen(ctx) {
+			@ui.LinkButton(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Href: propsHref(vm.Base, propOpen(ctx)), Icon: "x"})
 		}
 	</form>
 }
@@ -411,7 +417,7 @@ templ propSortMenu(vm vbase.PropListVM) {
 		<div class="iss-menu-panel iss-menu-chico">
 			<ul role="list">
 				for _, o := range []string{proposals.SortRecent, proposals.SortOldest, proposals.SortComments, proposals.SortActivity} {
-					<li><a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Sort = o })) } aria-current={ vbase.BoolStr(vm.Q.Sort == o) }>{ propSortLabel(ctx, o) }</a></li>
+					<li><a href={ templ.SafeURL(propQueryWith(ctx, vm, func(q *proposals.Query) { q.Sort = o })) } aria-current={ vbase.BoolStr(vm.Q.Sort == o) }>{ propSortLabel(ctx, o) }</a></li>
 				}
 			</ul>
 		</div>
@@ -469,7 +475,7 @@ templ propRowView(vm vbase.PropListVM, row vbase.PropRow) {
 					if row.P.Author.Kind == "agent" {
 						@ui.Cuenta(row.P.Author.Handle, true)
 					} else {
-						<a href={ templ.SafeURL(propQueryWith(vm, func(q *proposals.Query) { q.Author = row.P.Author.Handle })) }>{ row.P.Author.Handle }</a>
+						<a href={ templ.SafeURL(propQueryWith(ctx, vm, func(q *proposals.Query) { q.Author = row.P.Author.Handle })) }>{ row.P.Author.Handle }</a>
 					}
 				</span>
 				@ui.TimeEl(row.P.UpdatedAt)
@@ -576,6 +582,9 @@ templ PropFormView(vm vbase.PropFormVM) {
 			if vm.Alert != "" {
 				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
 			}
+			if vm.Already > 0 {
+				<p class="prop-alerta" role="status">@ui.Icon("triangle-alert")<span>{ textos.RevisionPropuestasYaTienes.T(ctx, vm.Already) } <a href={ templ.SafeURL(vm.Base + "/" + strconv.Itoa(vm.Already) + "/actualizar") }>{ textos.RevisionPropuestasSubirUnaVersion.T(ctx) }</a></span></p>
+			}
 			<form class="prop-form form-com" method="post" action={ templ.SafeURL(propFormAction(vm)) }>
 				if vm.HasTemplateChoice() {
 					// Intro envía con el primer botón del formulario: que sea proponer y no el de cambiar de plantilla.
@@ -666,7 +675,7 @@ templ PropFormView(vm vbase.PropFormVM) {
 							{ textos.RevisionPropuestasProponerElCambio.T(ctx) }
 						}
 					</button>
-					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Base) }>{ textos.ComunCancelar.T(ctx) }</a>
+					<a class="btn btn-fantasma" href={ templ.SafeURL(propCancelHref(vm)) }>{ textos.ComunCancelar.T(ctx) }</a>
 				</div>
 			</form>
 			if vm.NoSpace && len(vm.Forks) == 0 {
@@ -1212,6 +1221,7 @@ templ PropMergeBox(vm vbase.PropVM) {
 					}
 			}
 			@propBackports(vm)
+			@propOnTop(vm)
 		</div>
 	</section>
 }
@@ -1271,6 +1281,10 @@ templ propFalta(t proposals.ToMerge) {
 				</li>
 			}
 		</ul>
+		if t.NewVersionCommand != "" {
+			<p class="mut">{ textos.RevisionPropuestasOtraVersionTerminal.T(ctx) } <code class="mono">{ t.NewVersionCommand }</code></p>
+			@vbase.CopiarOrden(t.NewVersionCommand)
+		}
 	}
 }
 
@@ -1351,7 +1365,7 @@ templ propVersionsView(vm vbase.PropVM) {
 							{ textos.RevisionPropuestasSobre.T(ctx) } <span class="mono">{ vbase.Txs(vm.Revs[i].BaseTx) }</span> · { propFiles(ctx, vm.Revs[i].Files) }
 							<span class="prop-mas">+{ idioma.Numero(ctx, vm.Revs[i].Added) }</span> <span class="prop-menos">−{ idioma.Numero(ctx, vm.Revs[i].Removed) }</span>
 							if vm.Revs[i].Note != "" {
-								· { vm.Revs[i].Note }
+								· { proposals.NoteIn(ctx, vm.Revs[i].Note) }
 							}
 						</p>
 					</li>
@@ -1387,4 +1401,12 @@ func pideEnLaMarca(quien []string) string {
 		return ""
 	}
 	return "#" + strings.Join(quien, ",")
+}
+
+// propCancelHref: al subir una versión se cancela hacia la propuesta, no hacia la lista.
+func propCancelHref(vm vbase.PropFormVM) string {
+	if vm.Update != nil {
+		return vm.Base + "/" + strconv.Itoa(vm.Update.Number)
+	}
+	return vm.Base
 }

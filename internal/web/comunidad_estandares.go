@@ -2,11 +2,13 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/url"
 	"strconv"
 	"time"
 
 	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/nombres"
 	"jighub/internal/store"
@@ -30,10 +32,10 @@ type rootInfo struct {
 
 func (s *Server) rootInfoOf(ctx context.Context, p store.Project) (rootInfo, error) {
 	// Lo calculado con el índice de rutas a medias no sobrevive a que avance.
-	ix, _ := s.q.GetIndexState(ctx, p.ID)
+	ix, _ := s.indexState(ctx, p.ID)
 	// Por jigKey, como lo demás que sale de lo leído de jig: cambia al desligar.
 	return memo(s.cache, "croot:"+s.llave(ctx, p)+":"+strconv.FormatInt(ix.TouchTip, 10), time.Minute, func() (rootInfo, error) {
-		root, err := s.com.RootFiles(ctx, p.ID)
+		root, err := s.com.RootFiles(db.Sola(ctx), p.ID) // memo tiene un candado: fuera de todo lote
 		return rootInfo{Root: root, Files: community.FindCommunityFiles(root)}, err
 	})
 }
@@ -52,13 +54,19 @@ func (s *Server) profileSource(ctx context.Context, ref vbase.ProjectRef, u *sto
 
 // communitySetOf decide de dónde sale cada archivo de comunidad de ref para quien mira (u nil: una visita sin cuenta).
 func (s *Server) communitySetOf(ctx context.Context, ref vbase.ProjectRef, u *store.User) vbase.CommunitySet {
-	own, _ := s.rootInfoOf(ctx, ref.Project)
-	set := vbase.CommunitySet{Root: own.Root}
+	own, err := s.rootInfoOf(ctx, ref.Project)
+	set := vbase.CommunitySet{Root: own.Root, Unread: err != nil}
+	if err != nil {
+		slog.WarnContext(ctx, "comunidad: no se pudo leer la raíz", "proyecto", ref.Project.ID, "error", err)
+	}
 	var profile []community.FoundFile
 	if pr, ok := s.profileSource(ctx, ref, u); ok {
 		set.Profile = &pr
 		if info, err := s.rootInfoOf(ctx, pr.Project); err == nil {
 			profile, set.ProfileRoot = info.Files, info.Root
+		} else {
+			slog.WarnContext(ctx, "comunidad: no se pudo leer la raíz del perfil", "proyecto", pr.Project.ID, "error", err)
+			set.Unread = true
 		}
 	}
 	set.Files = community.ResolveFiles(own.Files, profile)

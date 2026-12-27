@@ -1,9 +1,12 @@
 package vcuentas
 
 import (
+	"context"
+
 	"github.com/google/uuid"
 	"jighub/internal/oauthsrv"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"strings"
 	"time"
@@ -68,6 +71,7 @@ type OAuthGrantRow struct {
 	LastUsed time.Time
 	Dynamic  bool
 	Third    bool // de terceros: ni de quien administra la instalación ni registrada sola
+	Expired  bool // dejó de usarse: ya no puede actuar
 }
 
 // OAuthScopeOpt es un permiso que la aplicación puede pedir.
@@ -83,6 +87,14 @@ type OAuthAppForm struct {
 	Name, Description, Homepage, Redirects string
 	Confidential                           bool
 	Scopes                                 map[string]bool
+}
+
+// quienPierdeAcceso es la parte de la pregunta de borrar que dice a cuántas personas afecta; users < 0, que no se sabe.
+func quienPierdeAcceso(ctx context.Context, users int32) string {
+	if users < 0 {
+		return textos.ErrPPerderanSin.T(ctx)
+	}
+	return textos.CuentasOauthPerderanAcceso.T(ctx, int(users))
 }
 
 // OAuthAppRow es una aplicación de la lista.

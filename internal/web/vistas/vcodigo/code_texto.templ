@@ -80,7 +80,7 @@ templ textHit(vm TextHistoryVM, row TextHitRow) {
 					@ui.Agent(row.Record.Agent)
 					@ui.TimeEl(row.Record.Time())
 					if row.Record.Task != "" {
-						<span>{ textos.CodigoVerTarea.T(ctx, row.Record.Task) }</span>
+						<span>{ textos.CodigoVerTarea.T(ctx, textos.TareaGuardada(ctx, row.Record.Task)) }</span>
 					}
 				</p>
 			</div>
@@ -96,7 +96,7 @@ templ textHit(vm TextHistoryVM, row TextHitRow) {
 				if f.OldPath != "" {
 					<span>{ textos.CodigoVerRenombradoDesde.T(ctx) } <code>{ f.OldPath }</code></span>
 				}
-				<span>+{ textos.CodigoVerVeces.T(ctx, f.Added) } −{ textos.CodigoVerVeces.T(ctx, f.Removed) }</span>
+				<span>{ textos.CodigoVerPuestoQuitado.T(ctx, textos.CodigoVerVeces.T(ctx, f.Added), textos.CodigoVerVeces.T(ctx, f.Removed)) }</span>
 			</p>
 			<div class="hlin-diff" tabindex="0" role="region" aria-label={ textos.CodigoVerLineasConTexto.T(ctx, f.Path, vbase.At(row.Record.Tx)) }>
 				for _, l := range f.Lines {

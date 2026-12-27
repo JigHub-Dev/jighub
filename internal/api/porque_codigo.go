@@ -4,6 +4,7 @@ package api
 // Permisos: los de leer un archivo.
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -13,9 +14,11 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/fuentes"
+	"jighub/internal/idioma"
 	"jighub/internal/intentos"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
+	"jighub/internal/store"
 )
 
 type codeWhySourceJSON struct {
@@ -28,7 +31,7 @@ type codeWhySourceJSON struct {
 	Date     time.Time `json:"date,omitzero"`
 	FromLine int       `json:"from_line,omitempty"` // líneas del archivo que explica
 	ToLine   int       `json:"to_line,omitempty"`
-	URL      string    `json:"url"` // del sitio, sin el host
+	URL      string    `json:"url"` // entera, para dársela a una persona o a «jh leer»
 }
 
 type codeWhyJSON struct {
@@ -64,7 +67,23 @@ func init() {
 
 func (a *API) whyService() *fuentes.Service {
 	return &fuentes.Service{Q: a.d.Q, DB: a.t.SearchDB, JD: a.t.JD, Symbols: a.symbolService(),
-		Attempts: intentos.Fuente{Q: a.d.Q, Authz: a.d.Authz, JD: a.t.JD}}
+		Attempts: intentos.Fuente{Q: a.d.Q, Authz: a.d.Authz, JD: a.t.JD},
+		Seguir:   a.Writers(readMemory)}
+}
+
+// Writers es el fuentes.Service.Seguir de la API y de la web: lo movido y lo devuelto pasa a quien lo escribió. held es la
+// memoria que la petición ya apartó.
+func (a *API) Writers(held int64) func(context.Context, store.Project, jigd.BlameResult, []uint64) []uint64 {
+	return func(ctx context.Context, p store.Project, br jigd.BlameResult, lines []uint64) []uint64 {
+		res, err := a.follow(ctx, p, br, lines, held)
+		if err != nil || len(res.LineTx) != len(lines) {
+			if err != nil {
+				slog.WarnContext(ctx, "api: no se pudo seguir quién escribió las líneas", "proyecto", p.Slug, "error", err)
+			}
+			return lines
+		}
+		return res.LineTx
+	}
 }
 
 func (a *API) why(w http.ResponseWriter, r *http.Request, c caller) {
@@ -115,7 +134,7 @@ func (a *API) why(w http.ResponseWriter, r *http.Request, c caller) {
 	if trunk == "principal" {
 		trunk = ""
 	}
-	ctx := rls.WithOrg(r.Context(), p.OrgID)
+	ctx := rls.WithOrg(idioma.Con(r.Context(), string(idioma.ES)), p.OrgID) // los motivos de lo intentado, en español como el resto
 	res, err := a.whyService().Porque(ctx, fuentes.Peticion{Project: p, Org: org.Slug, Slug: p.Slug, Viewer: c.actor,
 		Path: path, From: from, To: to, Symbol: symbol, Trunk: trunk, Tx: tx})
 	var refused *jigd.Error
@@ -139,6 +158,9 @@ func (a *API) why(w http.ResponseWriter, r *http.Request, c caller) {
 	out := codeWhyJSON{Path: o.Path, FromLine: o.From, ToLine: o.To, Symbol: o.Symbol, At: "@" + strconv.FormatUint(o.Tx, 10),
 		Sources: make([]codeWhySourceJSON, 0, len(res.Fuentes)), Partial: append([]string{}, res.Parcial...), UntrustedText: codeWhyUntrusted}
 	for _, f := range res.Fuentes {
+		if strings.HasPrefix(f.URL, "/") {
+			f.URL = a.webURL(f.URL)
+		}
 		out.Sources = append(out.Sources, codeWhySourceJSON{Kind: string(f.Clase), Relation: f.Relacion.String(), Ref: f.Ref, Title: f.Titulo,
 			Text: f.Texto, Author: f.Autor, Date: f.Fecha, FromLine: f.From, ToLine: f.To, URL: f.URL})
 	}

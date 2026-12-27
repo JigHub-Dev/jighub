@@ -5,7 +5,6 @@ package api
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,22 +29,20 @@ var propCheckWords = map[proposals.ListMark]string{
 }
 
 // propMarks pone en las vistas de una lista, todas de p, cómo va cada propuesta abierta. Lo que quien llama no ve no entra en
-// views. Si las marcas no se pueden leer, la lista sale sin ellas.
+// views. Si las marcas no se pueden leer, cada propuesta lo dice en incomplete.
 func (a *API) propMarks(ctx context.Context, p store.Project, items []proposals.Proposal, views map[uuid.UUID]*propJSON) {
 	if len(items) == 0 {
 		return
 	}
+	var missing []string
 	review, err := a.prop.Props.ReviewMarks(ctx, p, items)
-	if err != nil {
-		slog.Warn("API: marcas de revisión de una lista", "proyecto", p.Slug, "error", err)
-	}
+	falta(ctx, &missing, "la revisión", err)
 	checks, err := a.prop.Props.ListMarks(ctx, p, items)
-	if err != nil {
-		slog.Warn("API: comprobaciones de una lista", "proyecto", p.Slug, "error", err)
-	}
+	falta(ctx, &missing, "las comprobaciones", err)
 	for _, it := range items {
 		if v := views[it.ID]; v != nil {
 			v.Review, v.Check = propReviewWords[review[it.ID]], propCheckWords[checks[it.ID]]
+			v.Incomplete = append(v.Incomplete, missing...)
 		}
 	}
 }
@@ -64,17 +61,16 @@ type propVersionJSON struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// propVersions son las versiones subidas, de la más vieja a la actual; nil si no se pueden leer (el campo no va).
-func (a *API) propVersions(ctx context.Context, pr proposals.Proposal) []propVersionJSON {
+// propVersions son las versiones subidas, de la más vieja a la actual.
+func (a *API) propVersions(ctx context.Context, pr proposals.Proposal) ([]propVersionJSON, error) {
 	list, err := a.prop.Props.Revisions(ctx, pr)
 	if err != nil {
-		slog.Warn("API: versiones de una propuesta", "propuesta", pr.Number, "error", err)
-		return nil
+		return nil, err
 	}
 	list = list[max(len(list)-maxPropVersions, 0):]
 	out := make([]propVersionJSON, 0, len(list))
 	for _, v := range list {
 		out = append(out, propVersionJSON{Version: v.Rev, BaseTx: v.BaseTx, By: v.By, Note: v.Note, Files: v.Files, Added: v.Added, Removed: v.Removed, CreatedAt: v.At})
 	}
-	return out
+	return out, nil
 }

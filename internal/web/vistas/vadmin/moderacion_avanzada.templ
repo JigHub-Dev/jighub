@@ -128,7 +128,7 @@ templ durationSelect(name, id string, durations []community.LimitDuration) {
 		<span class="campo-etiqueta">{ textos.OrgDLimitDuration.T(ctx) }</span>
 		<select class="entrada" id={ id } name={ name }>
 			for _, d := range durations {
-				<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.Label }</option>
+				<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.LabelIn(ctx) }</option>
 			}
 		</select>
 	</label>
@@ -184,6 +184,7 @@ templ appealItem(ap vbase.AppealRowVM, action string) {
 		if ap.State == "abierta" {
 			if ap.CanResolve {
 				<form class="reporte-resolver" method="post" action={ templ.SafeURL(action) }>
+					<button type="submit" disabled hidden></button>
 					<label class="campo">
 						<span class="campo-etiqueta">{ textos.OrgDDecision.T(ctx) }</span>
 						<select class="entrada" name="decision">
@@ -214,8 +215,8 @@ templ sanctionsPanel(a *vbase.AdvVM) {
 		<ol class="escala" aria-label={ textos.OrgDSanctionScale.T(ctx) }>
 			for _, st := range a.Steps {
 				<li class={ "escala-paso", templ.KV("escala-apagado", !a.Conduct.Has(st.Key)) }>
-					<b>{ st.Label }</b>
-					<span>{ st.Help }</span>
+					<b>{ st.LabelIn(ctx) }</b>
+					<span>{ st.HelpIn(ctx) }</span>
 					if !a.Conduct.Has(st.Key) {
 						<small>{ textos.OrgDStepUnused.T(ctx) }</small>
 					}
@@ -230,7 +231,7 @@ templ sanctionsPanel(a *vbase.AdvVM) {
 					for _, st := range a.Steps {
 						<label class="opcion">
 							<input type="checkbox" name="paso" value={ st.Key } checked?={ a.Conduct.Has(st.Key) }/>
-							<span>{ st.Label }<small>{ st.Help }</small></span>
+							<span>{ st.LabelIn(ctx) }<small>{ st.HelpIn(ctx) }</small></span>
 						</label>
 					}
 				</fieldset>
@@ -306,7 +307,7 @@ templ switchPanel(a *vbase.AdvVM) {
 							}
 						</div>
 						<small class="datos-linea">
-							<span>{ textos.OrgDProposalsAre.T(ctx, whoText(a.Policy.ProposalsWho)) }</span>
+							<span>{ textos.OrgDProposalsAre.T(ctx, whoText(ctx, a.Policy.ProposalsWho)) }</span>
 							if a.Policy.RequiresAcceptedIssue {
 								<span>{ textos.OrgDWithAcceptedIssue.T(ctx) }</span>
 							}
@@ -340,7 +341,7 @@ templ switchPanel(a *vbase.AdvVM) {
 					for _, o := range a.WhoOptions {
 						<label class="opcion">
 							<input type="radio" name="quien" value={ o.Key } checked?={ o.Key == a.Policy.ProposalsWho }/>
-							<span>{ o.Label }<small>{ o.Help }</small></span>
+							<span>{ o.LabelIn(ctx) }<small>{ o.HelpIn(ctx) }</small></span>
 						</label>
 					}
 				</fieldset>
@@ -374,7 +375,14 @@ func switchSummary(ctx context.Context, p community.Policy) string {
 	return textos.OrgDAdjustedPolicy.T(ctx)
 }
 
-func whoText(k string) string { return community.WhoLabel(k) }
+func whoText(ctx context.Context, k string) string {
+	for _, o := range community.WhoOptions {
+		if o.Key == k {
+			return o.LabelIn(ctx)
+		}
+	}
+	return k
+}
 
 func onOff(ctx context.Context, b bool) string {
 	if b {
@@ -397,7 +405,7 @@ templ limitPanel(a *vbase.AdvVM) {
 						<div>
 							<div class="reporte-cab">
 								@ui.PillIcon("aviso", "clock", textos.OrgDSanctionActive.T(ctx))
-								<b>{ a.Limit.Label }</b>
+								<b>{ community.LimitKindLabelIn(ctx, a.Limit.Kind) }</b>
 							</div>
 							<small class="datos-linea">
 								<span>{ textos.OrgDUntilWord.T(ctx) } @ui.TimeEl(a.Limit.Until)</span>
@@ -430,12 +438,13 @@ templ limitPanel(a *vbase.AdvVM) {
 				}
 			</summary>
 			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/limite") }>
+				<button type="submit" disabled hidden></button>
 				<fieldset class="opciones">
 					<legend>{ textos.OrgDWhoItApplies.T(ctx) }</legend>
 					for i, k := range a.LimitKinds {
 						<label class="opcion">
 							<input type="radio" name="tipo" value={ k.Key } checked?={ i == 0 }/>
-							<span>{ k.Label }<small>{ k.Help }</small></span>
+							<span>{ k.LabelIn(ctx) }<small>{ k.HelpIn(ctx) }</small></span>
 						</label>
 					}
 				</fieldset>
@@ -444,7 +453,7 @@ templ limitPanel(a *vbase.AdvVM) {
 						<span class="campo-etiqueta">{ textos.OrgDDuring.T(ctx) }</span>
 						<select class="entrada" name="plazo">
 							for _, d := range a.LimitDurations {
-								<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.Label }</option>
+								<option value={ d.Key } selected?={ d.Key == "7d" }>{ d.LabelIn(ctx) }</option>
 							}
 						</select>
 					</label>
@@ -470,7 +479,7 @@ templ limitPanel(a *vbase.AdvVM) {
 						<li class="fila">
 							<div class="fila-id">
 								<div>
-									<b>{ h.Label }</b>
+									<b>{ community.LimitKindLabelIn(ctx, h.Kind) }</b>
 									<small class="datos-linea">
 										<span>{ textos.OrgDSince.T(ctx) }@ui.TimeEl(h.At)</span>
 										if h.Lifted != "" {
@@ -500,6 +509,7 @@ templ bulkPanel(a *vbase.AdvVM) {
 		<details class="editor">
 			<summary class="btn btn-fantasma btn-pequeno">{ textos.OrgDFloodSummary.T(ctx) }</summary>
 			<form class="mod-form" method="post" action={ templ.SafeURL(a.Action + "/en-bloque") }>
+				<button type="submit" disabled hidden></button>
 				<div class="en-linea">
 					<label class="campo">
 						<span class="campo-etiqueta">{ textos.ComunCuenta.T(ctx) }</span>

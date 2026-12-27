@@ -47,7 +47,7 @@ func (p *peticion) revisarEnlaces() error {
 				pista = " (¿" + linea(b.Suggestion) + "?)"
 			}
 			if b.Section {
-				pista = " (el archivo está; no tiene esa sección)"
+				pista = p.tr(" (el archivo está; no tiene esa sección)")
 			}
 			p.di("  %s:%d: %s%s", linea(b.Path), b.Line, linea(b.Target), pista)
 		}

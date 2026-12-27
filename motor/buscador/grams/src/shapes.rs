@@ -5,7 +5,8 @@
 //! of eight symbols, and a document has as grams the windows of `WIDTH` symbols that include a digit:
 //! without one they would be as many as the words, and say as little. Lines are padded, so that what
 //! is at an end of one has windows too. Long runs of digits, of hexadecimal digits, of letters and
-//! digits and of capitals are grams of their own: hashes, keys, identifiers and names of constants.
+//! digits and of capitals are grams of their own: hashes, keys, identifiers and names of constants. So
+//! are runs of vowels, the one class of letters small enough to be asked for on its own.
 
 use std::sync::LazyLock;
 
@@ -41,11 +42,14 @@ const DIGITS: u8 = 1;
 const HEX: u8 = 2;
 const ALNUM: u8 = 4;
 const CAPITALS: u8 = 8;
-const RUNS: [(u8, &[u32]); 4] = [
+/// Of the folded text, unlike the others: see `vowel_runs`.
+const VOWELS: u8 = 16;
+const RUNS: [(u8, &[u32]); 5] = [
     (DIGITS, &[10, 12, 16]),
     (HEX, &[12, 16, 24, 32, 40, 64]),
     (ALNUM, &[20, 24, 32, 40, 64]),
     (CAPITALS, &[8, 10, 12, 16]),
+    (VOWELS, &[4, 5, 6]),
 ];
 
 fn run_gram(kind: u8, length: u32) -> Gram {
@@ -60,6 +64,10 @@ const ASCII: [(u8, u8); 128] = {
         let c = b as u8;
         table[b] = match c {
             b'0'..=b'9' => (DIGIT, DIGITS | HEX | ALNUM),
+            b'a' | b'e' => (LOWER, HEX | ALNUM | VOWELS),
+            b'i' | b'o' | b'u' => (LOWER, ALNUM | VOWELS),
+            b'A' | b'E' => (UPPER, HEX | ALNUM | CAPITALS | VOWELS),
+            b'I' | b'O' | b'U' => (UPPER, ALNUM | CAPITALS | VOWELS),
             b'a'..=b'f' => (LOWER, HEX | ALNUM),
             b'g'..=b'z' => (LOWER, ALNUM),
             b'A'..=b'F' => (UPPER, HEX | ALNUM | CAPITALS),
@@ -145,11 +153,12 @@ fn part_runs(mut part: &[u8], emit: &mut impl FnMut(Gram)) {
     if part.len() < SHORTEST || !may_have_run(part) {
         return;
     }
-    let (mut lengths, mut longest) = ([0u32; RUNS.len()], [0u32; RUNS.len()]);
+    const KINDS: usize = RUNS.len() - 1;
+    let (mut lengths, mut longest) = ([0u32; KINDS], [0u32; KINDS]);
     while !part.is_empty() {
         let (_, kinds, len) = first(part);
         part = &part[len..];
-        for i in 0..RUNS.len() {
+        for i in 0..KINDS {
             lengths[i] = (lengths[i] + 1) * u32::from(kinds & RUNS[i].0 != 0);
             longest[i] = longest[i].max(lengths[i]);
         }
@@ -157,6 +166,21 @@ fn part_runs(mut part: &[u8], emit: &mut impl FnMut(Gram)) {
     for ((kind, levels), longest) in RUNS.into_iter().zip(longest) {
         levels.iter().filter(|&&l| l <= longest).for_each(|&l| emit(run_gram(kind, l)));
     }
+}
+
+fn is_vowel(b: u8) -> bool {
+    b < 0x80 && ASCII[usize::from(b)].1 & VOWELS != 0
+}
+
+/// Adds the runs of vowels of a folded text to `out`. Most texts have not even three in a row, and
+/// their trigrams tell.
+pub(crate) fn vowel_runs(folded: &[u8], trigrams: &[Gram], out: &mut Vec<Gram>) {
+    if !trigrams.iter().any(|gram| gram.to_be_bytes()[1..].iter().all(|&b| is_vowel(b))) {
+        return;
+    }
+    let longest = folded.split(|&b| !is_vowel(b)).map(<[u8]>::len).max().unwrap_or(0);
+    let (kind, levels) = RUNS[RUNS.len() - 1];
+    out.extend(levels.iter().filter(|&&l| l as usize <= longest).map(|&l| run_gram(kind, l)));
 }
 
 /// Whether a digit of any script may start with this byte. Accented letters, most punctuation and
@@ -337,7 +361,7 @@ fn position(class: &Class) -> Option<Position> {
         // A byte above ASCII is part of a character.
         Class::Bytes(class) => ascii_class(class)?,
     };
-    let mut out = Position { symbols: 0, kinds: DIGITS | HEX | ALNUM | CAPITALS, word: true };
+    let mut out = Position { symbols: 0, kinds: DIGITS | HEX | ALNUM | CAPITALS | VOWELS, word: true };
     let mut foreign = Vec::new();
     for range in unicode.ranges() {
         // A match stays within a line, but nothing is required across a `\n`.
@@ -631,6 +655,19 @@ mod tests {
         for c in DECIMAL.ranges().iter().flat_map(|r| r.start()..=r.end()) {
             assert!(may_be_digit(c.encode_utf8(&mut [0; 4]).as_bytes()[0]), "{c:?}");
         }
+    }
+
+    #[test]
+    fn vowels_are_found_in_any_case() {
+        let runs = |text: &str| {
+            let (mut grams, mut scratch) = (Vec::new(), crate::Scratch::default());
+            crate::doc_grams(text.as_bytes(), &mut scratch, &mut grams);
+            grams.retain(|g| *g & !0xFF == RUN | Gram::from(VOWELS) << 8);
+            grams
+        };
+        assert_eq!(runs("a queue of obvious ideas"), [run_gram(VOWELS, 4)]);
+        assert_eq!(runs("xaEiOua"), [4, 5, 6].map(|l| run_gram(VOWELS, l)));
+        assert!(runs("aei\noua ae iou").is_empty());
     }
 
     #[test]

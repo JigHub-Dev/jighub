@@ -20,6 +20,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/claves"
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/deployments"
 	"jighub/internal/enclaro"
 	"jighub/internal/idioma"
@@ -213,20 +214,46 @@ func (s Sources) Load(ctx context.Context, actor authz.Actor, p store.Project, c
 		return View{}
 	}
 	g := &gather{Sources: s, ctx: ctx, actor: actor, p: p, cp: cp, base: base, now: time.Now(), folders: folders}
-	g.verification()
-	g.folderSigns()
-	g.queue()
-	g.approvals()
-	g.questions()
-	g.deployments()
-	g.tasks()
-	g.limits()
-	g.budgets()
-	g.cuts()
-	g.alerts()
-	g.said()
+	g.all((*gather).verification, (*gather).folderSigns, (*gather).queue, (*gather).approvals, (*gather).questions,
+		(*gather).deployments, (*gather).tasks, (*gather).limits, (*gather).budgets, (*gather).cuts, (*gather).alerts, (*gather).said)
 	g.sort()
 	return g.view
+}
+
+// all corre las fuentes juntando lo que leen de la base (db.Juntas). Cada una apunta en su propia vista y después se suman en
+// el orden de la lista, así el resultado no depende de cuál acabe antes.
+func (g *gather) all(sources ...func(*gather)) {
+	parts := make([]gather, len(sources))
+	reads := make([]func(context.Context) error, len(sources))
+	for i, source := range sources {
+		reads[i] = func(ctx context.Context) error {
+			parts[i] = *g
+			parts[i].ctx = ctx
+			source(&parts[i])
+			return nil
+		}
+	}
+	_ = db.Juntas(g.ctx, reads...)
+	for _, part := range parts {
+		g.view.add(part.view)
+	}
+}
+
+// add suma a v lo que trae otra vista a medias.
+func (v *View) add(o View) {
+	v.Waiting = append(v.Waiting, o.Waiting...)
+	v.Stuck = append(v.Stuck, o.Stuck...)
+	v.Said = append(v.Said, o.Said...)
+	for _, what := range o.Missing {
+		if !slices.Contains(v.Missing, what) {
+			v.Missing = append(v.Missing, what)
+		}
+	}
+	v.Verify, v.Queue = cmp.Or(v.Verify, o.Verify), cmp.Or(v.Queue, o.Queue)
+	v.VerifyFailed, v.QueueFailed = v.VerifyFailed || o.VerifyFailed, v.QueueFailed || o.QueueFailed
+	if o.Signs != nil {
+		v.Signs = o.Signs
+	}
 }
 
 // missing anota una fuente que falló. Lo que este jig no sabe hacer, o no entrega, no es un fallo.
@@ -271,7 +298,7 @@ func (g *gather) verification() {
 	g.view.Verify = &v
 	href := g.base + "/verificacion"
 	if in := v.Incident; in != nil {
-		i := Item{Kind: Red, ID: strconv.FormatInt(in.ID, 10), Title: cmp.Or(in.Summary, in.Reason, textos.EnjambreAccesoVistaPruebasFallan.T(g.ctx)), Since: at(in.OpenedMs), Path: href}
+		i := Item{Kind: Red, ID: strconv.FormatInt(in.ID, 10), Title: cmp.Or(in.Summary, in.Reason, textos.EnjambreAccesoVistaPruebasFallan.T(g.ctx)), Since: at(in.OpenedMs), Path: g.base + "/incidentes/" + strconv.FormatInt(in.ID, 10)}
 		if in.Responsible != nil {
 			i.Agent = in.Responsible.Agent
 		}
@@ -487,11 +514,19 @@ func (g *gather) tasks() {
 		g.missing(textos.EnjambreAccesoVistaFuenteTareas.T(g.ctx), err)
 		return
 	}
+	var accepts map[string]tasks.Acceptance
+	if len(defs.Tasks) > 0 {
+		if accepts, err = g.Tasks.Secrets.Acceptances(g.ctx, g.p.ID); err != nil {
+			g.missing(textos.EnjambreAccesoVistaFuenteTareas.T(g.ctx), err)
+			return
+		}
+	}
+	clearance := g.Tasks.Clearances(g.p, defs.Tx, accepts)
 	for _, d := range defs.Tasks {
 		if d.Problem != "" {
 			continue
 		}
-		hold, err := g.Tasks.Clearance(g.ctx, g.p, d, defs.Tx)
+		hold, err := clearance(g.ctx, d)
 		if err != nil {
 			g.missing(textos.EnjambreAccesoVistaFuenteTareas.T(g.ctx), err)
 			return
@@ -501,12 +536,7 @@ func (g *gather) tasks() {
 			if len(d.On) == 0 && d.At == "" {
 				continue // a mano corre sin aprobación
 			}
-			ok, err := g.Tasks.Secrets.Approved(g.ctx, g.p.ID, d.Name, d.Fingerprint())
-			if err != nil {
-				g.missing(textos.EnjambreAccesoVistaFuenteTareas.T(g.ctx), err)
-				return
-			}
-			if ok {
+			if accepts[d.Name].Covers(d) {
 				continue
 			}
 			why = textos.EnjambreAccesoVistaCorreSola.T(g.ctx)
@@ -545,8 +575,17 @@ func (g *gather) limits() {
 		return
 	}
 	here := g.agentsHere()
-	for _, a := range agents {
-		st, err := g.Limits.State(g.ctx, a.ID, a.Handle, g.Limits.Clock())
+	states, failed := make([]topesagente.State, len(agents)), make([]error, len(agents))
+	reads := make([]func(context.Context) error, len(agents))
+	for k, a := range agents {
+		reads[k] = func(ctx context.Context) error {
+			states[k], failed[k] = g.Limits.State(ctx, a.ID, a.Handle, g.Limits.Clock())
+			return nil
+		}
+	}
+	_ = db.Juntas(g.ctx, reads...) // todos los agentes a la vez: cada fallo se mira abajo, en orden
+	for k, a := range agents {
+		st, err := states[k], failed[k]
 		if err != nil {
 			g.missing(textos.EnjambreAccesoVistaFuenteTopes.T(g.ctx), err)
 			return

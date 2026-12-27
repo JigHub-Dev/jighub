@@ -103,10 +103,10 @@ func (s *Server) privateDoor(next http.Handler) http.Handler {
 		case strings.HasPrefix(r.URL.Path, "/api/"):
 			w.Header().Set("WWW-Authenticate", `Bearer realm="jighub"`)
 			s.writeJSON(w, http.StatusUnauthorized, map[string]any{"error": map[string]string{"code": "unauthorized",
-				"message": "Esta instalación es privada: manda un token en Authorization: Bearer."}}) // idioma: no
+				"message": textos.ErrorWebPrivada.T(r.Context())}})
 		case r.Header.Get("Authorization") != "":
 			w.Header().Set("WWW-Authenticate", `Bearer realm="jighub", error="invalid_token"`)
-			http.Error(w, "El token no es válido, venció o se revocó.", http.StatusUnauthorized) // idioma: no
+			http.Error(w, textos.ErrorWebTokenNoVale.T(r.Context()), http.StatusUnauthorized)
 		default:
 			s.toLogin(w, r)
 		}

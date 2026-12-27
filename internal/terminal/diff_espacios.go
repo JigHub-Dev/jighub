@@ -28,12 +28,12 @@ func (p *peticion) recorte(q url.Values) (pedido bool, err error) {
 }
 
 // notaEspacios es lo que se dice de un diff del que se quitó lo que solo eran espacios; vacío si no se quitó nada.
-func notaEspacios(ocultas int, solo bool) string {
+func (p *peticion) notaEspacios(ocultas int, solo bool) string {
 	switch {
 	case solo:
-		return "Solo cambió en espacios: sin diff."
+		return p.tr("Solo cambió en espacios: sin diff.")
 	case ocultas > 0:
-		return fmt.Sprintf("Líneas que solo cambiaban espacios, ocultas: %d.", ocultas)
+		return fmt.Sprintf(p.tr("Líneas que solo cambiaban espacios, ocultas: %d."), ocultas)
 	}
 	return ""
 }

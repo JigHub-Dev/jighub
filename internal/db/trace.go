@@ -135,7 +135,8 @@ func (queryTracer) TraceCopyFromStart(ctx context.Context, _ *pgx.Conn, _ pgx.Tr
 	}
 	return ctx
 }
-func (queryTracer) TraceCopyFromEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceCopyFromEndData) {
+func (queryTracer) TraceCopyFromEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceCopyFromEndData) {
+	noteDiskFull(data.Err)
 	if m := memoria(ctx); m != nil {
 		m.olvidar()
 	}

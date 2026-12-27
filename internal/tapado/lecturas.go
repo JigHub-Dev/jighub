@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/callado"
 	"jighub/internal/recuerdo"
 	"jighub/internal/store"
 )
@@ -16,8 +17,15 @@ import (
 // Lleva *store.Queries entero: lo que no está en store.Querier sigue a mano.
 type lecturas struct{ recuerdo.Queries }
 
-// Lecturas es q tapando a quien no es miembro el motivo y la tarea de lo que lee, y a todos la bandeja de avisos.
+// Lecturas es q tapando a quien no es miembro el motivo y la tarea de lo que lee, y a todos la bandeja de avisos. La bandeja,
+// las menciones y su contador salen además sin lo de los proyectos silenciados (internal/callado).
 func Lecturas(q *store.Queries) store.Querier { return lecturas{recuerdo.Queries{Queries: q}} }
+
+func (l lecturas) AutoRequestLandsOf(ctx context.Context, arg store.AutoRequestLandsOfParams) ([]store.AutoRequestLandsOfRow, error) {
+	v, err := l.Queries.AutoRequestLandsOf(ctx, arg)
+	porMiembro(ctx, uuid.Nil, &v, "motive", "task") // cada fila dice de qué proyecto es
+	return v, err
+}
 
 func (l lecturas) AutoRequestLands(ctx context.Context, arg store.AutoRequestLandsParams) ([]store.AutoRequestLandsRow, error) {
 	v, err := l.Queries.AutoRequestLands(ctx, arg)
@@ -58,6 +66,12 @@ func (l lecturas) AttemptRejected(ctx context.Context, arg store.AttemptRejected
 func (l lecturas) AttemptReverts(ctx context.Context, arg store.AttemptRevertsParams) ([]store.AttemptRevertsRow, error) {
 	v, err := l.Queries.AttemptReverts(ctx, arg)
 	porMiembro(ctx, arg.ProjectID, &v, "motive", "task", "backmotive")
+	return v, err
+}
+
+func (l lecturas) AttemptWords(ctx context.Context, arg store.AttemptWordsParams) ([]store.AttemptWordsRow, error) {
+	v, err := l.Queries.AttemptWords(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "body")
 	return v, err
 }
 
@@ -152,7 +166,10 @@ func (l lecturas) ListFeedEvents(ctx context.Context, arg store.ListFeedEventsPa
 }
 
 func (l lecturas) ListInbox(ctx context.Context, arg store.ListInboxParams) ([]store.ListInboxRow, error) {
-	v, err := l.Queries.ListInbox(ctx, arg)
+	v, err := callado.List(ctx, l.Queries, arg.UserID, arg.MaxFilas, func(n int32) ([]store.ListInboxRow, error) {
+		arg.MaxFilas = n
+		return l.Queries.ListInbox(ctx, arg)
+	}, func(r store.ListInboxRow) (*uuid.UUID, string) { return r.ProjectID, r.Kind })
 	Campos(&v, nil, "task", "title", "body", "detail")
 	return v, err
 }
@@ -164,15 +181,41 @@ func (l lecturas) ListIssueLandLinks(ctx context.Context, arg store.ListIssueLan
 }
 
 func (l lecturas) ListNoticesForUser(ctx context.Context, arg store.ListNoticesForUserParams) ([]store.ListNoticesForUserRow, error) {
-	v, err := l.Queries.ListNoticesForUser(ctx, arg)
+	var user uuid.UUID
+	if arg.RecipientUserID != nil {
+		user = *arg.RecipientUserID
+	}
+	v, err := callado.List(ctx, l.Queries, user, arg.Limit, func(n int32) ([]store.ListNoticesForUserRow, error) {
+		arg.Limit = n
+		return l.Queries.ListNoticesForUser(ctx, arg)
+	}, func(r store.ListNoticesForUserRow) (*uuid.UUID, string) { return &r.ProjectID, r.Kind })
 	Campos(&v, nil, "excerpt")
 	return v, err
 }
 
+func (l lecturas) ListNotificationsSince(ctx context.Context, arg store.ListNotificationsSinceParams) ([]store.ListNotificationsSinceRow, error) {
+	v, err := callado.List(ctx, l.Queries, arg.UserID, arg.MaxRows, func(n int32) ([]store.ListNotificationsSinceRow, error) {
+		arg.MaxRows = n
+		return l.Queries.ListNotificationsSince(ctx, arg)
+	}, func(r store.ListNotificationsSinceRow) (*uuid.UUID, string) { return r.ProjectID, r.Kind })
+	Campos(&v, nil, "task", "title", "body", "detail")
+	return v, err
+}
+
 func (l lecturas) ListNoticesSince(ctx context.Context, arg store.ListNoticesSinceParams) ([]store.ListNoticesSinceRow, error) {
-	v, err := l.Queries.ListNoticesSince(ctx, arg)
+	v, err := callado.List(ctx, l.Queries, arg.UserID, arg.MaxRows, func(n int32) ([]store.ListNoticesSinceRow, error) {
+		arg.MaxRows = n
+		return l.Queries.ListNoticesSince(ctx, arg)
+	}, func(r store.ListNoticesSinceRow) (*uuid.UUID, string) { return &r.ProjectID, r.Kind })
 	Campos(&v, nil, "excerpt")
 	return v, err
+}
+
+func (l lecturas) PendingForBadge(ctx context.Context, arg store.PendingForBadgeParams) ([]store.PendingForBadgeRow, error) {
+	return callado.Counts(arg.Tope, func(n int32) ([]store.PendingForBadgeRow, error) {
+		arg.Tope = n
+		return l.Queries.PendingForBadge(ctx, arg)
+	})
 }
 
 func (l lecturas) ListProposalMotives(ctx context.Context, arg store.ListProposalMotivesParams) ([]store.ListProposalMotivesRow, error) {

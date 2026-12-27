@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"jighub/internal/espera"
+	"jighub/internal/terminalid"
 )
 
 // pasoPropuesta: cada vistazo son tres peticiones.
@@ -85,7 +87,7 @@ func (p *peticion) esperarPropuesta() error {
 		v := vistazo{datos: datos, paso: pasoPropuesta, pinta: func() {
 			p.di("Propuesta #%d, versión %d.", x.Number, x.Version)
 			for _, k := range x.Checks {
-				p.di("%s", partes(enClaro(k.State), linea(k.Name), linea(k.Detail)))
+				p.di("%s", partes(p.enClaro(k.State), linea(k.Name), linea(k.Detail)))
 			}
 			for _, l := range extra {
 				p.di("%s", l)
@@ -123,7 +125,7 @@ func (p *peticion) esperarPropuesta() error {
 		version = x.Version
 		switch x.State {
 		case "merged":
-			extra = append(extra, fmt.Sprintf("Entró al tronco como @%d.", x.MergedTx))
+			extra = append(extra, fmt.Sprintf(p.tr("Entró al tronco como @%d."), x.MergedTx))
 			return acaba(espera.MotivoUnida, nil)
 		case "closed":
 			return acaba(espera.MotivoCerrada, fallo(salidaChoque, "La propuesta se cerró sin unir."))
@@ -188,11 +190,11 @@ func (p *peticion) esperarPropuesta() error {
 				piden = append(piden, quien)
 			}
 			if llega {
-				nuevo = append(nuevo, quien+" "+loQueOpina[r.Verdict])
+				nuevo = append(nuevo, quien+" "+p.tr(loQueOpina[r.Verdict]))
 			}
 		}
 		if n := x.Comments - comentarios; n > 0 {
-			nuevo = append(nuevo, fmt.Sprintf("%d comentario(s) nuevo(s): «propuesta comentarios» los enseña", n))
+			nuevo = append(nuevo, fmt.Sprintf(p.tr("%d comentario(s) nuevo(s): «propuesta comentarios» los enseña"), n))
 		}
 		extra = append(extra, nuevo...)
 
@@ -210,18 +212,23 @@ func (p *peticion) esperarPropuesta() error {
 			}
 		}
 		for _, l := range falta {
-			extra = append(extra, "Falta: "+l)
+			extra = append(extra, fmt.Sprintf(p.tr("Falta: %s"), l))
+		}
+		// A quien la propuso desde un derivado, con qué orden sube lo corregido.
+		if o := x.Source; o != nil && o.NewVersion != "" && len(piden)+len(fallan)+len(bloquea) > 0 {
+			extra = append(extra, fmt.Sprintf(p.tr(otraVersionDesdeDerivado), linea(o.NewVersion)))
 		}
 		switch {
 		case len(piden) > 0:
-			return acaba(espera.MotivoPidenCambios, fallo(salidaRechazo, "Piden cambios: "+strings.Join(piden, ", ")+"."))
+			return acaba(espera.MotivoPidenCambios, fallo(salidaRechazo, "Piden cambios: "+strings.Join(piden, ", ")+". Lo que piden: «"+
+				terminalid.Nombre+" propuesta comentarios "+linea(p.args[0])+" "+strconv.Itoa(x.Number)+"»."))
 		case len(fallan) > 0:
 			return acaba(espera.MotivoFalla, fallo(salidaRechazo, "Fallan comprobaciones: "+strings.Join(fallan, ", ")+"."))
 		case len(bloquea) > 0:
 			return acaba(espera.Bloqueo(claves), fallo(salidaRechazo, "Está bloqueada: "+strings.Join(bloquea, " ")))
 		}
 		if soloNuevo {
-			v.falta = "un comentario o una revisión"
+			v.falta = p.tr("un comentario o una revisión")
 			if len(nuevo) > 0 {
 				return acaba(espera.MotivoNovedades, nil)
 			}
@@ -231,7 +238,7 @@ func (p *peticion) esperarPropuesta() error {
 		// Sin ninguna comprobación no hay nada en verde: el servidor no las pudo leer.
 		if len(x.Checks) > 0 && v.falta == "" {
 			if x.AwaitsRunApproval {
-				extra = append(extra, "Sus pruebas no se han aprobado ni corrido: unirla las aprueba.")
+				extra = append(extra, p.tr("Sus pruebas no se han aprobado ni corrido: unirla las aprueba."))
 			}
 			return acaba(espera.MotivoLista, nil)
 		}
@@ -240,13 +247,13 @@ func (p *peticion) esperarPropuesta() error {
 		switch {
 		case motivo != "":
 			if motivo == espera.MotivoPruebasSinAprobar {
-				por += " Con --pruebas aguarda esa aprobación."
+				por += p.tr(" Con --pruebas aguarda esa aprobación.")
 			}
 			return acaba(motivo, fallo(salidaRechazo, frase(por)))
 		case len(nuevo) > 0:
 			return acaba(espera.MotivoNovedades, fallo(salidaChoque, "Hay novedades ("+strings.Join(nuevo, "; ")+"): mira la propuesta y repite."))
 		case v.falta == "":
-			v.falta = "las comprobaciones"
+			v.falta = p.tr("las comprobaciones")
 		}
 		return sigue()
 	})

@@ -96,7 +96,9 @@ templ ProjectCards(cards []CardVM, empty string) {
 // con diseño propio ya lo lleva en su barra).
 templ OrgActions(vm OrgProfileVM, report bool) {
 	<div class="perfil-acciones">
-		if vm.LoggedIn {
+		if vm.FollowUnread {
+			@ui.Flash("aviso", textos.ErroresQSeguirOrgSinLeer.T(ctx))
+		} else if vm.LoggedIn {
 			<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguir") }>
 				if vm.Follows {
 					<input type="hidden" name="accion" value="quitar"/>

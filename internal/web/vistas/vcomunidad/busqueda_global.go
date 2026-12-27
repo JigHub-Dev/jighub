@@ -7,6 +7,7 @@ import (
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 	"net/url"
+	"slices"
 	"time"
 )
 
@@ -41,6 +42,14 @@ func searchHref(kind, text string) string {
 	return "/buscar?" + v.Encode()
 }
 
+// issuesSearchHref lleva a la lista de todos los issues, que busca en título, texto y comentarios.
+func issuesSearchHref(text string) string {
+	if text == "" {
+		return "/issues"
+	}
+	return "/issues?" + url.Values{"q": {text}}.Encode()
+}
+
 // globalSearchTabs son las pestañas por tipo, con su recuento cuando ya hay texto.
 func globalSearchTabs(ctx context.Context, vm GlobalSearchVM) []ui.TabItem {
 	tabs := []ui.TabItem{
@@ -51,6 +60,7 @@ func globalSearchTabs(ctx context.Context, vm GlobalSearchVM) []ui.TabItem {
 		{Key: "temas", Label: textos.ComunidadPortalBuscarTemas.T(ctx)},
 		{Key: "personas", Label: textos.ComunidadPortalBuscarPersonasAgentes.T(ctx)},
 		{Key: "orgs", Label: textos.ComunOrganizaciones.T(ctx)},
+		{Key: "issues", Label: "Issues"}, // idioma: no
 		{Key: "codigo", Label: textos.ComunCodigo.T(ctx)},
 		{Key: "cambios", Label: textos.ComunCambios.T(ctx)},
 	}
@@ -60,12 +70,18 @@ func globalSearchTabs(ctx context.Context, vm GlobalSearchVM) []ui.TabItem {
 			tabs[i].Href = vbase.WithAgentsParam(tabs[i].Href, vm.AgentFilter.On)
 		}
 		tabs[i].Count = vm.Counts[tabs[i].Key]
+		if tabs[i].Key == "issues" { // tiene su propia página, como Código
+			tabs[i].Href = issuesSearchHref(vm.Text)
+		}
 		if tabs[i].Key == "codigo" { // tiene su propia página, y no se cuenta: buscar en el código cuesta
 			tabs[i].Href = vcodigo.GlobalCodeHref(vm.Text)
 		}
 		if tabs[i].Key == "cambios" { // igual que Código (cambios_global.go)
 			tabs[i].Href = vbase.GlobalChangesHref(vm.Text)
 		}
+	}
+	if vm.Page.User == nil { // buscar en el código y en los cambios pide cuenta: sin ella no se ofrece
+		tabs = slices.DeleteFunc(tabs, func(t ui.TabItem) bool { return t.Key == "codigo" || t.Key == "cambios" })
 	}
 	return tabs
 }

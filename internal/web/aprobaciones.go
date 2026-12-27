@@ -26,6 +26,9 @@ import (
 func (s *Server) approvals(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	vm, ok := s.approvalsVM(w, r, ref, u)
 	if ok {
+		if kind, text := s.avisoTake(w, r); text != "" { // una decisión que no entró (decideApproval)
+			vm.Flash, vm.FlashKind = text, kind
+		}
 		s.render(w, r, http.StatusOK, vrevision.ApprovalsPage(vm))
 	}
 }
@@ -164,27 +167,46 @@ func (s *Server) decideApproval(approve bool) func(http.ResponseWriter, *http.Re
 		if err == nil || errors.As(err, &stale) {
 			s.cache.drop("approvals:" + jigKey(ref.Project))
 		}
+		volver := func(code, kind string, msg idioma.Texto) {
+			// La página de aprobaciones dice lo que pasó con ?r=; quien decidió desde Inicio no la ve y lo lee en la cookie.
+			if _, ok := desdeInicio(r); ok {
+				s.avisoSet(w, kind, msg.T(ctx))
+			}
+			http.Redirect(w, r, back+"?r="+code, http.StatusSeeOther)
+		}
 		switch {
 		case errors.Is(err, approvals.ErrForbidden):
-			s.fail(w, r, http.StatusForbidden, textos.RevisionAgentesAprobNoPuedesDecidir.T(ctx), textos.RevisionAgentesAprobDecideOtro.T(ctx))
+			s.failKept(w, r, back, http.StatusForbidden, textos.RevisionAgentesAprobNoPuedesDecidir.T(ctx), textos.RevisionAgentesAprobDecideOtro.T(ctx))
 		case errors.Is(err, approvals.ErrOwnChange):
-			s.fail(w, r, http.StatusForbidden, textos.RevisionAgentesAprobNoPropio.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
+			s.failKept(w, r, back, http.StatusForbidden, textos.RevisionAgentesAprobNoPropio.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 		case stale != nil:
-			s.fail(w, r, http.StatusConflict, textos.RevisionAgentesAprobNoEntro.T(ctx), vbase.Capitalize(stale.Mensaje(ctx))+".")
+			s.failKept(w, r, back, http.StatusConflict, textos.RevisionAgentesAprobNoEntro.T(ctx), vbase.Capitalize(stale.Mensaje(ctx))+".")
 		case errors.Is(err, approvals.ErrBusy):
-			s.fail(w, r, http.StatusConflict, textos.RevisionAgentesAprobPruebaOtra.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
+			s.failKept(w, r, back, http.StatusConflict, textos.RevisionAgentesAprobPruebaOtra.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 		case errors.Is(err, approvals.ErrTrunkClosed):
-			s.fail(w, r, http.StatusConflict, textos.RevisionAgentesAprobTroncoCerrado.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
+			s.failKept(w, r, back, http.StatusConflict, textos.RevisionAgentesAprobTroncoCerrado.T(ctx), vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
 		case errors.Is(err, approvals.ErrReason):
-			http.Redirect(w, r, back+"?r=motivo", http.StatusSeeOther)
+			to := back + "?r=motivo"
+			if vuelveConMotivo(r) { // como aviso de rechazo, para que el motivo escrito se reponga
+				s.avisoSet(w, "peligro", vbase.Capitalize(idioma.Mensaje(ctx, err))+".")
+				to = back
+			}
+			http.Redirect(w, r, to, http.StatusSeeOther)
 		case errors.Is(err, approvals.ErrWithdrawn):
-			http.Redirect(w, r, back+"?r=retirada-antes", http.StatusSeeOther)
+			volver("retirada-antes", "aviso", textos.RevisionAgentesAprobRetiradaAntes)
 		case errors.Is(err, approvals.ErrDecided), errors.Is(err, approvals.ErrNotFound), err == nil && res.Repeated:
-			http.Redirect(w, r, back+"?r=ya", http.StatusSeeOther)
+			volver("ya", "info", textos.RevisionAgentesAprobYaNoPendiente)
+		case err != nil && vuelveConMotivo(r):
+			s.logErr(r, err)
+			title := textos.ProyectoVariosNoSeHizo
+			if jigd.MaybeDone(err) {
+				title = textos.ProyectoVariosNoSabemosSiSeHizo
+			}
+			s.failKept(w, r, back, http.StatusBadGateway, title.T(ctx), jigd.PlainIn(ctx, err))
 		case err != nil:
 			s.jigdFail(w, r, err)
 		case approve:
-			http.Redirect(w, r, back+"?r=aprobada", http.StatusSeeOther)
+			volver("aprobada", "ok", textos.RevisionAgentesAprobHechaAprobada)
 		default:
 			http.Redirect(w, r, back+"?r=rechazada", http.StatusSeeOther)
 		}

@@ -57,7 +57,7 @@ func (s *Server) profileReadme(ctx context.Context, viewer *store.User, home *st
 				return "", proj
 			}
 			base := "/" + home.Slug + "/" + p.Slug
-			return s.readme(ctx, p, st.Tip, "README.md", "", vbase.CodeLinks{Base: base, Tx: st.Tip, AtTip: true}), proj
+			return s.readme(db.Sola(ctx), p, st.Tip, "README.md", "", vbase.CodeLinks{Base: base, Tx: st.Tip, AtTip: true}), proj
 		}
 	}
 	if strings.TrimSpace(field) == "" {
@@ -98,12 +98,18 @@ func (s *Server) accountIntro(ctx context.Context, viewer *store.User, who store
 	return vbase.ProfileIntroVM{HTML: html, FromProject: proj != nil, Pins: s.pinCards(ctx, viewer, community.UserOwner(who.ID))}
 }
 
-func (s *Server) orgIntro(ctx context.Context, viewer *store.User, org store.Organization, canEdit bool) vbase.ProfileIntroVM {
-	html, proj := s.profileReadme(ctx, viewer, &org, org.ProfileReadme)
-	vm := vbase.ProfileIntroVM{HTML: html, FromProject: proj != nil, Pins: s.pinCards(ctx, viewer, community.OrgOwner(org.ID))}
-	if canEdit {
-		vm.EditHref = "/orgs/" + org.Slug + "/presentacion"
-	}
+func (s *Server) orgIntro(ctx context.Context, viewer *store.User, org store.Organization) vbase.ProfileIntroVM {
+	var vm vbase.ProfileIntroVM
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error {
+			html, proj := s.profileReadme(ctx, viewer, &org, org.ProfileReadme)
+			vm.HTML, vm.FromProject = html, proj != nil
+			return nil
+		},
+		func(ctx context.Context) error {
+			vm.Pins = s.pinCards(ctx, viewer, community.OrgOwner(org.ID))
+			return nil
+		})
 	return vm
 }
 
@@ -237,7 +243,10 @@ func (s *Server) presentationVM(r *http.Request, t *presTarget) vcomunidad.Profi
 			vm.ProjectRef = t.home.Slug + "/" + p.Slug
 		}
 	}
-	cur, _ := s.com.PinsRaw(ctx, t.owner)
+	cur, err := s.com.PinsRaw(ctx, t.owner)
+	if _, _, rerr := s.readableProjects(ctx, nil); err == nil {
+		err = rerr
+	}
 	vm.Options = s.pinOptions(ctx, t, cur)
 	for i, id := range cur {
 		if i < len(vm.Slots) {
@@ -245,7 +254,13 @@ func (s *Server) presentationVM(r *http.Request, t *presTarget) vcomunidad.Profi
 		}
 	}
 	if t.kind != "org" && t.owner.User != nil {
-		s.accountExtrasForm(ctx, &vm, *t.owner.User)
+		if xerr := s.accountExtrasForm(ctx, &vm, *t.owner.User); err == nil {
+			err = xerr
+		}
+	}
+	if err != nil { // en blanco, guardar borraría lo que hay
+		s.logErr(r, err)
+		vm.Unread = true
 	}
 	if t.kind == "org" && t.home != nil {
 		vm.Discussions = s.orgDiscussionsChoice(r, *t.home)

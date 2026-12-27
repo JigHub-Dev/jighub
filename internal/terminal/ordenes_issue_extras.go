@@ -44,7 +44,7 @@ func (p *peticion) issueImagen() error {
 		p.di("%s", linea(x.Markdown))
 	})
 	// Con las imágenes apagadas la ruta no existe: decirlo, en vez de «no existe la ruta».
-	if f := (*falla)(nil); errors.As(err, &f) && f.salida == salidaNoExiste && strings.Contains(f.Error(), "ruta de la API") {
+	if f := (*falla)(nil); errors.As(err, &f) && f.salida == salidaNoExiste && (strings.Contains(f.Error(), "ruta de la API") || strings.Contains(f.Error(), "API route")) {
 		return fallo(salidaNoExiste, "Esta instalación no tiene activadas las imágenes en los issues.")
 	}
 	return err

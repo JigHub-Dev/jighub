@@ -9,6 +9,8 @@ import (
 	"net/url"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"jighub/internal/migrate"
 )
 
 type migrateInput struct {
@@ -33,7 +35,9 @@ type migrationChangeInput struct {
 }
 
 func registerMigrations(srv *mcp.Server, s *session) {
-	addCreate(srv, "migrate_project", "Migrar desde otro sitio", "Trae a un proyecto etiquetas, hitos, issues, versiones y pull requests de un repositorio público de otra forja (el código no: «jh subir» desde la máquina que lo tiene). En segundo plano (get_migration). Solo una persona. Hazlo solo si te lo pidieron. Pide project.settings.", s.migrateProject)
+	if migrate.Offered() { // JIGHUB_MIGRATE
+		addCreate(srv, "migrate_project", "Migrar desde otro sitio", "Trae a un proyecto etiquetas, hitos, issues, versiones y pull requests de un repositorio público de otra forja (el código no: «jh subir» desde la máquina que lo tiene). En segundo plano (get_migration). Solo una persona. Hazlo solo si te lo pidieron. Pide project.settings.", s.migrateProject)
+	}
 	add(srv, "get_migration", "Estado de una migración", "Estado y resultado de una migración, y lo que aún apunta al origen (still_at_origin). Pide project.settings.", true, s.getMigration)
 	add(srv, "change_migration", "Cancelar o reanudar una migración", "cancel para una migración en marcha (lo traído se queda); resume sigue una que falló. La pide una persona. Pide project.settings.", false, s.changeMigration)
 }

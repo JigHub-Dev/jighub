@@ -173,7 +173,7 @@ func (s *Server) setFlash(w http.ResponseWriter, code string) {
 func (s *Server) takeFlash(w http.ResponseWriter, r *http.Request) (kind, text string) {
 	c, err := r.Cookie("jighub_flash")
 	if err != nil {
-		return "", ""
+		return s.avisoTake(w, r) // lo que dejó s.finish o la moderación: reportar, ocultar, restaurar, bloquear un hilo
 	}
 	http.SetCookie(w, &http.Cookie{Name: "jighub_flash", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.cfg.Secure()})
 	kind, text, _ = flashIn(r.Context(), c.Value)
@@ -250,6 +250,11 @@ func (s *Server) writer(act authz.Action, h writeFn) func(http.ResponseWriter, *
 	return func(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, up *store.User) {
 		r, ok := s.mayWrite(w, r, ref, up, act)
 		if !ok {
+			return
+		}
+		// Las subidas (uploadWriter) dejan aquí NoBody y leen su cuerpo aparte, con su propio tope.
+		if r.Body != http.NoBody && r.ContentLength > 256<<10 { // leído a medias, el formulario llegaría con los campos vacíos
+			s.tooLarge(w, r)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
@@ -1006,8 +1011,12 @@ func (s *Server) commentHistory(w http.ResponseWriter, r *http.Request, ref vbas
 		where, volver = textos.RevisionCompararConvLaVersion.T(r.Context()), textos.RevisionCompararConvVolverVersion.T(r.Context())
 	}
 	// Las imágenes y adjuntos van con ruta relativa a la página del issue o de la discusión; desde aquí no llevarían a nada.
-	if c.SubjectKind == "issue" || c.SubjectKind == "discussion" {
-		rel := strings.NewReplacer(`="-/imagen/`, `="`+ref.Base()+"/"+active+`/-/imagen/`, `="-/archivo/`, `="`+ref.Base()+"/"+active+`/-/archivo/`)
+	if c.SubjectKind == "issue" || c.SubjectKind == "discussion" || c.SubjectKind == "land" {
+		route := active
+		if c.SubjectKind == "land" {
+			route = "cambio"
+		}
+		rel := strings.NewReplacer(`="-/imagen/`, `="`+ref.Base()+"/"+route+`/-/imagen/`, `="-/archivo/`, `="`+ref.Base()+"/"+route+`/-/archivo/`)
 		for i := range hist {
 			hist[i].HTML = rel.Replace(hist[i].HTML)
 		}
@@ -1233,7 +1242,8 @@ func (s *Server) changeComments(w http.ResponseWriter, r *http.Request, ref vbas
 		Next: next, Conversation: ref.Base() + "/cambio/" + strconv.FormatUint(tx, 10)}
 	out.CanReview = out.CanComment && s.can(ctx, u, authz.ProjectLand, ref)
 	if out.CanReview {
-		out.OwnChange = s.ownChange(ctx, ctx, ref, s.reviews, u, tx)
+		s.landExists(ctx, ref, tx)
+		out.OwnChange = s.ownChange(ctx, ref, s.reviews, u, tx)
 	}
 	de := s.responsables(ctx, u)
 	for _, t := range threads {
@@ -1241,7 +1251,7 @@ func (s *Server) changeComments(w http.ResponseWriter, r *http.Request, ref vbas
 	}
 	s.conRelacionesJSON(ctx, ref, u, landSubject(ref, tx), out.Threads)
 	for _, e := range conv.Emojis {
-		out.Emojis = append(out.Emojis, jsonReaction{Key: e.Key, Glyph: e.Glyph, Label: e.Label})
+		out.Emojis = append(out.Emojis, jsonReaction{Key: e.Key, Glyph: e.Glyph, Label: e.Name(r.Context())})
 	}
 	s.writeJSON(w, http.StatusOK, out)
 }
@@ -1303,12 +1313,11 @@ func (s *Server) postLink(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 // ---------- revisión posterior ----------
 
 // ownChange dice si la página no debe ofrecer el visto bueno a u; quien decide de verdad es review.Add. Si no se puede saber, no
-// se ofrece.
-func (s *Server) ownChange(ctx, solo context.Context, ref vbase.ProjectRef, reviews *review.Service, u *store.User, tx uint64) bool {
+// se ofrece. Quien llama indexa antes un @N recién entrado: sin índice se ofrecería sobre lo propio.
+func (s *Server) ownChange(ctx context.Context, ref vbase.ProjectRef, reviews *review.Service, u *store.User, tx uint64) bool {
 	if u == nil {
 		return false
 	}
-	s.landExists(solo, ref, tx) // un @N recién entrado se indexa antes de preguntar: sin índice se ofrecería sobre lo propio
 	own, err := reviews.OwnChange(ctx, convProject(ref), tx, convActor(*u))
 	if errors.Is(err, review.ErrNoLand) { // todavía sin indexar: tampoco se puede revisar
 		return false
@@ -1416,8 +1425,8 @@ func otherJigNotes(notes []vbase.JigNote, reviews []review.Item) []vbase.JigNote
 
 // loadConv arma la conversación, etiquetas y revisión de un cambio para quien mira. tambien son otras lecturas de la página que
 // van a la vez. Cada ida a la base lleva una consulta de cada lectura (db.Juntas); lo que guarda en caché o reparte trabajo
-// (jig, zonas, índice) usa ctx, que no espera a las demás: así nadie se queda esperando con un candado puesto.
-func (s *Server) loadConv(ctx context.Context, ref vbase.ProjectRef, u *store.User, c vbase.Change, req conv.PageRequest, rreq review.PageRequest, tambien ...func(context.Context) error) (vbase.ChangeConv, error) {
+// (jig, zonas, índice) usa db.Sola, que no espera a las demás: así nadie se queda esperando con un candado puesto.
+func (s *Server) loadConv(ctx context.Context, ref vbase.ProjectRef, u *store.User, c vbase.Change, req conv.PageRequest, rreq review.PageRequest, purgas *purgasDeRevision, tambien ...func(context.Context) error) (vbase.ChangeConv, error) {
 	var out vbase.ChangeConv
 	tx := c.Show.Tx
 	sub := landSubject(ref, tx)
@@ -1433,7 +1442,6 @@ func (s *Server) loadConv(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 			return struct{}{}, s.conv.SyncSourceRefs(ctx, sub, c.Show.AgentSays.Motive+"\n\n"+c.NotesRaw)
 		})
 	}
-	reviews := s.reviews.Memo() // de quién es el cambio lo preguntan el botón de revisar y la lista de a quién pedirlo
 	v := s.viewerOf(ctx, ref, u, out.CanSettings)
 	v.EditsDescription = out.CanWrite
 	v.ApplySuggestions, v.ApplyBlocked = out.CanWrite, s.suggestionBlocked(ctx, ref, u)
@@ -1443,39 +1451,40 @@ func (s *Server) loadConv(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 			return err
 		},
 		func(lectura context.Context) error {
-			if out.CanWrite {
-				out.OwnChange = s.ownChange(lectura, ctx, ref, reviews, u, tx)
-			}
-			return nil
-		},
-		func(lectura context.Context) error {
-			paged, err := s.reviews.LoadPage(lectura, cp, tx, rreq)
-			if err != nil {
-				return err
-			}
-			out.Review, out.ReviewGaps = paged.Items, paged.Gaps
-			var reviewers []string
-			if paged.Any {
-				sums, err := s.reviews.Summaries(lectura, cp, []uint64{tx})
-				if err != nil {
-					return err
-				}
-				out.RevSummary = sums[tx]
-				if reviewers, err = s.reviews.Reviewers(lectura, cp, tx); err != nil {
-					return err
-				}
-			}
-			if out.Solic, err = s.loadSolicitudes(lectura, ctx, ref, reviews, u, c, reviewers); err != nil {
-				return err
-			}
 			notes := parseJigNotes(c.Show.PostNotes)
 			noteIDs, linked := jigNoteRefs(notes)
+			var sums map[uint64]review.Summary
+			var reviewers []string
 			var copies []review.Item
-			if paged.Any {
-				if copies, err = s.reviews.Copies(lectura, cp, tx, noteIDs, linked); err != nil {
+			var mine revisionDelCambio
+			if err := db.Juntas(lectura,
+				func(lectura context.Context) error {
+					paged, err := s.reviews.LoadPage(lectura, cp, tx, rreq,
+						func(ctx context.Context) (err error) {
+							sums, err = s.reviews.Summaries(ctx, cp, []uint64{tx})
+							return err
+						},
+						func(ctx context.Context) (err error) { reviewers, err = s.reviews.Reviewers(ctx, cp, tx); return err },
+						func(ctx context.Context) (err error) {
+							copies, err = s.reviews.Copies(ctx, cp, tx, noteIDs, linked)
+							return err
+						})
+					out.Review, out.ReviewGaps = paged.Items, paged.Gaps
+					if err == nil {
+						purgas.revisiones(lectura, paged.Items)
+					}
 					return err
-				}
+				},
+				func(lectura context.Context) (err error) {
+					mine, err = s.loadSolicitudes(lectura, ref, u, c, out.CanWrite)
+					return err
+				},
+			); err != nil {
+				return err
 			}
+			out.RevSummary = sums[tx]
+			out.OwnChange = mine.own
+			out.Solic = mine.solicitudes(lectura, reviewers)
 			out.JigNotes = otherJigNotes(notes, copies)
 			return nil
 		},
@@ -1498,17 +1507,28 @@ func (s *Server) loadConv(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 			}
 			out.Conv = cv
 			out.Relaciones = s.relaciones(lectura, ref, u, sub, cv)
-			if cv.Lock != nil && !cv.Moderator { // hilo bloqueado: sin respuestas ni reacciones nuevas para quien no modera
-				out.CanComment = false
-			}
-			if u != nil && out.CanComment {
-				out.Viewed, _ = s.reviews.ViewedCount(lectura, cp, u.ID, tx)
-			}
+			purgas.resumenes(lectura, cv.Entries)
 			return nil
 		},
 	)
+	if purgas != nil {
+		lecturas = append(lecturas, purgas.pendientes)
+	}
+	var viewed int
+	if u != nil && out.CanComment {
+		lecturas = append(lecturas, func(lectura context.Context) error {
+			viewed, _ = s.reviews.ViewedCount(lectura, cp, u.ID, tx)
+			return nil
+		})
+	}
 	if err := db.Juntas(ctx, lecturas...); err != nil {
 		return out, err
+	}
+	if out.Conv.Lock != nil && !out.Conv.Moderator { // hilo bloqueado: sin respuestas ni reacciones nuevas para quien no modera
+		out.CanComment = false
+	}
+	if out.CanComment {
+		out.Viewed = viewed
 	}
 	out.Grafts, out.GraftsOut = changeGrafts(c)
 	out.Also, out.Gone = s.carried(ctx, ref.Project, c.Show.Tx, out.GraftsOut)

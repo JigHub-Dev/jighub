@@ -15,7 +15,9 @@ import (
 // helpGroups son los grupos del índice, en su orden.
 var HelpGroups = []string{"Empezar", "Conceptos de jig en la web", "Cuentas y permisos", "Comunidad"} // idioma: no (así los nombra la cabecera de cada página)
 
-// helpGroupName es el nombre de un grupo del índice en el idioma de ctx.
+// GroupName es el nombre de un grupo del índice en el idioma de ctx.
+func GroupName(ctx context.Context, group string) string { return helpGroupName(ctx, group) }
+
 func helpGroupName(ctx context.Context, group string) string {
 	names := []idioma.Texto{textos.ComunidadPortalAyudaGrupoEmpezar, textos.ComunidadPortalAyudaGrupoConceptos, textos.ComunidadPortalAyudaGrupoCuentas, textos.ComunidadPortalAyudaGrupoComunidad}
 	if i := slices.Index(HelpGroups, group); i >= 0 {
@@ -40,6 +42,8 @@ type HelpPage struct {
 	Plain                       string     `json:"-"` // texto sin marcas, para los resultados de la búsqueda
 	FoldTitle, FoldSummary      string     `json:"-"`
 	FoldPlain                   string     `json:"-"`
+	// Aliases son las anclas en español de una página en inglés: cada una lleva al ancla que le toca.
+	Aliases map[string]string `json:"-"`
 }
 
 // HelpSection es un grupo del índice con sus páginas.
@@ -54,10 +58,14 @@ type Help struct {
 	Sections []HelpSection
 	BySlug   map[string]*HelpPage `json:"-"`
 	Only     []HelpFile           `json:"-"` // las páginas con «solo:», que no salen en todas las instalaciones
+	Lang     idioma.Lengua        `json:"-"` // el de quien la lee; una página sin traducir va en español
 }
 
 // helpFile es un archivo de la documentación sin renderizar, con huecos que dependen de la instalación.
-type HelpFile struct{ Slug, Raw string }
+type HelpFile struct {
+	Slug, Raw string
+	Lang      idioma.Lengua // en el que está escrito
+}
 
 // Page devuelve una página por su dirección.
 func (h *Help) Page(slug string) (*HelpPage, bool) {

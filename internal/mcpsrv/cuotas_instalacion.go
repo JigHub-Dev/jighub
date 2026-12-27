@@ -16,8 +16,10 @@ import (
 
 func registerInstanceQuotaTools(srv *mcp.Server, s *session) {
 	add(srv, "instance_quotas", "Cuotas de una organización", "Plan, uso y límites de una organización, con las excepciones puestas. Solo el administrador de la instalación, con token sin recortar e instance.manage.", true, s.instanceQuotas)
-	add(srv, "set_instance_quota", "Fijar o quitar una excepción de cuota", "Excepción al plan de una organización (limit, unlimited o remove). Bajar no borra: frena lo nuevo. Solo si te lo pidieron. Solo el administrador de la instalación, con token sin recortar e instance.manage.", false, s.setInstanceQuota)
-	add(srv, "set_instance_org_plan", "Cambiar el plan de una organización", "Pone a una organización en un plan (ver instance_quotas). Solo si te lo pidieron. Solo el administrador de la instalación, con token sin recortar e instance.manage.", false, s.setInstanceOrgPlan)
+	if !s.d.SingleCompany {
+		add(srv, "set_instance_quota", "Fijar o quitar una excepción de cuota", "Excepción al plan de una organización (limit, unlimited o remove). Bajar no borra: frena lo nuevo. Solo si te lo pidieron. Solo el administrador de la instalación, con token sin recortar e instance.manage.", false, s.setInstanceQuota)
+		add(srv, "set_instance_org_plan", "Cambiar el plan de una organización", "Pone a una organización en un plan (ver instance_quotas). Solo si te lo pidieron. Solo el administrador de la instalación, con token sin recortar e instance.manage.", false, s.setInstanceOrgPlan)
+	}
 	add(srv, "instance_metering", "Medición de uso por mes", "Uso de cada organización en un mes; queda en la auditoría. Solo el administrador de la instalación, con token sin recortar e instance.manage.", true, s.instanceMetering)
 }
 

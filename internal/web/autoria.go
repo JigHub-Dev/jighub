@@ -20,10 +20,10 @@ import (
 // Ajustes → Autoría y la firma de la ficha de un cambio (docs/CUENTAS-Y-PERMISOS.md, «Autoría de los cambios»).
 
 func init() {
-	vbase.AuditLabels[autoria.AuditNameLinked] = "Vinculó un nombre de jig a una cuenta"        // idioma: no (etiquetas de auditoría, en vbase)
-	vbase.AuditLabels[autoria.AuditNameUnlinked] = "Quitó el vínculo de un nombre de jig"       // idioma: no (etiquetas de auditoría, en vbase)
-	vbase.AuditLabels[autoria.AuditDisowned] = "Dijo que los cambios de un correo no son suyos" // idioma: no (etiquetas de auditoría, en vbase)
-	vbase.AuditLabels[autoria.AuditRestored] = "Volvió a enlazar los cambios de un correo"      // idioma: no (etiquetas de auditoría, en vbase)
+	vbase.AuditText(autoria.AuditNameLinked, textos.CuentasRegistroAudAuditNameLinked)
+	vbase.AuditText(autoria.AuditNameUnlinked, textos.CuentasRegistroAudAuditNameUnlinked)
+	vbase.AuditText(autoria.AuditDisowned, textos.CuentasRegistroAudAuditDisowned)
+	vbase.AuditText(autoria.AuditRestored, textos.CuentasRegistroAudAuditRestored)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		g.HandleFunc("GET /ajustes/autoria", s.acct(s.authorshipView))
 		g.HandleFunc("POST /ajustes/autoria/nombres", s.acct(s.authorshipLink))

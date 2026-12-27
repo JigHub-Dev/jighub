@@ -100,6 +100,9 @@ templ TrunkViewPage(vm TrunkViewVM) {
 			for _, n := range vm.Notes {
 				<p class="prop-aviso">@ui.Icon("info")<span>{ n }</span></p>
 			}
+			if vm.BrokenID > 0 {
+				@trunkBrokenBox(vm)
+			}
 			<section class="caja" aria-labelledby="tv-resumen">
 				<header class="caja-cab"><h2 id="tv-resumen">{ textos.RevisionTroncoResumen.T(ctx) }</h2></header>
 				<div class="tabla-envoltura" tabindex="0" role="region" aria-label={ textos.RevisionTroncoResumenDelTronco.T(ctx) }>
@@ -188,6 +191,7 @@ templ TrunkViewPage(vm TrunkViewVM) {
 				if vm.CanLand && vm.T.State != "closed" {
 					<div class="caja-cuerpo">
 						<form class="form-com prop-form-linea" method="post" hx-swap="show:#troncos-alerta:top" action={ templ.SafeURL(vm.Base + "/troncos/cerrar") }>
+							<button type="submit" disabled hidden></button>
 							<input type="hidden" name="tronco" value={ vm.T.Name }/>
 							<input type="hidden" name="volver" value="ver"/>
 							<div class="prop-campos">
@@ -351,4 +355,37 @@ templ TrunkViewPage(vm TrunkViewVM) {
 			}
 		</div>
 	}
+}
+
+// trunkBrokenBox dice qué rompió el tronco, por qué entró y lleva a su cambio.
+templ trunkBrokenBox(vm TrunkViewVM) {
+	<section class="caja" id={ "incidente-" + strconv.FormatInt(vm.BrokenID, 10) } aria-labelledby="tv-roto">
+		<header class="caja-cab"><h2 id="tv-roto">{ vbase.Capitalize(textos.RevisionTroncoIncidenteAbierto.T(ctx)) }</h2></header>
+		<div class="caja-cuerpo">
+			if len(vm.Broken) == 0 {
+				<p class="mut">{ textos.OrgDNoCulpritYet.T(ctx) }</p>
+			} else {
+				if !vm.BrokenCulprit {
+					<p class="mut">{ textos.OrgDIncSoloSospechosos.T(ctx) }</p>
+				}
+				<ol class="sospechosos">
+					for _, sp := range vm.Broken {
+						<li>
+							<a class="mono" href={ templ.SafeURL(ui.TrunkChangeHref(vm.Base, vm.T.Name, sp.Tx)) }>{ trunkRef(vm.T.Name, sp.Tx) }</a>
+							if vm.BrokenCulprit {
+								@ui.Pill("peligro", textos.OrgDCulpritTag.T(ctx))
+							}
+							if sp.Known {
+								@ui.Agent(sp.Agent)
+								<span class="reciente-motivo" title={ sp.Motive }>{ sp.Motive }</span>
+							}
+							if sp.Task != "" {
+								<span class="mut">{ textos.OrgDIncTarea.T(ctx, ui.NombreVisible(textos.TareaGuardada(ctx, sp.Task))) }</span>
+							}
+						</li>
+					}
+				</ol>
+			}
+		</div>
+	</section>
 }

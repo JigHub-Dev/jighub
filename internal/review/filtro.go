@@ -22,7 +22,7 @@ func FilterState(v string) (state string, ok bool) {
 		return "con-reparos", true
 	case "revisado", "ok", "reviewed":
 		return "revisado", true
-	case "reparos-resueltos", "resueltos":
+	case "reparos-resueltos", "resueltos", "resolved":
 		return "reparos-resueltos", true
 	}
 	return "", false

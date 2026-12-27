@@ -1,6 +1,10 @@
 package textos
 
-import "jighub/internal/idioma"
+import (
+	"context"
+
+	"jighub/internal/idioma"
+)
 
 var _ = idioma.Nuevo
 
@@ -32,3 +36,19 @@ var (
 	ComunidadPortalFacturacionFijado             = t("Limit set by hand.", "Límite fijado a mano.")
 	ComunidadPortalFacturacionVuelve             = t("The plan limit applies again.", "Volvió a valer el límite del plan.")
 )
+
+// Los planes de fábrica están en español en la tabla plans: aquí van sus nombres en los dos idiomas.
+var planesDeFabrica = map[string]idioma.Texto{
+	"gratis":      t("Free", "Gratis"),
+	"equipo":      t("Team", "Equipo"),
+	"empresa":     t("Enterprise", "Empresa"),
+	"autoalojado": t("Self-hosted", "Autoalojado"),
+}
+
+// PlanNombre es el nombre del plan en el idioma de ctx; un nombre cambiado a mano se deja como está.
+func PlanNombre(ctx context.Context, key, name string) string {
+	if n, ok := planesDeFabrica[key]; ok && n.En(idioma.ES) == name {
+		return n.T(ctx)
+	}
+	return name
+}

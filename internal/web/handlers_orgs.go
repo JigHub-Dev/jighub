@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -254,6 +255,13 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 		}
 		vm.Members = append(vm.Members, vbase.MemberRow{UserID: m.UserID, Handle: m.Handle, Name: m.DisplayName, Kind: m.Kind, Role: authz.Role(m.Role), Joined: m.CreatedAt.Time, Self: m.UserID == u.ID, OwnerPending: m.OwnerPending, FromDirectory: m.FromDirectory})
 	}
+	if role == authz.RoleOwner {
+		n, err := s.q.CountOrgOwners(ctx, org.ID)
+		vm.SoleOwner = err == nil && n == 1
+		vm.Alone = vm.SoleOwner && !slices.ContainsFunc(rows, func(m store.ListOrgMembersRow) bool { return m.UserID != u.ID && m.Kind == "person" })
+		// La de la instalación y el espacio propio no se borran.
+		vm.CanDelete = vm.Alone && org.ID != s.org.ID && !s.isOwnSpace(ctx, u, org.ID)
+	}
 	vm.ByInvite = s.invitesAccepted()
 	vm.MarkAll = r.Method == http.MethodGet && r.URL.Query().Get("marcar") == "todos"
 	if vm.CanTeams {
@@ -270,11 +278,29 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 		s.authz.Can(ctx, c.Actor, authz.OrgMembersManage, authz.OrgRes(org.ID))
 	vm.Providers = s.providerLinks("")
 	if vm.CanManage {
-		pending, _ := s.q.ListOrgMemberInvites(ctx, org.ID)
+		pending, err := s.q.ListOrgMemberInvites(ctx, org.ID)
+		if err != nil {
+			s.logErr(r, err)
+			vm.PendingUnread = true
+		}
 		for _, i := range pending {
 			vm.Pending = append(vm.Pending, sentInvite(i.ID, i.Handle, i.Kind, i.Role, i.ExpiresAt.Time))
 		}
-		vm.Invites = s.linkRows(ctx, org.ID, nil)
+		if vm.ByInvite {
+			expired, err := s.q.ListExpiredOrgMemberInvites(ctx, org.ID)
+			if err != nil {
+				s.logErr(r, err)
+				vm.PendingUnread = true
+			}
+			for _, i := range expired {
+				row := sentInvite(i.ID, i.Handle, i.Kind, i.Role, i.ExpiresAt.Time)
+				row.Expired = true
+				vm.Pending = append(vm.Pending, row)
+			}
+			vm.AcceptHint = s.acceptHint(ctx)
+			vm.InviteUsage = s.usoInvitaciones(ctx, c, org.ID)
+		}
+		vm.Invites, vm.InvitesUnread = s.linkRows(ctx, org.ID, nil)
 		vm.LinkSignup = s.linkSignupNote(r.Context(), u)
 	}
 	vm.NewInvite, vm.NewValid = newInvite, newValid
@@ -306,7 +332,7 @@ func (s *Server) addOrgMember(r *http.Request, u store.User, c accounts.Caller, 
 	}
 	err := s.accounts.AddMember(r.Context(), c, org, handle, role)
 	if n, invited := s.pendingNotice(r.Context(), u, org, nil, handle); err == nil && invited {
-		msg = invitedMessage(n.Invitee)
+		msg = s.invitedNoticeMessage(r.Context(), n)
 		// El aviso de acceso es la invitación: decir «Te añadieron» a quien solo está invitado sería falso.
 		s.evAccess(r.Context(), u, n.To, org.ID, n.Dest, n.Event)
 	} else if err == nil && role == authz.RoleOwner { // entra como mantenedor y el cargo de dueño lo acepta
@@ -432,6 +458,25 @@ func (s *Server) orgInviteCreate(w http.ResponseWriter, r *http.Request, u store
 	s.renderMembers(w, r, u, c, org, role, strings.TrimRight(s.cfg.BaseURL, "/")+"/invitacion/"+token, linkValidity(r.Context(), inv))
 }
 
+// orgInviteRenew anula un enlace y enseña otro igual (accounts.RenewLink).
+func (s *Server) orgInviteRenew(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, role, ok := s.loadOrg(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	token, inv, err := s.accounts.RenewLink(r.Context(), c, org, nil, id)
+	if err != nil {
+		s.finish(w, r, "/orgs/"+org.Slug+"/miembros", err, "")
+		return
+	}
+	s.renderMembers(w, r, u, c, org, role, strings.TrimRight(s.cfg.BaseURL, "/")+"/invitacion/"+token, linkValidity(r.Context(), inv))
+}
+
 func (s *Server) orgInviteRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
 	org, _, ok := s.loadOrg(w, r, c)
 	id, err := uuid.Parse(r.PathValue("id"))
@@ -488,15 +533,25 @@ func (s *Server) linkSignupNote(ctx context.Context, creator store.User) string 
 }
 
 // linkRows son los enlaces pendientes de la organización (project nil) o de un proyecto.
-func (s *Server) linkRows(ctx context.Context, org uuid.UUID, project *uuid.UUID) []vbase.InviteRow {
+func (s *Server) linkRows(ctx context.Context, org uuid.UUID, project *uuid.UUID) (links []vbase.InviteRow, unread bool) {
 	rows, err := s.q.ListInvitations(ctx, store.ListInvitationsParams{OrgID: org, ProjectID: project})
 	if err != nil {
 		slog.ErrorContext(ctx, "no se pudieron leer los enlaces de invitación", "error", err)
+		unread = true
+	}
+	expired, err := s.q.ListExpiredInvitations(ctx, store.ListExpiredInvitationsParams{OrgID: org, ProjectID: project})
+	if err != nil {
+		slog.ErrorContext(ctx, "no se pudieron leer los enlaces caducados", "error", err)
+		unread = true
+	}
+	live := len(rows)
+	for _, i := range expired {
+		rows = append(rows, store.ListInvitationsRow(i))
 	}
 	out := make([]vbase.InviteRow, 0, len(rows))
-	for _, i := range rows {
-		row := vbase.InviteRow{ID: i.ID, Role: authz.Role(i.Role), Note: i.Note, Expires: i.ExpiresAt.Time, By: i.CreatedHandle, Claimed: i.ClaimedHandle}
-		row.AccessUntil, _ = accessDay(i.AccessExpiresAt)
+	for n, i := range rows {
+		row := vbase.InviteRow{ID: i.ID, Role: authz.Role(i.Role), Note: i.Note, Expires: i.ExpiresAt.Time, By: i.CreatedHandle, Claimed: i.ClaimedHandle, Expired: n >= live}
+		row.AccessUntil, _ = accessDayIn(ctx, i.AccessExpiresAt)
 		row.Uses, row.Used = int(i.MaxUses), int(i.Uses)
 		if i.Uses > 0 {
 			if row.Joined, err = s.q.ListInvitationJoiners(ctx, i.ID); err != nil {
@@ -505,7 +560,7 @@ func (s *Server) linkRows(ctx context.Context, org uuid.UUID, project *uuid.UUID
 		}
 		out = append(out, row)
 	}
-	return out
+	return out, unread
 }
 
 // ---- equipos ----
@@ -659,6 +714,9 @@ func (s *Server) orgAgents(w http.ResponseWriter, r *http.Request, u store.User,
 	vm.Agents.Needs, vm.Agents.OnlyNeeds = s.agentsDay(r, u, vm.Agents.Agents), r.URL.Query().Get("ver") == "atencion"
 	vm.CanTeams = s.authz.Can(ctx, c.Actor, authz.OrgAgentCreate, authz.OrgRes(org.ID))
 	vm.Agents.CanCreate = vm.CanTeams
+	if vm.CanTeams {
+		s.proyectosDeAlta(r, u, c, &vm.Agents)
+	}
 	s.render(w, r, http.StatusOK, vcuentas.OrgAgentsPage(vm))
 }
 
@@ -667,10 +725,18 @@ func (s *Server) orgAgentCreate(w http.ResponseWriter, r *http.Request, u store.
 	if !ok || !s.formOrFail(w, r) {
 		return
 	}
+	x, why, ok := s.pedidoDeAlta(w, r, u, c, &org)
+	if !ok {
+		return
+	}
+	if why != "" {
+		s.finish(w, r, "/orgs/"+org.Slug+"/agentes", &accounts.Error{Kind: accounts.KindForbidden, Msg: why}, "")
+		return
+	}
 	a, err := s.accounts.CreateAgent(r.Context(), c, accounts.AgentInput{Handle: formVal(r, "handle"), DisplayName: formVal(r, "nombre"), Bio: formVal(r, "bio"), Org: &org, OrgRole: authz.Role(formVal(r, "rol"))})
 	if err != nil {
 		s.finish(w, r, "/orgs/"+org.Slug+"/agentes", err, "")
 		return
 	}
-	s.finish(w, r, "/orgs/"+org.Slug+"/agentes/"+a.Handle, nil, textos.OrgCAgenteCreado.T(r.Context()))
+	s.terminarAlta(w, r, u, c, a, "/orgs/"+org.Slug+"/agentes/"+a.Handle, x, textos.OrgCAgenteCreado.T(r.Context()))
 }

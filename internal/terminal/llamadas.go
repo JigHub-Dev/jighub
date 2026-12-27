@@ -84,7 +84,7 @@ func (p *peticion) llamadas() error {
 		for _, e := range x.Calls {
 			quien := partes(donde(e.simboloJSON), linea(e.Kind), e.nombre())
 			if e.Name == "" {
-				quien = linea(e.Path) + ", fuera de una función"
+				quien = linea(e.Path) + p.tr(", fuera de una función")
 			}
 			if e.Certainty != "sure" {
 				quien = "posible: " + quien + " (" + linea(e.Why) + ")"
@@ -163,5 +163,5 @@ func (p *peticion) leerSimbolo() error {
 		if x.More {
 			p.di("Hay más definiciones con ese nombre: acota con «Tipo.» delante o con --linea.")
 		}
-	}), "Los nombres que define: "+terminalid.Nombre+" esquema "+linea(p.args[0])+" "+linea(p.args[1]))
+	}), p.tr("Los nombres que define: ")+terminalid.Nombre+" esquema "+linea(p.args[0])+" "+linea(p.args[1]))
 }

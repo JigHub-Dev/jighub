@@ -61,7 +61,7 @@ templ GlobalChangesPage(vm GlobalChangesVM) {
 													<span>{ c.Aparte }</span>
 												}
 												if c.Task != "" {
-													<span>{ c.Task }</span>
+													<span>{ textos.TareaGuardada(ctx, c.Task) }</span>
 												}
 												if c.Refs != nil {
 													@c.Refs

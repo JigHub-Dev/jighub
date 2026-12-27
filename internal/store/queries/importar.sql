@@ -34,6 +34,14 @@ WHERE project_id = $1 AND number = $2 RETURNING *;
 -- name: TouchIssueUpTo :exec
 UPDATE issues SET updated_at = GREATEST(updated_at, $3) WHERE project_id = $1 AND number = $2;
 
+-- name: ListImportedCommentRefs :many
+SELECT source_comment_id, source_number, comment_id FROM issue_import_comments
+WHERE project_id = sqlc.arg(project_id) AND source = sqlc.arg(source) AND source_comment_id = ANY(sqlc.arg(ids)::bigint[]);
+
+-- Bloquear o estimar marcan la hora de ahora: un issue recién importado conserva la de su origen.
+-- name: SetImportedUpdatedAt :exec
+UPDATE issues SET updated_at = $3 WHERE project_id = $1 AND number = $2;
+
 -- name: SetImportedDescription :exec
 UPDATE conv_comments SET body = $2, author_kind = 'system', author_name = $3, created_at = $4
 WHERE id = $1 AND role = 'description';
@@ -56,7 +64,8 @@ ORDER BY created_at, id;
 -- conversación de los cambios de sus pull requests y sus discusiones (internal/migrate/referencias.go).
 -- name: ListImportedTextsWithRefs :many
 SELECT c.id, c.body FROM conv_comments c
-WHERE c.project_id = sqlc.arg(project_id) AND c.author_kind = 'system' AND c.deleted_at IS NULL AND position(E'\\#' IN c.body) > 0 AND (
+WHERE c.project_id = sqlc.arg(project_id) AND c.author_kind = 'system' AND c.deleted_at IS NULL AND (position(E'\\#' IN c.body) > 0
+  OR (sqlc.arg(link)::text <> '' AND position(sqlc.arg(link)::text IN lower(c.body)) > 0)) AND (
   (c.subject_kind = 'issue' AND EXISTS (SELECT 1 FROM issue_imports i WHERE i.project_id = c.project_id
      AND i.source IN (sqlc.arg(source)::text, sqlc.arg(pull_source)::text) AND i.issue_number::text = c.subject_key))
   OR (c.subject_kind = 'land' AND EXISTS (SELECT 1 FROM pull_imports p WHERE p.project_id = c.project_id
@@ -104,7 +113,7 @@ RETURNING last_number;
 INSERT INTO issues (project_id, number, title, kind, state, close_reason, author_kind, author_name, milestone_id, created_at,
                     updated_at, closed_at, closed_by, status, locked, lock_reason, type_id, estimate, due_on, due_quiet)
 SELECT sqlc.arg(project_id)::uuid, r.number, r.title, r.kind, r.state, r.close_reason, 'system', r.author_name, r.milestone_id, r.created_at,
-       GREATEST(CASE WHEN r.locked OR r.estimate IS NOT NULL THEN now() ELSE r.updated_at END, r.last_comment),
+       GREATEST(r.updated_at, r.last_comment),
        r.closed_at, r.closed_by, r.status, r.locked, r.lock_reason,
        (SELECT t.id FROM issue_types t JOIN projects p ON p.org_id = t.org_id WHERE t.id = r.type_id AND p.id = sqlc.arg(project_id)::uuid),
        r.estimate, r.due_on, r.due_quiet
@@ -168,7 +177,7 @@ WHERE i.project_id = sqlc.arg(project_id) AND i.source = sqlc.arg(source) AND i.
       WHERE t.from_project_id = i.project_id AND t.from_number = i.issue_number);
 
 -- name: ListPullImportTxs :many
-SELECT source_number, tx FROM pull_imports WHERE project_id = $1 AND source = $2 AND source_number = ANY(sqlc.arg(numbers)::int[]);
+SELECT source_number, tx, proposal FROM pull_imports WHERE project_id = $1 AND source = $2 AND source_number = ANY(sqlc.arg(numbers)::int[]);
 
 -- name: ListImportedTextsOfIssues :many
 SELECT subject_key, id, body FROM conv_comments
@@ -179,3 +188,9 @@ ORDER BY subject_key, created_at, id;
 UPDATE conv_comments c SET body = r.body
 FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS r(id uuid, old_body text, body text)
 WHERE c.id = r.id AND c.author_kind = 'system' AND c.deleted_at IS NULL AND c.body = r.old_body;
+
+-- name: SetImportedMilestoneDates :exec
+-- Un hito recién traído lleva las fechas de su origen. El cierre, solo si está cerrado.
+UPDATE milestones SET created_at = COALESCE(sqlc.narg(created_at), created_at),
+       closed_at = CASE WHEN state = 'closed' THEN COALESCE(sqlc.narg(closed_at), closed_at) END
+WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(id);

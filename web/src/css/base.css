@@ -11,6 +11,8 @@ body {
 ::selection { background: var(--seleccion) }
 h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0 }
 ul, ol { padding: 0 }
+/* Una lista sin clase dentro de una sección lleva viñeta: sangrarla para que no se salga del margen. */
+ul:where(.seccion > :not([class])) { padding-left: 1.25rem }
 h1, h2, h3, h4 { text-wrap: balance }
 p { text-wrap: pretty }
 a { color: inherit }

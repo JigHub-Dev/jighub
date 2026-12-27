@@ -130,7 +130,7 @@ func (s *session) describeChange(ctx context.Context, in describeChangeInput) (s
 	if err := s.call(ctx, http.MethodPut, at, map[string]any{"body": in.Body}, nil); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Guardada la descripción de @%d.", in.Change), nil
+	return fmt.Sprintf(s.dice("Guardada la descripción de @%d."), in.Change), nil
 }
 
 type changeLabelsInput struct {
@@ -155,7 +155,7 @@ func (s *session) setChangeLabels(ctx context.Context, in changeLabelsInput) (st
 	if _, err := s.applyLabels(ctx, at, in.Add, in.Remove); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Etiquetas de @%d cambiadas: %d puestas, %d quitadas.", in.Change, len(in.Add), len(in.Remove)), nil
+	return fmt.Sprintf(s.dice("Etiquetas de @%d cambiadas: %d puestas, %d quitadas."), in.Change, len(in.Add), len(in.Remove)), nil
 }
 
 type myLimitsInput struct{}

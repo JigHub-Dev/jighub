@@ -70,6 +70,7 @@ templ IssueQueueView(vm AgentQueueVM) {
 						<input type="hidden" name="accion" value="reanudar"/>
 						<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.RevisionCompararColaReanudar.T(ctx) }</button>
 					} else {
+						<button type="submit" disabled hidden></button>
 						<input class="entrada" name="motivo" type="text" maxlength="200" placeholder={ textos.RevisionCompararColaMotivoOpcional.T(ctx) } aria-label={ textos.RevisionCompararColaMotivoPausar.T(ctx) }/>
 						<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.RevisionCompararColaPausar.T(ctx) }</button>
 					}
@@ -82,7 +83,7 @@ templ IssueQueueView(vm AgentQueueVM) {
 				@ui.EmptyState(textos.RevisionCompararColaVacia.T(ctx), textos.RevisionCompararColaVaciaPista.T(ctx), nil)
 			} else {
 				<div class="tabla-envoltura">
-					<table class="tabla">
+					<table class="tabla tabla-apilable">
 						<thead>
 							<tr>
 								<th scope="col">{ textos.RevisionCompararColaIssue.T(ctx) }</th>
@@ -113,8 +114,8 @@ templ IssueQueueView(vm AgentQueueVM) {
 											</p>
 										}
 									</th>
-									<td>{ colaPalabra(ctx, issues.PriorityLabel(i.Priority)) }</td>
-									<td>
+									<td data-label={ textos.RevisionCompararColaPrioridad.T(ctx) }>{ colaPalabra(ctx, issues.PriorityLabel(i.Priority)) }</td>
+									<td data-label={ textos.RevisionCompararColaQuienTiene.T(ctx) }>
 										if i.Holder != "" {
 											@ui.Agent(i.Holder)
 										} else {
@@ -138,10 +139,10 @@ templ IssueQueueView(vm AgentQueueVM) {
 											<p class="mut">{ textos.RevisionCompararColaSinAcceso.T(ctx, strings.Join(i.NoAccess, ", ")) }</p>
 										}
 										if i.ReleaseReason != "" && i.Holder == "" {
-											<p class="mut">{ textos.RevisionCompararColaVolvio.T(ctx) } { i.ReleaseReason }</p>
+											<p class="mut">{ textos.RevisionCompararColaVolvio.T(ctx) } { textos.AvisoGuardado(ctx, "cola-agentes", i.ReleaseReason) }</p>
 										}
 									</td>
-									<td>
+									<td data-label={ textos.RevisionCompararColaDesde.T(ctx) }>
 										if i.Holder != "" {
 											@ui.TimeEl(i.TakenAt)
 										} else {
@@ -149,7 +150,11 @@ templ IssueQueueView(vm AgentQueueVM) {
 											@ui.TimeEl(i.AddedAt)
 										}
 									</td>
-									<td>
+									<td
+										if i.Awaiting || i.Holder != "" {
+											data-label={ textos.RevisionCompararColaCaduca.T(ctx) }
+										}
+									>
 										if i.Awaiting {
 											<span class="mut">{ textos.RevisionCompararColaNoCaduca.T(ctx) }</span>
 										} else if i.Holder != "" {
@@ -159,6 +164,7 @@ templ IssueQueueView(vm AgentQueueVM) {
 									<td>
 										if vm.CanRelease(i) {
 											<form class="etq-poner" method="post" action={ templ.SafeURL(vbase.RowHref(vm.Base, i.Number) + "/soltar") }>
+												<button type="submit" disabled hidden></button>
 												<input type="hidden" name="volver" value={ vm.Base + "/cola" }/>
 												<input class="entrada" name="motivo" type="text" required maxlength="200" placeholder={ textos.RevisionCompararColaMotivo.T(ctx) } aria-label={ textos.RevisionCompararColaMotivoSoltar.T(ctx, vbase.Nstr(i.Number)) }/>
 												<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.RevisionCompararColaSoltar.T(ctx) }</button>
@@ -230,7 +236,7 @@ templ queueExhausted(vm AgentQueueVM) {
 											<p>{ textos.RevisionCompararColaFalta.T(ctx, a.Remaining) }</p>
 										}
 										if a.Why != "" {
-											<p>{ a.WhyLabelIn(ctx) + ": " + a.Why }</p>
+											<p>{ a.WhyLabelIn(ctx) + ": " + textos.AvisoGuardado(ctx, "cola-agentes", a.Why) }</p>
 										}
 									</li>
 								}
@@ -261,7 +267,7 @@ templ QueueReverted(vm vbase.IssueVM) {
 					<a class="mono" href={ templ.SafeURL(vbase.LandHref(vm.Proj, "", r.RevertTx)) }>{ vbase.LandLabel("", r.RevertTx) }</a>
 				</p>
 				if r.Motive != "" {
-					<p>{ textos.RevisionCompararColaMotivoCambio.T(ctx) } { r.Motive }</p>
+					<p>{ textos.RevisionCompararColaMotivoCambio.T(ctx) } { textos.MotivoGuardado(ctx, r.Motive) }</p>
 				}
 				if r.Why != "" {
 					<p>{ textos.RevisionCompararColaPorQueRevertido.T(ctx) } { r.Why }</p>
@@ -295,7 +301,7 @@ templ IssueQueuePanel(vm vbase.IssueVM) {
 					<p class="mut">{ why }</p>
 				}
 				if vm.Queue.In && vm.Queue.Holder == "" && vm.Queue.Reason != "" {
-					<p class="mut">{ textos.RevisionCompararColaVolvio.T(ctx) } { vm.Queue.Reason }</p>
+					<p class="mut">{ textos.RevisionCompararColaVolvio.T(ctx) } { textos.AvisoGuardado(ctx, "cola-agentes", vm.Queue.Reason) }</p>
 				}
 				<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/cola") }>
 					<input type="hidden" name="volver" value={ vm.Base }/>
@@ -324,7 +330,9 @@ templ IssueQueuePanel(vm vbase.IssueVM) {
 						}
 					</select>
 					<button class="btn btn-secundario btn-pequeno" type="submit">
-						if vm.Queue.Exhausted() {
+						if vm.Queue.Changed {
+							{ textos.RevisionCompararColaPonerOtraVez.T(ctx) }
+						} else if vm.Queue.Exhausted() {
 							{ textos.RevisionCompararColaDevolver.T(ctx) }
 						} else if vm.Queue.In {
 							{ textos.ComunGuardar.T(ctx) }
@@ -348,7 +356,7 @@ templ IssueQueuePanel(vm vbase.IssueVM) {
 						}
 					</p>
 				}
-				<h3>{ textos.RevisionCompararColaTopePorTarea.T(ctx) }</h3>
+				<h3 id="tope">{ textos.RevisionCompararColaTopePorTarea.T(ctx) }</h3>
 				<p class="mut">{ textos.RevisionCompararColaTokensExplica.T(ctx) }</p>
 				<form class="etq-poner" method="post" action={ templ.SafeURL(vm.Base + "/cola") }>
 					<input type="hidden" name="volver" value={ vm.Base }/>
@@ -392,7 +400,7 @@ templ IssueQueuePanel(vm vbase.IssueVM) {
 								<p>{ textos.RevisionCompararColaIbaEn.T(ctx, a.Where) }</p>
 							}
 							if a.Why != "" {
-								<p>{ a.WhyLabelIn(ctx) + ": " + a.Why }</p>
+								<p>{ a.WhyLabelIn(ctx) + ": " + textos.AvisoGuardado(ctx, "cola-agentes", a.Why) }</p>
 							}
 							if a.Hidden {
 								<p class="mut">{ textos.RevisionCompararColaTextoOculto.T(ctx) }</p>

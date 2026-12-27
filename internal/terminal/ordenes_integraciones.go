@@ -24,7 +24,7 @@ func ordenesIntegraciones() []orden {
 		{ruta: "aplicaciones-de", args: "<organización>", opts: optPagina, n: 1, valores: paginadas, hacer: (*peticion).aplicacionesDe,
 			ayuda: "Las aplicaciones de una organización. Solo para una persona dueña."},
 		{ruta: "envio-git ver", args: argsProyecto, n: 1, hacer: (*peticion).envioGitVer,
-			ayuda: "El envío del proyecto a un repositorio git externo: estado, último cambio enviado y último error. Pide los ajustes del\nproyecto; se configura en la web."},
+			ayuda: "El envío del proyecto a un repositorio git externo: estado, último cambio enviado, último error, próximo reintento y las\netiquetas de versión sin poner con su porqué. Pide los ajustes del proyecto; se configura en la web."},
 		{ruta: "envio-git reintentar", args: argsProyecto, n: 1, hacer: (*peticion).envioGitReintentar,
 			ayuda: "Envía ya al repositorio externo. Uno parado se reanuda en la web."},
 		{ruta: "envio-git apagar", args: argsProyecto, n: 1, hacer: (*peticion).envioGitApagar,
@@ -140,14 +140,14 @@ func (p *peticion) puestas(ruta, vacio string) error {
 		estado, donde, ultimo := "activa", n10(uint64(max(a.Projects, 0)))+" proyectos", ""
 		switch {
 		case a.Withdrawn:
-			estado = "retirada del directorio"
+			estado = p.tr("retirada del directorio")
 		case a.Removed:
 			estado = "quitada"
 		case !a.Installed:
-			estado = "sin instalar"
+			estado = p.tr("sin instalar")
 		}
 		if a.AllProjects {
-			donde = "todos los proyectos"
+			donde = p.tr("todos los proyectos")
 		}
 		if a.LastUsedAt != nil {
 			ultimo = "usada " + fecha(*a.LastUsedAt)
@@ -157,7 +157,7 @@ func (p *peticion) puestas(ruta, vacio string) error {
 }
 
 func (p *peticion) aplicacionesMias() error {
-	return p.puestas("/api/v1/user/apps", "No has autorizado ninguna aplicación.")
+	return p.puestas("/api/v1/user/apps", p.tr("No has autorizado ninguna aplicación."))
 }
 
 func (p *peticion) aplicacionesDe() error {
@@ -165,7 +165,7 @@ func (p *peticion) aplicacionesDe() error {
 	if err != nil {
 		return err
 	}
-	return p.puestas(ruta, "La organización no tiene aplicaciones.")
+	return p.puestas(ruta, p.tr("La organización no tiene aplicaciones."))
 }
 
 func (p *peticion) rutaEnvioGit(resto string) (string, error) {
@@ -179,34 +179,72 @@ func (p *peticion) envioGitVer() error {
 		return err
 	}
 	return leer(p, ruta, nil, func(x struct {
-		Configured bool       `json:"configured"`
-		Available  bool       `json:"available"`
-		URL        string     `json:"url"`
-		Branch     string     `json:"branch"`
-		Status     string     `json:"status"`
-		Reason     string     `json:"reason"`
-		LastChange int64      `json:"last_change"`
-		LastSentAt *time.Time `json:"last_sent_at"`
-		LastError  string     `json:"last_error"`
+		Configured        bool       `json:"configured"`
+		Available         bool       `json:"available"`
+		URL               string     `json:"url"`
+		Branch            string     `json:"branch"`
+		Status            string     `json:"status"`
+		Reason            string     `json:"reason"`
+		LastChange        int64      `json:"last_change"`
+		LastSentAt        *time.Time `json:"last_sent_at"`
+		LastError         string     `json:"last_error"`
+		UnavailableReason string     `json:"unavailable_reason"`
+		Sending           bool       `json:"sending"`
+		Notice            string     `json:"notice"`
+		NextRetryAt       *time.Time `json:"next_retry_at"`
+		LastCommit        string     `json:"last_commit"`
+		SkippedTags       []struct {
+			Tag     string `json:"tag"`
+			Message string `json:"message"`
+		} `json:"skipped_tags"`
+		SkippedTagsMore int `json:"skipped_tags_more"`
 	}) {
 		if !x.Configured {
 			if x.Available {
 				p.di("No hay envío a git. Se configura en la web, en los ajustes del proyecto.")
 			} else {
 				p.di("No hay envío a git, y aquí no se puede configurar.")
+				if x.UnavailableReason != "" {
+					p.di("%s", linea(x.UnavailableReason))
+				}
 			}
 			return
 		}
-		estado := "activo"
-		if x.Status == "paused" {
-			estado = "parado: " + linea(x.Reason)
+		estado := p.tr("activo")
+		switch {
+		case x.Status == "paused":
+			estado = p.tr("parado: ") + linea(x.Reason)
+		case x.Sending:
+			estado = p.tr("enviando")
 		}
-		p.di("%s", partes(linea(x.URL), "rama "+linea(x.Branch), estado))
+		p.di("%s", partes(linea(x.URL), p.tr("rama ")+linea(x.Branch), estado))
 		if x.LastSentAt != nil {
 			p.di("Último envío: @%d, %s.", x.LastChange, fecha(*x.LastSentAt))
+		} else {
+			p.di("Todavía no se ha enviado nada.")
+		}
+		for _, l := range []string{x.UnavailableReason, x.Notice} {
+			if l != "" {
+				p.di("%s", linea(l))
+			}
 		}
 		if x.LastError != "" {
 			p.di("Último error: %s", linea(x.LastError))
+		}
+		if x.NextRetryAt != nil {
+			p.di("Próximo intento automático: %s.", fecha(*x.NextRetryAt))
+		}
+		if x.LastCommit != "" {
+			p.di("Último commit enviado: %s", linea(x.LastCommit))
+		}
+		if len(x.SkippedTags) > 0 {
+			p.di("Etiquetas de versión sin poner en el destino:")
+			for _, t := range x.SkippedTags {
+				p.di("  %s: %s", linea(t.Tag), linea(t.Message))
+			}
+			if x.SkippedTagsMore > 0 {
+				p.di("Y %d más.", x.SkippedTagsMore)
+			}
 		}
 	})
 }
@@ -245,6 +283,6 @@ func (p *peticion) enviosAuditoria() error {
 		Lag     int64  `json:"lag_seconds"`
 		Dropped int64  `json:"dropped"`
 	}) {
-		p.di("%s  %s  %s  %s  pendientes %d, retraso %d s, descartados %d", linea(x.Name), linea(x.Kind), linea(x.Host), enClaro(x.State), x.Pending, x.Lag, x.Dropped)
+		p.di("%s  %s  %s  %s  pendientes %d, retraso %d s, descartados %d", linea(x.Name), linea(x.Kind), linea(x.Host), p.enClaro(x.State), x.Pending, x.Lag, x.Dropped)
 	})
 }

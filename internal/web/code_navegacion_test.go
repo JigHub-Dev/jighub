@@ -141,14 +141,14 @@ func TestFillPriorEnlazaCadaBloqueAlAnterior(t *testing.T) {
 		Hist:  []vbase.PriorTouch{{Tx: 2, Op: "modify"}, {Tx: 1, Op: "add"}},
 		Blame: []vbase.BlameLine{{Tx: 1}, {Tx: 1}, {Tx: 2}, {Tx: 2}, {Tx: 1}}}
 	vm.FillPrior(blame.Result{})
-	// el bloque de @1 (dos líneas) creó el archivo; el de @2 (líneas 3 y 4) se ve en @1 desde su primera línea
+	// el bloque de @1 (dos líneas) creó el archivo; el de @2 (líneas 3 y 4) pregunta por lo de antes desde su primera línea
 	for _, i := range []int{0, 1} {
 		if vm.Blame[i].Prior != "" || !strings.Contains(vm.Blame[i].NoPrior, "creó el archivo") {
 			t.Errorf("línea %d: %+v", i+1, vm.Blame[i])
 		}
 	}
 	for _, i := range []int{2, 3} {
-		if vm.Blame[i].Prior != "/equipo/jig/archivo/@1/src/a.go#L3" || vm.Blame[i].NoPrior != "" {
+		if vm.Blame[i].Prior != "/equipo/jig/historia-lineas/@3/src/a.go?l=3&antes=2" || vm.Blame[i].NoPrior != "" {
 			t.Errorf("línea %d: %+v", i+1, vm.Blame[i])
 		}
 	}
@@ -158,14 +158,16 @@ func TestFillPriorEnlazaCadaBloqueAlAnterior(t *testing.T) {
 	}
 }
 
-func TestFillPriorDiceLaVerdadSiElArchivoSeRenombro(t *testing.T) {
+// Con renombres no se sabe aquí cómo se llamaba antes de cada cambio: todos preguntan a la historia de líneas, también el que
+// escribió con el nombre de antes, que antes quedaba sin salida.
+func TestFillPriorNoSeRindeSiElArchivoSeRenombro(t *testing.T) {
 	vm := vbase.FileVM{Path: "src/b.go", L: vbase.CodeLinks{Base: "/equipo/jig", Tx: 3}, Hist: []vbase.PriorTouch{{Tx: 2, Op: "add"}}, Blame: []vbase.BlameLine{{Tx: 1}, {Tx: 2}}}
 	vm.FillPrior(blame.Result{RenamedFrom: []string{"viejo.go"}})
-	if !strings.Contains(vm.Blame[0].NoPrior, "antes se llamaba distinto") || strings.Contains(vm.Blame[0].NoPrior, "creó el archivo") {
-		t.Errorf("con renombres no se puede decir que el cambio creó el archivo: %q", vm.Blame[0].NoPrior)
+	if vm.Blame[1].Prior != "/equipo/jig/historia-lineas/@3/src/b.go?l=2&antes=2" || vm.Blame[1].NoPrior != "" {
+		t.Errorf("antes de @2 el archivo tenía otro nombre: %+v", vm.Blame[1])
 	}
-	if vm.Blame[1].Prior != "" || vm.Blame[1].NoPrior == "" {
-		t.Errorf("@2 creó la ruta actual: %+v", vm.Blame[1])
+	if vm.Blame[0].Prior != "" || vm.Blame[0].NoPrior == "" { // @1 es el primero del proyecto
+		t.Errorf("antes de @1 no hay nada: %+v", vm.Blame[0])
 	}
 }
 
@@ -202,5 +204,14 @@ func TestChainCrumbsLlevanElEnlaceDeCadaTramo(t *testing.T) {
 	row := vcodigo.EntryRow{Entry: tCarpeta("a"), Chain: got}
 	if row.ChainPath() != "a/b" {
 		t.Errorf("ruta de la cadena: %q", row.ChainPath())
+	}
+}
+
+// Lo subido desde git es del autor de la confirmación también línea a línea, no de quien lo subió.
+func TestLaAutoriaDeLoSubidoDesdeGitEsDelAutorDeGit(t *testing.T) {
+	vm := vbase.FileVM{Path: "x.go", L: vbase.CodeLinks{Base: "/e/p", Tx: 9}}
+	vm.SetBlame([]vbase.BlameLine{{Tx: 1, Agent: "quien-subio", GitAuthor: "Ana Pérez"}, {Tx: 1, Agent: "quien-subio", GitAuthor: "Ana Pérez"}, {Tx: 2, Agent: "bot"}}, blame.Result{Tx: 9})
+	if len(vm.Shares) != 2 || vm.Shares[0].Agent != "Ana Pérez" || vm.Shares[0].Lines != 2 || vm.Shares[1].Agent != "bot" {
+		t.Errorf("reparto: %+v", vm.Shares)
 	}
 }

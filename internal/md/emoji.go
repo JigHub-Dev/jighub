@@ -1,6 +1,8 @@
 package md
 
 import (
+	"bytes"
+
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
@@ -22,6 +24,11 @@ var emojis = map[string][2]string{
 	"recycle": {"♻️", "reciclar"}, "wastebasket": {"🗑️", "papelera"}, "mag": {"🔍", "lupa"}, "link": {"🔗", "enlace"}, // idioma: no: se traduce al pintar (EnIdioma)
 	"star": {"⭐", "estrella"}, "muscle": {"💪", "fuerza"}, "handshake": {"🤝", "acuerdo"}, "broom": {"🧹", "escoba"}, // idioma: no: se traduce al pintar (EnIdioma)
 	"robot": {"🤖", "robot"}, "art": {"🎨", "paleta"}, "snail": {"🐌", "caracol"}, "turtle": {"🐢", "tortuga"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"partying_face": {"🥳", "celebración"}, "slightly_smiling_face": {"🙂", "sonrisa"}, "relaxed": {"☺️", "sonrisa"}, "smiley": {"😃", "sonrisa"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"grinning": {"😀", "sonrisa"}, "blush": {"😊", "sonrisa"}, "sunglasses": {"😎", "sonrisa"}, "laughing": {"😆", "risa"}, "joy": {"😂", "risa"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"sob": {"😭", "llanto"}, "shrug": {"🤷", "ni idea"}, "man_shrugging": {"🤷‍♂️", "ni idea"}, "woman_shrugging": {"🤷‍♀️", "ni idea"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"pencil2": {"✏️", "lápiz"}, "computer": {"💻", "computadora"}, "cloud": {"☁️", "nube"}, "floppy_disk": {"💾", "disquete"}, "coffee": {"☕", "café"}, // idioma: no: se traduce al pintar (EnIdioma)
+	"gear": {"⚙️", "engranaje"}, "book": {"📖", "libro"}, "point_down": {"👇", "señalando"}, "arrow_right": {"➡️", "flecha"}, "globe_with_meridians": {"🌐", "globo terráqueo"}, // idioma: no: se traduce al pintar (EnIdioma)
 }
 
 var kindEmoji = ast.NewNodeKind("JighubEmoji")
@@ -85,8 +92,30 @@ func (emojiTransformer) Transform(doc *ast.Document, reader text.Reader, _ parse
 		return ast.WalkContinue, nil
 	})
 	for _, t := range texts {
+		if t.Parent() == nil { // ya se juntó con el anterior
+			continue
+		}
+		joinSplit(t, src)
 		if hits := scanEmoji(string(t.Segment.Value(src))); len(hits) > 0 {
 			replaceText(t, hits)
+		}
+	}
+}
+
+// joinSplit junta a t los trozos seguidos que goldmark dejó aparte: cada `_` suelto corta el texto, y partiría
+// `:sweat_smile:`.
+func joinSplit(t *ast.Text, src []byte) {
+	if t.SoftLineBreak() || t.HardLineBreak() || bytes.IndexByte(t.Segment.Value(src), ':') < 0 {
+		return
+	}
+	for {
+		next, ok := t.NextSibling().(*ast.Text)
+		if !ok || !t.Merge(next, src) {
+			return
+		}
+		t.Parent().RemoveChild(t.Parent(), next)
+		if t.SoftLineBreak() || t.HardLineBreak() {
+			return
 		}
 	}
 }

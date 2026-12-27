@@ -22,7 +22,7 @@ func (p *peticion) instalacionSalud() error {
 	}
 	return hecho(p, http.MethodGet, "/api/v1/instance/health", nil, nil, func(x estado) {
 		for _, c := range x.Checks {
-			p.di("%-8s %s: %s", enClaro(c.State), linea(c.Name), linea(c.Detail))
+			p.di("%-8s %s: %s", p.enClaro(c.State), linea(c.Name), linea(c.Detail))
 			if c.Remedy != "" {
 				p.di("         %s", linea(c.Remedy))
 			}

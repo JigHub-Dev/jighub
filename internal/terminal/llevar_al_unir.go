@@ -62,21 +62,21 @@ func (p *peticion) diTroncos(x troncosPropuesta) {
 		}
 	}
 	for _, r := range x.Requests {
-		dicho := "se llevará al unirse"
+		dicho := p.tr("se llevará al unirse")
 		switch {
 		case r.State == "done" && r.As > 0:
 			p.di("  %s: entró como @%d", linea(r.Trunk), r.As)
 			continue
 		case r.State == "done":
-			dicho = "ya tenía ese contenido"
+			dicho = p.tr("ya tenía ese contenido")
 		case r.State == "held":
-			dicho = "espera la aprobación de una zona protegida"
+			dicho = p.tr("espera la aprobación de una zona protegida")
 		case r.State == "failed":
-			dicho = "no entró: " + linea(r.Reason)
+			dicho = p.tr("no entró: ") + linea(r.Reason)
 		case r.Reason != "":
-			dicho = "en espera, se vuelve a probar solo: " + linea(r.Reason)
+			dicho = p.tr("en espera, se vuelve a probar solo: ") + linea(r.Reason)
 		case x.MergedTx > 0:
-			dicho = "llevándose"
+			dicho = p.tr("llevándose")
 		}
 		p.di("  %s: %s", linea(r.Trunk), dicho)
 	}

@@ -41,7 +41,7 @@ func (p *peticion) maquinas() error {
 			p.di("El proyecto no tiene ninguna máquina registrada.")
 		}
 		for _, m := range x.Machines {
-			estado := "sin conexión"
+			estado := p.tr("sin conexión")
 			switch {
 			case m.Online && m.Busy:
 				estado = "conectada, ocupada"
@@ -51,13 +51,13 @@ func (p *peticion) maquinas() error {
 			if m.Revoked {
 				estado = "Revocado"
 			}
-			senal := "nunca dio señales"
+			senal := p.tr("nunca dio señales")
 			if !m.LastSeenAt.IsZero() {
-				senal = "última señal " + m.LastSeenAt.UTC().Format("2006-01-02 15:04 UTC")
+				senal = p.tr("última señal ") + m.LastSeenAt.UTC().Format("2006-01-02 15:04 UTC")
 			}
 			poder := ""
 			if !m.CanRun && !m.Revoked {
-				poder = "ya no puede correr este proyecto"
+				poder = p.tr("ya no puede correr este proyecto")
 			}
 			p.di("%s", partes(linea(m.Name), linea(m.OS), arroba(m.Owner), estado, senal, poder))
 			if len(m.Labels) > 0 {

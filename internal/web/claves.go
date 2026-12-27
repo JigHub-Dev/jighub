@@ -12,7 +12,6 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/claves"
-	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/notify"
 	"jighub/internal/reglaclaves"
@@ -36,8 +35,8 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/claves/ajustes", s.project(s.writer(authz.ProjectSettings, s.secretsSettings)))
 		p.HandleFunc("POST /{org}/{proj}/claves/{id}", s.project(s.writer(authz.ProjectSettings, s.secretsMark)))
 	})
-	vbase.AuditLabels[audit.SecretMarked] = textos.CuentasTokensAuditClaveMarcada.En(idioma.ES)
-	vbase.AuditLabels[audit.SecretSettings] = textos.CuentasTokensAuditAjustes.En(idioma.ES)
+	vbase.AuditText(audit.SecretMarked, textos.CuentasTokensAuditClaveMarcada)
+	vbase.AuditText(audit.SecretSettings, textos.CuentasTokensAuditAjustes)
 }
 
 // wireClaves arma el servicio, le deja revisar lo que jighub hace entrar y conecta la API.

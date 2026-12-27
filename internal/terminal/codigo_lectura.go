@@ -53,10 +53,23 @@ func entero(v any) int {
 	return i
 }
 
+// yaDiceAdonde es si el «no está» del servidor ya cuenta que la ruta se movió o se quitó: su mensaje trae el paso siguiente.
+func yaDiceAdonde(respuesta []byte) bool {
+	var r struct {
+		Error struct {
+			Details struct {
+				MovedTo   string `json:"moved_to"`
+				RemovedIn uint64 `json:"removed_in"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(respuesta, &r) == nil && (r.Error.Details.MovedTo != "" || r.Error.Details.RemovedIn != 0)
+}
+
 // conPista añade a un «no existe» con qué orden seguir.
 func conPista(err error, pista string) error {
 	var f *falla
-	if !errors.As(err, &f) || f.salida != salidaNoExiste {
+	if !errors.As(err, &f) || f.salida != salidaNoExiste || yaDiceAdonde(f.json) {
 		return err
 	}
 	con := *f
@@ -65,13 +78,30 @@ func conPista(err error, pista string) error {
 }
 
 // pistaRuta es la pista de las órdenes que leen una ruta del proyecto.
-func pistaRuta(proyecto, ruta string) string {
+func (p *peticion) pistaRuta(proyecto, ruta string) string {
 	nombre := ruta[strings.LastIndex(ruta, "/")+1:]
-	return "Busca la ruta: " + terminalid.Nombre + " buscar-archivos " + linea(proyecto) + " " + linea(nombre) +
-		"  (una carpeta: " + terminalid.Nombre + " archivos " + linea(proyecto) + " --ruta CARPETA; lo borrado: " + terminalid.Nombre + " borrados " + linea(proyecto) + ")"
+	return p.tr("Busca la ruta: ") + terminalid.Nombre + " buscar-archivos " + linea(proyecto) + " " + linea(nombre) +
+		p.tr("  (una carpeta: ") + terminalid.Nombre + " archivos " + linea(proyecto) + p.tr(" --ruta CARPETA; lo borrado: ") + terminalid.Nombre + " borrados " + linea(proyecto) + ")"
 }
 
 var reTramoEnRuta = regexp.MustCompile(`^(.+):([0-9]+(?:-[0-9]+)?)$`)
+
+// tramoAparte parte un último argumento «ruta:12-30» en la ruta y el tramo.
+func tramoAparte(args []string) []string {
+	if n := len(args); n > 0 {
+		if m := reTramoEnRuta.FindStringSubmatch(args[n-1]); m != nil {
+			return append(args[:n-1:n-1], m[1], m[2])
+		}
+	}
+	return args
+}
+
+// tramoDeLaRuta deja que «ruta:12-30», en el segundo argumento, haga de --lineas.
+func (p *peticion) tramoDeLaRuta() {
+	if m := reTramoEnRuta.FindStringSubmatch(p.args[1]); m != nil && p.valores["lineas"] == "" {
+		p.args[1], p.valores["lineas"] = m[1], m[2]
+	}
+}
 
 // archivoPedido es uno de los archivos de «archivo ver»; desde 0 es entero.
 type archivoPedido struct {

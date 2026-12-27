@@ -310,7 +310,7 @@ var (
 	ProyectoVariosYaTienesTodo         = t("You already have everything from the original", "Ya tienes todo lo del original")
 	ProyectoVariosNoHayNuevos          = t("There are no new changes to pull.", "No hay cambios nuevos que traer.")
 	ProyectoVariosChocaEn              = idioma.NuevoPlural("Conflict in %s file", "Conflicts in %s files", "Choca en %s archivo", "Choca en %s archivos")
-	ProyectoVariosNoEntraNada          = t("Nothing lands. These files changed both in the original and in your fork. ", "No entra nada. Estos archivos cambiaron en el original y en tu derivado. ")
+	ProyectoVariosNoEntraNada          = t("Nothing lands. These files changed both in the original and in your fork. If an open proposal of yours changes them, you can settle it there with “Upload a version”, without pulling. ", "No entra nada. Estos archivos cambiaron en el original y en tu derivado. Si una propuesta tuya abierta los cambia, puedes resolverlo allí con «Subir una versión», sin traer nada. ")
 	ProyectoVariosCambiosDelOriginal   = t("Changes from the original", "Cambios del original")
 	ProyectoVariosMasAntiguos          = idioma.NuevoPlural("And %s older change in the same range.", "And %s older changes in the same range.", "Y %s cambio más antiguo del mismo tramo.", "Y %s cambios más antiguos del mismo tramo.")
 	ProyectoVariosVerDiferencias       = t("View the differences in the original", "Ver las diferencias en el original")
@@ -353,7 +353,7 @@ var (
 // Apartar, ayuda de pantalla, bloqueo, cerrado, fijado, secretos, hechos, portada y salida (vbase).
 var (
 	ProyectoVariosApartarTitulo     = t("Let people claim starter tasks", "Apartar tareas para empezar")
-	ProyectoVariosApartarExplica    = t("With this on, in a public project newcomers can say “I’ll take it” on “good first issue” or “ready for agents” tasks. It doesn’t assign anyone or grant permissions, and it expires on its own if there are no comments or proposal.", "Con esto encendido, en un proyecto público quien llega puede decir «me encargo» en las tareas «buen primer cambio» o «apto para agentes». No asigna ni da permisos, y caduca sola si no hay comentarios ni propuesta.")
+	ProyectoVariosApartarExplica    = t("With this on, in a public project newcomers can say “I’ll take it” on “good first issue” or “agent ready” tasks. It doesn’t assign anyone or grant permissions, and it expires on its own if there are no comments or proposal.", "Con esto encendido, en un proyecto público quien llega puede decir «me encargo» en las tareas «buen primer cambio» o «apto para agentes». No asigna ni da permisos, y caduca sola si no hay comentarios ni propuesta.")
 	ProyectoVariosApartarDejar      = t("Allow tasks to be claimed", "Dejar que se aparten tareas")
 	ProyectoVariosApartarDias       = t("Days without progress before it expires", "Días sin avance para caducar")
 	ProyectoVariosApartarTope       = t("At once per person, including their agents", "A la vez por persona, con sus agentes")
@@ -414,6 +414,7 @@ var (
 	ProyectoVariosVuelvenEnParte       = idioma.NuevoPlural("%s reverted change partly back", "%s reverted changes partly back", "%s cambio revertido que vuelve en parte", "%s cambios revertidos que vuelven en parte")
 	ProyectoVariosY                    = t(" and ", " y ")
 	ProyectoVariosTroncoRoto           = t("The trunk is broken: there’s an open incident.", "El tronco está roto: hay un incidente abierto.")
+	ProyectoVariosVerQueLoRompio       = t("See what broke it", "Ver qué lo rompió")
 	ProyectoVariosOpArchivoNuevo       = t("new", "nuevo")
 	ProyectoVariosOpEditado            = t("edited", "editado")
 	ProyectoVariosOpBorrado            = t("deleted", "borrado")

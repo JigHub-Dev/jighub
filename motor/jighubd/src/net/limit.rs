@@ -103,6 +103,7 @@ fn refilled<'a>(
 
 impl Limiter {
     /// Spends `cost` units for `ip`, or says in how many seconds there will be enough.
+    #[cfg(test)]
     pub(crate) fn take(
         &self,
         limits: &PublicLimits,

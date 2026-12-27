@@ -95,7 +95,7 @@ func (s *session) createPlan(ctx context.Context, in createPlanInput) (string, e
 		}
 		lines = append(lines, l)
 	}
-	return strings.Join(lines, "\n") + undoHint("update_issue con state=closed (o bulk_issues) cierra los que sobren"), nil
+	return strings.Join(lines, "\n") + s.deshacer("update_issue con state=closed (o bulk_issues) cierra los que sobren"), nil
 }
 
 var planStateNames = map[string]string{

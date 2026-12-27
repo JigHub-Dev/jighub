@@ -171,6 +171,9 @@ func (a *API) agentUsage(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	agent, err := a.d.Q.GetUserByHandle(r.Context(), r.PathValue("handle"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil || agent.Kind != "agent" || agent.DeletedAt.Valid || !a.managesAgent(r.Context(), c, agent) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese agente o no lo administras.")
 		return

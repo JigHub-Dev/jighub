@@ -155,6 +155,8 @@ func RelIn(ctx context.Context, t time.Time) string {
 	}
 	d := Ahora().Sub(t)
 	switch {
+	case d < -time.Minute: // una fecha por venir (cuándo vence algo): el día, no «ahora»
+		return idioma.Dia(ctx, t.Local())
 	case d < 0:
 		return textos.ComunAhora.T(ctx)
 	case d < time.Minute:

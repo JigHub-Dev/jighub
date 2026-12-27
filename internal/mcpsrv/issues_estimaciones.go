@@ -36,7 +36,7 @@ func (s *session) setEstimateScale(ctx context.Context, in estimateScaleInput) (
 		return "", err
 	}
 	if scale == "" {
-		return "Apagadas las estimaciones de " + in.Project + ". Las puestas se conservan.", nil
+		return s.dice("Apagadas las estimaciones de ") + in.Project + s.dice(". Las puestas se conservan."), nil
 	}
-	return "Estimaciones de " + in.Project + ": " + scale + ".", nil
+	return s.dice("Estimaciones de ") + in.Project + ": " + scale + ".", nil
 }

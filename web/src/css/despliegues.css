@@ -18,6 +18,7 @@
 .entorno-motivo { display: block; overflow-wrap: anywhere; white-space: pre-line }
 .entorno-rotulo { font-weight: 600 }
 .entorno-abierto b { margin-right: var(--e2) }
+.entorno-abierto:target, .aprobacion:target { outline: 2px solid var(--foco); outline-offset: -2px }
 .entorno-nota { display: flex; align-items: center; gap: var(--e2); font-size: var(--t-pequeno); color: var(--texto-2) }
 .entorno-nota .entrada { width: 14rem }
 .entorno-quitar { margin-top: var(--e3) }

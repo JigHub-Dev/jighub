@@ -18,6 +18,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/codeowners"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/review"
@@ -52,137 +53,189 @@ func (s *Server) codeownersOf(ctx context.Context, p store.Project, tx uint64) *
 	return f
 }
 
-// loadSolicitudes arma las solicitudes y los revisores sugeridos de un cambio para quien mira. Lo de jig y las zonas se pide
-// con solo, el contexto que no se junta con otras lecturas.
-func (s *Server) loadSolicitudes(ctx, solo context.Context, ref vbase.ProjectRef, reviews *review.Service, u *store.User, c vbase.Change, reviewers []string) (vbase.SolicitudesVM, error) {
-	var vm vbase.SolicitudesVM
+// revisionDelCambio es lo que la página de un cambio enseña a quien mira sobre pedir y dar su revisión, ya leído.
+type revisionDelCambio struct {
+	own bool // el cambio es en parte suyo: no se le ofrece el visto bueno
+	// solicitudes arma las solicitudes y los revisores sugeridos con quienes ya lo revisaron.
+	solicitudes func(ctx context.Context, reviewers []string) vbase.SolicitudesVM
+}
+
+// loadSolicitudes lee las solicitudes de un cambio, a quién se le puede pedir y si es de quien mira (write: puede entrar
+// cambios). Lo que no depende de otra lectura va en la misma ida; lo de jig y las zonas, fuera del lote (db.Sola).
+func (s *Server) loadSolicitudes(ctx context.Context, ref vbase.ProjectRef, u *store.User, c vbase.Change, write bool) (revisionDelCambio, error) {
+	var out revisionDelCambio
 	cp := convProject(ref)
-	reqs, err := s.reviews.Requests(ctx, cp, c.Show.Tx)
-	if err != nil {
-		return vm, err
-	}
-	pending := map[string]bool{}
-	for _, r := range reqs {
-		if r.Pending() {
-			vm.Pending = append(vm.Pending, r)
-			pending[strings.ToLower(r.Name)] = true
-		}
-	}
-	vm.CanAsk = u != nil && s.can(ctx, u, authz.ProjectLand, ref)
-	if !vm.CanAsk {
-		return vm, nil
-	}
-	people, err := s.reviews.Candidates(ctx, cp)
-	if err != nil {
-		return vm, err
-	}
-	me := strings.ToLower(u.Handle)
-	party, err := reviews.Parties(ctx, cp, c.Show.Tx, people)
-	if errors.Is(err, review.ErrNoLand) { // todavía sin indexar: pedirla tampoco se puede
-		party = nil
-	} else if err != nil {
-		return vm, err
-	}
-	excluded := false // alguien a quien se podría pedir se quedó fuera por tener parte
-	known := map[string]review.Person{}
-	for _, p := range people {
-		key := strings.ToLower(p.Name)
-		known[key] = p
-		switch {
-		case key == me || pending[key]:
-		case party[key]:
-			excluded = true
-		default:
-			vm.People = append(vm.People, p)
-		}
-	}
-	vm.NoOne = len(vm.People) == 0 && excluded
-	reviewed := map[string]bool{}
-	var former []string
-	for _, name := range reviewers {
-		if _, ok := known[strings.ToLower(name)]; ok {
-			reviewed[strings.ToLower(name)] = true
-		} else {
-			former = append(former, name)
-		}
-	}
-	// Una revisión firmada en jig con el nombre de antes es de la misma cuenta.
-	for _, name := range s.currentNames(ctx, ref.Org, former) {
-		reviewed[strings.ToLower(name)] = true
-	}
+	tx := c.Show.Tx
+	canAsk := u != nil && write
+	reviews := s.reviews.Memo() // de quién es el cambio lo preguntan el botón de revisar y la lista de a quién pedirlo
 
 	// Un renombre llega como borrado y alta (`show` de jig no los junta y AllChanges los parte): el origen va entre estas rutas.
-	paths := make([]string, 0, len(c.Files))
-	for _, f := range c.Files {
-		paths = append(paths, f.Path)
-	}
-	zones := s.askZones(solo, ref.Project, paths, zoneAskTime)
-	vm.ZonesUnknown, vm.ZonesWhy = zones.Missing(), zones.Why
-	if rest := c.Show.Files - len(c.Files); rest > 0 { // si jig recorta la lista, el resto tampoco se miró
-		vm.ZonesUnknown, vm.ZonesWhy = vm.ZonesUnknown+rest, textos.OrgGJigNoDioLista.T(textos.EntregaAES())
-	}
-	ownerPathOf := func(p string) vbase.OwnerPath {
-		o := vbase.OwnerPath{Path: p, Unknown: zones.Unknown(p)}
-		if n := zones.Note(p); n != nil {
-			o.Zone = n.Name()
+	var paths []string
+	var zones ZoneAnswer
+	var co *codeowners.File
+	var groups []codeowners.Group
+	var unowned []string
+	var partial bool
+	if canAsk {
+		paths = make([]string, 0, len(c.Files))
+		for _, f := range c.Files {
+			paths = append(paths, f.Path)
 		}
-		return o
-	}
-	// El cambio que agranda el archivo lo dice en su propia página, aunque después se haya arreglado en la punta.
-	if slices.Contains(paths, "CODEOWNERS") {
-		if after := s.codeownersOf(solo, ref.Project, c.Show.Tx); after != nil && after.Cut {
-			vm.LeftCut = after
+		zones = s.askZones(db.Sola(ctx), ref.Project, paths, zoneAskTime)
+		if co = s.codeownersOf(db.Sola(ctx), ref.Project, c.Tip); co != nil && !co.Cut {
+			groups, unowned, partial = co.Suggest(paths)
 		}
 	}
-	for _, p := range paths {
-		if o := ownerPathOf(p); o.Zone != "" {
-			vm.Zoned = append(vm.Zoned, o)
+
+	var reqs []review.Request
+	var roster review.Roster
+	var errLanded error
+	first := []func(context.Context) error{
+		func(ctx context.Context) (err error) { reqs, err = s.reviews.Requests(ctx, cp, tx); return err },
+	}
+	if write {
+		first = append(first, func(ctx context.Context) error { errLanded = reviews.Landed(ctx, cp, tx); return nil })
+	}
+	if canAsk {
+		first = append(first, func(ctx context.Context) (err error) { roster, err = s.reviews.Roster(ctx, cp); return err })
+		if co != nil && !co.Cut { // CODEOWNERS puede nombrar a alguien, o a un equipo, como se llamaba antes.
+			first = append(first, func(ctx context.Context) error { groups = s.currentOwners(ctx, ref.Org, groups); return nil })
 		}
 	}
-	co := s.codeownersOf(solo, ref.Project, c.Tip)
-	if co == nil {
-		return vm, nil
+	if err := db.Juntas(ctx, first...); err != nil {
+		return out, err
 	}
-	vm.HasFile = true
-	if co.Cut {
-		vm.CutWhy, vm.CutLine = co.CutWhyIn(ctx), co.CutLine
-		return vm, nil
+	// Un @N recién entrado se indexa antes de preguntar: sin índice se ofrecería sobre lo propio.
+	if errLanded != nil && s.refresh(db.Sola(ctx), ref.Project) == nil {
+		reviews = s.reviews.Memo() // lo recordado decía que no estaba
 	}
-	groups, unowned, partial := co.Suggest(paths)
-	vm.Unowned, vm.Partial = len(unowned), partial
-	// CODEOWNERS puede nombrar a alguien, o a un equipo, como se llamaba antes.
-	for _, g := range s.currentOwners(ctx, ref.Org, groups) {
-		o := vbase.SuggestedOwner{Name: g.Owner}
-		for _, p := range g.Paths {
-			o.Paths = append(o.Paths, ownerPathOf(p))
-		}
-		key := strings.ToLower(g.Owner)
-		who, isKnown := known[key]
-		if isKnown {
-			o.Kind, o.Resp = who.Kind, who.Responsible
-		}
-		switch {
-		case key == me:
-			o.Status = "tu"
-		case pending[key]:
-			o.Status = "pendiente"
-		case reviewed[key]:
-			o.Status = "revisó" // idioma: no (código de estado)
-		case party[key]:
-			o.Status = "parte"
-		case !isKnown:
-			o.Status = "sin-cuenta"
-		}
-		vm.Suggested = append(vm.Suggested, o)
+
+	var people []review.Person
+	var party map[string]bool
+	var rest []func(context.Context) error
+	if canAsk {
+		rest = append(rest, func(ctx context.Context) (err error) {
+			people, party, err = reviews.Askable(ctx, cp, tx, roster)
+			return err
+		})
 	}
-	// Quien más rutas toca, primero; a igualdad, por nombre.
-	sort.SliceStable(vm.Suggested, func(i, j int) bool {
-		if len(vm.Suggested[i].Paths) != len(vm.Suggested[j].Paths) {
-			return len(vm.Suggested[i].Paths) > len(vm.Suggested[j].Paths)
+	if write {
+		rest = append(rest, func(ctx context.Context) error {
+			out.own = s.ownChange(ctx, ref, reviews, u, tx)
+			return nil
+		})
+	}
+	if err := db.Juntas(ctx, rest...); err != nil {
+		return out, err
+	}
+
+	out.solicitudes = func(ctx context.Context, reviewers []string) vbase.SolicitudesVM {
+		var vm vbase.SolicitudesVM
+		pending := map[string]bool{}
+		for _, r := range reqs {
+			if r.Pending() {
+				vm.Pending = append(vm.Pending, r)
+				pending[strings.ToLower(r.Name)] = true
+			}
 		}
-		return strings.ToLower(vm.Suggested[i].Name) < strings.ToLower(vm.Suggested[j].Name)
-	})
-	return vm, nil
+		vm.CanAsk = canAsk
+		if !canAsk {
+			return vm
+		}
+		me := strings.ToLower(u.Handle)
+		excluded := false // alguien a quien se podría pedir se quedó fuera por tener parte
+		known := map[string]review.Person{}
+		for _, p := range people {
+			key := strings.ToLower(p.Name)
+			known[key] = p
+			switch {
+			case key == me || pending[key]:
+			case party[key]:
+				excluded = true
+			default:
+				vm.People = append(vm.People, p)
+			}
+		}
+		vm.NoOne = len(vm.People) == 0 && excluded
+		reviewed := map[string]bool{}
+		var former []string
+		for _, name := range reviewers {
+			if _, ok := known[strings.ToLower(name)]; ok {
+				reviewed[strings.ToLower(name)] = true
+			} else {
+				former = append(former, name)
+			}
+		}
+		// Una revisión firmada en jig con el nombre de antes es de la misma cuenta.
+		for _, name := range s.currentNames(ctx, ref.Org, former) {
+			reviewed[strings.ToLower(name)] = true
+		}
+
+		vm.ZonesUnknown, vm.ZonesWhy = zones.Missing(), zones.Why
+		if rest := c.Show.Files - len(c.Files); rest > 0 { // si jig recorta la lista, el resto tampoco se miró
+			vm.ZonesUnknown, vm.ZonesWhy = vm.ZonesUnknown+rest, textos.OrgGJigNoDioLista.T(textos.EntregaAES())
+		}
+		ownerPathOf := func(p string) vbase.OwnerPath {
+			o := vbase.OwnerPath{Path: p, Unknown: zones.Unknown(p)}
+			if n := zones.Note(p); n != nil {
+				o.Zone = n.Name()
+			}
+			return o
+		}
+		// El cambio que agranda el archivo lo dice en su propia página, aunque después se haya arreglado en la punta.
+		if slices.Contains(paths, "CODEOWNERS") {
+			if after := s.codeownersOf(db.Sola(ctx), ref.Project, tx); after != nil && after.Cut {
+				vm.LeftCut = after
+			}
+		}
+		for _, p := range paths {
+			if o := ownerPathOf(p); o.Zone != "" {
+				vm.Zoned = append(vm.Zoned, o)
+			}
+		}
+		if co == nil {
+			return vm
+		}
+		vm.HasFile = true
+		if co.Cut {
+			vm.CutWhy, vm.CutLine = co.CutWhyIn(ctx), co.CutLine
+			return vm
+		}
+		vm.Unowned, vm.Partial = len(unowned), partial
+		for _, g := range groups {
+			o := vbase.SuggestedOwner{Name: g.Owner}
+			for _, p := range g.Paths {
+				o.Paths = append(o.Paths, ownerPathOf(p))
+			}
+			key := strings.ToLower(g.Owner)
+			who, isKnown := known[key]
+			if isKnown {
+				o.Kind, o.Resp = who.Kind, who.Responsible
+			}
+			switch {
+			case key == me:
+				o.Status = "tu"
+			case pending[key]:
+				o.Status = "pendiente"
+			case reviewed[key]:
+				o.Status = "revisó" // idioma: no (código de estado)
+			case party[key]:
+				o.Status = "parte"
+			case !isKnown:
+				o.Status = "sin-cuenta"
+			}
+			vm.Suggested = append(vm.Suggested, o)
+		}
+		// Quien más rutas toca, primero; a igualdad, por nombre.
+		sort.SliceStable(vm.Suggested, func(i, j int) bool {
+			if len(vm.Suggested[i].Paths) != len(vm.Suggested[j].Paths) {
+				return len(vm.Suggested[i].Paths) > len(vm.Suggested[j].Paths)
+			}
+			return strings.ToLower(vm.Suggested[i].Name) < strings.ToLower(vm.Suggested[j].Name)
+		})
+		return vm
+	}
+	return out, nil
 }
 
 // currentNames dice cómo se llaman hoy unos responsables (`persona` u `org/equipo`) escritos quizá con un nombre de antes,
@@ -199,16 +252,24 @@ func (s *Server) currentNames(ctx context.Context, org store.Organization, names
 			people = append(people, strings.ToLower(name))
 		}
 	}
-	users, err := antes.Users(ctx, s.q, people)
-	if err != nil {
-		slog.WarnContext(ctx, "codeowners: no se pudieron leer los nombres de las cuentas", "error", err) // idioma: no (registro)
-	}
+	var users map[string]store.User
 	var mine []string
-	if teams {
-		if mine, err = antes.OrgSlugs(ctx, s.q, org.ID, org.Slug); err != nil {
-			slog.WarnContext(ctx, "codeowners: no se pudieron leer los nombres de la organización", "error", err) // idioma: no (registro)
-		}
-	}
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) (err error) {
+			if users, err = antes.Users(ctx, s.q, people); err != nil {
+				slog.WarnContext(ctx, "codeowners: no se pudieron leer los nombres de las cuentas", "error", err) // idioma: no (registro)
+			}
+			return nil
+		},
+		func(ctx context.Context) (err error) {
+			if teams {
+				if mine, err = antes.OrgSlugs(ctx, s.q, org.ID, org.Slug); err != nil {
+					slog.WarnContext(ctx, "codeowners: no se pudieron leer los nombres de la organización", "error", err) // idioma: no (registro)
+				}
+			}
+			return nil
+		},
+	)
 	for i, name := range names {
 		if o, team, ok := strings.Cut(name, "/"); ok {
 			if slices.Contains(mine, strings.ToLower(o)) {

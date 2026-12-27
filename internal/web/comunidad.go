@@ -3,8 +3,10 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -13,6 +15,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -216,6 +219,8 @@ func cardVMIn(ctx context.Context, c community.Card) vbase.CardVM {
 		v.Green, v.GreenKind = textos.ComunidadGenteVerdeSinCubrir.T(ctx, vbase.RelIn(ctx, *c.LastOKAt)), "neutro"
 	case c.LastRunOK != nil && *c.LastRunOK && c.LastOKAt != nil:
 		v.Green, v.GreenKind = textos.ComunidadGenteVerde.T(ctx, vbase.RelIn(ctx, *c.LastOKAt)), "ok"
+	case c.LastRunOK != nil && *c.LastRunOK && !c.SinCubrir: // una roja ya superada, sin ninguna corrida verde que fechar
+		v.Green, v.GreenKind = textos.ComunidadGenteVerdeSolo.T(ctx), "ok"
 	case c.LastRunOK != nil && !*c.LastRunOK:
 		v.Green, v.GreenKind = textos.ComunidadGenteEnRojo.T(ctx), "peligro"
 		if c.LastOKAt != nil {
@@ -251,26 +256,56 @@ func cardVMsIn(ctx context.Context, cs []community.Card) []vbase.CardVM {
 // socialFor arma la portada social de un proyecto con lo que hay en la base (no llama a jigd salvo para leer la licencia).
 func (s *Server) socialFor(ctx context.Context, ref vbase.ProjectRef, u *store.User, tip uint64) *vbase.SocialVM {
 	p := ref.Project
-	v := &vbase.SocialVM{SponsorHref: s.sponsorHrefForProject(ctx, ref.Org), Ref: ref, LoggedIn: u != nil, Topics: p.Topics, DiscOn: p.DiscussionsOn, Homepage: p.Homepage, Back: ref.Base()}
+	v := &vbase.SocialVM{Ref: ref, LoggedIn: u != nil, Topics: p.Topics, DiscOn: p.DiscussionsOn, Homepage: p.Homepage, Back: ref.Base()}
+	// Lo que se pide a la base no depende entre sí: va junto (db.Juntas). Lo que falle se queda en cero, y si es una cifra la
+	// portada no la enseña.
+	var countsUnread atomic.Bool
+	count := func(out *int, ask func(context.Context, uuid.UUID) (int64, error)) func(context.Context) error {
+		return func(ctx context.Context) error {
+			n, err := ask(ctx, p.ID)
+			if err != nil {
+				slog.WarnContext(ctx, "no se pudo leer una cifra del proyecto", "proyecto", p.ID, "error", err)
+				countsUnread.Store(true)
+				return nil
+			}
+			*out = int(n)
+			return nil
+		}
+	}
+	var g community.Green
+	var greenErr error
+	reads := []func(context.Context) error{count(&v.Stars, s.q.CountStars), count(&v.Watchers, s.q.CountWatchers), count(&v.Forks, s.q.CountPublicForksOf),
+		func(ctx context.Context) error { v.SponsorHref = s.sponsorHrefForProject(ctx, ref.Org); return nil },
+		func(ctx context.Context) error {
+			v.Set = s.communitySetOf(ctx, ref, u)
+			v.Files = cfileVMsIn(ctx, ref, v.Set)
+			_, v.Citation = v.Set.Root[community.CitationFile]
+			return nil
+		},
+		func(ctx context.Context) error { g, greenErr = s.com.GreenOf(ctx, p.ID); return nil },
+	}
 	if len(p.Topics) > 0 {
-		v.Similar, _ = s.com.Similar(ctx, p.ID)
-	}
-	if n, err := s.q.CountStars(ctx, p.ID); err == nil {
-		v.Stars = int(n)
-	}
-	if n, err := s.q.CountWatchers(ctx, p.ID); err == nil {
-		v.Watchers = int(n)
-	}
-	if n, err := s.q.CountPublicForksOf(ctx, p.ID); err == nil {
-		v.Forks = int(n)
+		reads = append(reads, func(ctx context.Context) error { v.Similar, _ = s.com.Similar(ctx, p.ID); return nil })
 	}
 	if u != nil {
-		v.Starred, _ = s.q.IsStarred(ctx, store.IsStarredParams{UserID: u.ID, ProjectID: p.ID})
-		if v.Starred {
-			v.StarLists, _ = s.com.StarredLists(ctx, u.ID, p.ID)
-		}
-		v.Watch, _ = s.com.WatchLevel(ctx, u.ID, p.ID)
-		if n, err := s.q.CountDirectProjectRoles(ctx, store.CountDirectProjectRolesParams{Project: p.ID, Member: u.ID}); err == nil {
+		reads = append(reads, func(ctx context.Context) error {
+			v.Starred, _ = s.q.IsStarred(ctx, store.IsStarredParams{UserID: u.ID, ProjectID: p.ID})
+			if v.Starred {
+				v.StarLists, _ = s.com.StarredLists(ctx, u.ID, p.ID)
+			}
+			return nil
+		}, func(ctx context.Context) error {
+			v.Watch, _ = s.com.WatchLevel(ctx, u.ID, p.ID)
+			return nil
+		}, func(ctx context.Context) error {
+			// Lo público lo deriva cualquiera que lo vea; lo demás pide permiso en el original.
+			v.NoDerive = p.Visibility != authz.VisPublic && !s.canDerive(ctx, *u, ref)
+			return nil
+		}, func(ctx context.Context) error {
+			n, err := s.q.CountDirectProjectRoles(ctx, store.CountDirectProjectRolesParams{Project: p.ID, Member: u.ID})
+			if err != nil {
+				return nil
+			}
 			// Quien es dueño de la organización conserva el acceso: «dejar» no le cambiaría nada.
 			role, _ := s.authz.OrgRole(ctx, authz.ActorOf(*u), ref.Org.ID)
 			v.CanLeave = n > 0 && role != authz.RoleOwner
@@ -278,12 +313,12 @@ func (s *Server) socialFor(ctx context.Context, ref vbase.ProjectRef, u *store.U
 			have, _ := s.authz.ProjectRole(ctx, authz.ActorOf(*u), authz.ProjectRes(p))
 			v.CanAsk = u.Kind == "person" && !p.ArchivedAt.Valid && !have.AtLeast(authz.RoleContributor) &&
 				(p.Visibility != authz.VisPublic || role != authz.RoleNone || n > 0)
-		}
+			return nil
+		})
 	}
-	v.Set = s.communitySetOf(ctx, ref, u)
-	v.Files = cfileVMsIn(ctx, ref, v.Set)
-	_, v.Citation = v.Set.Root[community.CitationFile]
-	if g, err := s.com.GreenOf(ctx, p.ID); err == nil {
+	_ = db.Juntas(ctx, reads...)
+	v.CountsUnread = countsUnread.Load()
+	if greenErr == nil {
 		// Sin jig no se sabe qué cubre el @verde: vale lo último que se observó.
 		st, _ := s.loadStatus(ctx, p)
 		switch {
@@ -308,12 +343,16 @@ func (s *Server) socialFor(ctx context.Context, ref vbase.ProjectRef, u *store.U
 		}
 	}
 	if p.OriginProjectID != nil {
+		ctx := db.Sola(ctx) // ponerse al día puede escribir y preguntar a jig: fuera de todo lote
 		ov := &vbase.OriginVM{}
 		if o, org := s.visibleOrigin(ctx, p, u); o != nil {
 			ov.Title, ov.Href = ui.FullName(org.Slug, o.Slug), "/"+org.Slug+"/"+o.Slug
 			s.originAhead(ctx, ref, *o, u, ov)
 			if u != nil {
 				ov.CompareHref = ref.Base() + "/comparar-con"
+				if tip == 0 || p.OriginTx == nil || int64(tip) > *p.OriginTx { // recién derivado no hay qué proponer
+					ov.ProposeHref = s.proposeOriginHref(ctx, ref, u, *o, *org)
+				}
 			}
 		}
 		if p.OriginTx != nil {

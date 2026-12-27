@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"jighub/internal/textos"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -299,6 +300,7 @@ func (a *API) userQueueTake(w http.ResponseWriter, r *http.Request, c caller) {
 	var all []candidate
 	var paused, notMine []queueSkippedJSON
 	held := 0
+	said := a.inAccountLanguage(ctx, r, c) // por qué no hay nada, en el idioma de quien pide
 	for _, x := range places {
 		if !a.can(ctx, c, authz.ProjectComment, x.p) {
 			continue
@@ -313,7 +315,7 @@ func (a *API) userQueueTake(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		held += heldByClash(items, t)
-		if why := notForYou(items, t); why != "" {
+		if why := notForYou(said, items, t); why != "" {
 			notMine = append(notMine, queueSkippedJSON{Org: x.org.Slug, Project: x.p.Slug, Code: "not_for_you", Reason: why})
 		}
 		// Con el reparto pausado no sale nada: se dice, para que no parezca que la cola está vacía.
@@ -386,6 +388,7 @@ func (a *API) userQueueTake(w http.ResponseWriter, r *http.Request, c caller) {
 			a.failQueue(w, err)
 			return
 		case got != nil: // nil: otro llegó antes
+			takeCtx = a.inAccountLanguage(takeCtx, r, c) // el encargo, en el idioma de quien lo recibe
 			out.queueTakenJSON = a.takenView(takeCtx, x.org, x.p, t.Agent, got)
 			out.Rules = rulesJSON(t.Rules)
 			a.deliverContext(takeCtx, c, x.org, x.p, got, &out.queueTakenJSON)
@@ -409,7 +412,7 @@ func (a *API) userQueueTake(w http.ResponseWriter, r *http.Request, c caller) {
 
 // notForYou es por qué lo libre de una cola no es para t, con los motivos del `idle` de su proyecto (issues.WhyNot); "" si nada
 // lo frena. Lo que espera por choque ya va en clash_waiting.
-func notForYou(items []issues.QueueItem, t issues.Taker) string {
+func notForYou(ctx context.Context, items []issues.QueueItem, t issues.Taker) string {
 	free := slices.DeleteFunc(slices.Clone(items), func(i issues.QueueItem) bool { return i.Holder != "" || i.HeldByClash(t) })
 	var out []string
 	for _, x := range issues.WhyNot(free, t) {
@@ -417,7 +420,7 @@ func notForYou(items []issues.QueueItem, t issues.Taker) string {
 		for k, n := range x.Numbers {
 			numbers[k] = "#" + strconv.Itoa(n)
 		}
-		out = append(out, fmt.Sprintf("%d %s (%s)", x.Count, x.Reason, strings.Join(numbers, ", ")))
+		out = append(out, fmt.Sprintf("%d %s (%s)", x.Count, textos.ColaSinTareaMotivo(ctx, x.Reason), strings.Join(numbers, ", ")))
 	}
 	return strings.Join(out, "; ")
 }

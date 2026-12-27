@@ -31,7 +31,7 @@ func awaitingMeta(ctx context.Context, x community.Awaiting) string {
 	if x.Number > 0 {
 		meta += " " + strconv.Itoa(int(x.Number))
 	}
-	meta += " · " + community.AwaitingReason(x.Reason)
+	meta += " · " + community.AwaitingReasonIn(ctx, x.Reason)
 	if x.Author != "" {
 		meta += " · @" + x.Author
 	}

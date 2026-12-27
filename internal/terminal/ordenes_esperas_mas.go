@@ -257,7 +257,7 @@ func (p *peticion) esperarTarea() error {
 		if json.Unmarshal(datos, &x) != nil || x.Run.State == "" {
 			return vistazo{}, noSeEntiende()
 		}
-		v := vistazo{datos: datos, falta: "que termine la tarea", pinta: func() {
+		v := vistazo{datos: datos, falta: p.tr("que termine la tarea"), pinta: func() {
 			p.ejecucionLinea(x.Run)
 			fin := logview.Select(ansi.Strip(x.Log), logview.Query{MaxLines: 40})
 			if len(fin.Lines) == 0 {
@@ -271,7 +271,7 @@ func (p *peticion) esperarTarea() error {
 		}}
 		switch x.Run.State {
 		case "queued":
-			v.falta = "que haya una máquina"
+			v.falta = p.tr("que haya una máquina")
 			if x.Waiting != nil {
 				v.falta = linea(x.Waiting.Reason)
 			}
@@ -279,7 +279,7 @@ func (p *peticion) esperarTarea() error {
 		case "ok":
 			v.acabo, v.motivo = true, espera.MotivoEjecucionBien
 		default:
-			v.acabo, v.err, v.motivo = true, fallo(salidaRechazo, "La tarea no salió bien: "+enClaraF(x.Run.State)+"."), espera.MotivoEjecucionMal
+			v.acabo, v.err, v.motivo = true, fallo(salidaRechazo, "La tarea no salió bien: "+p.enClaraF(x.Run.State)+"."), espera.MotivoEjecucionMal
 		}
 		return v, nil
 	})

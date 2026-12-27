@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -45,7 +46,7 @@ func TestDecisionNoticeClosesThePendingOneAndSkipsTheDecider(t *testing.T) {
 	if _, err := hub.Publish(ctx, notify.Event{Project: p, Kind: notify.KindApproval, Actor: "bea", Subject: "A3", Title: "A3 espera aprobación en jig", Key: "aprobacion:p:A3:5"}); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := q.CountOpenNotifications(ctx, carmen.ID); c != 1 {
+	if c := dbtest.Avisos(t, q, carmen.ID); c != 1 {
 		t.Fatalf("el aviso de pendiente llega a quien aprueba: %d", c)
 	}
 	// carmen aprueba. Responde por «bea» el usuario bea (mismo nombre) y el land lo declaró «ana».
@@ -59,7 +60,7 @@ func TestDecisionNoticeClosesThePendingOneAndSkipsTheDecider(t *testing.T) {
 			t.Fatalf("publicación %d: ok=%v err=%v", i, ok, err)
 		}
 	}
-	if c, _ := q.CountOpenNotifications(ctx, carmen.ID); c != 0 {
+	if c := dbtest.Avisos(t, q, carmen.ID); c != 0 {
 		t.Fatalf("quien decidió no recibe el aviso y el de pendiente se cierra: %d", c)
 	}
 	for _, u := range []store.User{ana, bea} {

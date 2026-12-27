@@ -81,7 +81,7 @@ func (s *Server) changeLineMotive(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	out := motivoLinea{Tx: show.Tx, Agent: show.Agent, Motive: show.Motive, At: show.TimeUnixMs, Href: ref.TxHref(show.Tx)}
 	s.signMotive(ctx, p.ID, &out)
-	s.writeMotive(w, out, cache)
+	s.writeMotive(ctx, w, out, cache)
 }
 
 // compareLineMotive es motivo.json de /diff-rango/{range}: las líneas añadidas se preguntan a `blame` en @B y las demás, en @A.
@@ -132,7 +132,7 @@ func (s *Server) propLineMotive(w http.ResponseWriter, r *http.Request, ref vbas
 		return
 	}
 	if side == "nuevo" {
-		s.writeMotive(w, motivoLinea{Propuesta: pr.Number, Agent: pr.Author.Handle, Motive: pr.Title,
+		s.writeMotive(r.Context(), w, motivoLinea{Propuesta: pr.Number, Agent: pr.Author.Handle, Motive: pr.Title,
 			Href: ref.Base() + "/propuestas/" + strconv.Itoa(pr.Number)}, "no-store")
 		return
 	}
@@ -183,14 +183,14 @@ func (s *Server) motiveAt(ctx context.Context, w http.ResponseWriter, ref vbase.
 			out.Tx, out.Agent, out.Motive, out.At, out.Href, out.Saltado = to, older.Agent, older.Motive, older.TimeUnixMs, ref.TxHref(to), skipped
 		}
 		s.signMotive(ctx, ref.Project.ID, &out)
-		s.writeMotive(w, out, cache)
+		s.writeMotive(ctx, w, out, cache)
 		return
 	}
 	s.noMotive(ctx, w)
 }
 
-func (s *Server) writeMotive(w http.ResponseWriter, out motivoLinea, cache string) {
-	out.Agent, out.Motive = ui.NombreVisible(out.Agent), mensaje.Titulo(out.Motive)
+func (s *Server) writeMotive(ctx context.Context, w http.ResponseWriter, out motivoLinea, cache string) {
+	out.Agent, out.Motive = ui.Firma(ctx, out.Agent), mensaje.EnIdioma(ctx, textos.MotivoGuardado(ctx, mensaje.Titulo(out.Motive)))
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", cache)
 	_ = json.NewEncoder(w).Encode(out)

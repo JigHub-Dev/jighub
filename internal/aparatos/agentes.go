@@ -48,7 +48,7 @@ type AgentSummary struct {
 	HaltReason  string
 	LastUsed    time.Time // cero: nunca se usó ninguna credencial
 	Credentials int       // tokens y sesiones que siguen vigentes
-	ExpiresNext time.Time // cuándo vence el primer token vigente; cero: ninguno vence
+	ExpiresNext time.Time // cuándo vence el primer token vigente sin sucesor; cero: ninguno
 	Orgs        []Reach
 	Projects    []Reach
 	Pending     Pending
@@ -154,11 +154,18 @@ func (s *Service) agentTransfers(ctx context.Context, viewer authz.Actor, ids []
 }
 
 func (s *Service) agentUse(ctx context.Context, ids []uuid.UUID, out map[uuid.UUID]AgentSummary) error {
-	rows, err := s.pool.Query(ctx, `SELECT user_id, count(*) FILTER (WHERE live)::int, max(last_used_at), min(expires_at) FILTER (WHERE live) FROM (
-			SELECT user_id, revoked_at IS NULL AND expires_at > now() AS live, last_used_at, expires_at FROM api_tokens WHERE user_id = ANY($1)
+	// Un token ya rotado no avisa de que vence: su sucesor está. Una sesión sin token de refresco vivo no cuenta (Item.Expired).
+	rows, err := s.pool.Query(ctx, `SELECT user_id, count(*) FILTER (WHERE live)::int, max(last_used_at),
+			min(expires_at) FILTER (WHERE live AND NOT replaced) FROM (
+			SELECT user_id, revoked_at IS NULL AND expires_at > now() AS live, last_used_at, expires_at,
+				EXISTS (SELECT 1 FROM api_tokens n WHERE n.rotated_from = t.id AND n.revoked_at IS NULL) AS replaced
+			FROM api_tokens t WHERE user_id = ANY($1)
 			UNION ALL
-			SELECT user_id, revoked_at IS NULL, last_used_at, NULL::timestamptz FROM oauth_grants WHERE user_id = ANY($1) AND runner_id IS NULL
-		) c GROUP BY user_id`, ids)
+			SELECT user_id, revoked_at IS NULL AND (created_at > now() - $2::interval
+					OR EXISTS (SELECT 1 FROM oauth_tokens k WHERE k.grant_id = g.id AND k.revoked_at IS NULL AND k.expires_at > now())),
+				last_used_at, NULL::timestamptz, false
+			FROM oauth_grants g WHERE user_id = ANY($1) AND runner_id IS NULL
+		) c GROUP BY user_id`, ids, pairingWindow)
 	if err != nil {
 		return err
 	}

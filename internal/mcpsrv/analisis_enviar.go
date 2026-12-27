@@ -171,7 +171,7 @@ func (s *session) uploadAnalysis(ctx context.Context, in analysisUploadInput) (s
 		if saved.URL != "" {
 			t.line("%s", t.inline(saved.URL, 300))
 		}
-		t.line("get_review (proposal=%d) dice si pasa los umbrales.", in.Proposal)
+		t.line(s.dice("get_review (proposal=%d) dice si pasa los umbrales."), in.Proposal)
 		return t.finish(), nil
 	}
 	// SARIF contesta una lista de informes; la cobertura, uno solo.
@@ -186,7 +186,7 @@ func (s *session) uploadAnalysis(ctx context.Context, in analysisUploadInput) (s
 		out.Reports = []storedReport{out.storedReport}
 	}
 	t := newText(ctx, textInput{})
-	t.line("Informe guardado en %s:", in.Project)
+	t.line(s.dice("Informe guardado en %s:"), in.Project)
 	t.open()
 	for _, r := range out.Reports {
 		t.report(r)
@@ -195,6 +195,6 @@ func (s *session) uploadAnalysis(ctx context.Context, in analysisUploadInput) (s
 	if len(out.Reports) > 0 && out.Reports[0].URL != "" {
 		t.line("%s", t.inline(out.Reports[0].URL, 300))
 	}
-	t.line("analysis_results enseña los resultados abiertos.")
+	t.line("%s", s.dice("analysis_results enseña los resultados abiertos."))
 	return t.finish(), nil
 }

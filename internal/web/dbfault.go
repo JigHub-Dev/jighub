@@ -80,7 +80,7 @@ func (w *dbGuardWriter) WriteHeader(code int) {
 	var body bytes.Buffer
 	if p := w.r.URL.Path; strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/scim/") || oauthMachinePath(p) {
 		h.Set("Content-Type", "application/json; charset=utf-8")
-		_ = json.NewEncoder(&body).Encode(map[string]any{"error": map[string]string{"code": "unavailable", "message": dbFaultDetail}})
+		_ = json.NewEncoder(&body).Encode(map[string]any{"error": map[string]string{"code": "unavailable", "message": apiSpoken(w.r, http.StatusServiceUnavailable, dbFaultDetail)}})
 	} else {
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		vm := unreadSessionError(w.r, http.StatusServiceUnavailable, head, detail)

@@ -2,24 +2,34 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::{ControlFlow, Range};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use anyhow::{Result, ensure};
-use find_index::Place;
-use find_source::Hash;
+use find_index::{Index, Place};
+use find_source::{Hash, is_text};
 use find_symbols::Parser;
 use grep_regex::RegexMatcher;
 use grep_searcher::Searcher;
+use regex_syntax::hir::Hir;
 
-use crate::check::{self, Paths};
+use crate::check::{self, Contains, Paths};
 use crate::definitions;
 use crate::read::{self, Bounds};
-use crate::tree::Tree;
-use crate::{Answer, Contents, Cut, Def, Engine, Error, File, Limits, Line, Query, Scope, Target, index_error, pool};
+use crate::tree::{Bits, Tree};
+use crate::{
+    Answer, Contents, Cut, Def, Engine, Error, File, Limits, Line, Query, Scope, Target, Total, index_error, pool,
+};
 
 /// A content over this is matched in pieces, so that `stop` is seen within it.
 const PIECE: usize = 1 << 20;
+/// Candidates are asked of the disk ahead of being checked, this many at first and twice as many each time after,
+/// so that an answer that is cut early has asked for little more than it used.
+const AHEAD: usize = 16;
+const AHEAD_MOST: usize = 1024;
+/// Nor more than this of contents at once.
+const AHEAD_BYTES: u64 = 32 << 20;
 /// A definition is shown up to here.
 const DEF_LINES: usize = 200;
 const DEF_BYTES: usize = 16 << 10;
@@ -28,10 +38,9 @@ const DEF_BYTES: usize = 16 << 10;
 #[derive(Clone, Default)]
 struct Found {
     lines: Vec<Line>,
-    /// Numbers of the matching ones: a match of nothing marks no span.
-    matched: Vec<u32>,
     defs: Vec<Def>,
     more: bool,
+    total: Total,
 }
 
 impl Found {
@@ -50,6 +59,12 @@ impl Found {
 struct Checker<'a> {
     query: &'a Query,
     matcher: &'a RegexMatcher,
+    /// What finds the lines to look at in text beyond ASCII, if not `matcher` itself. Made when first needed.
+    hir: &'a Hir,
+    finder: &'a OnceLock<Option<RegexMatcher>>,
+    contains: &'a Contains,
+    /// The expression can only be checked against whole contents.
+    whole: bool,
     limits: Limits,
     stopped: &'a AtomicBool,
 }
@@ -57,40 +72,62 @@ struct Checker<'a> {
 impl Checker<'_> {
     /// The matching lines, only within `ranges` if the index gave any. `None` if stopped.
     fn text(&self, searcher: &mut Searcher, data: &[u8], ranges: Option<&[Range<u64>]>) -> Result<Option<Found>> {
-        let whole = [0..data.len() as u64];
+        // The index's ranges are positions in the content as stored.
+        let normalized = check::newlines(data);
+        let ranges = ranges.filter(|_| normalized.is_none());
+        let data = normalized.as_deref().unwrap_or(data);
+        if !self.contains.has_all(data)? {
+            return Ok(Some(Found::default()));
+        }
+        let all = [0..data.len() as u64];
+        let finder = if self.whole || data.is_ascii() {
+            None
+        } else {
+            self.finder.get_or_init(|| check::finder(self.query, self.hir)).as_ref()
+        };
         // One past the cap shows that there is more.
         let cap = self.limits.per_file + 1;
-        let split = !check::needs_whole(self.query);
         let mut lines = Vec::new();
+        // Counting them all means going on past the cap.
+        let all_lines = self.limits.totals;
+        let mut total = Total::default();
         let (mut counted, mut before) = (0, 0);
-        for range in ranges.unwrap_or(&whole) {
+        for range in ranges.unwrap_or(&all) {
             let (mut from, end) = (range.start as usize, (range.end as usize).min(data.len()));
-            while from < end && lines.len() < cap {
+            while from < end && (all_lines || lines.len() < cap) {
                 if self.stopped.load(Ordering::Relaxed) {
                     return Ok(None);
                 }
                 // Pieces end at line ends.
                 let to = match data.get(from + PIECE..end) {
-                    Some(rest) if split => {
+                    Some(rest) if !self.whole => {
                         rest.iter().position(|&b| b == b'\n').map_or(end, |p| from + PIECE + p + 1)
                     }
                     _ => end,
                 };
-                before += data[counted..from].iter().filter(|&&b| b == b'\n').count();
+                before += newlines(&data[counted..from]);
                 counted = from;
-                check::lines(searcher, self.matcher, &data[from..to], u32::try_from(before)?, cap, &mut lines)?;
+                let matchers = (finder.unwrap_or(self.matcher), self.matcher);
+                let mut out = check::Out {
+                    lines: &mut lines,
+                    cap,
+                    total: all_lines.then_some(&mut total),
+                };
+                check::lines(searcher, matchers, &data[from..to], u32::try_from(before)?, &mut out)?;
                 from = to;
             }
         }
+        if !lines.is_empty() && !self.contains.has_none(data)? {
+            return Ok(Some(Found::default()));
+        }
         let more = lines.len() > self.limits.per_file;
         lines.truncate(self.limits.per_file);
-        let matched: Vec<u32> = lines.iter().map(|l| l.n).collect();
         let lines = check::with_context(data, lines, self.limits.context);
         Ok(Some(Found {
             lines,
-            matched,
             defs: Vec::new(),
             more,
+            total,
         }))
     }
 
@@ -104,7 +141,7 @@ impl Checker<'_> {
         places: Option<&[Place]>,
     ) -> Result<Found> {
         let mut found = Found::default();
-        if !check::has_match(searcher, self.matcher, data)? {
+        if !self.contains.has_all(data)? || !check::has_match(searcher, self.matcher, data)? {
             return Ok(found);
         }
         let first = data.split(|&b| b == b'\n').next().unwrap_or_default();
@@ -121,6 +158,9 @@ impl Checker<'_> {
             let name = fold(&d.name);
             if self.query.word { name == wanted } else { name.starts_with(&wanted) }
         });
+        if !defs.is_empty() && !self.contains.has_none(data)? {
+            return Ok(found);
+        }
         found.more = defs.len() > self.limits.per_file;
         defs.truncate(self.limits.per_file);
         let lines: Vec<&[u8]> = data.split(|&b| b == b'\n').collect();
@@ -148,6 +188,13 @@ impl Checker<'_> {
         }
         Ok(found)
     }
+}
+
+/// Counted in runs short enough for a byte, which the compiler turns into vector instructions.
+fn newlines(data: &[u8]) -> usize {
+    data.chunks(255)
+        .map(|c| usize::from(c.iter().map(|&b| u8::from(b == b'\n')).sum::<u8>()))
+        .sum()
 }
 
 /// Bytes a string takes in JSON.
@@ -201,7 +248,7 @@ impl Room {
         let all = found.lines;
         let mut taken = vec![false; all.len()];
         let mut cut = None;
-        let matched = |j: usize| found.matched.binary_search(&all[j].n).is_ok();
+        let matched = |j: usize| all[j].matches > 0;
         for i in (0..all.len()).filter(|&i| matched(i)) {
             let near = |j: usize| all[j].n.abs_diff(all[i].n) <= context;
             let from = (0..i).rev().take_while(|&j| near(j)).last().unwrap_or(i);
@@ -237,7 +284,11 @@ impl<S: Contents> Engine<S> {
         ensure!(!query.pattern.is_empty(), Error::Pattern);
         let matcher = check::matcher(query)?;
         let filter = Paths::new(query)?;
-        let plan = check::plan(query)?;
+        let contains = Contains::new(query)?;
+        let hir = check::hir(query)?;
+        let whole = check::needs_whole(&hir);
+        let finder = OnceLock::new();
+        let plan = find_grams::plan(&hir);
 
         let stopped = AtomicBool::new(false);
         let mut tick = || {
@@ -252,49 +303,67 @@ impl<S: Contents> Engine<S> {
         let tree = self.tree(at)?;
         tick();
 
+        let index = self.index.as_ref();
         // Skipping a posting that is not worth reading depends on every content of the index, hidden
         // ones too, and would show in what gets read and where an answer is cut.
         let skip = scope.hides.is_none().then_some(find_index::SKIP);
 
-        // The candidates, as positions in the tree: every file when the index cannot help. Of a
-        // big content, only the chunks the index points to are matched.
-        let mut ranged: HashMap<Hash, Vec<Range<u64>>> = HashMap::new();
-        let mut candidates = match self.index.matching_iter(&plan, None, false, skip).map_err(index_error)? {
-            None => tree.all.clone(),
+        // The candidates, as positions in the tree after `after`: every file when the index cannot help.
+        let first = query.after.as_deref().map_or(0, |after| tree.past(after));
+        let hits = match index {
+            Some(index) => index.matching_iter(&plan, None, false, skip).map_err(index_error)?,
+            None => None,
+        };
+        let mut candidates = match &hits {
+            None => tree.all[tree.all.partition_point(|&f| f < first)..].to_vec(),
             Some(hits) => {
-                let chunks = query.kind == Target::Text && !check::needs_whole(query);
-                let mut files = tree.unindexed.clone();
-                for (i, hit) in hits.enumerate() {
-                    if i % 256 == 0 {
-                        tick();
+                let mut files = Bits::new(tree.len());
+                tree.unindexed.iter().for_each(|&f| files.set(f));
+                let mut seen = 0;
+                hits.doc_runs(|from, to| {
+                    for doc in from..to {
+                        if seen % 256 == 0 {
+                            tick();
+                        }
+                        seen += 1;
+                        tree.files_of_doc(doc).iter().for_each(|&f| files.set(f));
                     }
-                    if stopped.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let hit = hit.map_err(index_error)?;
-                    let of_doc = tree.files_of_doc(hit.doc);
-                    if of_doc.is_empty() {
-                        continue;
-                    }
-                    files.extend_from_slice(of_doc);
-                    if chunks && !hit.ranges.is_empty() {
-                        ranged.insert(self.index.hash(hit.doc).map_err(index_error)?, hit.ranges);
-                    }
-                }
-                files.sort_unstable();
-                files.dedup();
-                files
+                })
+                .map_err(index_error)?;
+                files.from(first)
             }
         };
+        // The documents that may have each text of `all`.
+        let mut required: Vec<Bits> = Vec::new();
+        if let Some(index) = index {
+            for plan in check::required(query)? {
+                let Some(hits) = index.matching_iter(&plan, None, false, skip).map_err(index_error)? else {
+                    continue;
+                };
+                let mut docs = Bits::new(index.doc_count() as usize);
+                hits.doc_runs(|from, to| (from..to).for_each(|doc| docs.set(doc)))
+                    .map_err(index_error)?;
+                tick();
+                required.push(docs);
+            }
+        }
         if stopped.load(Ordering::Relaxed) {
-            (answer.cut, answer.next) = (Some(Cut::Time), query.after.clone());
+            // Nothing looked at: `next` is where it was, the start if nowhere.
+            (answer.cut, answer.next) = (Some(Cut::Time), Some(query.after.clone().unwrap_or_default()));
             return Ok(answer);
         }
         // PERMISSIONS: nothing below may see a hidden path.
-        candidates.retain(|&f| scope.hides.is_none_or(|hides| !hides(tree.path(f as usize))));
-        candidates.retain(|&f| filter.allows(tree.path(f as usize)));
-        if let Some(after) = &query.after {
-            candidates.retain(|&f| tree.path(f as usize).split('/').gt(after.split('/')));
+        if let Some(hides) = scope.hides {
+            candidates.retain(|&f| !hides(tree.path(f as usize)));
+        }
+        if !filter.allows_all() {
+            candidates.retain(|&f| filter.allows(tree.path(f as usize)));
+        }
+        if !required.is_empty() {
+            candidates.retain(|&f| {
+                let doc = tree.doc(f as usize);
+                doc.is_none_or(|d| required.iter().all(|docs| docs.has(d)))
+            });
         }
 
         // Where the index is sure there is no definition of the name, the file is not read.
@@ -311,7 +380,7 @@ impl<S: Contents> Engine<S> {
         }
         let repeated = |i: usize| {
             let f = candidates[i] as usize;
-            shared.get(&tree.hashes[f]).is_some_and(|s| s.0 != i)
+            tree.shared[f] && shared.get(&tree.hashes[f]).is_some_and(|s| s.0 != i)
         };
 
         // The read budget is applied up front, so the answer does not depend on timing. The first
@@ -330,6 +399,10 @@ impl<S: Contents> Engine<S> {
         let checker = Checker {
             query,
             matcher: &matcher,
+            hir: &hir,
+            finder: &finder,
+            contains: &contains,
+            whole,
             limits,
             stopped: &stopped,
         };
@@ -348,18 +421,49 @@ impl<S: Contents> Engine<S> {
                 return Ok(Some(Found::default()));
             }
             self.source.read_reusing(hash, data, scratch).map_err(|_| Error::Source)?;
-            // A content with a NUL is binary: never searched, indexed or not.
-            let found = if data.contains(&0) {
+            // What the index does not know may not be text; what it knows and is not never gets here.
+            let found = if tree.doc(f).is_none() && !is_text(data) {
                 Some(Found::default())
             } else if query.kind == Target::Definitions {
                 Some(checker.definitions(searcher, parser, tree.path(f), data, places.as_deref())?)
             } else {
-                checker.text(searcher, data, ranged.get(hash).map(Vec::as_slice))?
+                // Of a big content, only the chunks the index points to are matched.
+                let ranges = match (&hits, tree.doc(f)) {
+                    (Some(hits), Some(doc)) if !whole => hits.ranges(doc).map_err(index_error)?,
+                    _ => Vec::new(),
+                };
+                checker.text(searcher, data, (!ranges.is_empty()).then_some(&ranges))?
             };
             read::shrink(data);
             Ok(found)
         };
         let state = || (bounds.scratch(), Vec::new(), check::searcher(), Parser::new());
+        // Up to where they have been asked for, and how many go next.
+        let ahead = Mutex::new((0, AHEAD));
+        let asked_to = AtomicUsize::new(0);
+        // Asks for what follows once `i` is close to the last asked. Only what will be read: nothing hidden gets here.
+        let prefetch = |i: usize| {
+            // While another thread asks, one that has what it needs goes on; one that would read what is still to
+            // be asked for waits, or it would bring more from the disk than it uses.
+            let lock = ahead.try_lock().ok().or_else(|| {
+                (i >= asked_to.load(Ordering::Relaxed)).then(|| ahead.lock().ok()).flatten()
+            });
+            let Some(mut ahead) = lock else { return };
+            let (asked, step) = *ahead;
+            if i + step / 2 < asked {
+                return;
+            }
+            let (mut to, mut bytes) = (asked.max(i), 0);
+            let from = to;
+            while to < readable.min(from + step) && bytes < AHEAD_BYTES {
+                bytes += tree.sizes[candidates[to] as usize];
+                to += 1;
+            }
+            let wanted = (from..to).filter(|&j| !repeated(j) && !without.contains(&candidates[j]));
+            self.source.prefetch(&mut wanted.map(|j| &tree.hashes[candidates[j] as usize]));
+            *ahead = (to, (step * 2).min(AHEAD_MOST));
+            asked_to.store(to, Ordering::Relaxed);
+        };
 
         // Results of shared contents: some are kept, the others are checked again.
         let mut kept: HashMap<Hash, Option<Found>> = HashMap::new();
@@ -393,6 +497,7 @@ impl<S: Contents> Engine<S> {
                 } else if repeated(i) {
                     Ok(Some(None))
                 } else {
+                    prefetch(i);
                     check_one(state, i).map(|found| found.map(Some))
                 })
             },
@@ -417,7 +522,9 @@ impl<S: Contents> Engine<S> {
                     answer.cut = Some(Cut::Time);
                     return Ok(ControlFlow::Break(()));
                 };
-                if let Some(&(first, last)) = shared.get(&hash) {
+                if tree.shared[f]
+                    && let Some(&(first, last)) = shared.get(&hash)
+                {
                     if first == i && last > i && !found.is_empty() {
                         let size = found.bytes();
                         let fits = kept_bytes + size <= bounds.kept;
@@ -437,7 +544,7 @@ impl<S: Contents> Engine<S> {
                     let path = tree.path(f);
                     let header = json(path) + 64;
                     room.bytes += header;
-                    let more = found.more;
+                    let (more, total) = (found.more, found.total);
                     let (lines, defs, cut) = room.fit(found);
                     if lines.is_empty() && defs.is_empty() {
                         answer.cut = cut;
@@ -449,6 +556,7 @@ impl<S: Contents> Engine<S> {
                         lines,
                         defs,
                         more: more || cut.is_some(),
+                        total: (limits.totals && query.kind == Target::Text && (more || cut.is_some())).then_some(total),
                     });
                     if cut.is_some() {
                         (answer.cut, done) = (cut, Some(i));
@@ -465,26 +573,28 @@ impl<S: Contents> Engine<S> {
         if answer.cut.is_some() {
             answer.next = done
                 .map(|i| tree.path(candidates[i] as usize).to_string())
-                .or_else(|| query.after.clone());
+                .or_else(|| Some(query.after.clone().unwrap_or_default()));
         }
         Ok(answer)
     }
 
     /// Whether what the index took from a content holds at `path`: it was analysed at one of the paths
     /// the content had, so all of them must be of the same language as this one.
-    fn same_language(&self, doc: u32, path: &str) -> Result<bool> {
+    fn same_language(&self, index: &Index, doc: u32, path: &str) -> Result<bool> {
         let here = suffix(path);
-        let lives = self.index.lives(doc).map_err(index_error)?;
+        let lives = index.lives(doc).map_err(index_error)?;
         Ok(lives.iter().all(|l| suffix(&l.path) == here))
     }
 
     /// Where the definitions of a file are, if the index can tell.
     fn places(&self, tree: &Tree, file: usize) -> Result<Option<Vec<Place>>> {
-        let Some(doc) = tree.doc(file) else { return Ok(None) };
-        let Some(places) = self.index.places(doc).map_err(index_error)? else {
+        let (Some(index), Some(doc)) = (self.index.as_ref(), tree.doc(file)) else {
             return Ok(None);
         };
-        Ok(self.same_language(doc, tree.path(file))?.then_some(places))
+        let Some(places) = index.places(doc).map_err(index_error)? else {
+            return Ok(None);
+        };
+        Ok(self.same_language(index, doc, tree.path(file))?.then_some(places))
     }
 
     /// The candidates that need not be read: the index has definitions for their content and none has
@@ -500,19 +610,20 @@ impl<S: Contents> Engine<S> {
     ) -> Result<HashSet<u32>> {
         let mut out = HashSet::new();
         let dotted = !query.case && query.pattern.to_lowercase().contains('\u{307}');
+        // What defines a name at a change is asked in the index's own history.
+        let Some(index) = self.index.as_ref().filter(|_| !self.foreign) else { return Ok(out) };
         if query.kind != Target::Definitions || !query.word || dotted {
             return Ok(out);
         }
-        let found = self
-            .index
-            .definition_candidates(query.pattern.as_bytes(), Some(at.min(self.index.tip())), skip)
+        let found = index
+            .definition_candidates(query.pattern.as_bytes(), Some(at.min(index.tip())), skip)
             .map_err(index_error)?;
         let may: HashSet<u32> = found.defining.into_iter().chain(found.unchecked).collect();
         for &f in candidates {
             if let Some(doc) = tree.doc(f as usize)
                 && !tree.fresh.contains_key(&f)
                 && !may.contains(&doc)
-                && self.same_language(doc, tree.path(f as usize))?
+                && self.same_language(index, doc, tree.path(f as usize))?
             {
                 out.insert(f);
             }
@@ -520,15 +631,17 @@ impl<S: Contents> Engine<S> {
         Ok(out)
     }
 
-    fn last_change(&self, tree: &Tree, file: usize, at: u32) -> Result<u32> {
+    fn last_change(&self, tree: &Tree, file: usize, at: u32) -> Result<Option<u32>> {
+        let Some(index) = self.index.as_ref().filter(|_| !self.foreign) else {
+            return Ok(None);
+        };
         if let Some(&change) = tree.fresh.get(&(file as u32)) {
-            return Ok(change);
+            return Ok(Some(change));
         }
         let doc = tree.doc(file).ok_or(Error::Damaged)?;
-        let change = self
-            .index
-            .last_change(doc, tree.path(file), at.min(self.index.tip()))
+        let change = index
+            .last_change(doc, tree.path(file), at.min(index.tip()))
             .map_err(index_error)?;
-        Ok(change.ok_or(Error::Damaged)?)
+        Ok(Some(change.ok_or(Error::Damaged)?))
     }
 }

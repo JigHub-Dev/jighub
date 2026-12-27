@@ -64,6 +64,7 @@ form:not(:has([name="subir_repo"]:checked)) .con-direccion { display: none }
 .mono { font-family: var(--f-codigo) }
 .secreto code { background: none; padding: 0; border: 0 }
 .filas[hidden] { display: none }
+.pagina > p + .filas { margin-top: var(--e3) }
 [data-telefono-activar][hidden] { display: none } /* .btn fija display y anularía hidden */
 .rol { font-weight: 500 }
 .permisos { display: flex; flex-wrap: wrap; gap: var(--e1) }

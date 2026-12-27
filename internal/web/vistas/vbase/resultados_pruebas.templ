@@ -101,6 +101,11 @@ templ ProjectTestsSection(base string, vm *ProjectTestsVM) {
 	}
 }
 
+// TestsCuerpo es lo de TestsPanel sin su caja, para la prueba de un cambio.
+templ TestsCuerpo(vm *TestsVM) {
+	@testsBody(vm)
+}
+
 templ testsBody(vm *TestsVM) {
 	<p>
 		{ textos.EntregaECuentaPruebas.T(ctx, vm.Counts.Tests) }: { textos.EntregaECuentaPasan.T(ctx, vm.Counts.Passed()) }, { textos.EntregaECuentaFallan.T(ctx, vm.Counts.Failed) }, { textos.EntregaECuentaInestables.T(ctx, vm.Counts.Flaky) }, { textos.EntregaECuentaSaltadas.T(ctx, vm.Counts.Skipped) }.

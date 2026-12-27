@@ -51,12 +51,12 @@ func init() {
 
 // issuesImportarFlash anota el aviso de un código. flashTexts guarda el español.
 func issuesImportarFlash(code, kind string, t idioma.Texto) {
-	flashTexts[code] = [2]string{kind, t.En(idioma.ES)}
+	flashAdd(code, kind, t)
 }
 
-// issuesImportarAudit anota el nombre de una acción de la auditoría. vbase.AuditLabels guarda el español.
+// issuesImportarAudit anota el nombre de una acción de la auditoría.
 func issuesImportarAudit(action string, t idioma.Texto) {
-	vbase.AuditLabels[action] = t.En(idioma.ES)
+	vbase.AuditText(action, t)
 }
 
 func (s *Server) routesFilters(p *http.ServeMux) {

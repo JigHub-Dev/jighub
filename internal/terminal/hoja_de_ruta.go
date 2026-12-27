@@ -90,16 +90,16 @@ func (p *peticion) pintaHojaDeRuta(h hojaDeRuta, varios bool) {
 				extra += ", cerrado"
 			}
 			if m.DueOn != nil {
-				extra += ", para el " + linea(*m.DueOn)
+				extra += p.tr(", para el ") + linea(*m.DueOn)
 			}
 			if m.ForecastOn != nil {
-				extra += ", al ritmo actual " + linea(*m.ForecastOn)
+				extra += p.tr(", al ritmo actual ") + linea(*m.ForecastOn)
 				if m.Late {
-					extra += " (no llega)"
+					extra += p.tr(" (no llega)")
 				}
 			}
 			if m.Version != "" {
-				extra += ", publicado como " + linea(m.Version)
+				extra += p.tr(", publicado como ") + linea(m.Version)
 			}
 			p.di("  %s: %d %% (%d abiertas, %d cerradas%s)", nombre(m.Project, m.Title), m.Percent, m.Open, m.Closed, extra)
 		}

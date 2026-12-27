@@ -50,8 +50,8 @@ type inactivePolicyJSON struct {
 	AutoDays int `json:"auto_days"`
 }
 
-// inactiveReady pasa a quien administra la instalación; para escribir, además con un token que no sea solo de lectura.
-func (a *API) inactiveReady(w http.ResponseWriter, r *http.Request, c caller, write bool) bool {
+// inactiveReady pasa a quien administra la instalación.
+func (a *API) inactiveReady(w http.ResponseWriter, r *http.Request, c caller) bool {
 	if !a.instanceOwner(r.Context(), c) {
 		a.deny(w, r, c, authz.InstanceManage, "instance", "inactive-accounts")
 		return false
@@ -61,7 +61,7 @@ func (a *API) inactiveReady(w http.ResponseWriter, r *http.Request, c caller, wr
 }
 
 func (a *API) inactiveAccounts(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.inactiveReady(w, r, c, false) {
+	if !a.inactiveReady(w, r, c) {
 		return
 	}
 	days := 0
@@ -86,7 +86,7 @@ func (a *API) inactiveAccounts(w http.ResponseWriter, r *http.Request, c caller)
 }
 
 func (a *API) inactiveAccountsDisable(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.inactiveReady(w, r, c, true) {
+	if !a.inactiveReady(w, r, c) {
 		return
 	}
 	var in disableInactiveIn
@@ -106,7 +106,7 @@ func (a *API) inactiveAccountsDisable(w http.ResponseWriter, r *http.Request, c 
 }
 
 func (a *API) inactiveAccountsPolicy(w http.ResponseWriter, r *http.Request, c caller) {
-	if !a.inactiveReady(w, r, c, true) {
+	if !a.inactiveReady(w, r, c) {
 		return
 	}
 	var in inactivePolicyIn

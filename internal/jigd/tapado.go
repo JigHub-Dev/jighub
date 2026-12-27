@@ -1,7 +1,7 @@
 package jigd
 
-// El motivo y la tarea de `jig land` que se leen para quien no es miembro llevan las claves tapadas (internal/tapado). Va aquí
-// porque toda lectura de jig pasa por Call.
+// El motivo y la tarea de `jig land`, los nombres de las pruebas y lo que dice un fallo, leídos para quien no es miembro, llevan
+// las claves tapadas (internal/tapado). Va aquí porque toda lectura de jig pasa por Call.
 
 import (
 	"context"
@@ -27,10 +27,11 @@ func (c *Client) deFuera(ctx context.Context, project string) bool {
 // Call envía una operación permitida y decodifica `result` en out (puede ser nil). Lo leído sale con las claves tapadas para
 // quien no es miembro.
 func (c *Client) Call(ctx context.Context, op string, args map[string]any, out any) error {
+	project, _ := args["project"].(string)
 	if err := c.callMedido(ctx, op, args, out); err != nil || !readOnlyOps[op] {
+		c.noteDamaged(ctx, op, project, err)
 		return err
 	}
-	project, _ := args["project"].(string)
 	c.tapar(ctx, project, out)
 	return nil
 }
@@ -43,7 +44,8 @@ func (c *Client) Vista(ctx context.Context, project string) string {
 	return ""
 }
 
-// tapar marca las claves del motivo y la tarea de una respuesta, si quien mira no es miembro.
+// tapar marca las claves del motivo, la tarea, las pruebas y lo que dice un fallo de una respuesta, si quien mira no es miembro.
 func (c *Client) tapar(ctx context.Context, project string, out any) {
-	tapado.Campos(out, func() bool { return c.deFuera(ctx, project) }, "motive", "task", "lastmotive", "notes", "backpaths")
+	tapado.Campos(out, func() bool { return c.deFuera(ctx, project) }, "motive", "task", "lastmotive", "notes", "backpaths",
+		"test", "tests", "summary", "said", "failures")
 }

@@ -29,12 +29,16 @@ func (s *session) listOrganizations(ctx context.Context, in listInput) (string, 
 		Name string `json:"name"`
 		Role string `json:"role"`
 	}]
-	if err := s.get(ctx, withCursor("/api/v1/orgs", in.Cursor), &d); err != nil {
+	missing, err := s.getMine(ctx, withCursor("/api/v1/orgs", in.Cursor), &d)
+	if err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
 	if len(d.Data) == 0 {
-		t.line("No eres miembro de ninguna organización.")
+		if len(missing.sso)+len(missing.strong) == 0 {
+			t.line("No eres miembro de ninguna organización.")
+		}
+		t.pending(missing)
 		return t.finish(), nil
 	}
 	t.open()
@@ -42,6 +46,7 @@ func (s *session) listOrganizations(ctx context.Context, in listInput) (string, 
 		t.line("- %s · %s · %s", t.inline(o.Slug, 80), t.inline(enclaro.Rol(o.Role), 40), t.inline(o.Name, 120))
 	}
 	t.close()
+	t.pending(missing)
 	d.more(t)
 	return t.finish(), nil
 }

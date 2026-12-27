@@ -47,7 +47,7 @@ templ phoneDevice(d PhoneDevice) {
 	<section class="seccion" aria-labelledby={ "tel-" + d.ID }>
 		<h3 id={ "tel-" + d.ID } data-telefono-huella={ d.Print } data-telefono-sin-sesion?={ d.NoSession }>{ d.Name }</h3>
 		<p class="mut">
-			{ textos.CuentasConectarActivado.T(ctx) }
+			{ textos.CuentasConectarActivado.T(ctx) + " " }
 			@ui.TimeEl(d.Created)
 		</p>
 		if d.NoSession {

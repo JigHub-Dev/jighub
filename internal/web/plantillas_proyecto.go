@@ -20,9 +20,9 @@ import (
 // está en internal/onboarding.
 
 func init() {
-	vbase.AuditLabels[onboarding.ActTemplateMarked] = textos.CuentasDatosAuditPlantillaMarca.En(idioma.ES)
-	vbase.AuditLabels[onboarding.ActTemplateUnmarked] = textos.CuentasDatosAuditPlantillaQuita.En(idioma.ES)
-	vbase.AuditLabels[onboarding.ActTemplateUndone] = textos.CuentasDatosAuditPlantillaDeshecha.En(idioma.ES)
+	vbase.AuditText(onboarding.ActTemplateMarked, textos.CuentasDatosAuditPlantillaMarca)
+	vbase.AuditText(onboarding.ActTemplateUnmarked, textos.CuentasDatosAuditPlantillaQuita)
+	vbase.AuditText(onboarding.ActTemplateUndone, textos.CuentasDatosAuditPlantillaDeshecha)
 }
 
 var visibilityWord = map[string]idioma.Texto{authz.VisPrivate: textos.CuentasDatosVisPrivada, authz.VisInternal: textos.CuentasDatosVisInterna, authz.VisPublic: textos.CuentasDatosVisPublica}
@@ -49,12 +49,18 @@ func (s *Server) renderFromTemplate(w http.ResponseWriter, r *http.Request, u st
 	ctx := r.Context()
 	vm := vbase.FromTemplateVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Error: msg, CanCreateOrg: s.canCreateOrg(u)}
 	vm.Vis = visOptionsIn(r.Context(), val["visibilidad"])
+	if msg == "" {
+		vm.Notice = otherOwner(ctx, vm.Orgs, val["org"])
+	}
 	var err error
 	if vm.Templates, err = s.templateChoices(ctx, u, c.Actor, val["desde"]); err != nil {
 		vm.Error, status = s.userMessageIn(r.Context(), err)
 	}
 	vm.Page = s.pageFor(w, r, u, textos.CuentasDatosNuevoDesdePlantilla.T(ctx), "proyectos",
 		vbase.Crumb{Label: textos.ComunProyectos.T(ctx), Href: "/proyectos"}, vbase.Crumb{Label: textos.CuentasDatosNuevo.T(ctx), Href: "/nuevo"}, vbase.Crumb{Label: textos.CuentasDatosDesdePlantilla.T(ctx)})
+	if status >= http.StatusBadRequest && status != http.StatusUnprocessableEntity {
+		setNotice(w, r, vm.Error)
+	}
 	s.render(w, r, status, vbase.FromTemplatePage(vm))
 }
 

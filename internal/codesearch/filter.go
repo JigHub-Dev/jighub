@@ -6,12 +6,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/alecthomas/chroma/v2/lexers"
 
+	"jighub/internal/highlight"
 	"jighub/internal/idioma"
 	"jighub/internal/textos"
 )
@@ -204,8 +203,12 @@ func (f Filters) pathFilter(langs, notLangs []string) func(string) bool {
 	}
 	paths, notPaths := globs(f.Paths, glob), globs(f.NotPaths, glob)
 	names, notNames := globs(f.Names, nameGlob), globs(f.NotNames, nameGlob)
+	needLower := len(paths)+len(notPaths)+len(names)+len(notNames) > 0
 	return func(p string) bool {
-		lp := strings.ToLower(p)
+		lp := p
+		if needLower {
+			lp = strings.ToLower(p)
+		}
 		for _, match := range paths {
 			if !match(lp) {
 				return false
@@ -343,43 +346,9 @@ func Select(ctx context.Context, f Filters, all []File) (files []File, noise int
 	return files, noise, nil
 }
 
-var (
-	langCache  sync.Map // extensión o nombre -> nombre del lenguaje en minúsculas ("" si no hay)
-	nLangCache atomic.Int32
-)
-
-// Las claves salen de los nombres de archivo de los proyectos: se recuerdan como mucho maxLangCache y de maxLangKey bytes. Al
-// llegar al tope se vacía: lo que se usa vuelve a entrar y unas extensiones inventadas no dejan sin memoria a las demás.
-const (
-	maxLangCache = 4096
-	maxLangKey   = 255
-)
-
 // Language es el lenguaje de un archivo según su nombre, en minúsculas ("" si chroma no lo conoce).
 func Language(p string) string {
-	base := path.Base(p)
-	key := strings.ToLower(path.Ext(base))
-	if key == "" {
-		key = "=" + strings.ToLower(base)
-	}
-	if v, ok := langCache.Load(key); ok {
-		return v.(string)
-	}
-	name := ""
-	if lx := lexers.Match(base); lx != nil {
-		name = strings.ToLower(lx.Config().Name)
-	}
-	if len(key) <= maxLangKey {
-		if nLangCache.Load() >= maxLangCache {
-			langCache.Clear()
-			nLangCache.Store(0)
-		}
-		// Clone: key puede ser un trozo de p y retendría la ruta entera.
-		if _, ya := langCache.LoadOrStore(strings.Clone(key), name); !ya {
-			nLangCache.Add(1)
-		}
-	}
-	return name
+	return highlight.MatchName(p)
 }
 
 // findLexer busca un lenguaje por nombre, alias o extensión (las pruebas cuentan cuántas veces).
@@ -426,14 +395,21 @@ func IsNoise(p string) bool {
 			return true
 		}
 	}
-	if strings.Contains(l, "/fixtures/") {
-		return true
-	}
-	// Carpetas de salida y de dependencias, en la raíz o dentro de otra.
-	for _, dir := range []string{"dist/", "node_modules/", "vendor/"} {
-		if strings.HasPrefix(l, dir) || strings.Contains(l, "/"+dir) {
-			return true
+	// Carpetas de salida y de dependencias, en la raíz o dentro de otra; fixtures, solo dentro de otra. Una sola pasada: se
+	// pregunta por cada ruta del árbol.
+	for start := 0; ; {
+		n := strings.IndexByte(l[start:], '/')
+		if n < 0 {
+			return false
 		}
+		switch l[start : start+n] {
+		case "dist", "node_modules", "vendor":
+			return true
+		case "fixtures":
+			if start > 0 {
+				return true
+			}
+		}
+		start += n + 1
 	}
-	return false
 }

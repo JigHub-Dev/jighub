@@ -40,6 +40,9 @@ func TestUnaEntregaEnsenaSusCabeceras(t *testing.T) {
 	if sig, _ := sent[webhooks.HeaderSignature].(string); !strings.HasPrefix(sig, "t=") {
 		t.Fatalf("la firma va: %v", sent)
 	}
+	if sent["Content-Length"] == nil {
+		t.Fatalf("falta el tamaño del cuerpo: %v", sent)
+	}
 	for _, v := range sent {
 		if strings.Contains(v.(string), secret) {
 			t.Fatalf("el secreto no sale: %v", sent)

@@ -66,7 +66,7 @@ func (p *peticion) hitoLinea(h hito) {
 	}
 	fecha := ""
 	if h.DueOn != nil {
-		fecha = "para el " + linea(*h.DueOn)
+		fecha = p.tr("para el ") + linea(*h.DueOn)
 	}
 	puntos := ""
 	if h.EstimateTotal != nil && h.EstimateDone != nil && *h.EstimateTotal > 0 {
@@ -280,7 +280,7 @@ func (p *peticion) hitoBorrar() error {
 // siFueAgente dice dónde queda lo que borra un agente (lo que borra una persona no pasa por la papelera). El proyecto es el
 // primer argumento de la orden.
 func (p *peticion) siFueAgente() string {
-	return " Lo que borra un agente se devuelve: " + terminalid.Nombre + " quitado " + linea(p.args[0])
+	return p.tr(" Lo que borra un agente se devuelve: ") + terminalid.Nombre + " quitado " + linea(p.args[0])
 }
 
 // ---- etiquetas ----
@@ -298,7 +298,7 @@ type etiqueta struct {
 func (p *peticion) etiquetaLinea(e etiqueta) {
 	heredada := ""
 	if e.Inherited {
-		heredada = "de la organización"
+		heredada = p.tr("de la organización")
 	}
 	p.di("%s", partes(linea(e.Name), "#"+linea(e.Color), strconv.Itoa(e.Uses)+" usos", heredada, linea(e.Description)))
 	p.escondido(e.HiddenText)

@@ -27,7 +27,7 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET "+supportPath, s.adminOnly(s.adminSupportReport))
 	})
-	vbase.AuditLabels[audit.SupportReportRead] = textos.ProyectoVariosAudSoporte.En(idioma.ES)
+	vbase.AuditText(audit.SupportReportRead, textos.ProyectoVariosAudSoporte)
 }
 
 // SetSupportReport conecta quien arma el informe: lo enseñan /admin y la API.
@@ -52,11 +52,15 @@ func (s *Server) adminSupportReport(w http.ResponseWriter, r *http.Request, _ st
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("descargar") != "" {
-		w.Header().Set("Content-Disposition", `attachment; filename="`+supportFileName(time.Now())+`"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="`+supportFileName(r.Context(), time.Now())+`"`)
 	}
 	_, _ = io.WriteString(w, report)
 }
 
-func supportFileName(now time.Time) string {
-	return "jighub-soporte-" + now.UTC().Format("2006-01-02") + ".txt"
+func supportFileName(ctx context.Context, now time.Time) string {
+	name := "jighub-support-"
+	if idioma.Actual(ctx) == idioma.ES {
+		name = "jighub-soporte-"
+	}
+	return name + now.UTC().Format("2006-01-02") + ".txt"
 }

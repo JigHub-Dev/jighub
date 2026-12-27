@@ -33,6 +33,7 @@ import (
 	"jighub/internal/aparatos"
 	"jighub/internal/api"
 	"jighub/internal/apiusage"
+	"jighub/internal/arranque"
 	"jighub/internal/audit"
 	"jighub/internal/auditstream"
 	"jighub/internal/auth"
@@ -116,25 +117,26 @@ import (
 
 // Server reúne las dependencias de todas las rutas.
 type Server struct {
-	attaching     attachSlots     // subidas de adjuntos en marcha por cuenta
-	returns       returnMemory    // retornos de entrada externa recién contestados (entrada_repetida.go)
-	photos        photoIndex      // qué cuentas tienen foto (foto.go)
-	accessMail    *accessMail     // alta y recuperación por correo (puerta.go); nil: sin correo saliente
-	img           *imgproxy.Proxy // imágenes externas (README, notas, comentarios)
-	designKey     []byte          // firma las imágenes de un diseño de perfil sin publicar
-	designKeyOld  [][]byte        // las de la clave anterior mientras se rota: solo verifican
-	sites         *siteHost       // sitios web de los proyectos (sitios_host.go); nil: la función no existe
-	cfg           config.Config
-	acerca        acercaEstado  // panel «Acerca de» de la portada (code_acerca.go)
-	arboles       arbolesEstado // carpetas ya listadas de cada @N (arbol_lista.go)
-	pool          *pgxpool.Pool
-	gate          *mantenimiento.Gate // modo de solo lectura
-	limits        *ritmo.Live         // límites de peticiones que cambia quien administra (ritmo); nil en pruebas
-	announcements *aviso.Board        // aviso de la instalación (aviso_instalacion.go)
-	q             store.Querier
-	fuera         func(context.Context, uuid.UUID) bool // no es miembro (internal/tapado)
-	auth          *auth.Service
-	authz         *authz.Authorizer
+	attaching      attachSlots     // subidas de adjuntos en marcha por cuenta
+	returns        returnMemory    // retornos de entrada externa recién contestados (entrada_repetida.go)
+	photos         photoIndex      // qué cuentas tienen foto (foto.go)
+	accessMail     *accessMail     // alta y recuperación por correo (puerta.go); nil: sin correo saliente
+	img            *imgproxy.Proxy // imágenes externas (README, notas, comentarios)
+	codigoRegistro string          // el de la primera cuenta (internal/arranque)
+	designKey      []byte          // firma las imágenes de un diseño de perfil sin publicar
+	designKeyOld   [][]byte        // las de la clave anterior mientras se rota: solo verifican
+	sites          *siteHost       // sitios web de los proyectos (sitios_host.go); nil: la función no existe
+	cfg            config.Config
+	acerca         acercaEstado  // panel «Acerca de» de la portada (code_acerca.go)
+	arboles        arbolesEstado // carpetas ya listadas de cada @N (arbol_lista.go)
+	pool           *pgxpool.Pool
+	gate           *mantenimiento.Gate // modo de solo lectura
+	limits         *ritmo.Live         // límites de peticiones que cambia quien administra (ritmo); nil en pruebas
+	announcements  *aviso.Board        // aviso de la instalación (aviso_instalacion.go)
+	q              store.Querier
+	fuera          func(context.Context, uuid.UUID) bool // no es miembro (internal/tapado)
+	auth           *auth.Service
+	authz          *authz.Authorizer
 
 	twofactor   *twofactor.Service // segundo factor TOTP (dospasos.go)
 	codeLimit   *limiter           // intentos de código por IP: 10 cada 5 minutos
@@ -206,8 +208,9 @@ type Server struct {
 
 	descargas descargasPuerta // topes y puestos de las descargas de código (code_descargas.go)
 
-	queueUp func() bool  // estado del supervisor de la cola (SetQueueHealth, operacion.go); nil si no hay supervisor
-	vigia   *salud.Vigia // comprobaciones de la instalación (SetHealth, operacion.go); nil: sin vigilancia
+	queuePool *pgxpool.Pool // el de la cola (SetQueuePool, operacion.go); nil si no hay
+	queueUp   func() bool   // estado del supervisor de la cola (SetQueueHealth, operacion.go); nil si no hay supervisor
+	vigia     *salud.Vigia  // comprobaciones de la instalación (SetHealth, operacion.go); nil: sin vigilancia
 
 	support func(context.Context) string // informe de soporte (SetSupportReport, soporte.go)
 
@@ -334,6 +337,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	if err != nil {
 		return nil, err
 	}
+	codigoRegistro := arranque.CodigoRegistro(master)
 	// Las imágenes externas de README, notas y comentarios pasan por jighub (la CSP no se abre a la red).
 	img := imgproxy.New(master, false)
 	img.PerHostPerMinute = cfg.ImagesPerHostPerMinute
@@ -371,7 +375,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 		cfg:           cfg, pool: pool, q: tapado.Lecturas(base), fuera: desdefuera.De(az, base), auth: a, authz: az, accounts: acc, space: space, tokens: tk, keys: keys, exch: exch, oauth: oa, runners: rn, audit: audit.New(q), api: api.New(api.Deps{Q: tapado.Lecturas(base), Authz: az, Tokens: tk, BaseURL: cfg.BaseURL, Version: Version, Accounts: acc, Apps: oa, Sessions: aparatos.New(pool, az), Activity: bitacora.New(pool, az), Runners: rn, DB: pool, SecretKey: master}), jd: jd, cortes: &cortejigd.Cortes{DB: pool}, cache: newCache(512), org: org,
 		mentionLimit: newLimiter(mentionPerMinute, time.Minute),
 		limit:        newLimiter(30, time.Minute).named(obs.LimiterCeremonias), origin: u.Scheme + "://" + u.Host,
-		img: img, designKey: designKey, designKeyOld: designKeyOld, sites: newSiteHost(cfg.SitesDomain, master), twofactor: twofactor.New(pool, master), codeLimit: newLimiter(10, 5*time.Minute).named(obs.LimiterCodigos),
+		img: img, codigoRegistro: codigoRegistro, designKey: designKey, designKeyOld: designKeyOld, sites: newSiteHost(cfg.SitesDomain, master), twofactor: twofactor.New(pool, master), codeLimit: newLimiter(10, 5*time.Minute).named(obs.LimiterCodigos),
 	}
 	if cfg.AnonReportsPerHour > 0 {
 		s.anonReports = newLimiter(cfg.AnonReportsPerHour, time.Hour).named(obs.LimiterReportes)
@@ -527,9 +531,13 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 	s.api.SetAccessReview(s.reviewTools)         // revision_accesos.go
 	if cfg.IssueImages {
 		s.api.SetIssueImages(s.issueImageTools())
+	} else {
+		s.api.SetNoIssueImages()
 	}
 	if s.sites != nil {
 		s.api.SetSites(api.SiteTools{URL: s.siteURL, Withdrawn: s.siteWithdrawn, FolderCheck: s.siteFolderCheck, Serving: s.siteServing})
+	} else {
+		s.api.SetNoSites()
 	}
 	if cfg.Traffic {
 		s.traffic = trafico.New()
@@ -540,7 +548,7 @@ func New(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, jd *jigd.Cl
 
 // Handler devuelve el manejador raíz con sus capas de seguridad y registro.
 func (s *Server) Handler() http.Handler {
-	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(earlyData(recordar(s.precarga(s.sitesFirst(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.badTextGate(s.juntarEntrada(s.plainNotice(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(http.HandlerFunc(s.dispatch)))))))))))))))))))))))))))))))
+	return obs.WithRequestIDMiddleware(s.clientAddr(s.logging(earlyData(recordar(s.precarga(s.sitesFirst(vivo(compress(htmxOnlyPages(keepTyped(s.security(averia.Wrap(s.recoverer(serveJH(jhDir(), s.cfg.BaseURL, s.dbGuard(s.gate.Wrap(s.withSession(s.guard(s.badTextGate(s.juntarEntrada(s.plainNotice(s.privateDoor(s.ssoScoped(s.scope(s.withActor(s.sameOrigin(s.diskGate(s.uploadGate(s.withPhotos(s.withClosing(vuelveAInicio(http.HandlerFunc(s.dispatch)))))))))))))))))))))))))))))))))
 }
 
 // recordar hace que cada lectura pregunte una sola vez por su sesión y sus permisos (db.Once). Lo que escribe no recuerda:
@@ -585,6 +593,9 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if to, ok := s.formPage(r); ok { // recargar una página pintada por un formulario (recargar.go)
 		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
+	if s.unroutedSubmit(w, r) { // errores_salidas.go
 		return
 	}
 	switch s.muxFor(r) {
@@ -871,13 +882,11 @@ func (s *Server) sameOrigin(next http.Handler) http.Handler {
 			o := r.Header.Get("Origin")
 			if o == "" {
 				if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "same-origin" && sfs != "none" {
-					setNotice(w, r, originNotice)
-					http.Error(w, textos.ProyectoVariosOrigenNoPermitido.T(r.Context()), http.StatusForbidden)
+					refuseOrigin(w, r)
 					return
 				}
 			} else if o != s.origin {
-				setNotice(w, r, originNotice)
-				http.Error(w, textos.ProyectoVariosOrigenNoPermitido.T(r.Context()), http.StatusForbidden)
+				refuseOrigin(w, r)
 				return
 			}
 		}
@@ -1052,6 +1061,11 @@ func (s *Server) needUser(h func(http.ResponseWriter, *http.Request, store.User)
 					s.targetFail(w, r, err)
 					return
 				}
+				// La dirección que copia un miembro de su organización: sin cuenta se ve su página pública, no un muro.
+				if r.Method == http.MethodGet && (r.URL.Path == "/orgs/"+slug || r.URL.Path == "/orgs/"+slug+"/proyectos") {
+					http.Redirect(w, r, "/"+vbase.Escape(slug), http.StatusSeeOther)
+					return
+				}
 			}
 			s.toLogin(w, r)
 			return
@@ -1083,7 +1097,8 @@ func (s *Server) toLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.rememberProtected(w, r)
-	s.ssoOutsideNotice(w, r)
+	s.sessionEnded(w, r)
+	s.ssoOutsideNotice(w, r) // va después: su aviso manda sobre el de la sesión
 	http.Redirect(w, r, "/entrar", http.StatusSeeOther)
 }
 
@@ -1331,8 +1346,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, c te
 		w.Header().Set("Cache-Control", "private, no-cache")
 	}
 	if r.Context().Value(ctxFragment{}) == nil { // el contador y los accesos nuevos van en la cabecera, que un trozo no lleva
-		r = s.withBadge(r)
-		r = s.withLoginAlerts(r)
+		r = s.conCabecera(r) // entrada.go
 	}
 	r = r.WithContext(context.WithValue(r.Context(), vbase.CtxNotice{}, s.gate.State(r.Context()).BannerIn(r.Context())))
 	r = r.WithContext(ui.WithSignInNotice(r.Context(), s.signInNotice)) // aviso_entrada.go
@@ -1345,8 +1359,9 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, c te
 	if err := c.Render(r.Context(), &page); err != nil {
 		slog.ErrorContext(r.Context(), "render", "ruta", r.URL.Path, "error", err)
 	}
-	w.WriteHeader(status)
-	_, _ = w.Write(page.Bytes())
+	cuerpo := primeraPintura(w.Header(), r, page.Bytes()) // estilos.go
+	w.WriteHeader(seMuestra(w.Header(), r, status))
+	_, _ = w.Write(cuerpo)
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
@@ -1369,12 +1384,9 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if vm.User != nil { // la misma frase para lo ajeno y lo inexistente: solo habla de la cuenta de quien mira
-		vm.Detail = textos.ProyectoVariosCuentaSinAcceso.T(r.Context(), vm.User.Handle) + vbase.OtherAccount
+		vm.Detail = textos.ProyectoVariosCuentaSinAcceso.T(r.Context(), vm.User.Handle) + vbase.OtherAccountIn(r.Context())
 	} else {
 		vm.Detail = detail + textos.ProyectoVariosEntraParaVerlo.T(r.Context())
-		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			vm.Back = r.URL.RequestURI()
-		}
 	}
 	s.renderError(w, r, vm)
 }
@@ -1389,6 +1401,9 @@ func refusedStatus(err error) int {
 	var je *jigd.Error
 	if !errors.As(err, &je) {
 		return 0
+	}
+	if errors.Is(je, authz.ErrDiskFull) {
+		return http.StatusServiceUnavailable
 	}
 	return map[string]int{"Forbidden": http.StatusForbidden, "Busy": http.StatusServiceUnavailable, "Conflict": http.StatusConflict,
 		"Closed": http.StatusConflict, jigd.CodeClobber: http.StatusConflict, "QuotaExceeded": http.StatusRequestEntityTooLarge}[je.Code]
@@ -1469,5 +1484,6 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if s.queueUp != nil { // solo informa: el supervisor se encarga de reiniciar la cola, no hace falta que el contenedor se reinicie por ella
 		out["cola"] = map[bool]string{true: "ok", false: "caída"}[s.queueUp()] // idioma: no
 	}
+	s.discoEn(out)
 	s.writeJSON(w, code, out)
 }

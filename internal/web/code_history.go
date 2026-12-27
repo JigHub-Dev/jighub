@@ -14,6 +14,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
 	"jighub/internal/claves"
+	"jighub/internal/db"
 	"jighub/internal/jigd"
 	"jighub/internal/juntos"
 	"jighub/internal/obs"
@@ -107,7 +108,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		vm.NextTo = next
 		for i, f := range files {
 			row := vcodigo.HistRow{
-				Tx: uint64(f.Tx), Op: f.Op, Agent: f.Agent, Motive: f.Motive, Task: f.Task, At: f.LandedAt.Time, Size: f.Size,
+				Tx: uint64(f.Tx), Op: f.Op, Agent: f.Agent, Motive: f.Motive, Task: f.Task, At: f.LandedAt.Time, Size: f.Size, GitAuthor: f.GitAuthor,
 				State: st.StateOfCtx(ctx, indexRecord(f.Tx, f.Kind, f.OfTx, f.DeclaredAt)),
 			}
 			if f.OfTx != nil {
@@ -155,7 +156,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		}
 		for _, d := range dirs {
 			row := vcodigo.HistRow{
-				Tx: uint64(d.Tx), Agent: d.Agent, Motive: d.Motive, Task: d.Task, At: d.LandedAt.Time, Files: int(d.Files),
+				Tx: uint64(d.Tx), Agent: d.Agent, Motive: d.Motive, Task: d.Task, At: d.LandedAt.Time, Files: int(d.Files), GitAuthor: d.GitAuthor,
 				State: st.StateOfCtx(ctx, indexRecord(d.Tx, d.Kind, d.OfTx, d.DeclaredAt)),
 			}
 			if d.OfTx != nil {
@@ -167,7 +168,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 			vm.Rows = append(vm.Rows, row)
 		}
 	}
-	s.titleMotives(ctx, p.ID, motiveFields(vm.Rows, histMotive)...)
+	vm.De = titleListed(ctx, s, p.ID, vm.Rows, histTx, histMotive)
 	s.signHist(ctx, p.ID, vm.Rows)
 	vm.Total = len(vm.Rows)
 	if rel != "" && vm.IsDir {
@@ -200,6 +201,7 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		}); err != nil {
 			s.logErr(r, err) // la historia se enseña igual, sin esta línea
 		}
+		s.withFormerNames(ctx, r, p, &vm)
 	}
 	gone := len(vm.Rows) > 0 && vm.Rows[0].Op == "delete"
 	if vm.IsDir && rel != "" && len(vm.Rows) > 0 { // una carpeta que ya no está puede haber cambiado de nombre
@@ -230,6 +232,24 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		}
 	}
 	s.render(w, r, http.StatusOK, vcodigo.HistoryPageView(vm))
+}
+
+// withFormerNames completa la historia de un archivo renombrado: la fila del renombre lo dice (el índice la apunta como alta) y
+// «quién ha trabajado aquí» cuenta también lo que se hizo con los nombres de antes.
+func (s *Server) withFormerNames(ctx context.Context, r *http.Request, p store.Project, vm *vcodigo.CodeHistoryVM) {
+	for _, f := range vm.Former {
+		for i := range vm.Rows {
+			if vm.Rows[i].Tx == f.Tx && vm.Rows[i].Op == "add" {
+				vm.Rows[i].Op, vm.Rows[i].RenamedFrom = "rename", f.From
+			}
+		}
+		before, err := autoria.PathAuthors(ctx, s.pool, p.ID, f.From, int64(f.Tx)-1)
+		if err != nil {
+			s.logErr(r, err) // la historia se enseña igual, con los del nombre de ahora
+			return
+		}
+		vm.Authors = autoria.MergeAuthors(vm.Authors, before, f.From)
+	}
 }
 
 func ofPtr(v *int64) *uint64 {
@@ -523,14 +543,14 @@ func (s *Server) rangeChanges(ctx context.Context, p store.Project, st vbase.Sta
 	out := make([]vbase.TrunkRow, 0, len(rows))
 	for _, r := range rows {
 		rec := indexRecord(r.Tx, r.Kind, r.OfTx, r.DeclaredAt)
-		row := vbase.TrunkRow{Tx: rec.Tx, Agent: r.Agent, Motive: r.Motive, Task: r.Task, Files: int(r.Files), At: r.LandedAt.Time,
+		row := vbase.TrunkRow{Tx: rec.Tx, Agent: r.Agent, GitAuthor: r.GitAuthor, Motive: r.Motive, Task: r.Task, Files: int(r.Files), At: r.LandedAt.Time,
 			State: st.StateOfCtx(ctx, rec), IsTip: rec.Tx == st.Tip, IsGreen: rec.Tx == st.Green}
 		if r.OfTx != nil {
 			row.RevertOf = uint64(*r.OfTx)
 		}
 		out = append(out, row)
 	}
-	s.titleMotives(ctx, p.ID, motiveFields(out, trunkMotive)...)
+	s.titleTrunk(ctx, p.ID, out)
 	s.signTrunk(ctx, p.ID, out)
 	return out, total, nil
 }
@@ -663,10 +683,14 @@ func (s *Server) changesWith(ctx context.Context, p store.Project, path string, 
 // missingFrom dice qué suele entrar con unos archivos y esta vez no va. Se mira la historia hasta upTo y se exige costumbre:
 // tres veces o más y en 6 de cada 10 cambios del archivo con el que va.
 func (s *Server) missingFrom(ctx context.Context, p store.Project, upTo uint64, paths []string, l vbase.CodeLinks) (out []vbase.MissingVM) {
-	if upTo == 0 || len(paths) == 0 || len(paths) > juntos.MaxPaths || !s.ensurePaths(ctx, p, upTo) {
+	if upTo == 0 || len(paths) == 0 || len(paths) > juntos.MaxPaths {
 		return nil
 	}
-	res, err := juntos.With(rls.WithOrg(ctx, p.OrgID), s.pool, juntos.Query{Project: p.ID, Paths: paths, Tx: upTo, Min: 3, Share: 60, Limit: togetherShown})
+	// Lo normal es que el índice esté al día; ponerlo al día va fuera del lote de quien llama (db.Sola).
+	if st, err := s.q.GetIndexState(ctx, p.ID); (err != nil || uint64(st.TouchTip) < upTo) && !s.ensurePaths(db.Sola(ctx), p, upTo) {
+		return nil
+	}
+	res, err := juntos.With(rls.WithOrg(ctx, p.OrgID), db.Joined{Pool: s.pool}, juntos.Query{Project: p.ID, Paths: paths, Tx: upTo, Min: 3, Share: 60, Limit: togetherShown})
 	if err != nil {
 		slog.WarnContext(ctx, "no se pudo ver qué suele ir con el cambio", "proyecto", p.Slug, "error", err)
 		return nil

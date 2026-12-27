@@ -3,6 +3,7 @@ package api_test
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -240,4 +241,75 @@ func TestUnAgenteNoProponeLoQueSuResponsableNoPuedeCambiar(t *testing.T) {
 		t.Fatal(err)
 	}
 	noLlega(t, f, token)
+}
+
+// De dónde salió solo lo recibe quien puede leer ese derivado, y la orden de subir otra versión, solo quien la propuso y
+// todavía puede.
+func TestElOrigenLoVeQuienLeeElDerivadoYLaOrdenEsDeQuienPropuso(t *testing.T) {
+	f, _ := conDerivado(t, "private")
+	ctx := context.Background()
+	ana := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.ProjectPropose, authz.UserRead)
+	if code, o, _ := f.send("POST", rutaPropuestas, ana, confirmado); code != 201 {
+		t.Fatalf("proponer: %d %v", code, o)
+	}
+	const orden = "jh proponer --derivado acme/derivado --propuesta 1 --de 1 --publicar-privado"
+	ve := func(quien, token string, origen bool, esperada string) {
+		t.Helper()
+		code, o, _ := f.send("GET", rutaPropuestas+"/1", token, "")
+		if code != 200 {
+			t.Fatalf("%s: %d %v", quien, code, o)
+		}
+		s, hay := o["source"].(map[string]any)
+		if hay != origen {
+			t.Errorf("%s: origen %v", quien, o["source"])
+		}
+		if hay && (s["project"] != "acme/derivado" || cmp.Or(s["new_version_command"], any("")) != esperada) {
+			t.Errorf("%s: origen %v", quien, s)
+		}
+		if !origen && strings.Contains(fmt.Sprint(o), "acme/derivado") {
+			t.Errorf("%s: nombra el derivado: %v", quien, o)
+		}
+		code, o, _ = f.send("GET", rutaPropuestas+"/1/missing", token, "")
+		if code != 200 || cmp.Or(o["new_version_command"], any("")) != esperada {
+			t.Errorf("%s, lo que falta: %d %v", quien, code, o)
+		}
+	}
+	beto := f.token(t, f.beto, f.beto, authz.ProjectRead, authz.ProjectComment, authz.ProjectLand, authz.UserRead)
+	ve("quien la propuso", ana, true, orden)
+	ve("anónimo", "", false, "")
+	ve("quien no lee el derivado", beto, false, "")
+	soloOriginal, _, err := f.tok.Create(ctx, f.caller(f.ana), tokens.CreateInput{Owner: f.ana, Name: "solo-original",
+		Permissions: []authz.Action{authz.ProjectRead, authz.ProjectPropose}, ProjectIDs: []uuid.UUID{f.pub.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ve("su token sin el derivado", soloOriginal, false, "")
+
+	// Con cambios pedidos, «lo que espera por mí» da la orden.
+	if err := f.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: f.org.ID, ProjectID: f.pub.ID, UserID: &f.beto.ID, Role: "maintainer"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, o, _ := f.send("POST", rutaPropuestas+"/1/verdicts", beto, `{"version":1,"verdict":"request_changes","body":"falta algo"}`); code != 201 {
+		t.Fatalf("pedir cambios: %d %v", code, o)
+	}
+	code, o, _ := f.send("GET", "/api/v1/user/waiting?kind=pide_cambios", ana, "")
+	if code != 200 || !strings.Contains(fmt.Sprint(o["items"]), orden) {
+		t.Errorf("lo que espera por quien la propuso: %d %v", code, o)
+	}
+
+	fork, err := f.q.GetProject(ctx, store.GetProjectParams{OrgID: f.org.ID, Slug: "derivado"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []store.User{f.beto, f.ana} { // los dos quedan como lectores del derivado
+		if err := f.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: f.org.ID, ProjectID: fork.ID, UserID: &u.ID, Role: "reader"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ve("quien lee el derivado y no la propuso", beto, true, "")
+	ve("quien la propuso y ya no entra cambios en él", ana, true, "")
+	code, o, _ = f.send("GET", "/api/v1/user/waiting?kind=pide_cambios", ana, "")
+	if code != 200 || strings.Contains(fmt.Sprint(o["items"]), "jh proponer") {
+		t.Errorf("sin poder entrar en el derivado no hay orden: %d %v", code, o)
+	}
 }

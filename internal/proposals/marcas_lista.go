@@ -36,6 +36,11 @@ func listMark(states map[string]string) ListMark {
 
 // ListMarks devuelve las marcas de las propuestas abiertas de list, en una sola consulta y sin preguntar a jig.
 func (s *Service) ListMarks(ctx context.Context, p store.Project, list []Proposal) (map[uuid.UUID]ListMark, error) {
+	return s.listMarks(ctx, []uuid.UUID{p.ID}, list)
+}
+
+// listMarks es ListMarks con propuestas de esos proyectos, en una consulta.
+func (s *Service) listMarks(ctx context.Context, projects []uuid.UUID, list []Proposal) (map[uuid.UUID]ListMark, error) {
 	ids := make([]uuid.UUID, 0, len(list))
 	for _, pr := range list {
 		if pr.State == StateOpen && !pr.Draft {
@@ -46,7 +51,7 @@ func (s *Service) ListMarks(ctx context.Context, p store.Project, list []Proposa
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.q.ListProposalListChecks(ctx, store.ListProposalListChecksParams{ProjectID: p.ID, Ids: ids})
+	rows, err := s.q.ListProposalListChecks(ctx, store.ListProposalListChecksParams{ProjectIds: projects, Ids: ids})
 	if err != nil {
 		return nil, err
 	}
@@ -65,24 +70,15 @@ func (s *Service) ListMarks(ctx context.Context, p store.Project, list []Proposa
 	return out, nil
 }
 
-// ListMarksAcross es ListMarks para una página que junta varios proyectos: una consulta por proyecto. list tiene que ser lo
-// que quien mira ya puede ver.
+// ListMarksAcross es ListMarks para una página que junta varios proyectos, también en una consulta. list tiene que ser lo que
+// quien mira ya puede ver.
 func (s *Service) ListMarksAcross(ctx context.Context, list []AcrossItem) (map[uuid.UUID]ListMark, error) {
-	byProject := map[uuid.UUID][]Proposal{}
-	for _, it := range list {
-		byProject[it.Project] = append(byProject[it.Project], it.Proposal)
+	var projects []uuid.UUID
+	proposals := make([]Proposal, len(list))
+	for i, it := range list {
+		projects, proposals[i] = append(projects, it.Project), it.Proposal
 	}
-	out := map[uuid.UUID]ListMark{}
-	for project, items := range byProject {
-		marks, err := s.ListMarks(ctx, store.Project{ID: project}, items)
-		if err != nil {
-			return nil, err
-		}
-		for id, m := range marks {
-			out[id] = m
-		}
-	}
-	return out, nil
+	return s.listMarks(ctx, projects, proposals)
 }
 
 // recheck vuelve a calcular las comprobaciones de una propuesta cuyo tronco corto cambió (la verificación terminó o falló), para

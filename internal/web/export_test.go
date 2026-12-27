@@ -26,6 +26,13 @@ import (
 	"jighub/internal/web/vistas/vcodigo"
 )
 
+// TituloListadoForTest es lo que una lista enseña del motivo de un cambio de project: el título y, aparte, de qué propuesta viene.
+func (s *Server) TituloListadoForTest(ctx context.Context, project uuid.UUID, motive string) (string, vbase.DeLaPropuesta) {
+	var de vbase.DeLaPropuesta
+	s.titleMotivesIn(ctx, []motiveIn{{project, &motive, &de}})
+	return motive, de
+}
+
 // ShortenUploadsForTest acorta lo que se espera a quien sube y fija cuántas subidas de adjuntos admiten una dirección y una
 // organización; devuelve cómo dejarlo.
 func ShortenUploadsForTest(wait time.Duration, shared int) (restore func()) {

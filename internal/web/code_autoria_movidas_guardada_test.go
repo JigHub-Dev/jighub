@@ -22,8 +22,8 @@ import (
 	"jighub/internal/web"
 )
 
-// espiaDiffs pone delante del jigd de verdad un socket que apunta de qué @N se le pide cada `diff`.
-func espiaDiffs(t *testing.T, real string) (string, func() []uint64) {
+// espiaPeticiones pone delante del jigd de verdad un socket que apunta de qué @N se le pide cada petición op.
+func espiaPeticiones(t *testing.T, real, op string) (string, func() []uint64) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "je")
 	if err != nil {
@@ -56,7 +56,7 @@ func espiaDiffs(t *testing.T, real string) (string, func() []uint64) {
 					Args struct{ Tx any }
 				}
 				_ = json.Unmarshal(line, &req)
-				if req.Op == "diff" {
+				if req.Op == op {
 					tx, _ := req.Args.Tx.(float64)
 					mu.Lock()
 					asked = append(asked, uint64(tx))
@@ -94,7 +94,7 @@ func TestLosDiffsDeLasMovidasSeGuardan(t *testing.T) {
 	jd.Create("demo", map[string]string{"README.md": "# demo\n"})
 	alta := jd.Land("demo", "", "escribe la suma", map[string]string{"a.go": queda + "\n" + suma, "b.go": "package demo\n"})
 	jd.Land("demo", "", "muda la suma", map[string]string{"a.go": queda, "b.go": "package demo\n\n" + suma})
-	sock, asked := espiaDiffs(t, jd.Socket)
+	sock, asked := espiaPeticiones(t, jd.Socket, "diff")
 
 	pool := dbtest.Pool(t)
 	ctx := context.Background()

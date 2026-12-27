@@ -8,7 +8,7 @@ orden: 20
 ## Dónde se ve
 
 - **Tu cuenta**: [Ajustes > Tu trabajo > Espacio](/ajustes/espacio) lista lo que ocupa cada proyecto y cada versión, de mayor a menor, y dónde liberarlo.
-- **Un proyecto**: en Ajustes > Espacio y borrado > Espacio del proyecto (`/{org}/{proyecto}/ajustes/espacio`), desglosado por clase. Es para quien lo administra. Lo mismo dan `{{terminal}} espacio ver org/proyecto`, la herramienta `project_space` de `/mcp` y `GET /api/v1/projects/{org}/{proyecto}/space`.
+- **Un proyecto**: en Ajustes > Espacio y borrado > Espacio (`/{org}/{proyecto}/ajustes/espacio`), desglosado por clase. Es para quien lo administra. Lo mismo dan `{{terminal}} espacio ver org/proyecto`, la herramienta `project_space` de `/mcp` y `GET /api/v1/projects/{org}/{proyecto}/space`.
 
 ## Qué cuenta
 
@@ -46,7 +46,7 @@ Antes puedes ver cuánto saldría: `{{terminal}} espacio proponer org/proyecto -
 ## Si administras la instalación
 
 El tope propio de una cuenta se sube en `/admin/cuentas`. Verlo, y devolverla al de la instalación, se puede también con
-`jh instalacion cuentas topes <usuario> [quitar espacio|agentes]` o las herramientas MCP `instance_account_limits` y
+`jh instalacion cuentas topes <usuario>` (quitar el propio: `jh instalacion cuentas topes quitar <usuario> espacio|agentes`) o las herramientas MCP `instance_account_limits` y
 `reset_instance_account_limit`. Subirlo no se puede por ahí: es aflojar un tope.
 
 Relacionado: [Tareas](/ayuda/tareas), [Versiones](/ayuda/versiones), [Paquetes](/ayuda/paquetes).

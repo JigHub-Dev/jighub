@@ -99,7 +99,7 @@ templ ciBody(vm CIVM) {
 								if p.LastUsed.IsZero() {
 									{ textos.ProyectoAjustesCiSinUsar.T(ctx) }
 								} else {
-									{ textos.ProyectoAjustesCiUsada.T(ctx) }
+									{ textos.ProyectoAjustesCiUsada.T(ctx) + " " }
 									@ui.TimeEl(p.LastUsed)
 								}
 							</span>

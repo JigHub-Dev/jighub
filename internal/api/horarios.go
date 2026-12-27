@@ -110,7 +110,7 @@ func (a *API) landStatus(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	ctx := r.Context()
 	out := landStatusJSON{Reasons: []landReasonJSON{}}
-	no := func(reason string) { out.Reasons = append(out.Reasons, landReasonJSON{Reason: reason}) }
+	no := func(reason string) { out.Reasons = append(out.Reasons, landReasonJSON{Reason: said(w, reason)}) }
 	if !a.can(ctx, c, authz.ProjectLand, p) {
 		no("Esta cuenta o este token no tienen permiso para entrar cambios en este proyecto.")
 	} else if !a.writesDirect(ctx, c, p) {
@@ -127,7 +127,7 @@ func (a *API) landStatus(w http.ResponseWriter, r *http.Request, c caller) {
 	out.WaitingWontHelp = len(out.Reasons) > 0 // hasta aquí, solo lo que el tiempo no arregla
 	if a.gate != nil {
 		for _, v := range a.gate.Vetos(ctx, c.actor, p) {
-			reason := landReasonJSON{Reason: v.Motivo}
+			reason := landReasonJSON{Reason: said(w, v.Motivo)}
 			if !v.Hasta.IsZero() {
 				reason.Until = &v.Hasta
 			}
@@ -138,7 +138,7 @@ func (a *API) landStatus(w http.ResponseWriter, r *http.Request, c caller) {
 			no("No se pudo comprobar en qué troncos se puede entrar ahora.")
 		}
 		for _, t := range rules {
-			rule := trunkRuleJSON{Reason: t.Motivo, Only: t.Solo, Except: t.Menos}
+			rule := trunkRuleJSON{Reason: said(w, t.Motivo), Only: t.Solo, Except: t.Menos}
 			if !t.Hasta.IsZero() {
 				rule.Until = &t.Hasta
 			}
@@ -209,6 +209,9 @@ func (a *API) agentHours(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	agent, err := a.d.Q.GetUserByHandle(ctx, r.PathValue("handle"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil || agent.Kind != "agent" || !a.seesHours(ctx, c.actor, agent) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese agente o no respondes por él.")
 		return
@@ -248,6 +251,9 @@ func (a *API) agentTrunks(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	agent, err := a.d.Q.GetUserByHandle(ctx, r.PathValue("handle"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil || agent.Kind != "agent" || !a.seesHours(ctx, c.actor, agent) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese agente o no respondes por él.")
 		return

@@ -64,7 +64,7 @@ type Error struct {
 	Retry time.Duration
 	// Tope son las cifras del tope de texto o de abiertos que se pasó; nil si el «no» no es de esos o no tiene cifra.
 	Tope *Tope
-	// texto es el «no» sin datos en los dos idiomas: idioma.Mensaje lo encuentra con Unwrap.
+	// texto es el «no» en los dos idiomas, sin datos o con ellos: idioma.Mensaje y auth.Mensaje lo encuentran con Unwrap.
 	texto error
 	// ver escribe el «no» con datos en el idioma de ctx.
 	ver func(context.Context) string
@@ -122,7 +122,18 @@ func errFijo(kind Kind, t idioma.Texto) *Error {
 
 // errVisto es un «no» que se escribe en el idioma de quien lo ve.
 func errVisto(kind Kind, ver func(context.Context) string) *Error {
-	return &Error{Kind: kind, Msg: ver(enEspanol), ver: ver}
+	return &Error{Kind: kind, Msg: ver(enEspanol), ver: ver, texto: visto(ver)}
+}
+
+// visto lleva un «no» con datos hasta quien lo pinta sin saber que es de este paquete.
+type visto func(context.Context) string
+
+func (v visto) Error() string                      { return v(enEspanol) }
+func (v visto) Mensaje(ctx context.Context) string { return v(ctx) }
+
+// invalidFrom es un «no» con el mensaje de err, en el idioma de quien lo ve.
+func invalidFrom(err error) error {
+	return errVisto(KindInvalid, func(ctx context.Context) string { return capitalize(idioma.Mensaje(ctx, err)) + "." })
 }
 
 func errCon1[A any](kind Kind, t idioma.Con1[A], a A) *Error {
@@ -350,8 +361,13 @@ func (s *Service) denied(ctx context.Context, c Caller, org *uuid.UUID, act auth
 	s.au.Log(ctx, audit.Event{OrgID: org, Action: audit.AccessDenied, ResourceKind: kind, ResourceID: id, Result: audit.Denied, IP: c.IP,
 		Detail: map[string]any{"acción": string(act)}}.By(c.Actor)) // idioma: no, auditoría
 	agent, unmarked := c.Actor.Kind == "agent", c.Actor.Unmarked
+	// Si lo que falta está en el token, pedir un rol no arregla nada.
+	short := c.Actor.Token != nil && !c.Actor.Token.Carries(act) && !(agent && authz.NeedsOf(act).HumanOnly && !authz.IsTokenMarked(authz.TokenPermission(act)))
 	return errVisto(KindForbidden, func(ctx context.Context) string {
 		msg := authz.DeniedTextIn(ctx, act, agent)
+		if short {
+			return authz.MissingFromTokenTextIn(ctx, act)
+		}
 		if unmarked {
 			msg += " " + textos.OrgBFaltaMarcaAdmin.T(ctx)
 		}
@@ -452,7 +468,11 @@ func (s *Service) newOrg(ctx context.Context, actor authz.Actor, ip, slug, name 
 func (s *Service) userByHandle(ctx context.Context, handle string) (store.User, error) {
 	u, err := s.q.GetUserByHandle(ctx, strings.ToLower(strings.TrimSpace(handle)))
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && u.DeletedAt.Valid { // una cuenta borrada no se encuentra ni se reactiva
-		return store.User{}, errCon1(KindNotFound, textos.OrgAErrNoAccount, handle)
+		msg := textos.OrgAErrNoAccount
+		if strings.Contains(strings.TrimPrefix(handle, "@"), "@") { // escribió un correo: se le dice qué va aquí
+			msg = textos.OrgAErrEmailNotName
+		}
+		return store.User{}, errCon1(KindNotFound, msg, handle)
 	}
 	return u, err
 }

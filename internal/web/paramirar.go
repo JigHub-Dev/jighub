@@ -19,11 +19,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/callado"
 	"jighub/internal/config"
 	"jighub/internal/conv"
 	"jighub/internal/db"
 	"jighub/internal/esperapormi"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/md"
 	"jighub/internal/notify"
 	"jighub/internal/proposals"
 	"jighub/internal/rls"
@@ -112,7 +115,14 @@ func (s *Server) pendingCount(ctx context.Context, u store.User) (int, bool) {
 // pendingWaiting es cuántos de los avisos nuevos ya salen en «lo que espera por mí».
 func (s *Server) pendingWaiting(ctx context.Context, u store.User) (n int64) {
 	waits := s.alreadyWaiting(ctx, u)
-	rows, err := s.q.ListInbox(ctx, store.ListInboxParams{UserID: u.ID, MaxFilas: badgeSample})
+	var rows []store.ListInboxRow
+	// Lo silenciado viaja en la misma ida: las dos listas lo encuentran ya leído.
+	err := db.Juntas(ctx,
+		func(ctx context.Context) error { _, err := callado.Projects(ctx, s.q, u.ID); return err },
+		func(ctx context.Context) (err error) {
+			rows, err = s.q.ListInbox(ctx, store.ListInboxParams{UserID: u.ID, MaxFilas: badgeSample})
+			return
+		})
 	if err != nil {
 		return 0
 	}
@@ -144,16 +154,22 @@ func (s *Server) alreadyWaiting(ctx context.Context, u store.User) func(esperapo
 			return false
 		}
 		if sum == nil {
-			sum = &esperapormi.Summary{}
-			shown, _ := s.inicioRefs(ctx, &u)
-			if got, err := s.waitingDesk().Summary(ctx, actorOf(&u), shown); err != nil {
-				slog.WarnContext(ctx, "avisos: no se pudo leer lo que espera; salen todos", "error", err)
-			} else {
-				sum = &got
-			}
+			got := s.waitingSummary(ctx, u)
+			sum = &got
 		}
 		return sum.Covers(n)
 	}
+}
+
+// waitingSummary es la cuenta de «lo que espera por mí»; si no se puede leer, una vacía: no tapa ningún aviso.
+func (s *Server) waitingSummary(ctx context.Context, u store.User) esperapormi.Summary {
+	shown, _, _ := s.inicioRefs(ctx, &u) // sin ellos salen todos los avisos
+	sum, err := s.waitingDesk().Summary(ctx, actorOf(&u), shown)
+	if err != nil {
+		slog.WarnContext(ctx, "avisos: no se pudo leer lo que espera; salen todos", "error", err)
+		return esperapormi.Summary{}
+	}
+	return sum
 }
 
 func waitingNotice(n store.ListInboxRow) esperapormi.Notice {
@@ -171,7 +187,7 @@ func (s *Server) waitingMention(n store.ListNoticesForUserRow) esperapormi.Notic
 
 // previewSinRunner lo anota en la vista previa: se mira una vez por página, solo para el aviso elegido. tx 0: aún no entró.
 func (s *Server) previewSinRunner(ctx context.Context, u store.User, p store.Project, pv *vrevision.InboxPreview, texto string, tx uint64) {
-	st, err := s.loadStatus(ctx, p)
+	st, err := s.loadStatus(db.Sola(ctx), p) // lo recordado hace esperar a otras peticiones: no se queda a medias en un lote
 	if err != nil || !st.SinRunner() || tx != 0 && st.StateOf(jigd.Record{Tx: tx}).Kind != "sin-probar" {
 		return
 	}
@@ -218,66 +234,161 @@ func (s *Server) noticeHref(base, subjectKind, key string, comment *uuid.UUID) s
 	return h
 }
 
+// inboxRead es lo que una petición de «Avisos» lee una sola vez: la lista, «Guardados» y los permisos de sus proyectos.
+type inboxRead struct {
+	items, digests []vrevision.InboxItem
+	// saved va sin los títulos de los motivos: los pone quien enseña la página (inboxTitles).
+	saved   []vrevision.InboxItem
+	readers *notify.Reader
+	ids     map[string]uuid.UUID // «/organización/proyecto» → proyecto, de lo que nombran las filas
+}
+
+// savedError distingue que lo que no se pudo leer son los guardados.
+type savedError struct{ error }
+
 // loadInbox junta los avisos de jighub (aprobaciones, incidentes, reversiones, reparos y resúmenes) y las menciones de la
-// conversación en una sola lista, de la más nueva a la más vieja.
-func (s *Server) loadInbox(ctx context.Context, u store.User, withDone bool) (items, digests []vrevision.InboxItem, err error) {
-	var rows []store.ListInboxRow
-	var notices []store.ListNoticesForUserRow
-	if err := db.Juntas(ctx, // las dos en una sola ida
+// conversación en una sola lista, de la más nueva a la más vieja; con withSaved, también todo lo guardado que la persona
+// todavía puede ver. Cada cosa se pide una vez y lo que no depende entre sí va en la misma ida; with son otras lecturas que
+// viajan a la vez que las filas y sus permisos.
+func (s *Server) loadInbox(ctx context.Context, u store.User, withDone, withSaved bool, with ...func(context.Context) error) (inboxRead, error) {
+	var out inboxRead
+	var rows, kept []store.ListInboxRow
+	var notices, keptNotices []store.ListNoticesForUserRow
+	reads := []func(context.Context) error{
+		// Primero lo silenciado: las demás lo encuentran ya leído y se pregunta una vez.
+		func(ctx context.Context) error { _, err := callado.Projects(ctx, s.q, u.ID); return err },
 		func(ctx context.Context) (err error) { rows, err = s.inboxRows(ctx, u.ID, withDone); return },
 		func(ctx context.Context) (err error) {
 			notices, err = s.q.ListNoticesForUser(ctx, store.ListNoticesForUserParams{RecipientUserID: &u.ID, Limit: 100})
 			return
 		},
-	); err != nil {
-		return nil, nil, err
+	}
+	if withSaved {
+		reads = append(reads,
+			func(ctx context.Context) (err error) { kept, err = s.savedRows(ctx, u.ID); return },
+			func(ctx context.Context) (err error) { keptNotices, err = s.savedNotices(ctx, u.ID); return })
 	}
 	readers, me := notify.NewReader(s.q), actorOf(&u)
-	var of []uuid.UUID
-	for _, n := range rows {
-		of = append(of, notify.Named(n.Kind, n.ProjectID, n.Detail)...)
-	}
-	for _, n := range notices {
-		of = append(of, n.ProjectID)
-	}
-	readers.Load(ctx, me, of)
-	waits := s.alreadyWaiting(ctx, u)
-	for _, n := range rows {
-		if !readers.Shows(ctx, me, n.Kind, n.ProjectID, n.Detail) {
-			continue // perdió el acceso después: ni título ni extracto
+	out.readers, out.ids = readers, map[string]uuid.UUID{}
+	rowsAndAccess := func(ctx context.Context) error {
+		if err := db.Juntas(ctx, reads...); err != nil {
+			return err
 		}
-		// Lo que te pide algo sale en «lo que espera por mí» y no se repite aquí; lo hecho y lo guardado salen igual.
+		var of, asked []uuid.UUID // asked: aquellos por cuyo permiso se va a preguntar
+		for _, list := range [][]store.ListInboxRow{rows, kept} {
+			for _, n := range list {
+				of = append(of, notify.Named(n.Kind, n.ProjectID, n.Detail)...)
+				if n.ProjectID != nil && !notify.AboutAccount(notify.Kind(n.Kind)) {
+					asked = append(asked, *n.ProjectID)
+				}
+				if n.ProjectID != nil && n.OrgSlug != nil && n.ProjectSlug != nil {
+					out.ids["/"+*n.OrgSlug+"/"+*n.ProjectSlug] = *n.ProjectID
+				}
+			}
+		}
+		for _, list := range [][]store.ListNoticesForUserRow{notices, keptNotices} {
+			for _, n := range list {
+				of = append(of, n.ProjectID)
+				if !n.ReadAt.Valid || withDone || n.SavedAt.Valid {
+					asked = append(asked, n.ProjectID)
+				}
+				out.ids["/"+n.OrgSlug+"/"+n.ProjectSlug] = n.ProjectID
+			}
+		}
+		readers.Load(ctx, me, of)
+		readers.Warm(ctx, me, asked)
+		return nil
+	}
+	if err := db.Juntas(ctx, append([]func(context.Context) error{rowsAndAccess}, with...)...); err != nil {
+		return out, err
+	}
+	// Perdió el acceso después: ni título ni extracto.
+	hidden := func(n store.ListInboxRow) bool { return !readers.Shows(ctx, me, n.Kind, n.ProjectID, n.Detail) }
+	rows, kept = slices.DeleteFunc(rows, hidden), slices.DeleteFunc(kept, hidden)
+	notices = slices.DeleteFunc(notices, func(n store.ListNoticesForUserRow) bool {
+		return n.ReadAt.Valid && !withDone || !readers.Shows(ctx, me, n.Kind, &n.ProjectID, nil)
+	})
+	keptNotices = slices.DeleteFunc(keptNotices, func(n store.ListNoticesForUserRow) bool {
+		return !readers.Shows(ctx, me, n.Kind, &n.ProjectID, nil)
+	})
+
+	// Lo que te pide algo sale en «lo que espera por mí» y no se repite aquí; lo hecho y lo guardado salen igual. La cuenta se
+	// pide solo si alguna fila puede salir allí.
+	pending := slices.ContainsFunc(rows, func(n store.ListInboxRow) bool {
+		return n.State != "hecha" && !n.SavedAt.Valid && esperapormi.Coverable(n.Kind)
+	}) || slices.ContainsFunc(notices, func(n store.ListNoticesForUserRow) bool {
+		return !n.ReadAt.Valid && !n.SavedAt.Valid && esperapormi.Coverable(n.Kind)
+	})
+	discussed := slices.DeleteFunc(slices.Concat(notices, keptNotices), func(n store.ListNoticesForUserRow) bool { return n.SubjectKind != "discussion" })
+	all := make([]vrevision.InboxItem, len(rows))
+	for i, n := range rows {
+		all[i] = inboxNotification(ctx, n)
+	}
+	var waiting esperapormi.Summary
+	var titles map[string]string
+	_ = db.Juntas(ctx, // ninguna depende de otra
+		func(ctx context.Context) error {
+			if pending {
+				waiting = s.waitingSummary(ctx, u)
+			}
+			return nil
+		},
+		func(ctx context.Context) error { s.inboxTitles(ctx, all); return nil },
+		func(ctx context.Context) error {
+			if len(discussed) > 0 {
+				titles = s.discussionTitles(ctx, u, discussed)
+			}
+			return nil
+		})
+	waits := func(n esperapormi.Notice) bool { return esperapormi.Coverable(n.Kind) && waiting.Covers(n) }
+
+	for i, n := range rows {
 		if n.State != "hecha" && !n.SavedAt.Valid && waits(waitingNotice(n)) {
 			continue
 		}
-		it := inboxNotification(n)
-		if it.Digest {
-			digests = append(digests, it)
+		if it := all[i]; it.Digest {
+			out.digests = append(out.digests, it)
 		} else {
-			items = append(items, it)
+			out.items = append(out.items, it)
 		}
 	}
-	s.inboxTitles(ctx, items, digests)
-	ref := s.noticeRefs(ctx, u, notices)
+	ref := s.noticeRefs(ctx, titles)
 	for _, n := range notices {
-		unread := !n.ReadAt.Valid
-		if !unread && !withDone || !readers.Shows(ctx, me, n.Kind, &n.ProjectID, nil) {
+		if !n.ReadAt.Valid && !n.SavedAt.Valid && waits(s.waitingMention(n)) {
 			continue
 		}
-		if unread && !n.SavedAt.Valid && waits(s.waitingMention(n)) {
-			continue
-		}
-		items = append(items, s.inboxNotice(n, ref))
+		out.items = append(out.items, s.inboxNotice(ctx, n, ref))
 	}
-	sortInbox(items)
-	asksFirst(items)
-	return items, digests, nil
+	sortInbox(out.items)
+	asksFirst(out.items)
+
+	for _, n := range kept {
+		out.saved = append(out.saved, inboxNotification(ctx, n))
+	}
+	for _, n := range keptNotices {
+		out.saved = append(out.saved, s.inboxNotice(ctx, n, ref))
+	}
+	sortInbox(out.saved)
+	return out, nil
+}
+
+// inboxProject es el proyecto de href. El que ya se leyó para comprobar el permiso, o uno que nombran las filas, no se vuelve
+// a buscar por su dirección.
+func (s *Server) inboxProject(ctx context.Context, read inboxRead, href string) (store.Project, error) {
+	id, ok := read.ids[href]
+	if !ok {
+		return s.projectAt(ctx, href)
+	}
+	if p, ok := read.readers.Loaded(id); ok {
+		return p, nil
+	}
+	return s.q.GetProjectByID(ctx, id)
 }
 
 // inboxNotification es la fila de un aviso de jighub, sin los títulos de sus motivos (inboxTitles).
-func inboxNotification(n store.ListInboxRow) vrevision.InboxItem {
-	label, icon := vrevision.KindLabel(n.Kind)
-	it := vrevision.InboxItem{Key: "a" + strconv.FormatInt(n.ID, 10), Kind: n.Kind, Label: label, Icon: icon, Title: n.Title, Body: n.Body, Href: noticeLink(n.Kind, n.Href, n.OrgSlug, n.ProjectSlug),
+func inboxNotification(ctx context.Context, n store.ListInboxRow) vrevision.InboxItem {
+	label, icon := vrevision.KindLabel(ctx, n.Kind)
+	it := vrevision.InboxItem{Key: "a" + strconv.FormatInt(n.ID, 10), Kind: n.Kind, Label: label, Icon: icon, Title: textos.AvisoGuardado(ctx, n.Kind, n.Title), Body: textos.AvisoGuardado(ctx, n.Kind, n.Body), Href: noticeLink(n.Kind, n.Href, n.OrgSlug, n.ProjectSlug),
 		At: n.UpdatedAt.Time, New: n.State == "nueva", Done: n.State == "hecha", Count: int(n.Count), Digest: notify.IsDigest(n.Kind),
 		Group: conv.NoticeType(n.Kind), Saved: n.SavedAt.Valid, Informa: notify.Informational(n.Kind, n.Urgency)}
 	it.Snoozed, it.Until = snoozeOf(n.SnoozedUntil, n.State == "hecha")
@@ -298,23 +409,23 @@ func inboxNotification(n store.ListInboxRow) vrevision.InboxItem {
 }
 
 // inboxNotice es la fila de una mención de la conversación; ref nombra su asunto (noticeRefs).
-func (s *Server) inboxNotice(n store.ListNoticesForUserRow, ref func(uuid.UUID, string, string) string) vrevision.InboxItem {
+func (s *Server) inboxNotice(ctx context.Context, n store.ListNoticesForUserRow, ref func(uuid.UUID, string, string) string) vrevision.InboxItem {
 	unread := !n.ReadAt.Valid
-	label, icon := vrevision.KindLabel(n.Kind)
+	label, icon := vrevision.KindLabel(ctx, n.Kind)
 	base := "/" + n.OrgSlug + "/" + n.ProjectSlug
-	it := vrevision.InboxItem{Key: "m" + n.ID.String(), Kind: n.Kind, Label: label, Icon: icon, Title: n.FromName + " " + vrevision.NoticeVerb(n.Kind) + " " + ref(n.ProjectID, n.SubjectKind, n.SubjectKey),
-		Body: n.Excerpt, Href: s.noticeHref(base, n.SubjectKind, n.SubjectKey, n.CommentID), Project: ui.FullName(n.OrgSlug, n.ProjectSlug), ProjHref: base, At: n.CreatedAt.Time, New: unread, Done: !unread,
+	it := vrevision.InboxItem{Key: "m" + n.ID.String(), Kind: n.Kind, Label: label, Icon: icon, Title: n.FromName + " " + vrevision.NoticeVerb(ctx, n.Kind) + " " + ref(n.ProjectID, n.SubjectKind, n.SubjectKey),
+		Body: textos.AvisoGuardado(ctx, n.Kind, n.Excerpt), Href: s.noticeHref(base, n.SubjectKind, n.SubjectKey, n.CommentID), Project: ui.FullName(n.OrgSlug, n.ProjectSlug), ProjHref: base, At: n.CreatedAt.Time, New: unread, Done: !unread,
 		Group: conv.NoticeType(n.Kind), Saved: n.SavedAt.Valid, Informa: notify.Informational(n.Kind, "")}
 	it.Snoozed, it.Until = snoozeOf(n.SnoozedUntil, !unread)
 	it.Thread = s.conv.Silenceable(n.SubjectKind) && !purgeNotice(n.Kind)
 	if n.Kind == conv.NoticeDiscussionFollow && n.SubjectKind == "issue" { // pidió cada comentario del issue
-		it.Label, it.Group = "Comentario en un issue que sigues", "issue"
+		it.Label, it.Group = textos.AvisosSigueIssue.T(ctx), "issue"
 	}
 	if n.Kind == conv.NoticeDiscussionFollow && n.SubjectKind == "discussion" && n.CommentID == nil { // conv/discusiones_temas.go
-		it.Label, it.Title = "Discusión en algo que sigues", n.FromName+" abrió "+ref(n.ProjectID, n.SubjectKind, n.SubjectKey)
+		it.Label, it.Title = textos.AvisosSigueDiscusion.T(ctx), textos.AvisosAbrio.T(ctx, n.FromName, ref(n.ProjectID, n.SubjectKind, n.SubjectKey))
 	}
 	if n.Kind == "assigned" && n.SubjectKind == "proposal" {
-		it.Label, it.Group = "Te asignaron una propuesta", "propuesta"
+		it.Label, it.Group = textos.AvisosPropuestaTuya.T(ctx), "propuesta"
 	}
 	if purgeNotice(n.Kind) {
 		it.Href = base + "/eliminaciones"
@@ -329,7 +440,7 @@ func (s *Server) inboxTitles(ctx context.Context, lists ...[]vrevision.InboxItem
 		for i := range list {
 			// Los avisos de cuenta llegan sin comprobar que se lea el proyecto: se quedan sin título.
 			if list[i].ProjectV != uuid.Nil && !notify.AboutAccount(notify.Kind(list[i].Kind)) {
-				motives = append(motives, motiveIn{list[i].ProjectV, &list[i].Title}, motiveIn{list[i].ProjectV, &list[i].Body})
+				motives = append(motives, motiveIn{ProjectV: list[i].ProjectV, text: &list[i].Title}, motiveIn{ProjectV: list[i].ProjectV, text: &list[i].Body})
 			}
 		}
 	}
@@ -348,25 +459,19 @@ func sortInbox(items []vrevision.InboxItem) {
 
 // noticeRefs da cómo nombrar el asunto de un aviso, con su tipo: «el cambio @3», «el issue #7», «la propuesta #2» y «la
 // discusión «Título»» (o «la discusión #1» si el título no se puede dar: oculta, o quien lee ya no ve el proyecto).
-// `notices` son los avisos que se van a nombrar: los títulos de sus discusiones se leen juntos.
-func (s *Server) noticeRefs(ctx context.Context, u store.User, notices []store.ListNoticesForUserRow) func(project uuid.UUID, kind, key string) string {
-	var titles map[string]string
+// titles son los de discussionTitles.
+func (s *Server) noticeRefs(ctx context.Context, titles map[string]string) func(project uuid.UUID, kind, key string) string {
 	return func(project uuid.UUID, kind, key string) string {
 		k, ok := s.conv.KindOf(kind)
 		if !ok {
 			return key
 		}
-		art := article(kind)
 		if kind == "discussion" {
-			if titles == nil {
-				titles = s.discussionTitles(ctx, u, notices)
-			}
 			if t := titles[project.String()+" "+key]; t != "" {
-				return art + k.Label + " «" + t + "»"
+				return textos.AvisosAsuntoDiscTitulo.T(ctx, t)
 			}
-			return art + k.Ref(key)
 		}
-		return art + k.Label + " " + k.Ref(key)
+		return subjectName(ctx, kind, key, k.Ref(key))
 	}
 }
 
@@ -399,25 +504,27 @@ func (s *Server) discussionTitles(ctx context.Context, u store.User, notices []s
 	return out
 }
 
-// article es el artículo del asunto de una conversación: «el issue», «la propuesta».
-func article(kind string) string {
-	if kind == "proposal" || kind == "discussion" {
-		return "la "
+// subjectName nombra el asunto de una conversación en el idioma de ctx: «el issue #7», «proposal #2». ref es el nombre que
+// le da su clase, para las que no están en la lista.
+func subjectName(ctx context.Context, kind, key, ref string) string {
+	names := map[string]idioma.Con1[string]{
+		"land": textos.AvisosAsuntoCambio, "issue": textos.AvisosAsuntoIssue, "proposal": textos.AvisosAsuntoPropuesta,
+		"discussion": textos.AvisosAsuntoDiscusion, conv.WikiKind: textos.AvisosAsuntoWiki, conv.ReleaseKind: textos.AvisosAsuntoVersion,
 	}
-	return "el "
+	if name, ok := names[kind]; ok {
+		return name.T(ctx, key)
+	}
+	return ref
 }
 
 // MailSubject nombra para el correo el asunto de una conversación y da su ruta dentro del proyecto. Sin el título: el correo
 // no copia de un asunto más que el comentario que avisa.
-func (s *Server) MailSubject(kind, key string) (ref, path string) {
+func (s *Server) MailSubject(ctx context.Context, kind, key string) (ref, path string) {
 	k, ok := s.conv.KindOf(kind)
 	if !ok {
 		return "", ""
 	}
-	if kind == "discussion" {
-		return article(kind) + k.Ref(key), k.Path(key)
-	}
-	return article(kind) + k.Label + " " + k.Ref(key), k.Path(key)
+	return subjectName(ctx, kind, key, k.Ref(key)), k.Path(key)
 }
 
 func (s *Server) inbox(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -443,16 +550,20 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 	ctx := r.Context()
 	q := r.URL.Query()
 	showDone := q.Get("hechas") == "1"
-	all, digests, err := s.loadInbox(ctx, u, showDone)
+	var header []func(context.Context) error
+	if paginaEntera(r) && db.Remembering(ctx) { // lo que la cabecera pregunta al pintarse viaja con la lista
+		header = s.lecturasDeCabecera(r, u)
+	}
+	read, err := s.loadInbox(ctx, u, showDone, true, header...)
 	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararConvNoAvisos.T(ctx), err.Error())
+		title := textos.RevisionCompararConvNoAvisos.T(ctx)
+		if errors.As(err, &savedError{}) {
+			title = textos.AvisosSinGuardados.T(ctx)
+		}
+		s.fail(w, r, http.StatusInternalServerError, title, err.Error())
 		return vrevision.InboxVM{}, false
 	}
-	saved, err := s.loadSaved(ctx, u)
-	if err != nil {
-		s.fail(w, r, http.StatusInternalServerError, "No pudimos leer tus guardados", err.Error())
-		return vrevision.InboxVM{}, false
-	}
+	all, digests, saved := read.items, read.digests, read.saved
 	tipo, proyecto := q.Get("tipo"), q.Get("proyecto")
 	if !vrevision.ValidInboxTipo(tipo) {
 		tipo = ""
@@ -468,7 +579,7 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 	}
 	title := textos.BarraAvisos.T(ctx)
 	vm := vrevision.InboxVM{Page: vbase.Page{Title: title, User: &u, Active: "avisos", Crumbs: []vbase.Crumb{{Label: title}}}, Digests: digests,
-		Tipo: tipo, Proyecto: proyecto, Presets: snoozePresets(ctx, ui.Ahora())}
+		Tipo: tipo, Proyecto: proyecto, Presets: snoozePresets(ctx, ui.Ahora()), Unchecked: read.readers.Unchecked()}
 	s.inboxFilters(ctx, &vm, all, saved, names)
 	listed := all
 	if tipo == vrevision.InboxSaved {
@@ -527,8 +638,7 @@ func (s *Server) inboxVM(w http.ResponseWriter, r *http.Request, u store.User) (
 		if !vm.Selected.Snoozed && sel == vm.Selected.Key && clickedInside(r) {
 			s.markSeen(r, u, vm.Selected)
 		}
-		vm.Preview = s.inboxPreview(ctx, u, vm.Selected)
-		s.inboxRefs(ctx, &vm)
+		s.inboxDetail(ctx, u, read, &vm)
 	}
 	return vm, true
 }
@@ -587,7 +697,11 @@ func (s *Server) inboxFilters(ctx context.Context, vm *vrevision.InboxVM, all, s
 	}
 	tab("", textos.AvisosTodo.T(ctx), total)
 	for _, t := range vrevision.InboxTypes {
-		tab(t.Key, t.Label, byType[t.Key])
+		label := conv.NoticeTypeName(ctx, t.Key)
+		if label == "" {
+			label = t.Label
+		}
+		tab(t.Key, label, byType[t.Key])
 	}
 	tab(vrevision.InboxSaved, textos.AvisosGuardados.T(ctx), kept)
 	if len(names) < 2 {
@@ -621,7 +735,7 @@ func snoozePresets(ctx context.Context, now time.Time) []vrevision.SnoozePreset 
 	list := []vrevision.SnoozePreset{preset(notify.SnoozeHour, textos.AvisosEnUnaHora.T(ctx)), preset(notify.SnoozeTomorrow, textos.AvisosManana.T(ctx)), preset(notify.SnoozeWeek, textos.AvisosSemanaProxima.T(ctx))}
 	monday := list[2].At
 	list[0].Hint, list[1].Hint = list[0].At.Format("15:04"), list[1].At.Format("15:04")
-	list[2].Hint = vrevision.SnoozeDias[monday.Weekday()] + " " + strconv.Itoa(monday.Day()) + " " + vrevision.SnoozeMeses[monday.Month()-1] + ", 09:00"
+	list[2].Hint = vrevision.SnoozeDay(ctx, monday) + ", 09:00"
 	return list
 }
 
@@ -644,16 +758,20 @@ func (s *Server) markSeen(r *http.Request, u store.User, it *vrevision.InboxItem
 	}
 }
 
-// inboxRefs pone las referencias automáticas del proyecto en el título y el motivo de la vista previa.
-func (s *Server) inboxRefs(ctx context.Context, vm *vrevision.InboxVM) {
+// inboxDetail llena la vista previa del aviso elegido y pone las referencias automáticas de su proyecto en el título y el
+// motivo. El proyecto se busca una vez y las dos cosas van a la vez.
+func (s *Server) inboxDetail(ctx context.Context, u store.User, read inboxRead, vm *vrevision.InboxVM) {
 	if vm.Selected.ProjHref == "" {
 		return
 	}
-	p, err := s.projectAt(ctx, vm.Selected.ProjHref)
+	p, err := s.inboxProject(ctx, read, vm.Selected.ProjHref)
 	if err != nil {
 		return
 	}
-	rules := s.conv.Autolinks(rls.WithOrg(ctx, p.OrgID), p.ID)
+	var rules []md.Autolink
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error { vm.Preview = s.inboxPreview(ctx, u, p, vm.Selected); return nil },
+		func(ctx context.Context) error { rules = s.conv.Autolinks(rls.WithOrg(ctx, p.OrgID), p.ID); return nil })
 	if len(rules) == 0 {
 		return
 	}
@@ -666,30 +784,33 @@ func (s *Server) inboxRefs(ctx context.Context, vm *vrevision.InboxVM) {
 // previewFiles es cuántos archivos de un cambio enseña la vista previa.
 const previewFiles = 12
 
-// inboxPreview arma el panel de la derecha: el cambio al que se refiere el aviso, con su motivo y sus archivos.
-func (s *Server) inboxPreview(ctx context.Context, u store.User, it *vrevision.InboxItem) *vrevision.InboxPreview {
+// inboxPreview arma el panel de la derecha: el cambio al que se refiere el aviso, con su motivo y sus archivos. p es el
+// proyecto del aviso.
+func (s *Server) inboxPreview(ctx context.Context, u store.User, p store.Project, it *vrevision.InboxItem) *vrevision.InboxPreview {
 	if it.Kind == string(notify.KindProposal) {
-		return s.proposalPreview(ctx, u, it)
+		return s.proposalPreview(ctx, u, p, it)
 	}
-	if it.Tx == 0 || it.ProjHref == "" {
-		return nil
-	}
-	p, err := s.projectAt(ctx, it.ProjHref)
-	if err != nil {
+	if it.Tx == 0 {
 		return nil
 	}
 	pv := &vrevision.InboxPreview{}
-	s.previewSinRunner(ctx, u, p, pv, jigd.SinRunner, it.Tx)
-	if rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(it.Tx)}); err == nil {
-		pv.Agent, pv.Motive, pv.Task = rec.Agent, rec.Motive, rec.Task
-		s.titleMotives(ctx, p.ID, &pv.Motive)
-		one := []store.TrunkIndex{rec}
-		s.signIndex(rls.WithOrg(ctx, p.OrgID), p.ID, one)
-		pv.Agent = one[0].Agent
-	}
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error { s.previewSinRunner(ctx, u, p, pv, jigd.SinRunner, it.Tx); return nil },
+		func(ctx context.Context) error {
+			rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: int64(it.Tx)})
+			if err != nil {
+				return nil
+			}
+			pv.Agent, pv.Motive, pv.Task = rec.Agent, rec.Motive, rec.Task
+			s.titleMotives(ctx, p.ID, &pv.Motive)
+			one := []store.TrunkIndex{rec}
+			s.signIndex(rls.WithOrg(ctx, p.OrgID), p.ID, one)
+			pv.Agent = one[0].Agent
+			return nil
+		})
 	d, err := memo(s.cache, "stat:"+s.llave(ctx, p)+":"+strconv.FormatUint(it.Tx, 10), forever, func() (jigd.Diff, error) {
-		d, err := s.jd.StatHead(ctx, p.JigdProject, it.Tx, "", previewFiles)
-		d.Files = slices.Clone(d.Files[:min(len(d.Files), previewFiles)]) // un jig anterior a `limit` los da todos
+		d, err := s.jd.StatHead(db.Sola(ctx), p.JigdProject, it.Tx, "", previewFiles) // con la carga cogida, sin esperar a ningún lote
+		d.Files = slices.Clone(d.Files[:min(len(d.Files), previewFiles)])             // un jig anterior a `limit` los da todos
 		return d, err
 	})
 	if err == nil {
@@ -700,24 +821,27 @@ func (s *Server) inboxPreview(ctx context.Context, u store.User, it *vrevision.I
 }
 
 // proposalPreview es la vista previa de un aviso de propuesta: quién la hizo, de qué trata y qué archivos toca.
-func (s *Server) proposalPreview(ctx context.Context, u store.User, it *vrevision.InboxItem) *vrevision.InboxPreview {
+func (s *Server) proposalPreview(ctx context.Context, u store.User, p store.Project, it *vrevision.InboxItem) *vrevision.InboxPreview {
 	n, _ := it.Detail["number"].(float64)
-	if n < 1 || it.ProjHref == "" {
-		return nil
-	}
-	p, err := s.projectAt(ctx, it.ProjHref)
-	if err != nil {
+	if n < 1 {
 		return nil
 	}
 	pr, err := s.props.Get(ctx, p, int(n))
 	if err != nil {
 		return nil
 	}
-	pv := &vrevision.InboxPreview{Agent: pr.Author.Handle, Motive: "#" + strconv.Itoa(pr.Number) + " " + pr.Title + " (" + proposals.StateWord(pr.State) + ")", Added: pr.Added, Remove: pr.Removed}
-	if pr.State == proposals.StateOpen {
-		s.previewSinRunner(ctx, u, p, pv, "No hay ningún runner conectado: si se une, queda sin probar.", 0)
-	}
-	if cs, err := s.props.Files(ctx, pr, 0); err == nil {
+	pv := &vrevision.InboxPreview{Agent: pr.Author.Handle, Motive: "#" + strconv.Itoa(pr.Number) + " " + pr.Title + " (" + proposals.StateText(pr.State).T(ctx) + ")", Added: pr.Added, Remove: pr.Removed}
+	var cs []proposals.Change
+	var filesErr error
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error {
+			if pr.State == proposals.StateOpen {
+				s.previewSinRunner(ctx, u, p, pv, textos.AvisosSinRunnerSeUne.T(ctx), 0)
+			}
+			return nil
+		},
+		func(ctx context.Context) error { cs, filesErr = s.props.Files(ctx, pr, 0); return nil })
+	if filesErr == nil {
 		for _, c := range cs {
 			pv.Files = append(pv.Files, jigd.FileDiff{Path: c.Path, OldPath: c.OldPath, Op: c.Op, Added: c.Added, Removed: c.Removed, Binary: c.Binary})
 		}
@@ -759,7 +883,16 @@ func inboxBack(w http.ResponseWriter, r *http.Request, n string) {
 	if len(proyecto) > 200 {
 		proyecto = ""
 	}
-	http.Redirect(w, r, vrevision.InboxQuery(tipo, proyecto, n), http.StatusSeeOther)
+	to := vrevision.InboxQuery(tipo, proyecto, n)
+	// Lo que se había pedido ver con «Ver más» sigue a la vista.
+	if ver, err := strconv.Atoi(r.PostFormValue("ver")); err == nil && ver > vrevision.InboxStep && ver <= inboxDeep {
+		sep := "?"
+		if strings.Contains(to, "?") {
+			sep = "&"
+		}
+		to += sep + "ver=" + strconv.Itoa(ver)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // inboxFailed deja dicho que la acción no se aplicó: sin esto la lista vuelve igual y parece que sí.
@@ -838,13 +971,13 @@ func (s *Server) inboxMute(w http.ResponseWriter, r *http.Request, u store.User)
 // inboxAllDone cierra lo que muestra la lista con sus filtros; lo guardado y lo pospuesto se queda.
 func (s *Server) inboxAllDone(w http.ResponseWriter, r *http.Request, u store.User) {
 	tipo, proyecto := r.PostFormValue("tipo"), r.PostFormValue("proyecto")
-	all, _, err := s.loadInbox(r.Context(), u, false)
+	read, err := s.loadInbox(r.Context(), u, false, false)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, textos.RevisionCompararConvNoAvisos.T(r.Context()), err.Error())
 		return
 	}
 	var keys []notify.Key
-	for _, it := range all {
+	for _, it := range read.items {
 		if it.Done || it.Snoozed || it.Saved || !inboxMatch(it, tipo, proyecto) {
 			continue
 		}

@@ -64,8 +64,12 @@ type AuthPage struct {
 	// Abuse: hay un contacto de abuso que enseñar.
 	Terms string
 	Abuse bool
+	// Codigo es el de la primera cuenta que venía en la dirección, para no tener que escribirlo.
+	Codigo string
 	// NoPasskeys: la dirección es una IP y ahí no hay passkeys (auth/sin_dominio.go).
 	NoPasskeys bool
+	// Gated: se acaba de llegar aquí desde una página que pide cuenta (un enlace recibido), y hay que decirlo.
+	Gated bool
 }
 
 // TrunkVM es el dato de la pestaña Tronco.
@@ -119,12 +123,18 @@ type ChangeVM struct {
 	Batch *BatchRef
 	// Checks son los estados que una CI externa reportó sobre el cambio (internal/checks).
 	Checks []checks.Check
+	// ChecksUnread: no se pudieron leer; una lista vacía no dice que no haya ninguna.
+	ChecksUnread bool
 	// Analysis es lo que dicen los informes enviados sobre este @N (analisis_page.go); nil si no hay o no se pueden ver.
 	Analysis *ChangeAnalysis
 	// Tests son las pruebas enviadas sobre este @N (resultados_pruebas.go); nil si no hay o no se pueden ver.
 	Tests *TestsVM
+	// Prueba es el bloque de arriba del resumen (prueba_del_cambio.go); nil si no hay nada que enseñar.
+	Prueba templ.Component
 	// RunLog es el final del registro de la corrida que falló, si el cambio está en rojo o revertido; nil para quien no es miembro.
 	RunLog *jigd.RunLog
+	// RunFailures son las pruebas que fallaron en esa corrida; se enseñan con RunLog.
+	RunFailures []jigd.TestFailure
 	// DiffAnalysis es de dónde saca la pestaña «Archivos» las líneas marcadas (analisis_diff.go); vacío: no hay.
 	DiffAnalysis string
 	// DiffMine es de dónde saca esa pestaña qué archivos son de quien mira (mios.go); vacío sin sesión.
@@ -133,6 +143,8 @@ type ChangeVM struct {
 	RevertHref string
 	// FormatHref es la página para apuntarlo como cambio de solo formato; vacío para quien no puede.
 	FormatHref string
+	// ProposeHref lleva a proponer al original un cambio propio de un derivado, y ProposeTo dice cuál es; vacíos si no toca.
+	ProposeHref, ProposeTo string
 	// CarryHref es la página para llevarlo a una versión (llevar.go); vacío para quien no puede o si no hay a dónde.
 	CarryHref string
 	// UndoHref y BringHref son, en la pestaña de archivos, de dónde salen «Deshacer» y «Traer» de la isla del diff (code_parche.go).

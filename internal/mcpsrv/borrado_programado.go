@@ -37,13 +37,13 @@ func (s *session) scheduledDeletion(ctx context.Context, in scheduledDeletionInp
 	t := &text{}
 	switch {
 	case in.Cancel:
-		t.line("Borrado cancelado: %s ya no se borrará.", in.Project)
+		t.line(s.dice("Borrado cancelado: %s ya no se borrará."), in.Project)
 	case !out.Scheduled:
-		t.line("%s no tiene ningún borrado programado.", in.Project)
+		t.line(s.dice("%s no tiene ningún borrado programado."), in.Project)
 	default:
-		t.line("%s se borra el %s; lo pidió @%s.", in.Project, out.DeleteAt, out.RequestedBy)
+		t.line(s.dice("%s se borra el %s; lo pidió @%s."), in.Project, out.DeleteAt, out.RequestedBy)
 		if out.Error != "" {
-			t.line("Último intento: %s", out.Error)
+			t.line(s.dice("Último intento: %s"), out.Error)
 		}
 	}
 	return t.finish(), nil

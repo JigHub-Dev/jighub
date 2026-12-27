@@ -288,6 +288,9 @@ func (g *generator) tsMethod(params, b *bytes.Buffer, prop string, m *method) {
 	case m.page != nil:
 		elem = tsType(m.page, "T.")
 		ret = "Page<" + elem + ">"
+		if hasExtras(op.Resp) {
+			ret += " & " + tsType(op.Resp, "T.")
+		}
 	case op.NoContent:
 		ret = "void"
 	case op.Resp != nil:

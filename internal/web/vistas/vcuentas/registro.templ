@@ -20,10 +20,36 @@ templ SecurityLogPage(vm SecurityLogVM) {
 				</div>
 			</header>
 			@vbase.SettingsTabs("registro")
+			if x := vm.Credential; x != nil {
+				<section class="seccion" aria-labelledby="cred-t">
+					<h2 id="cred-t">{ textos.CuentasCortarLoDe.T(ctx, deviceName(ctx, *x)) }</h2>
+					<p>
+						{ x.Kind.Label(ctx) }
+						if x.Agent {
+							{ " · @" + x.Handle }
+						}
+						{ " · " + textos.CuentasConectarDesde.T(ctx) + " " }
+						@ui.TimeEl(x.Created)
+						if x.Revoked.IsZero() {
+							{ " · " + textos.CuentasCortarSigueActivo.T(ctx) + " " }
+							<a href="/ajustes/sesiones">{ textos.CuentasEntrarSesiones.T(ctx) }</a>
+						} else {
+							{ " · " + textos.CuentasCortarCerrado.T(ctx) + " " }
+							@ui.TimeEl(x.Revoked)
+						}
+						@credentialUse(*x)
+					</p>
+					<p class="mut">{ textos.CuentasCortarSinLecturas.T(ctx) }</p>
+				</section>
+			}
 			<form class="filtros" method="get" action="/ajustes/registro" role="search" aria-label={ textos.CuentasEntrarFiltrarRegistro.T(ctx) }>
 				<div class="filtros-fila">
-					@ui.Field(ui.FieldProps{ID: "rs-tipo", Label: textos.CuentasEntrarTipo.T(ctx)}) {
-						@vbase.AuditSelect("rs-tipo", "tipo", vm.Form.Action, vm.Kinds)
+					if vm.Credential != nil {
+						<input type="hidden" name="credencial" value={ vm.Credential.ID.String() }/>
+					} else {
+						@ui.Field(ui.FieldProps{ID: "rs-tipo", Label: textos.CuentasEntrarTipo.T(ctx)}) {
+							@vbase.AuditSelect("rs-tipo", "tipo", vm.Form.Action, vm.Kinds)
+						}
 					}
 					@ui.TextInput(ui.FieldProps{ID: "rs-desde", Name: "desde", Type: "date", Label: textos.CuentasEntrarDesdeCampo.T(ctx), Value: vm.Form.From})
 					@ui.TextInput(ui.FieldProps{ID: "rs-hasta", Name: "hasta", Type: "date", Label: textos.CuentasEntrarHastaCampo.T(ctx), Value: vm.Form.To})
@@ -42,7 +68,9 @@ templ SecurityLogPage(vm SecurityLogVM) {
 				</div>
 			</div>
 			if len(vm.Rows) == 0 {
-				if vm.Active {
+				if vm.Credential != nil {
+					<p class="mut">{ textos.CuentasCortarSinLineas.T(ctx) }</p>
+				} else if vm.Active {
 					@ui.EmptyState(textos.CuentasEntrarNadaFiltros.T(ctx), textos.CuentasEntrarPruebaOtro.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarQuitarFiltros.T(ctx), Href: "/ajustes/registro"}))
 				} else {
 					@ui.EmptyState(textos.CuentasEntrarSinActividad.T(ctx), textos.CuentasEntrarEligeDesde.T(ctx), nil)
@@ -69,6 +97,9 @@ templ securityLogRows(rows []vbase.AuditRow) {
 						<b>{ a.Action }</b>
 						<small>
 							{ a.Actor }
+							if a.CredentialName != "" {
+								{ " " + textos.CuentasCortarCon.T(ctx, a.CredentialName) }
+							}
 							if a.Resource != "" {
 								· { a.Resource }
 							}
@@ -76,10 +107,13 @@ templ securityLogRows(rows []vbase.AuditRow) {
 								· { a.Detail }
 							}
 						</small>
+						if a.Credential != "" {
+							<small><a href={ templ.SafeURL("/ajustes/registro?credencial=" + a.Credential) } aria-label={ textos.CuentasCortarQueHizoDe.T(ctx, a.CredentialName) }>{ textos.CuentasCortarQueHizo.T(ctx) }</a></small>
+						}
 					</div>
 				</div>
 				<div class="fila-datos">
-					if k, l := vadmin.AuditResultPill(a.Result); l != "" {
+					if k, l := vadmin.AuditResultPillIn(ctx, a.Result); l != "" {
 						@ui.Pill(k, l)
 					}
 					if a.IP != "" {

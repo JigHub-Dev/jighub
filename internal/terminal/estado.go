@@ -46,7 +46,7 @@ func (p *peticion) loQueMeToca() error {
 	limite := strconv.Itoa(filas)
 
 	partesDe := []parteDeEstado{
-		{clave: "waiting", titulo: "Esperan por ti", ruta: "/api/v1/user/waiting", q: url.Values{"limit": {limite}},
+		{clave: "waiting", titulo: p.tr("Esperan por ti"), ruta: "/api/v1/user/waiting", q: url.Values{"limit": {limite}},
 			pintar: func(d []byte) error { return pintarRespuesta(p, d, p.estadoEspera(filas)) }},
 		{clave: "notifications", titulo: "Avisos sin atender", ruta: "/api/v1/user/notifications", q: url.Values{"limit": {limite}},
 			pintar: func(d []byte) error { return pintarRespuesta(p, d, p.estadoAvisos) }},
@@ -56,10 +56,15 @@ func (p *peticion) loQueMeToca() error {
 			pintar: func(d []byte) error { return pintarRespuesta(p, d, p.estadoIssues) }},
 	}
 
+	pedidos := make([]lecturaAdelantada, len(partesDe))
+	for i, x := range partesDe {
+		pedidos[i] = lecturaAdelantada{ruta: x.ruta, q: x.q}
+	}
+	lee := p.aLaVez(pedidos)
 	datos := make([][]byte, len(partesDe))
 	negadas := map[int]error{}
 	for i, x := range partesDe {
-		d, err := p.api(http.MethodGet, x.ruta, x.q, nil)
+		d, err := lee(x.ruta, x.q)
 		if err != nil {
 			// Solo un permiso que falta deja seguir con las demás: con lo otro (sesión, red, servidor) no hay nada que enseñar.
 			var f *falla
@@ -114,7 +119,7 @@ func (p *peticion) estadoEspera(filas int) func(esperaPorMiAPI) {
 			p.di("Esperan por ti (%d):", d.Total)
 		}
 		for _, it := range d.Items[:min(len(d.Items), filas)] {
-			donde := "tu cuenta"
+			donde := p.tr("tu cuenta")
 			if it.Project != "" {
 				donde = linea(it.Org + "/" + it.Project)
 			}
@@ -137,7 +142,7 @@ func (p *peticion) estadoAvisos(pg pagina[struct {
 }]) {
 	p.tituloDeEstado("Avisos sin atender", "ninguno", len(pg.Data))
 	for _, a := range pg.Data {
-		p.di("  [%s] %s", linea(a.ID), partes(linea(a.Kind), linea(a.Project), linea(a.Title)))
+		p.di("  [%s] %s", linea(a.ID), partes(linea(p.claseDeAviso(a.Kind)), linea(a.Project), linea(a.Title)))
 	}
 	p.masDeEstado(pg.NextCursor, "avisos")
 }
@@ -150,10 +155,13 @@ func (p *peticion) estadoPropuestas(pg pagina[struct {
 	Waits   bool   `json:"auto_merge_pending"`
 	Review  string `json:"review"`
 	Check   string `json:"check"`
+	// Incomplete es lo que el servidor no pudo leer.
+	Incomplete []string `json:"incomplete"`
 }]) {
 	p.tituloDeEstado("Tus propuestas abiertas", "ninguna", len(pg.Data))
 	for _, x := range pg.Data {
-		p.di("  %s", partes(linea(x.Org+"/"+x.Project)+" #"+strconv.Itoa(x.Number), linea(x.Title), marcasDePropuesta(x.Review, x.Check), seUneSola(x.Waits)))
+		p.di("  %s", partes(linea(x.Org+"/"+x.Project)+" #"+strconv.Itoa(x.Number), linea(x.Title), p.marcasDePropuesta(x.Review, x.Check), p.seUneSola(x.Waits)))
+		p.loNoLeido(x.Incomplete)
 	}
 	p.masDeEstado(pg.NextCursor, "pendientes --ver mias")
 }
@@ -174,10 +182,10 @@ func (p *peticion) estadoIssues(pg pagina[struct {
 
 func (p *peticion) tituloDeEstado(titulo, vacio string, cuantas int) {
 	if cuantas == 0 {
-		p.di("%s: %s.", titulo, vacio)
+		p.di("%s: %s.", p.tr(titulo), p.tr(vacio))
 		return
 	}
-	p.di("%s:", titulo)
+	p.di("%s:", p.tr(titulo))
 }
 
 // masDeEstado dice con qué orden se ve entera una lista que no cupo.

@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/campoerr"
 	"jighub/internal/conv"
 	"jighub/internal/review"
 	"jighub/internal/store"
@@ -105,6 +106,11 @@ func (a *API) changeReviewRequest(w http.ResponseWriter, r *http.Request, c call
 	}
 	if !a.landExists(r.Context(), p, tx) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese cambio.")
+		return
+	}
+	if strings.TrimSpace(in.Reviewer) == "" {
+		failDetails(w, http.StatusUnprocessableEntity, "invalid", "Di a quién en `reviewer`: una persona, un agente o un equipo (organización/equipo).",
+			campoerr.Dato{Field: "reviewer", Expected: "un nombre"})
 		return
 	}
 	var created bool

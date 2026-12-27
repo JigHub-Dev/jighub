@@ -35,7 +35,7 @@ func TestDerivarConElMismoNombreEnOtraOrganizacion(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := e.cpost(t, "/equipo/jig/derivar", url.Values{"org": {"acme"}, "nombre": {"jig"}})
-	if w.Code != 303 || w.Header().Get("Location") != "/acme/jig/derivados" {
+	if w.Code != 303 || w.Header().Get("Location") != "/acme/jig/primeros-pasos" {
 		t.Fatalf("derivar: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	d, err := e.q.GetProject(ctx, store.GetProjectParams{OrgID: acme.ID, Slug: "jig"})

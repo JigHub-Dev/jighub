@@ -54,7 +54,7 @@ func (s *session) setInstanceAnnouncement(ctx context.Context, in setInstanceAnn
 		if err := s.call(ctx, http.MethodDelete, instanceAnnouncementRoute, nil, nil); err != nil {
 			return "", err
 		}
-		t.line("Aviso quitado.")
+		t.line("%s", s.dice("Aviso quitado."))
 		return t.finish(), nil
 	}
 	body := map[string]any{"text": in.Text}
@@ -67,6 +67,6 @@ func (s *session) setInstanceAnnouncement(ctx context.Context, in setInstanceAnn
 	if err := s.call(ctx, http.MethodPut, instanceAnnouncementRoute, body, &out); err != nil {
 		return "", err
 	}
-	t.line("Aviso publicado, hasta %s.", t.inline(out.Ends, 40))
+	t.line(s.dice("Aviso publicado, hasta %s."), t.inline(out.Ends, 40))
 	return t.finish(), nil
 }

@@ -102,7 +102,7 @@ func (a *API) issueQuote(r *http.Request, p store.Project, cp conv.Project, idTe
 			return "", err
 		}
 	}
-	quote, _ := a.iss.Conv.IssueQuote(c, "/"+cp.OrgSlug+"/"+p.Slug)
+	quote, _ := a.iss.Conv.IssueQuote(ctx, c, "/"+cp.OrgSlug+"/"+p.Slug)
 	return quote, nil
 }
 

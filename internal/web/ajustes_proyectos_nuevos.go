@@ -28,7 +28,7 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/proyectos-nuevos", s.acct(s.orgNewProjects))
 		g.HandleFunc("POST /orgs/{org}/proyectos-nuevos", s.acct(s.orgNewProjectsSave))
 	})
-	vbase.AuditLabels[audit.OrgNewProjectsChanged] = textos.ProyectoAjustesAuditNuevosAjustes.En(idioma.ES)
+	vbase.AuditText(audit.OrgNewProjectsChanged, textos.ProyectoAjustesAuditNuevosAjustes)
 }
 
 func (s *Server) renderOrgNewProjects(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, org store.Organization, vm vbase.OrgNewProjectsVM, status int) {

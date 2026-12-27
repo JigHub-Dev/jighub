@@ -15,6 +15,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"jighub/internal/firmado"
 )
 
 // peligroso dice si un carácter manda algo a la terminal o esconde texto: C0 (salvo salto y tabulador), DEL, C1, los
@@ -133,6 +135,11 @@ func escribeJSON(w io.Writer, ocultos *secretos, datos []byte) error {
 
 // linea deja un campo de una sola línea en una sola línea: un título con saltos no puede fingir más filas de la lista.
 func linea(s string) string { return strings.Join(strings.Fields(limpiar(s)), " ") }
+
+// motivoCorto es el motivo de un cambio en una línea: de uno unido desde una propuesta, el título y de cuál viene.
+func (p *peticion) motivoCorto(s string) string {
+	return linea(firmado.Corto(s, p.tr("de la propuesta #")))
+}
 
 // bloque sangra un texto largo de otra persona: sus líneas no se confunden con las del programa.
 func bloque(s string) string {

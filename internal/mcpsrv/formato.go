@@ -16,9 +16,13 @@ type text struct {
 	raw     bool   // el texto ajeno va tal cual
 	seal    string // sello de las marcas de texto ajeno
 	removed bool   // se quitó algo que no se ve
+	shut    bool   // hay un cierre de texto ajeno sin escribir
+	en      bool   // la ficha sale en inglés (fichas_ingles.go)
 }
 
 func (t *text) line(format string, args ...any) {
+	t.flush()
+	format = t.dice(format)
 	fmt.Fprintf(&t.b, format, args...)
 	t.b.WriteByte('\n')
 }
@@ -29,10 +33,14 @@ func (t *text) indented(s string, limit int) {
 	if s == "" {
 		return
 	}
-	for _, l := range strings.Split(clip(s, limit), "\n") {
+	for _, l := range strings.Split(breaks.Replace(clip(s, limit)), "\n") {
 		t.line("  %s", l)
 	}
 }
+
+// breaks vuelve salto de línea lo que también se ve como uno, para que quede sangrado: un texto ajeno no puede empezar una
+// línea que parezca de jighub o de otro comentario. Cambia un carácter por otro: las posiciones de text_from no se mueven.
+var breaks = strings.NewReplacer("\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
 
 // clip corta en limit caracteres y dice cuántos faltan.
 func clip(s string, limit int) string {

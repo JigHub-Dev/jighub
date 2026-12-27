@@ -37,7 +37,7 @@ func (p *peticion) estadisticasCSV() error {
 	if t := p.valores["tronco"]; t != "" {
 		q.Set("trunk", t)
 	}
-	return p.bajarCortable(ruta+"/stats", q, "Pide menos días con --dias 7.")
+	return p.bajarCortable(ruta+"/stats", q, p.tr("Pide menos días con --dias 7."))
 }
 
 func (p *peticion) estadisticasVerde() error {
@@ -103,7 +103,7 @@ func (p *peticion) estadisticasVerde() error {
 				p.di("  %s: entraron %d, revertidos %d, reaplicados %d", linea(g.Name), g.Entered, g.Reverted, g.Reapplied)
 			}
 		}
-		tabla("Por agente", rv.Agents)
-		tabla("Por modelo", rv.Models)
+		tabla(p.tr("Por agente"), rv.Agents)
+		tabla(p.tr("Por modelo"), rv.Models)
 	})
 }

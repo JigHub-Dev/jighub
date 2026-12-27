@@ -61,16 +61,16 @@ func (s *session) setProposalDependencies(ctx context.Context, in proposalDepend
 	t := newText(ctx, textInput{})
 	states := map[string]string{"open": "abierta", "draft": "borrador", "merged": "ya entró", "closed": "cerrada sin unir", "reverted": "entró y se revirtió"}
 	if len(out.DependsOn) == 0 {
-		t.line("No depende de ninguna.")
+		t.line("%s", s.dice("No depende de ninguna."))
 	}
 	for _, d := range out.DependsOn {
-		t.line("Depende de #%d (%s): %s", d.Number, states[d.State], t.inline(d.Title, 120))
+		t.line(s.dice("Depende de #%d (%s): %s"), d.Number, states[d.State], t.inline(d.Title, 120))
 	}
 	for _, d := range out.Blocks {
-		t.line("La espera #%d (%s): %s", d.Number, states[d.State], t.inline(d.Title, 120))
+		t.line(s.dice("La espera #%d (%s): %s"), d.Number, states[d.State], t.inline(d.Title, 120))
 	}
 	if out.Blocked {
-		t.line("No se puede unir todavía.")
+		t.line("%s", s.dice("No se puede unir todavía."))
 	}
 	return t.finish(), nil
 }

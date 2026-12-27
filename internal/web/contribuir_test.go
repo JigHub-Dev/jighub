@@ -148,3 +148,31 @@ func TestComoContribuirConGuiaPlantillaEIssues(t *testing.T) {
 		t.Error("la lista de propuestas enlaza la guía")
 	}
 }
+
+// Sin cuenta, la portada de un proyecto público ofrece «Derivar», en la cabecera y en la fila del móvil, y lleva a entrar y
+// volver. Archivado no admite la copia: no se ofrece.
+func TestSinCuentaDerivarLlevaAEntrarYVolver(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	publicJig(t, e)
+	body := expect(t, e.anon(t, "/equipo/jig/"), http.StatusOK)
+	for _, class := range []string{"cod-derivar", "cod-derivar-movil"} {
+		link := regexp.MustCompile(`<a[^>]*\b` + class + `"[^>]*href="/entrar\?volver=%2Fequipo%2Fjig"`)
+		if !link.MatchString(body) {
+			t.Errorf("sin cuenta falta «Derivar» (%s) que lleve a entrar y volver", class)
+		}
+	}
+	if !strings.Contains(expect(t, e.get(t, "/equipo/jig/"), http.StatusOK), `href="/equipo/jig/derivar"`) {
+		t.Error("con cuenta falta «Derivar»")
+	}
+	e.sql(t, `UPDATE projects SET archived_at = now() WHERE slug = 'jig'`)
+	if strings.Contains(expect(t, e.anon(t, "/equipo/jig/"), http.StatusOK), "cod-derivar") {
+		t.Error("archivado: no se puede derivar y se ofrece")
+	}
+	for _, path := range []string{"/equipo/jig/", "/equipo/jig/comunidad", "/equipo/jig/derivados"} {
+		if b := expect(t, e.get(t, path), http.StatusOK); strings.Contains(b, `href="/equipo/jig/derivar"`) {
+			t.Errorf("%s con cuenta: archivado no admite la copia y se ofrece", path)
+		}
+	}
+	expect(t, e.cpost(t, "/equipo/jig/derivar", url.Values{"org": {"equipo"}, "nombre": {"copia"}}), http.StatusForbidden)
+}

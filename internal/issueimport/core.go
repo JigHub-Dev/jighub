@@ -108,6 +108,7 @@ type spec struct {
 	forbidden bool  // un 403 que no es de límite es de acceso: se informa como token rechazado
 	scope     error // el 403 «Resource not accessible» de un token al que le falta un permiso (GitHub)
 	underBase bool  // además de la máquina, la dirección tiene que colgar de la ruta de Base (una instalación bajo una subruta)
+	perMinute int   // lo más que se pide en un minuto; 0 sin freno propio
 	anonymous idioma.Texto
 }
 
@@ -134,6 +135,10 @@ type Core struct {
 	requests  int
 	bytes     int64 // descargados
 	oversized int
+	sent      []time.Time // las peticiones del último minuto (perMinute)
+	slowed    bool        // el origen pidió ir más despacio: no se adelanta más
+
+	ahead *early // lo pedido por delante (adelanto.go); nil, no se adelanta
 }
 
 func newCore(name, base, token string, s spec) *Core {
@@ -209,11 +214,28 @@ func (c *Core) fetch(ctx context.Context, rawURL string) (http.Header, []byte, e
 func (c *Core) exchange(ctx context.Context, rawURL string, payload []byte) (http.Header, []byte, error) {
 	l := leaseOf(ctx)
 	l.drop()
-	h, body, err := c.download(ctx, rawURL, payload)
+	h, body, err := c.awaited(ctx, rawURL, payload)
 	if herr := l.hold(ctx); herr != nil && err == nil {
 		return nil, nil, herr
 	}
+	if err == nil && ctx.Value(chainKey{}) != nil {
+		c.prefetch(nextLink(h.Values("Link")))
+	}
 	return h, body, err
+}
+
+// awaited es download usando lo que ya se hubiera pedido por delante.
+func (c *Core) awaited(ctx context.Context, rawURL string, payload []byte) (http.Header, []byte, error) {
+	if c.ahead != nil && payload == nil && ctx.Value(acceptKey{}) == nil && ctx.Value(smallKey{}) == nil {
+		r, ok, err := c.ahead.take(ctx, addressKey(rawURL))
+		if err != nil {
+			return nil, nil, c.transport(ctx, err)
+		}
+		if ok {
+			return r.header, r.body, r.err
+		}
+	}
+	return c.download(ctx, rawURL, payload)
 }
 
 type smallKey struct{}
@@ -255,6 +277,11 @@ func (c *Core) download(ctx context.Context, rawURL string, payload []byte) (htt
 	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.spec.perMinute > 0 {
+		if err := c.pace(ctx); err != nil {
+			return nil, nil, err
+		}
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
@@ -306,7 +333,13 @@ func (c *Core) download(ctx context.Context, rawURL string, payload []byte) (htt
 			say := say2(textos.IssuesIImpRespuestaGrande, c.name, int(c.Max.PageBytes>>20))
 			return nil, nil, &bilingual{say, &pageError{say.es()}}
 		}
-	case resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && (remaining == 0 || resp.Header.Get("Retry-After") != "")):
+	case resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && (remaining == 0 || resp.Header.Get("Retry-After") != "" || secondaryLimit(body))):
+		c.mu.Lock()
+		c.slowed = true
+		c.mu.Unlock()
+		if remaining != 0 && secondaryLimit(body) { // no es el cupo: GitHub pide esperar al menos un minuto
+			reset = c.Now().Add(time.Minute)
+		}
 		rl := c.rateLimit(reset)
 		if ra, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
 			rl.Reset = c.Now().Add(time.Duration(ra) * time.Second)
@@ -330,7 +363,11 @@ func (c *Core) download(ctx context.Context, rawURL string, payload []byte) (htt
 			}
 			return textos.IssuesIImpRespondio.T(ctx, c.name, resp.StatusCode, shown)
 		}
-		return nil, nil, &bilingual{say, &plainErr{msg: Frase(say).es()}}
+		var failed error = &bilingual{say, &plainErr{msg: Frase(say).es()}}
+		if resp.StatusCode >= http.StatusInternalServerError {
+			failed = unreachable{failed}
+		}
+		return nil, nil, failed
 	}
 	return resp.Header, body, nil
 }

@@ -55,7 +55,7 @@ func init() {
 			"`count` de 1 a 10) lo puede cambiar también quien mantiene el equipo; no cambia quién puede revisar, aprobar ni unir."}
 	docs["DELETE "+teamPath] = opDoc{Tag: tOrgs, Summary: "Borrar un equipo", Perm: authz.OrgTeams, NoContent: true,
 		Desc: who + " Solo personas. Quita los accesos que el equipo daba y no se deshace."}
-	docs["PUT "+teamMemberPath] = opDoc{Tag: tOrgs, Summary: "Sumar a un equipo, o pedirlo", Perm: authz.OrgTeams, NoContent: true,
+	docs["PUT "+teamMemberPath] = opDoc{Tag: tOrgs, Summary: "Sumar a un equipo, o pedirlo", Perm: authz.OrgTeams, NoContent: true, Accepted: teamAskedJSON{},
 		Query: []Param{{Name: "ask", In: "query", Type: "boolean", Desc: "Solo pedirlo, aunque quien llama pueda sumar."}},
 		Desc: who + " Quien entra tiene que ser de la organización, y hay que tener ya lo que el equipo da. " +
 			"Un equipo da accesos: un agente no suma a nadie. A él, y con `ask=true` a cualquiera, se le contesta 202 " +
@@ -77,6 +77,9 @@ func (a *API) registerTeamWrites() {
 func (a *API) teamOrg(w http.ResponseWriter, r *http.Request, c caller) (store.Organization, bool) {
 	ctx := r.Context()
 	org, err := a.d.Q.GetOrgBySlug(ctx, r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return org, false
+	}
 	if err != nil || !a.d.Authz.Can(ctx, c.actor, authz.OrgRead, authz.OrgRes(org.ID)) && !a.d.Authz.Can(ctx, c.actor, authz.OrgTeams, authz.OrgRes(org.ID)) {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return org, false
@@ -91,6 +94,9 @@ func (a *API) teamOfPath(w http.ResponseWriter, r *http.Request, c caller) (stor
 		return org, uuid.Nil, false
 	}
 	t, err := a.d.Q.GetTeamBySlug(r.Context(), store.GetTeamBySlugParams{OrgID: org.ID, Slug: r.PathValue("team")})
+	if sinLeer(w, r, err) {
+		return org, uuid.Nil, false
+	}
 	if err != nil {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese equipo.")
 		return org, uuid.Nil, false
@@ -131,6 +137,9 @@ func (a *API) teamEdit(w http.ResponseWriter, r *http.Request, c caller) {
 		var parent *uuid.UUID
 		if slug := strings.TrimSpace(*in.Parent); slug != "" {
 			p, err := a.d.Q.GetTeamBySlug(r.Context(), store.GetTeamBySlugParams{OrgID: org.ID, Slug: slug})
+			if sinLeer(w, r, err) {
+				return
+			}
 			if err != nil {
 				fail(w, http.StatusNotFound, "not_found", "No existe ese equipo padre.")
 				return

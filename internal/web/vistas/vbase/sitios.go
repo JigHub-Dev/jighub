@@ -2,6 +2,7 @@ package vbase
 
 import (
 	"context"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 )
 
@@ -24,7 +25,7 @@ func withSiteTab(ctx context.Context, base string, items []ui.TabItem) []ui.TabI
 		}
 	}
 	out := append([]ui.TabItem{}, items[:at]...)
-	out = append(out, ui.TabItem{Key: "sitio", Label: "Sitio", Href: base + "/ajustes/sitio"})
+	out = append(out, ui.TabItem{Key: "sitio", Label: textos.CuentasConectarSitio.T(ctx), Href: base + "/ajustes/sitio"})
 	return append(out, items[at:]...)
 }
 
@@ -32,5 +33,5 @@ func withSitesAdminTab(ctx context.Context, items []ui.TabItem) []ui.TabItem {
 	if !sitesOn(ctx) {
 		return items
 	}
-	return append(items, ui.TabItem{Key: "sitios", Label: "Sitios", Href: "/admin/sitios"})
+	return append(items, ui.TabItem{Key: "sitios", Label: textos.ComunidadPortalSitiosPestana.T(ctx), Href: "/admin/sitios"})
 }

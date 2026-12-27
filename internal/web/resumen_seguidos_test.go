@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/autoria"
+	"jighub/internal/dbtest"
 	"jighub/internal/store"
 )
 
@@ -94,7 +95,7 @@ func TestResumenSemanalDeSeguidos(t *testing.T) {
 	if len(after) != len(before) {
 		t.Fatalf("una estrella o un seguidor nuevo no avisan: %d -> %d", len(before), len(after))
 	}
-	if n, _ := e.q.CountOpenNotifications(ctx, ana.ID); n != 0 {
+	if n := dbtest.Avisos(t, e.q, ana.ID); n != 0 {
 		t.Fatalf("el resumen semanal no engorda el contador de Avisos: %d", n)
 	}
 	// Se ve en Avisos, y ahí está entero: el enlace del correo lleva a esa página.

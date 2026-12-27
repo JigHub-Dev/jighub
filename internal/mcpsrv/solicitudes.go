@@ -103,10 +103,10 @@ func (s *session) requestReview(ctx context.Context, in requestReviewInput) (str
 	said := "Revisión de @" + strconv.FormatUint(in.Change, 10) + " pedida."
 	for _, r := range out.Requests {
 		if strings.EqualFold(r.Reviewer, strings.TrimPrefix(strings.TrimSpace(in.Reviewer), "@")) {
-			return said + undoHint("withdraw_review_request con request_id="+oneLine(r.ID, 40)), nil
+			return said + s.deshacer("withdraw_review_request con request_id="+oneLine(r.ID, 40)), nil
 		}
 	}
-	return said + undoHint("withdraw_review_request (los request_id, con list_review_requests)"), nil
+	return said + s.deshacer("withdraw_review_request (los request_id, con list_review_requests)"), nil
 }
 
 func (s *session) withdrawReviewRequest(ctx context.Context, in withdrawRequestInput) (string, error) {
@@ -118,5 +118,5 @@ func (s *session) withdrawReviewRequest(ctx context.Context, in withdrawRequestI
 	if err != nil {
 		return "", errors.New("«request_id» no es el identificador de una solicitud")
 	}
-	return "Solicitud retirada.", s.call(ctx, http.MethodDelete, base+"/review-requests/"+id.String(), nil, nil)
+	return s.dice("Solicitud retirada."), s.call(ctx, http.MethodDelete, base+"/review-requests/"+id.String(), nil, nil)
 }

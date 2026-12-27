@@ -12,7 +12,6 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -26,9 +25,9 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/redes", s.acct(s.fresh(s.orgNetworksSave)))
 		g.HandleFunc("POST /admin/organizaciones/{org}/redes/quitar", s.adminOnly(s.fresh(s.adminNetworksRemove)))
 	})
-	vbase.AuditLabels[audit.OrgNetworksChanged] = textos.ComunidadGenteAuditRedesCambio.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgNetworksRemovedByAdmin] = textos.ComunidadGenteAuditRedesQuito.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgNetworksRejected] = textos.ComunidadGenteAuditRedesRechazo.En(idioma.ES)
+	vbase.AuditText(audit.OrgNetworksChanged, textos.ComunidadGenteAuditRedesCambio)
+	vbase.AuditText(audit.OrgNetworksRemovedByAdmin, textos.ComunidadGenteAuditRedesQuito)
+	vbase.AuditText(audit.OrgNetworksRejected, textos.ComunidadGenteAuditRedesRechazo)
 }
 
 func (s *Server) loadOrgNetworks(w http.ResponseWriter, r *http.Request, c accounts.Caller) (store.Organization, bool) {

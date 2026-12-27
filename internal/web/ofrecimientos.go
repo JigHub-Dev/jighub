@@ -16,7 +16,6 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -32,14 +31,14 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/ofrecimientos/{id}/responder", s.project(s.helpOfferAnswer))
 		p.HandleFunc("POST /{org}/{proj}/ofrecimientos/{id}/mostrar", s.project(s.writer(authz.ProjectSettings, s.helpOfferRestore)))
 	})
-	vbase.AuditLabels["moderation.help_offer.hide"] = textos.ComunidadGenteAuditOfrecimientoOculto.En(idioma.ES)
-	vbase.AuditLabels["moderation.help_offer.show"] = textos.ComunidadGenteAuditOfrecimientoVisible.En(idioma.ES)
-	vbase.AuditLabels["project.help.wanted"] = textos.ComunidadGenteAuditBuscaAyuda.En(idioma.ES)
-	vbase.AuditLabels["project.help.offer"] = textos.ComunidadGenteAuditSeOfrecio.En(idioma.ES)
-	vbase.AuditLabels["project.help.withdraw"] = textos.ComunidadGenteAuditRetiroOferta.En(idioma.ES)
-	vbase.AuditLabels["project.help.reply"] = textos.ComunidadGenteAuditContestoOferta.En(idioma.ES)
-	vbase.AuditLabels["project.help.accept"] = textos.ComunidadGenteAuditAceptoOferta.En(idioma.ES)
-	vbase.AuditLabels["project.help.reject"] = textos.ComunidadGenteAuditRechazoOferta.En(idioma.ES)
+	vbase.AuditText("moderation.help_offer.hide", textos.ComunidadGenteAuditOfrecimientoOculto)
+	vbase.AuditText("moderation.help_offer.show", textos.ComunidadGenteAuditOfrecimientoVisible)
+	vbase.AuditText("project.help.wanted", textos.ComunidadGenteAuditBuscaAyuda)
+	vbase.AuditText("project.help.offer", textos.ComunidadGenteAuditSeOfrecio)
+	vbase.AuditText("project.help.withdraw", textos.ComunidadGenteAuditRetiroOferta)
+	vbase.AuditText("project.help.reply", textos.ComunidadGenteAuditContestoOferta)
+	vbase.AuditText("project.help.accept", textos.ComunidadGenteAuditAceptoOferta)
+	vbase.AuditText("project.help.reject", textos.ComunidadGenteAuditRechazoOferta)
 }
 
 func (s *Server) helpOffersShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {

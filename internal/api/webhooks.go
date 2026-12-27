@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -156,7 +157,12 @@ func (a *API) hookGate(w http.ResponseWriter, r *http.Request, c caller, withID 
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err == nil {
 		var h webhooks.Hook
-		if h, err = a.t.Webhooks.Get(r.Context(), id); err == nil && at.mine(h) {
+		h, err = a.t.Webhooks.Get(r.Context(), id)
+		if err != nil && !errors.Is(err, webhooks.ErrNotFound) {
+			a.failHook(w, err)
+			return at, false
+		}
+		if err == nil && at.mine(h) {
 			if !a.hookEvents(w, r, c, at, h.Events) {
 				return at, false
 			}
@@ -541,11 +547,18 @@ type deliveryJSON struct {
 	// Las del último intento; de la respuesta, las que pueden llevar credenciales van tapadas.
 	RequestHeaders  map[string]string `json:"request_headers,omitempty"`
 	ResponseHeaders map[string]string `json:"response_headers,omitempty"`
+	// AttemptsLeft son los intentos automáticos que quedan de una pendiente; falta si no queda ninguno (terminó, o el
+	// webhook está apagado o en pausa). NextAttemptAt es no antes de cuándo sale el siguiente; falta si aún no se intentó.
+	AttemptsLeft  int        `json:"attempts_left,omitempty"`
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
+	// Hint es qué puede hacer quien recibe cuando no llegó.
+	Hint string `json:"hint,omitempty"`
 }
 
-func deliveryView(d webhooks.Delivery, full bool) deliveryJSON {
+func deliveryView(ctx context.Context, h webhooks.Hook, d webhooks.Delivery, full bool) deliveryJSON {
 	j := deliveryJSON{ID: d.ID.String(), EventID: d.EventID.String(), Event: d.EventType, State: d.State, Attempts: d.Attempts, StatusCode: d.StatusCode, Error: d.Error,
-		DurationMs: d.DurationMs, CreatedAt: d.CreatedAt, DeliveredAt: d.DeliveredAt}
+		DurationMs: d.DurationMs, CreatedAt: d.CreatedAt, DeliveredAt: d.DeliveredAt, Hint: h.Advice(ctx, d)}
+	j.AttemptsLeft, j.NextAttemptAt = h.Retries(d)
 	if d.RedeliveryOf != nil {
 		j.RedeliveryOf = d.RedeliveryOf.String()
 	}
@@ -591,7 +604,7 @@ func (a *API) deliveryList(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	pg := Page[deliveryJSON]{Data: make([]deliveryJSON, 0, len(list))}
 	for _, d := range list {
-		pg.Data = append(pg.Data, deliveryView(d, false))
+		pg.Data = append(pg.Data, deliveryView(r.Context(), h, d, false))
 	}
 	if next != nil {
 		enc := encodeCursor(next.At.UTC().Format(time.RFC3339Nano) + "|" + next.ID.String())
@@ -624,7 +637,12 @@ func (a *API) deliveryOf(w http.ResponseWriter, r *http.Request, h webhooks.Hook
 	id, err := uuid.Parse(r.PathValue("delivery"))
 	if err == nil {
 		var d webhooks.Delivery
-		if d, err = a.t.Webhooks.GetDelivery(r.Context(), id); err == nil && d.WebhookID == h.ID {
+		d, err = a.t.Webhooks.GetDelivery(r.Context(), id)
+		if err != nil && !errors.Is(err, webhooks.ErrNotFound) {
+			a.failHook(w, err)
+			return d, false
+		}
+		if err == nil && d.WebhookID == h.ID {
 			return d, true
 		}
 	}
@@ -641,7 +659,7 @@ func (a *API) deliveryGet(w http.ResponseWriter, r *http.Request, c caller) {
 	if !good {
 		return
 	}
-	ok(w, deliveryView(d, true))
+	ok(w, deliveryView(r.Context(), at.hook, d, true))
 }
 
 func (a *API) deliveryRedeliver(w http.ResponseWriter, r *http.Request, c caller) {
@@ -663,7 +681,7 @@ func (a *API) deliveryRedeliver(w http.ResponseWriter, r *http.Request, c caller
 	}
 	fresh, _ := a.t.Webhooks.GetDelivery(r.Context(), nd.ID)
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(deliveryView(fresh, false))
+	_ = json.NewEncoder(w).Encode(deliveryView(r.Context(), at.hook, fresh, false))
 }
 
 func (a *API) webhookPing(w http.ResponseWriter, r *http.Request, c caller) {
@@ -678,5 +696,5 @@ func (a *API) webhookPing(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	fresh, _ := a.t.Webhooks.GetDelivery(r.Context(), d.ID)
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(deliveryView(fresh, false))
+	_ = json.NewEncoder(w).Encode(deliveryView(r.Context(), at.hook, fresh, false))
 }

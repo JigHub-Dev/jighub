@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -38,11 +39,11 @@ func init() {
 		g.HandleFunc("POST "+vbase.ConfirmPath+"/passkey/fin", s.acct(s.confirmPasskeyFinish))
 		g.HandleFunc("GET "+vbase.ConfirmPath+"/proveedor/{identity}", s.acct(s.confirmProvider))
 	})
-	for k, v := range map[string]string{
-		audit.Confirmed:     "Confirmó que es quien dice ser antes de un cambio sensible",
-		audit.ConfirmFailed: "No se pudo confirmar su identidad",
+	for k, v := range map[string]idioma.Texto{
+		audit.Confirmed:     textos.CuentasRegistroAudConfirmed,
+		audit.ConfirmFailed: textos.CuentasRegistroAudConfirmFailed,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 
@@ -172,7 +173,11 @@ func (s *Server) renderConfirm(w http.ResponseWriter, r *http.Request, u store.U
 			return
 		}
 		if vm.Method == auth.ProofProvider {
-			vm.Providers = s.confirmProviders(r.Context(), u.ID, vm.Return)
+			if vm.Providers, err = s.confirmProviders(r.Context(), u.ID, vm.Return); err != nil {
+				slog.ErrorContext(r.Context(), "confirmar: no se pudieron leer las formas de entrar", "error", err)
+				s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerCuenta.T(r.Context()), textos.CuentasEntrarFalloMiraRegistro.T(r.Context()))
+				return
+			}
 		}
 	}
 	s.render(w, r, status, vbase.ConfirmPage(vm))
@@ -219,7 +224,8 @@ func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, u store.Use
 		refuse(http.StatusTooManyRequests, overRate(w, r, s.codeLimit, ip, codeTries.T(r.Context())))
 		return
 	}
-	if _, err := s.twofactor.Verify(ctx, u, formVal(r, "codigo"), c.IP); err != nil {
+	method, err := s.twofactor.Verify(ctx, u, formVal(r, "codigo"), c.IP)
+	if err != nil {
 		status := http.StatusUnauthorized
 		var locked *twofactor.LockedError
 		if errors.As(err, &locked) {
@@ -242,11 +248,18 @@ func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, u store.Use
 	s.rotated(w, r, token)
 	// /sso/… acaba en el proveedor: el CSP (form-action) corta esa salida tras un formulario, así que se sigue con un enlace.
 	if vm.Action == "" && !strings.HasPrefix(vm.Return, "/sso/") {
-		s.avisoSet(w, "ok", textos.CuentasEntrarConfirmado.T(r.Context()))
+		if method == twofactor.MethodRecovery {
+			s.recoveryCodeNotice(w, r, u.ID)
+		} else {
+			s.avisoSet(w, "ok", textos.CuentasEntrarConfirmado.T(r.Context()))
+		}
 		http.Redirect(w, r, vm.Return, http.StatusSeeOther)
 		return
 	}
 	vm.Done = true
+	if method == twofactor.MethodRecovery {
+		s.recoveryCodeNotice(w, r, u.ID) // la cookie, antes de escribir la respuesta
+	}
 	s.renderConfirm(w, r, u, http.StatusOK, vm)
 }
 
@@ -323,10 +336,10 @@ func (s *Server) confirmIdentities(ctx context.Context, user uuid.UUID) ([]store
 }
 
 // confirmProviders son las identidades de la cuenta con las que se puede volver a entrar ahora mismo.
-func (s *Server) confirmProviders(ctx context.Context, user uuid.UUID, back string) []vbase.ConfirmProvider {
+func (s *Server) confirmProviders(ctx context.Context, user uuid.UUID, back string) ([]vbase.ConfirmProvider, error) {
 	ids, err := s.confirmIdentities(ctx, user)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []vbase.ConfirmProvider
 	for _, id := range ids {
@@ -343,7 +356,7 @@ func (s *Server) confirmProviders(ctx context.Context, user uuid.UUID, back stri
 		}
 		out = append(out, vbase.ConfirmProvider{Label: label, Href: vbase.ConfirmPath + "/proveedor/" + id.ID.String() + "?volver=" + url.QueryEscape(back)})
 	}
-	return out
+	return out, nil
 }
 
 // confirmProvider manda a la persona a su proveedor. Es un GET (un formulario no puede salir del sitio con el CSP), así que

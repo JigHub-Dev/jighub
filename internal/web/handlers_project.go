@@ -15,8 +15,10 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/textos"
+	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
+	"jighub/internal/web/vistas/vrevision"
 	"jighub/internal/web/vistas/vtrabajo"
 )
 
@@ -223,6 +225,10 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 			vm.Releases = releases
 			return nil
 		},
+		func(lectura context.Context) error {
+			vm.Change.Autolinks = s.conv.Autolinks(lectura, ref.Project.ID)
+			return nil
+		},
 	}
 	if member { // quién gastó qué es de los miembros (gasto.go)
 		lecturas = append(lecturas, func(lectura context.Context) error {
@@ -246,10 +252,21 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 			return nil
 		})
 	}
+	if tab == "resumen" && u != nil && ref.Trunk == "" { // el índice de rutas es el de principal
+		lecturas = append(lecturas, func(lectura context.Context) error {
+			vm.Missing = s.missingFrom(lectura, ref.Project, tx-1, changed, vbase.CodeLinks{Base: ref.Base(), Tx: tx, AtTip: true})
+			return nil
+		})
+	}
+	var prueba *vrevision.PruebaCambio
 	if tab == "resumen" {
 		lecturas = append(lecturas,
 			func(lectura context.Context) error {
-				vm.Checks = s.changeChecks(lectura, ref.Project, tx, checks.Sight(s.analysisMay(lectura, u, ref)))
+				prueba = s.leerPrueba(lectura, ref, tx)
+				return nil
+			},
+			func(lectura context.Context) error {
+				vm.Checks, vm.ChecksUnread = s.changeChecks(lectura, ref.Project, tx, checks.Sight(s.analysisMay(lectura, u, ref)))
 				return nil
 			},
 			func(lectura context.Context) error {
@@ -266,13 +283,30 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 			},
 		)
 	}
-	x, err := s.loadConv(ctx, ref, u, c, convRequest(r), reviewRequest(r), lecturas...)
+	// `show` cuenta un renombre como un alta y una baja; la pestaña Archivos, como uno. Con las dos cosas se pregunta al diff.
+	var diff jigd.Diff
+	if jigd.HayAltaYBaja(c.Files) {
+		lecturas = append(lecturas, func(lectura context.Context) error {
+			d, err := s.changeDiff(lectura, ref, tx)
+			if err != nil {
+				s.logErr(r, err)
+			}
+			diff = d
+			return nil
+		})
+	}
+	var purgas *purgasDeRevision
+	if who, ok := s.purgerOf(ctx, r, ref, u); ok {
+		purgas = &purgasDeRevision{s: s, ref: ref, tx: tx, who: who, own: map[string]bool{}}
+	}
+	x, err := s.loadConv(ctx, ref, u, c, convRequest(r), reviewRequest(r), purgas, lecturas...)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerConversacion.T(ctx), err.Error())
 		return
 	}
-	if who, ok := s.purgerOf(ctx, r, ref, u); ok {
-		if x.Purge, err = s.reviewPurges(ctx, ref, tx, who, x); err != nil {
+	pintarNotas(ctx, &vm.Change)
+	if purgas != nil {
+		if x.Purge, err = purgas.botones(); err != nil {
 			s.fail(w, r, http.StatusInternalServerError, textos.IssuesNNoLeerRevisiones.T(ctx), err.Error())
 			return
 		}
@@ -296,9 +330,18 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		pg.Meta = s.metaChange(r.Context(), ref, u, tx, c)
 	}
 	vm.Page, vm.X, vm.Change.Approval = pg, x, c.Approval
+	vm.Change.Files = jigd.ConRenombres(vm.Change.Files, diff)
+	if tab == "resumen" {
+		vm.Listed = vm.Change.Files[:min(len(vm.Change.Files), touchedListed)]
+	}
 	vm.Origin = declaredOrigin(ctx, c.Show.Record, member)
 	vm.RevertHref = s.revertHref(r, ref, u, tx)
 	vm.FormatHref = s.formatHref(r, ref, u, tx)
+	if p := ref.Project; u != nil && ref.Trunk == "" && p.OriginTx != nil && int64(tx) > *p.OriginTx {
+		if o, org := s.visibleOrigin(r.Context(), p, u); o != nil {
+			vm.ProposeHref, vm.ProposeTo = s.proposeOriginHref(r.Context(), ref, u, *o, *org), ui.FullName(org.Slug, o.Slug)
+		}
+	}
 	if tab == "archivos" {
 		vm.DiffAnalysis = s.analysisDiffHref(ctx, ref, u, vm.Base)
 		vm.DiffMine = s.mineHref(u, vm.Base)
@@ -308,15 +351,18 @@ func (s *Server) changePage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	if tab == "resumen" {
 		if member && (c.State.Kind == "en-rojo" || c.State.Kind == "revertido") {
 			vm.RunLog = s.changeRunLog(r, ref.Project, tx)
+			if cov, err := s.loadCoverage(ctx, ref.Project, tx); err == nil && cov.FailedIn != nil {
+				vm.RunFailures = cov.Failures
+			}
 		}
 		got := s.debiles(ctx, ref, tx, changed)
 		vm.Debiles, vm.PruebasNuevas = debilesVM(ctx, ref, tx, got.Avisos), got.Nuevas
-		if u != nil && ref.Trunk == "" { // el índice de rutas es el de principal
-			vm.Missing = s.missingFrom(ctx, ref.Project, tx-1, changed, vbase.CodeLinks{Base: ref.Base(), Tx: tx, AtTip: true})
-		}
 		vm.CITokenHref = s.ciTokenHref(ctx, ref, u)
 		if id := c.Show.ServerSaw.BatchID; id != 0 && s.isMember(ctx, ref.Project, u) {
 			vm.Batch = s.batchOf(ctx, ref, id)
+		}
+		if prueba.Comprobado = vrevision.ComprobadoDe(vm); !prueba.Vacia() {
+			vm.Prueba = vrevision.PruebaDelCambio(prueba)
 		}
 	}
 	if tab == "pruebas" {

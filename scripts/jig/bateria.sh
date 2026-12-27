@@ -17,8 +17,9 @@ motor=scripts/jig/bateria.py
 
 if [[ ${1:-} == --pg || ${1:-} == --motor ]]; then
   # Su propio PostgreSQL, aparte del de quien prueba a mano (54329): lo que uno escribe a disco frena al otro.
-  export JIGHUB_PG_PUERTO=54330 JIGHUB_PG_CARPETA=$JIGHUB_PRUEBAS/pg-bateria
-  . scripts/jig/pg-memoria.sh bateria 54330
+  # Por debajo de 32768: los de arriba los reparte Linux a cualquier conexión, y uno cogido deja la batería sin base.
+  export JIGHUB_PG_PUERTO=24330 JIGHUB_PG_CARPETA=$JIGHUB_PRUEBAS/pg-bateria
+  . scripts/jig/pg-memoria.sh bateria 24330
   . scripts/jig/pg.sh
 fi
 

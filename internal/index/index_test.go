@@ -194,3 +194,34 @@ func TestRefreshSinAvance(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// Lo subido desde git guarda el autor de la confirmación, que es lo que enseña el historial; en un cambio corriente lo que
+// diga de sí no se toma.
+func TestElIndiceGuardaElAutorDeGitDeLoImportado(t *testing.T) {
+	pool := dbtest.Pool(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	org, err := q.UpsertOrg(ctx, store.UpsertOrgParams{Slug: "acme", Name: "Acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: org.ID, Slug: "jig", Name: "jig", JigdProject: "jig", Visibility: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = index.Refresh(ctx, q, fakeLogWith(t, 2, 0, func(tx int, rec map[string]any) {
+		rec["claimed"] = map[string]any{"author": "Ana Pérez <ana@example.com>"}
+		if tx == 1 {
+			rec["origin_commit"], rec["task"] = "0123456789012345678901234567890123456789", jigd.UploadTask
+		}
+	}), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tx, want := range map[int64]string{1: "Ana Pérez", 2: ""} {
+		row, err := q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: tx})
+		if err != nil || row.GitAuthor != want {
+			t.Fatalf("@%d: autor de git %q, se esperaba %q (%v)", tx, row.GitAuthor, want, err)
+		}
+	}
+}

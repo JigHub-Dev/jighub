@@ -1,8 +1,6 @@
 //! A stack of segments and the questions asked of it.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
-use std::collections::binary_heap::PeekMut;
 use std::path::Path;
 
 use anyhow::{Result, ensure};
@@ -13,68 +11,60 @@ use crate::definitions::{DEFINITION, Place, decode_places, definition_term};
 use crate::segment::{LivesCache, Posting, Segment};
 use crate::writer::Doc;
 
-const NO_UNIT: u32 = u32::MAX;
-
-/// `n` documents in a row from `doc`, matched by the units in a row from `unit` (or whole).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Stretch {
-    doc: u32,
-    unit: u32,
-    n: u32,
-}
-
-/// What `matching_iter` gives.
+/// What `matching_iter` gives: the postings are read, and the documents and their chunks come from them as asked.
 pub struct Matches<'a> {
     index: &'a Index,
     /// The change documents must have been alive at; `None`: any.
     at: Option<u32>,
-    caches: Vec<LivesCache>,
-    /// Stretches of each segment, sorted by their first document.
-    parts: Vec<Vec<Stretch>>,
+    /// Of each segment: the runs of units that match, or of documents if the plan asks for definitions. `None` is
+    /// everything.
+    runs: Vec<Option<Vec<Run>>>,
+    chunked: bool,
+    /// Where the iteration is: the next segment, what is left of the current one, and its caches.
     part: usize,
-    next: usize,
-    /// The stretches that reach the current document: the chunks of a big one come from several.
-    open: BinaryHeap<Reverse<Stretch>>,
-    units: Vec<u32>,
+    docs: Vec<Run>,
+    at_run: usize,
+    next: u32,
+    caches: Vec<LivesCache>,
 }
 
 impl Matches<'_> {
-    /// The next matched document of the segments, with its units in `self.units`.
-    fn step(&mut self) -> Option<(usize, u32)> {
-        loop {
-            let stretches = self.parts.get(self.part)?;
-            let waiting = stretches.get(self.next);
-            let doc = match (self.open.peek(), waiting) {
-                (Some(Reverse(a)), Some(b)) => a.doc.min(b.doc),
-                (Some(Reverse(a)), None) => a.doc,
-                (None, Some(b)) => b.doc,
-                (None, None) => {
-                    (self.part, self.next) = (self.part + 1, 0);
-                    continue;
-                }
-            };
-            while let Some(&s) = stretches.get(self.next).filter(|s| s.doc <= doc) {
-                self.open.push(Reverse(s));
-                self.next += 1;
-            }
-            self.units.clear();
-            while let Some(mut top) = self.open.peek_mut().filter(|s| s.0.doc == doc) {
-                let s = &mut top.0;
-                if s.unit != NO_UNIT {
-                    self.units.push(s.unit);
-                }
-                if s.n == 1 {
-                    PeekMut::pop(top);
-                } else {
-                    s.doc += 1;
-                    s.n -= 1;
-                    if s.unit != NO_UNIT {
-                        s.unit += 1;
-                    }
-                }
-            }
-            return Some((self.part, doc));
+    /// Calls `f` with runs `(first, one past the last)` of the matched documents of segment `part`, in no order and
+    /// possibly over each other: the chunks of a big one come from several.
+    fn part_docs(&self, part: usize, mut f: impl FnMut(u32, u32)) -> Result<()> {
+        let s = &self.index.segments[part];
+        match &self.runs[part] {
+            None => f(s.base_docs, s.base_docs + s.ndocs),
+            Some(runs) if self.chunked => s.stretches(runs, |_, doc, n| f(doc, doc + n))?,
+            Some(runs) => runs.iter().for_each(|&(a, b)| f(a, b)),
         }
+        Ok(())
+    }
+
+    /// The matched documents of any time, binaries too, as runs that may come in any order and overlap.
+    pub fn doc_runs(&self, mut f: impl FnMut(u32, u32)) -> Result<()> {
+        (0..self.runs.len()).try_for_each(|part| self.part_docs(part, &mut f))
+    }
+
+    /// The byte ranges of a matched document that may match: chunks of a big one, empty for the whole of it.
+    pub fn ranges(&self, doc: u32) -> Result<Vec<std::ops::Range<u64>>> {
+        let mut ranges = Vec::new();
+        if !self.chunked {
+            return Ok(ranges);
+        }
+        let part = self.index.seg_of(doc)?;
+        let s = &self.index.segments[part];
+        let Some(runs) = &self.runs[part] else { return Ok(ranges) };
+        let Some(chunks) = s.chunks_of(doc - s.base_docs)? else { return Ok(ranges) };
+        let mut from = 0;
+        for c in chunks {
+            let unit = s.base_units + c.unit;
+            if runs.get(runs.partition_point(|r| r.1 <= unit)).is_some_and(|r| r.0 <= unit) {
+                ranges.push(u64::from(from)..u64::from(c.end));
+            }
+            from = c.end;
+        }
+        Ok(ranges)
     }
 
     /// `None` for a document that is not to be given.
@@ -88,20 +78,29 @@ impl Matches<'_> {
         {
             return Ok(None);
         }
-        let mut ranges = Vec::new();
-        if !self.units.is_empty()
-            && let Some(chunks) = s.chunks_of(doc - s.base_docs)?
-        {
-            self.units.sort_unstable();
-            let mut from = 0;
-            for c in chunks {
-                if self.units.binary_search(&(s.base_units + c.unit)).is_ok() {
-                    ranges.push(u64::from(from)..u64::from(c.end));
+        Ok(Some(Hit { doc, ranges: self.ranges(doc)? }))
+    }
+
+    fn step(&mut self) -> Result<Option<Hit>> {
+        loop {
+            while let Some(&(from, to)) = self.docs.get(self.at_run) {
+                let doc = self.next.max(from);
+                if doc >= to {
+                    self.at_run += 1;
+                    continue;
                 }
-                from = c.end;
+                self.next = doc + 1;
+                if let Some(hit) = self.hit(self.part - 1, doc)? {
+                    return Ok(Some(hit));
+                }
             }
+            if self.part == self.runs.len() {
+                return Ok(None);
+            }
+            let mut docs = Vec::new();
+            self.part_docs(self.part, |a, b| docs.push((a, b)))?;
+            (self.docs, self.at_run, self.part) = (union(vec![docs]), 0, self.part + 1);
         }
-        Ok(Some(Hit { doc, ranges }))
     }
 }
 
@@ -109,12 +108,7 @@ impl Iterator for Matches<'_> {
     type Item = Result<Hit>;
 
     fn next(&mut self) -> Option<Result<Hit>> {
-        loop {
-            let (part, doc) = self.step()?;
-            if let Some(hit) = self.hit(part, doc).transpose() {
-                return Some(hit);
-            }
-        }
+        self.step().transpose()
     }
 }
 
@@ -173,6 +167,26 @@ fn intersect(a: &[Run], b: &[Run]) -> Vec<Run> {
     out
 }
 
+/// `intersect` with a posting, as it is decoded: `a` is often much the shorter.
+fn narrow(seg: &Segment, gram: Gram, posting: &Posting<'_>, a: &[Run]) -> Result<Vec<Run>> {
+    let (mut i, mut out) = (0, Vec::new());
+    seg.each_run(gram, posting, |(from, to)| {
+        while let Some(&(start, end)) = a.get(i) {
+            if start >= to {
+                break;
+            }
+            if end > from {
+                push_run(&mut out, (start.max(from), end.min(to)));
+                if end > to {
+                    break;
+                }
+            }
+            i += 1;
+        }
+    })?;
+    Ok(out)
+}
+
 fn union(lists: Vec<Vec<Run>>) -> Vec<Run> {
     let mut all: Vec<Run> = lists.into_iter().flatten().collect();
     all.sort_unstable();
@@ -224,9 +238,7 @@ fn union_postings(seg: &Segment, postings: &mut [(Gram, Posting<'_>)], enough: O
             }
             look *= 2;
         }
-        runs.clear();
-        seg.runs(*gram, posting, &mut runs)?;
-        for &(from, to) in &runs {
+        seg.each_run(*gram, posting, |(from, to)| {
             let (from, to) = ((from - base) as usize, (to - base) as usize);
             let (first, last) = (from / 64, (to - 1) / 64);
             let head = !0u64 << (from % 64);
@@ -238,12 +250,11 @@ fn union_postings(seg: &Segment, postings: &mut [(Gram, Posting<'_>)], enough: O
                 bits[first + 1..last].fill(!0);
                 bits[last] |= tail;
             }
-        }
+        })?;
     }
     if enough.is_some_and(|e| bits.iter().map(|w| u64::from(w.count_ones())).sum::<u64>() >= e) {
         return Ok(None);
     }
-    runs.clear();
     for (w, &word) in bits.iter().enumerate() {
         let mut left = word;
         while left != 0 {
@@ -540,9 +551,16 @@ impl Index {
                     {
                         continue;
                     }
+                    let as_docs = text && !chunked;
+                    if let Some(a) = &acc
+                        && !as_docs
+                    {
+                        acc = Some(narrow(seg, *gram, posting, a)?);
+                        continue;
+                    }
                     let mut runs = Vec::new();
                     seg.runs(*gram, posting, &mut runs)?;
-                    if text && !chunked {
+                    if as_docs {
                         runs = docs_of(seg, &runs)?;
                     }
                     acc = Some(match acc {
@@ -643,31 +661,16 @@ impl Index {
         if found.iter().all(Option::is_none) {
             return Ok(None);
         }
-        let mut parts = Vec::with_capacity(found.len());
-        for (s, runs) in self.segments.iter().zip(found) {
-            let mut stretches = Vec::new();
-            match runs {
-                None => stretches.push(Stretch { doc: s.base_docs, unit: NO_UNIT, n: s.ndocs }),
-                Some(runs) if chunked => {
-                    s.stretches(&runs, |unit, doc, n| stretches.push(Stretch { doc, unit, n }))?;
-                    stretches.sort_unstable();
-                }
-                Some(runs) => {
-                    stretches.extend(runs.iter().map(|&(a, b)| Stretch { doc: a, unit: NO_UNIT, n: b - a }));
-                }
-            }
-            stretches.retain(|s| s.n > 0);
-            parts.push(stretches);
-        }
         Ok(Some(Matches {
             index: self,
             at: alive_only.then(|| at.unwrap_or_else(|| self.tip())),
-            caches: self.segments.iter().map(|_| Default::default()).collect(),
-            parts,
+            runs: found,
+            chunked,
             part: 0,
+            docs: Vec::new(),
+            at_run: 0,
             next: 0,
-            open: BinaryHeap::new(),
-            units: Vec::new(),
+            caches: self.segments.iter().map(|_| Default::default()).collect(),
         }))
     }
 

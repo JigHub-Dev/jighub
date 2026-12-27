@@ -24,7 +24,7 @@ Cada sección trae como mucho 20.000 filas; lo recortado se nombra en `recortado
 
 ## Qué no trae
 
-Correos, contraseñas, tokens, llaves, secretos, direcciones completas de webhooks, facturación y auditoría (se descarga desde **Entrar y seguridad > Auditoría**).
+Correos, contraseñas, tokens, llaves, secretos, direcciones completas de webhooks, facturación y auditoría (se descarga desde **Seguridad > Auditoría**, en los ajustes de la organización).
 
 El código, los issues, las propuestas, la wiki, las discusiones y las versiones van en la exportación de cada proyecto: `jh proyecto exportar org/proyecto`, o en Ajustes > Espacio y borrado > Archivar, traspasar o borrar, «Exportar el proyecto».
 

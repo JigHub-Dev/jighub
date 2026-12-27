@@ -12,6 +12,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/obs"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -43,22 +44,22 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/seguridad", s.acct(s.orgSecurity))
 		g.HandleFunc("POST /orgs/{org}/seguridad", s.acct(s.orgSecuritySave))
 	})
-	for k, v := range map[string]string{
-		audit.TOTPEnabled:              "Activó la verificación en dos pasos",
-		audit.TOTPDisabled:             "Desactivó la verificación en dos pasos",
-		audit.TOTPFailed:               "Código de segundo factor incorrecto",
-		audit.TOTPLocked:               "Segundo paso frenado por intentos fallidos",
-		audit.TOTPLockedQuiet:          "Segundo paso frenado de nuevo por intentos fallidos",
-		audit.RecoveryCodeUsed:         "Usó un código de recuperación",
-		audit.RecoveryCodesRegenerated: "Generó códigos de recuperación nuevos",
-		audit.SecondFactorRequired:     "Se pidió el segundo factor",
-		audit.SecondFactorPassed:       "Pasó el segundo factor",
-		audit.OrgStrongAuthOn:          "Exigió dos pasos o passkey a la organización",
-		audit.OrgStrongAuthOff:         "Dejó de exigir dos pasos o passkey",
-		audit.OrgMadePrivate:           "Hizo privada la organización",
-		audit.OrgMadePublic:            "Hizo pública la organización",
+	for k, v := range map[string]idioma.Texto{
+		audit.TOTPEnabled:              textos.CuentasRegistroAudTOTPEnabled,
+		audit.TOTPDisabled:             textos.CuentasRegistroAudTOTPDisabled,
+		audit.TOTPFailed:               textos.CuentasRegistroAudTOTPFailed,
+		audit.TOTPLocked:               textos.CuentasRegistroAudTOTPLocked,
+		audit.TOTPLockedQuiet:          textos.CuentasRegistroAudTOTPLockedQuiet,
+		audit.RecoveryCodeUsed:         textos.CuentasRegistroAudRecoveryCodeUsed,
+		audit.RecoveryCodesRegenerated: textos.CuentasRegistroAudRecoveryCodesRegenerated,
+		audit.SecondFactorRequired:     textos.CuentasRegistroAudSecondFactorRequired,
+		audit.SecondFactorPassed:       textos.CuentasRegistroAudSecondFactorPassed,
+		audit.OrgStrongAuthOn:          textos.CuentasRegistroAudOrgStrongAuthOn,
+		audit.OrgStrongAuthOff:         textos.CuentasRegistroAudOrgStrongAuthOff,
+		audit.OrgMadePrivate:           textos.CuentasRegistroAudOrgMadePrivate,
+		audit.OrgMadePublic:            textos.CuentasRegistroAudOrgMadePublic,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 
@@ -100,9 +101,11 @@ func (s *Server) dosPasosVM(w http.ResponseWriter, r *http.Request, u store.User
 			vm.Enrollment = &enr
 		}
 	}
-	if n, err := s.q.CountPasskeys(ctx, u.ID); err == nil {
-		vm.Passkeys = int(n)
+	n, err := s.q.CountPasskeys(ctx, u.ID)
+	if err != nil {
+		return vm, err
 	}
+	vm.Passkeys = int(n)
 	if st.Enabled && vm.Passkeys == 0 {
 		orgs, err := s.q.StrongAuthOrgsOf(ctx, u.ID)
 		if err != nil {
@@ -141,13 +144,13 @@ func (s *Server) dosPasosCancel(w http.ResponseWriter, r *http.Request, u store.
 }
 
 // withCodes muestra los códigos de recuperación en la respuesta misma (nunca en una redirección ni en la URL).
-func (s *Server) withCodes(w http.ResponseWriter, r *http.Request, u store.User, codes []string, title string) {
+func (s *Server) withCodes(w http.ResponseWriter, r *http.Request, u store.User, codes []string, title, seguir string) {
 	vm, err := s.dosPasosVM(w, r, u)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerDosPasos.T(r.Context()), auth.Mensaje(r.Context(), err))
 		return
 	}
-	vm.Codes, vm.CodesTitle = codes, title
+	vm.Codes, vm.CodesTitle, vm.Seguir = codes, title, seguir
 	noStore(w)
 	s.render(w, r, http.StatusOK, vcuentas.DosPasosPage(vm))
 }
@@ -165,7 +168,7 @@ func (s *Server) dosPasosConfirm(w http.ResponseWriter, r *http.Request, u store
 	if err := s.auth.RaiseConfirmation(r.Context(), u.ID, sessionToken(r), auth.ProofTOTP); err != nil {
 		slog.ErrorContext(r.Context(), "confirmar: no se pudo anotar el factor nuevo", "error", err)
 	}
-	s.withCodes(w, r, u, codes, textos.CuentasEntrarTusCodigos.T(r.Context()))
+	s.withCodes(w, r, u, codes, textos.CuentasEntrarTusCodigos.T(r.Context()), s.takeFactorReturn(w, r, u.ID))
 }
 
 func (s *Server) dosPasosRegenerate(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -177,7 +180,7 @@ func (s *Server) dosPasosRegenerate(w http.ResponseWriter, r *http.Request, u st
 		s.finish(w, r, "/ajustes/dos-pasos", tfErr(r.Context(), err), "")
 		return
 	}
-	s.withCodes(w, r, u, codes, textos.CuentasEntrarCodigosNuevos.T(r.Context()))
+	s.withCodes(w, r, u, codes, textos.CuentasEntrarCodigosNuevos.T(r.Context()), "")
 }
 
 func (s *Server) dosPasosDisable(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -303,6 +306,9 @@ func (s *Server) secondFactorSubmit(w http.ResponseWriter, r *http.Request) {
 		Detail: map[string]any{"segundo_factor": string(method)}})
 	s.auth.SetCookie(w, secondFactorCookie, "", -1)
 	s.startSession(w, token)
+	if method == twofactor.MethodRecovery {
+		s.recoveryCodeNotice(w, r, user.ID)
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -341,6 +347,9 @@ func (s *Server) strongAuthPending(ctx context.Context, u store.User) []string {
 // la organización deja fuera a quien pide. Devuelve true si cortó. Es el único sitio de la web que decide esto; la
 // decisión misma vive en authz (StrongAuthBlocked) y también frena la API.
 func (s *Server) strongAuthWall(w http.ResponseWriter, r *http.Request, org store.Organization, actor authz.Actor) bool {
+	if org.RequireSso || org.SessionMaxHours != 0 || org.RequireStrongAuth {
+		s.authz.Adelantar(r.Context(), actor, org.ID) // lo que miran los muros y después Can, en una ida (authz/juntar.go)
+	}
 	if s.ssoWall(w, r, org, actor) { // política «exigir SSO» de la organización (sso.go)
 		return true
 	}
@@ -364,6 +373,7 @@ func (s *Server) strongAuthWall(w http.ResponseWriter, r *http.Request, org stor
 		vm.SSO, vm.SSOEnrol = true, s.ssoOnlyWayIn(r.Context(), u.ID, org.ID)
 	}
 	noStore(w)
+	s.rememberFactorReturn(w, r, u.ID)
 	setNotice(w, r, textos.CuentasEntrarOrgExigeDosPasosAv.T(r.Context()))
 	s.render(w, r, http.StatusForbidden, vcuentas.StrongAuthWallPage(vm))
 	return true
@@ -407,7 +417,11 @@ func (s *Server) orgSecurity(w http.ResponseWriter, r *http.Request, u store.Use
 	}
 	role, _ := s.authz.OrgRole(r.Context(), c.Actor, org.ID)
 	base := s.orgBase(w, r, u, c, org, role, "seguridad", textos.CuentasEntrarSeguridad.T(r.Context()))
-	s.render(w, r, http.StatusOK, vcuentas.OrgSecurityPage(vcuentas.OrgSecurityVM{OrgVM: base, Report: rep, Domain: domain, AgentTokens: agents}))
+	vm := vcuentas.OrgSecurityVM{OrgVM: base, Report: rep, Domain: domain, AgentTokens: agents}
+	if s.accounts.EnterpriseAdminOnly && !c.Actor.Admin {
+		vm.EnterpriseClosed = accounts.Mensaje(r.Context(), accounts.EnterpriseClosed(s.accounts.Contact))
+	}
+	s.render(w, r, http.StatusOK, vcuentas.OrgSecurityPage(vm))
 }
 
 func (s *Server) orgSecuritySave(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

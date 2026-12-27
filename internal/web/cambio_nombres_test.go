@@ -31,6 +31,8 @@ type sqlCounter struct {
 	mu   sync.Mutex
 	by   map[string]int
 	idas int // viajes a la base: un lote es uno
+	// viajes son las consultas de cada viaje de la última medida, en orden.
+	viajes []string
 }
 
 func (c *sqlCounter) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
@@ -44,6 +46,7 @@ func (c *sqlCounter) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.
 	c.idas++
 	if c.by != nil {
 		c.by[name]++
+		c.viajes = append(c.viajes, name)
 	}
 	c.mu.Unlock()
 	return c.QueryTracer.TraceQueryStart(ctx, conn, d)
@@ -56,6 +59,9 @@ func (c *sqlCounter) TraceBatchStart(ctx context.Context, conn *pgx.Conn, d pgx.
 	}
 	c.mu.Lock()
 	c.idas -= len(d.Batch.QueuedQueries) - 1
+	if n := len(c.viajes) - len(d.Batch.QueuedQueries); c.by != nil && n >= 0 {
+		c.viajes = append(c.viajes[:n], strings.Join(c.viajes[n:], " + "))
+	}
 	c.mu.Unlock()
 	return ctx
 }
@@ -65,7 +71,7 @@ func (*sqlCounter) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndDa
 // during devuelve las consultas hechas mientras corre f.
 func (c *sqlCounter) during(f func()) map[string]int {
 	c.mu.Lock()
-	c.by = map[string]int{}
+	c.by, c.viajes = map[string]int{}, nil
 	c.mu.Unlock()
 	f()
 	c.mu.Lock()

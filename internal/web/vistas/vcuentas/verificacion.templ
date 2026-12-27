@@ -38,6 +38,8 @@ templ VerifyPage(vm VerifyVM) {
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEmpresaVerifIncidentes.T(ctx), Icon: "triangle-alert", Href: vm.Proj.Base() + "/incidentes"})
 				</div>
 			</header>
+			// Va fuera de la zona en vivo: su refresco no trae el «?corrida=» y lo borraría.
+			@verifyOutcome(vm)
 			@vrevision.LivePoller(vm.Proj.Base()+"/verificacion/vivo", "#verificacion-vivo", vm.Proj.Base()+"/eventos")
 			@VerifyLive(vm)
 		</div>
@@ -50,7 +52,6 @@ templ VerifyLive(vm VerifyVM) {
 		if !vm.Verify.Enabled {
 			@ui.EmptyState(textos.CuentasEmpresaVerifApagado.T(ctx), textos.CuentasEmpresaVerifApagadoNota.T(ctx), nil)
 		} else {
-			@verifyOutcome(vm)
 			@verifyNow(vm)
 			if vm.Running && vm.CanCancel && (vm.Cancel == nil || !vm.Cancel.Stopping) {
 				@verifyCancel(vm)
@@ -146,6 +147,8 @@ templ verifyNow(vm VerifyVM) {
 				} else if vm.LastRun != nil {
 					if vm.LastRun.OK {
 						@ui.PillIcon("ok", "circle-check", textos.CuentasEmpresaVerifUltimaVerde.T(ctx))
+					} else if vm.LastRun.Superseded {
+						@ui.PillIcon("neutro", "circle-x", textos.CuentasEmpresaVerifRojaSuperada.T(ctx))
 					} else {
 						@ui.PillIcon("peligro", "circle-x", textos.CuentasEmpresaVerifUltimaRoja.T(ctx))
 					}
@@ -255,7 +258,9 @@ templ verifyIncident(vm VerifyVM) {
 			}
 		}
 		<footer class="incidente-pie">
-			if vm.Incident.Claimed {
+			if vm.Incident.OwnerUnread {
+				@ui.PillIcon("aviso", "triangle-alert", textos.ErroresQDuenoSinLeer.T(ctx))
+			} else if vm.Incident.Claimed {
 				@ui.PillIcon("info", "users", textos.CuentasEmpresaVerifLoLleva.T(ctx, ui.NombreVisible(vm.Incident.OwnerName)))
 				if vm.Incident.Stale {
 					@ui.PillIcon("aviso", "eye", textos.CuentasEmpresaVerifSinSenales.T(ctx))
@@ -316,7 +321,7 @@ templ verifyHeld(vm VerifyVM) {
 	@ui.Panel(ui.PanelProps{Title: textos.CuentasEmpresaVerifRetenidas.T(ctx)}) {
 		<ul class="reversiones" role="list">
 			for _, h := range vm.Held {
-				<li class="reversion">
+				<li class="reversion" id={ "retenido-" + strconv.FormatUint(h.Tx, 10) }>
 					<p class="reversion-motivo">
 						<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(h.Tx, 10)) }>{ "@" + strconv.FormatUint(h.Tx, 10) }</a>
 						@ui.Agent(h.Agent)
@@ -402,7 +407,9 @@ templ verifyRuns(vm VerifyVM) {
 		if vm.Quality != "" {
 			<p class="mut panel-nota">{ vm.Quality }. { textos.CuentasEmpresaVerifGuarda.T(ctx, vm.RunsKept) }</p>
 		}
-		if len(vm.Runs) == 0 {
+		if vm.RunsUnread {
+			@ui.Flash("aviso", textos.ErroresQCorridasSinLeer.T(ctx))
+		} else if len(vm.Runs) == 0 {
 			<p class="mut">{ textos.CuentasEmpresaVerifSinCorridas.T(ctx) }</p>
 		} else {
 			<ul class="corridas" role="list">

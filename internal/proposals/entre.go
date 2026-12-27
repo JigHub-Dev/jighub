@@ -117,13 +117,15 @@ func (s *Service) fromSource(ctx context.Context, p store.Project, base uint64, 
 	switch {
 	case back:
 		fork, forkCtx = src.Project, theirCtx
-		if done, err = s.joinedPaths(ctx, p, fork, src.Trunk, src.From, src.To, base); err != nil {
+		if done, _, err = s.joinedPaths(ctx, p, fork, src.Trunk, src.From, src.To, base); err != nil {
 			return nil, err
 		}
 	case src.Trunk == "":
-		if done, err = s.joinedPaths(ctx, src.Project, p, "", 0, math.MaxInt64, src.To); err != nil {
+		var gone map[string][]joined
+		if done, gone, err = s.joinedPaths(ctx, src.Project, p, "", 0, math.MaxInt64, src.To); err != nil {
 			return nil, err
 		}
+		carried(done, gone, d.Files)
 		for path, chain := range done { // lo de hasta @From ya está en el punto de partida
 			done[path] = slices.DeleteFunc(chain, func(j joined) bool { return j.merged <= src.From })
 		}

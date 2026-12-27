@@ -273,6 +273,10 @@ type Draft struct {
 	Title, Body, Note string
 	// Source es el origen del que se trae la página (solo Import): quien la vuelve a traer puede completarla (Complete).
 	Source string
+	// Older son sus versiones anteriores, la más vieja primero, y Author quién dejó esta en el origen (solo Import): quedan en
+	// la historia a ese nombre, que no es una cuenta de aquí.
+	Older  []Draft
+	Author string
 }
 
 // oneLine deja un texto de una línea sin caracteres invisibles; ok dice si cabe en max.

@@ -39,7 +39,7 @@ func (p *peticion) cambioPruebas() error {
 			case w.Line > 0:
 				donde += ":" + n10(uint64(w.Line))
 			case w.LineBefore > 0:
-				donde += " (antes en la línea " + n10(uint64(w.LineBefore)) + ")"
+				donde += p.tr(" (antes en la línea ") + n10(uint64(w.LineBefore)) + ")"
 			}
 			p.di("- %s: %s · %s", enclaro.PruebaDebilitada(w.Kind, w.Before, w.After), donde, linea(w.Test))
 		}

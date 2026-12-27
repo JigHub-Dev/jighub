@@ -2,6 +2,9 @@ package vcuentas
 
 import (
 	"context"
+	"strings"
+
+	"jighub/internal/aparatos"
 	"jighub/internal/auth"
 	"jighub/internal/idioma"
 	"jighub/internal/textos"
@@ -29,6 +32,21 @@ type SessionsVM struct {
 	NewCount int // accesos desde dispositivos nuevos que todavía no habías visto
 	Owned    auth.Owned
 	Devices  []DeviceGroup // máquinas, aplicaciones y tokens (aparatos.go)
+	// Passkeys son las que se pueden quitar al cortar; vacío si es la única forma de entrar o no hay ninguna.
+	Passkeys    []PasskeyRow
+	OnlyPasskey bool            // se entra solo con una passkey: no se puede quitar sin añadir otra antes
+	Closed      []aparatos.Item // tokens y autorizaciones cerrados hace poco
+}
+
+// orgAgents nombra los agentes de organización que tienen algo abierto.
+func orgAgents(groups []DeviceGroup) string {
+	var names []string
+	for _, g := range groups {
+		if !g.Own && len(g.Items) > 0 && g.Items[0].OfOrg {
+			names = append(names, "@"+g.Handle)
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 // cuentasEntrarEnEspanol sirve a SessionIPs, que usan las pantallas que todavía no pasan el idioma de la petición.

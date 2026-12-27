@@ -3,14 +3,14 @@ package terminal
 import "net/http"
 
 func (p *peticion) propuestaSeguir() error {
-	return p.propuestaAvisos("subscribed", "Sigues la propuesta.")
+	return p.propuestaAvisos("subscribed", p.tr("Sigues la propuesta."))
 }
 
 func (p *peticion) propuestaSilenciar() error {
 	if p.marcas["todo"] {
-		return p.propuestaAvisos("muted_all", "Propuesta silenciada del todo, también las menciones y los pedidos de revisión.")
+		return p.propuestaAvisos("muted_all", p.tr("Propuesta silenciada del todo, también las menciones y los pedidos de revisión."))
 	}
-	return p.propuestaAvisos("muted", "Propuesta silenciada. Las menciones y los pedidos de revisión te siguen llegando.")
+	return p.propuestaAvisos("muted", p.tr("Propuesta silenciada. Las menciones y los pedidos de revisión te siguen llegando."))
 }
 
 func (p *peticion) propuestaAvisos(estado, dicho string) error {

@@ -22,7 +22,7 @@ func (p *peticion) estadisticasRevision() error {
 	}
 	if p.marcas["csv"] {
 		q.Set("format", "csv")
-		return p.bajarCortable(base+"/stats/review", q, "Pide menos días con --dias 7.")
+		return p.bajarCortable(base+"/stats/review", q, p.tr("Pide menos días con --dias 7."))
 	}
 	type espera struct {
 		Count   int    `json:"count"`
@@ -52,7 +52,7 @@ func (p *peticion) estadisticasRevision() error {
 	}
 	mediana := func(e espera) string {
 		if e.Seconds == nil {
-			return "sin datos"
+			return p.tr("sin datos")
 		}
 		out := (time.Duration(*e.Seconds) * time.Second).String()
 		if e.P90 != nil {
@@ -97,7 +97,7 @@ func (p *peticion) estadisticasRevision() error {
 		} `json:"waiting"`
 	}) {
 		p.di("Revisión de los últimos %d días. La de un agente se cuenta aparte; la del propio autor no cuenta.", x.Days)
-		nombres := map[string]string{"total": "Total", "person": "De personas", "agent": "De agentes", "unlinked": "Sin cuenta enlazada"}
+		nombres := map[string]string{"total": "Total", "person": "De personas", "agent": "De agentes", "unlinked": p.tr("Sin cuenta enlazada")}
 		for _, g := range append([]grupo{x.Totals}, x.ByAuthor...) {
 			l, pr := g.Lands, g.Proposals
 			p.di("\n%s:", linea(nombres[g.Authors]))
@@ -117,8 +117,8 @@ func (p *peticion) estadisticasRevision() error {
 		}
 		e := x.Waiting
 		p.di("\nAbiertas y listas hoy: %d. Esperan a personas %d, a agentes %d, a nadie en concreto %d.", e.Open, e.People, e.Agents, e.Nobody)
-		papeles := map[string]string{"zone": "aprobación de una zona protegida", "author": "cambios del autor", "reviewer": "revisión de",
-			"merge": "que alguien la una", "anyone": "que alguien la revise"}
+		papeles := map[string]string{"zone": p.tr("aprobación de una zona protegida"), "author": p.tr("cambios del autor"), "reviewer": p.tr("revisión de"),
+			"merge": p.tr("que alguien la una"), "anyone": p.tr("que alguien la revise")}
 		clases := map[string]string{"person": "persona", "agent": "agente"}
 		for _, w := range e.Proposals {
 			p.di("  #%d %s (de %s)", w.Number, linea(w.Title), linea(w.Author))

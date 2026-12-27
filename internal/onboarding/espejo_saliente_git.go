@@ -62,8 +62,14 @@ func (s *Service) sendPush(ctx context.Context, m store.ProjectPushMirror, p sto
 	if err != nil {
 		return out, pushJigd(err)
 	}
-	if peek.Tip == 0 || (!manual && m.Error == "" && int64(peek.Tip) == m.LastTx) {
+	if peek.Tip == 0 {
 		return out, nil
+	}
+	tagsOnly := false // el código está al día y solo faltan etiquetas de versiones
+	if !manual && m.Error == "" && int64(peek.Tip) == m.LastTx {
+		if tagsOnly, err = s.tagsDue(ctx, m); err != nil || !tagsOnly {
+			return out, err
+		}
 	}
 	pol := s.pushPolicy()
 	u, err := pol.CheckGit(ctx, m.Url)
@@ -97,6 +103,11 @@ func (s *Service) sendPush(ctx context.Context, m store.ProjectPushMirror, p sto
 		return out, &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar la conexión con el destino.", err)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	}
 	defer tr.close()
+	if tagsOnly {
+		out = pushResult{Sent: true, TagsOnly: true, Tx: m.LastTx, Head: m.LastHead}
+		out.Tags, out.TagsErr = s.sendTags(ctx, tr, u, token, m, p, out.Head, out.Tx, manual)
+		return out, nil
+	}
 	dir := filepath.Join(s.WorkDir, "importaciones", pushDirPrefix+uuid.NewString()+".git")
 	defer os.RemoveAll(dir)
 	c, err := s.preparePush(ctx, dir, tr, u, token, m, p)
@@ -122,7 +133,10 @@ func (s *Service) sendPush(ctx context.Context, m store.ProjectPushMirror, p sto
 			return out, err
 		}
 	}
-	return pushResult{Sent: true, Tx: c.tx, Head: c.head}, nil
+	out = pushResult{Sent: true, Tx: c.tx, Head: c.head}
+	os.RemoveAll(dir) // lo de las etiquetas no necesita la historia preparada
+	out.Tags, out.TagsErr = s.sendTags(ctx, tr, u, token, m, p, c.head, c.tx, manual)
+	return out, nil
 }
 
 // preparePush deja en dir lo que hay que empujar: lo posterior al último @N enviado, si la rama del destino sigue en él, o la
@@ -179,6 +193,9 @@ func (s *Service) preparePush(ctx context.Context, dir string, tr *transport, u 
 		}
 		if err := unbundle(ctx, dir, tr, file, b.Head, lazy); err != nil {
 			why := redact(err.Error(), token)
+			if diskFull(err) { // pedirlo entero solo ocuparía más
+				return out, diskFailure(errors.New(why))
+			}
 			if base > 0 && !tr.withFiles { // el destino no dio los archivos que faltaban: se le mira otra vez, con ellos
 				slog.Warn("envío: no se pudo abrir lo nuevo; se mira el destino con sus archivos", "envío", m.ID, "error", why) // idioma: no (registro)
 				tr.withFiles = true
@@ -212,10 +229,16 @@ func newPushRepo(ctx context.Context, dir string) error {
 	if !gitsandbox.Isolated() { // con git aislado la crea él, para que pueda escribir dentro
 		// 0750 como el resto de importaciones/: si aún no existe, jigd tiene que poder entrar después a leer los clones.
 		if err := os.MkdirAll(dir, 0o750); err != nil {
+			if diskFull(err) {
+				return diskFailure(err)
+			}
 			return err
 		}
 	}
 	if _, err := gitRun(ctx, dir, nil, "", "init", "--bare", "-q"); err != nil {
+		if diskFull(err) {
+			return diskFailure(err)
+		}
 		return &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar el envío en el servidor.", err)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	}
 	return nil
@@ -225,15 +248,22 @@ func newPushRepo(ctx context.Context, dir string) error {
 // existe la rama. Sin whole no baja los archivos: git pide al abrir lo nuevo solo los que necesite (ver unbundle). Un destino
 // que no sabe filtrar los manda todos.
 func (s *Service) destinationHead(ctx context.Context, dir string, tr *transport, u *url.URL, token, branch string, limit int64, whole bool) (string, error) {
+	var shape []string
+	if !whole {
+		shape = []string{"--depth=1"}
+		if !tr.withFiles {
+			shape = append(shape, "--filter=blob:none")
+		}
+	}
+	return s.fetchBranch(ctx, dir, tr, u, token, branch, limit, shape...)
+}
+
+// fetchBranch es destinationHead diciendo cuánto se trae (las opciones de `git fetch`).
+func (s *Service) fetchBranch(ctx context.Context, dir string, tr *transport, u *url.URL, token, branch string, limit int64, shape ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
 	args := append(slices.Clone(tr.args), "fetch", "--no-tags", "--quiet")
-	if !whole {
-		args = append(args, "--depth=1")
-		if !tr.withFiles {
-			args = append(args, "--filter=blob:none")
-		}
-	}
+	args = append(args, shape...)
 	args = append(args, "--", Remote(u), "+refs/heads/"+branch+":"+destRef)
 	cmd := gitsandbox.Command(ctx, dir, args...)
 	cmd.Env = tr.env
@@ -311,6 +341,8 @@ func bundleFailure(err error, limit int64) error {
 		return &Failure{Code: PushPrivate, Permanent: true, Msg: oculto(pushPrivateMsg, err)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
 	case d.Reason == "private_content":
 		return &Failure{Code: PushContent, Permanent: true, Msg: oculto(pushContentMsg, err)} // idioma: no (se guarda; al pintarlo, textos.EntregaBEnvioGuardado y EntregaEGuardado)
+	case diskFull(err):
+		return diskFailure(err)
 	}
 	return pushJigd(err)
 }

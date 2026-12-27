@@ -218,7 +218,7 @@ func (s *session) updateIssue(ctx context.Context, in updateIssueInput) (string,
 	}
 	t := newText(ctx, textInput{})
 	t.inProject(i.URL)
-	t.line("Guardado %s#%d · %s", in.Project, in.Number, estadoEnClaro(i.State, i.Status))
+	t.line(s.dice("Guardado %s#%d · %s"), in.Project, in.Number, estadoEnClaro(i.State, i.Status))
 	var who, labels []string
 	for _, a := range i.Assignees {
 		who = append(who, t.who(a))
@@ -228,18 +228,18 @@ func (s *session) updateIssue(ctx context.Context, in updateIssueInput) (string,
 	}
 	t.open() // nombres y títulos los escribió alguien
 	t.line("  %s", t.inline(i.Title, 200))
-	t.line("asignado: %s", orNone(who))
-	t.line("etiquetas: %s · hito: %s", orDash(t.inline(strings.Join(labels, ", "), 400)), orDash(t.inline(i.Milestone, 100)))
+	t.line(s.dice("asignado: %s"), orNone(who))
+	t.line(s.dice("etiquetas: %s · hito: %s"), orDash(t.inline(strings.Join(labels, ", "), 400)), orDash(t.inline(i.Milestone, 100)))
 	t.close()
 	s.issueState(t, i.issue)
 	if i.Parent > 0 {
-		t.line("Parte de #%d", i.Parent)
+		t.line(s.dice("Parte de #%d"), i.Parent)
 	}
 	for _, r := range i.BlockedBy {
-		t.line("Lo bloquea #%d (%s)", r.Number, enClaro(r.State))
+		t.line(s.dice("Lo bloquea #%d (%s)"), r.Number, enClaro(r.State))
 	}
 	for _, w := range i.Warnings {
-		t.line("Aviso: %s", w)
+		t.line(s.dice("Aviso: %s"), w)
 	}
 	return t.finish(), nil
 }
@@ -247,7 +247,7 @@ func (s *session) updateIssue(ctx context.Context, in updateIssueInput) (string,
 // issueState dice cómo está lo que update_issue puede cambiar y no sale en las demás líneas.
 func (s *session) issueState(t *text, i issue) {
 	if i.StateReason != "" {
-		t.line("Cerrado como %s.", enClaro(i.StateReason))
+		t.line("Cerrado como %s.", t.claro(i.StateReason))
 	}
 	if i.DuplicateOf > 0 {
 		t.line("Duplicado de #%d.", i.DuplicateOf)

@@ -20,6 +20,7 @@ import (
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/terminalid"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
@@ -130,7 +131,7 @@ func (s *Server) orgChoices(ctx context.Context, u store.User, want string) []vb
 		mine := orgs[own]
 		orgs = slices.Insert(slices.Delete(orgs, own, own+1), 0, mine)
 	}
-	pick := slices.IndexFunc(orgs, func(o store.Organization) bool { return o.Slug == want })
+	pick := slices.IndexFunc(orgs, func(o store.Organization) bool { return strings.EqualFold(o.Slug, want) })
 	if pick < 0 && own < 0 {
 		// Sin espacio propio: la organización de esta instalación, si puede crear en ella.
 		pick = slices.IndexFunc(orgs, func(o store.Organization) bool { return o.ID == s.org.ID })
@@ -144,6 +145,24 @@ func (s *Server) orgChoices(ctx context.Context, u store.User, want string) []vb
 		out = append(out, vbase.OrgChoice{Slug: o.Slug, Name: name, Selected: i == pick})
 	}
 	return out
+}
+
+// otherOwner avisa de que el dueño elegido no es el que pedía la dirección, porque ahí no puede crear. No repite el nombre pedido y dice lo
+// mismo de una organización que no existe.
+func otherOwner(ctx context.Context, orgs []vbase.OrgChoice, want string) string {
+	if want == "" || len(want) > 40 || strings.IndexFunc(want, notInSlug) >= 0 {
+		return ""
+	}
+	for _, o := range orgs {
+		if o.Selected && !strings.EqualFold(o.Slug, want) {
+			return textos.ProyectoAjustesNuevoNoPuedesAhi.T(ctx, o.Name)
+		}
+	}
+	return ""
+}
+
+func notInSlug(r rune) bool {
+	return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.')
 }
 
 // isOwnSpace dice si esa organización es el espacio personal de u.
@@ -208,8 +227,9 @@ func (s *Server) newProjectForm(w http.ResponseWriter, r *http.Request, u store.
 	remote := s.cfg.JigdRemoteURL() != ""
 	vm := vcodigo.NewProjectVM{Orgs: orgs, Val: map[string]string{"visibilidad": s.proposedFor(r.Context(), orgs), "plantilla": onboarding.TemplateEmpty},
 		Checked: map[string]bool{"subir_repo": remote, "readme": true, "gitignore": true, "jigtoml": s.jigFolders()}, Templates: onboarding.Templates, Lic: onboarding.Licenses,
-		CanUpload: remote, CanCreateOrg: s.canCreateOrg(u)}
+		CanUpload: remote, CanCreateOrg: s.canCreateOrg(u), Usage: s.usoProyectos(r.Context(), u.ID)}
 	vm.Vis = s.newProjectVis(r.Context(), u, vm.Orgs, vm.Val["visibilidad"])
+	vm.Notice = otherOwner(r.Context(), orgs, r.URL.Query().Get("org"))
 	vm.Page = s.pageFor(w, r, u, textos.ProyectoAjustesNuevoTitulo.T(r.Context()), "proyectos", vbase.Crumb{Label: textos.ComunProyectos.T(r.Context()), Href: "/proyectos"}, vbase.Crumb{Label: textos.ProyectoAjustesNuevo.T(r.Context())})
 	s.render(w, r, http.StatusOK, vcodigo.NewProjectPage(vm))
 }
@@ -285,6 +305,9 @@ func (s *Server) newProjectPost(w http.ResponseWriter, r *http.Request, u store.
 	redo := func(msg string, status int) {
 		vm := vcodigo.NewProjectVM{Orgs: s.orgChoices(ctx, u, val["org"]), Val: val, Checked: checked, Vis: s.newProjectVis(ctx, u, s.orgChoices(ctx, u, val["org"]), val["visibilidad"]), Templates: onboarding.Templates, Lic: onboarding.Licenses, Error: msg, CanUpload: s.cfg.JigdRemoteURL() != "", CanCreateOrg: s.canCreateOrg(u)}
 		vm.Page = s.pageFor(w, r, u, textos.ProyectoAjustesNuevoTitulo.T(r.Context()), "proyectos", vbase.Crumb{Label: textos.ComunProyectos.T(r.Context()), Href: "/proyectos"}, vbase.Crumb{Label: textos.ProyectoAjustesNuevo.T(r.Context())})
+		if status != http.StatusUnprocessableEntity {
+			setNotice(w, r, msg)
+		}
 		s.render(w, r, status, vcodigo.NewProjectPage(vm))
 	}
 	if badAddress {
@@ -389,9 +412,23 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	// Con jig abierto por red se trabaja desde otra máquina: ahí `git clone jig::` no sirve, y jh solo donde se reparte.
 	if remote := s.cfg.JigdRemoteURL(); remote != "" {
 		vm.GitByNet, vm.Guide.Git = true, nil
+		if vm.CanLand && vbase.ReceiveOnly(ctx) {
+			vm.PushCommand = "jig " + strings.Join(terminalid.JigPush(remote, ref.Project.JigdProject), " ")
+		}
 		vm.Guide.ByNetIn(r.Context(), s.cfg.BaseURL, remote, ref.Base(), ref.Project.JigdProject)
 		if jhDir() != "" {
 			vm.Guide.Git = onboarding.GitNetSteps(s.cfg.BaseURL, remote, ref.Org.Slug, ref.Project.Slug, ref.Project.Visibility)
+		}
+	}
+	vm.NeedsFork = !vm.WebOnly && s.cfg.JigdRemoteURL() != "" && !vbase.CodeClosed(ctx) && s.jigNeedsFork(ctx, ref, u)
+	if vm.CanLand {
+		if op, org := s.visibleOrigin(ctx, ref.Project, u); op != nil && !s.jd.ReceiveOnly(ctx, op.JigdProject) {
+			vm.OriginName = org.Slug + "/" + op.Slug
+			vm.OriginHref = vbase.ProjectRef{Org: *org, Project: *op}.Base() + "/propuestas/nueva?derivado=" + ref.Org.Slug + "/" + ref.Project.Slug
+			vm.Jh = jhDir() != ""
+			// Un jig.toml sugerido entraría en el derivado y saldría en la propuesta.
+			vm.Guide.Config = nil
+			vm.Guide.ForkIn(r.Context(), vm.OriginName)
 		}
 	}
 	var unread error // no se supo si está vacío: el paso de subir puede faltar
@@ -405,6 +442,8 @@ func (s *Server) firstSteps(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	if r.URL.Query().Get("subir") != "1" {
 		vm.Repo.Blocked = "" // solo se le explica a quien venía a subir
+	} else {
+		vm.Repo.Asked = len(vm.Repo.Steps) > 0
 	}
 	vm.Page = s.lite(w, r, ref, u, "", textos.ProyectoAjustesPasosTitulo.T(ctx), vbase.Crumb{Label: textos.ProyectoAjustesPasosTitulo.T(ctx)})
 	if kind, text := s.takeFlash(w, r); text != "" {
@@ -425,10 +464,12 @@ func (s *Server) advancedSettings(w http.ResponseWriter, r *http.Request, ref vb
 	vm := vcodigo.AdvancedVM{ProjectSettingsVM: base, Archived: ref.Project.ArchivedAt.Valid,
 		CanDanger: s.authz.Can(r.Context(), authz.ActorOf(*u), authz.ProjectVisibility, authz.ProjectRes(ref.Project)),
 		CanDelete: s.authz.Can(r.Context(), authz.ActorOf(*u), authz.ProjectDelete, authz.ProjectRes(ref.Project))}
-	if n, err := s.q.CountProjectStuff(r.Context(), ref.Project.ID); err == nil {
-		vm.Lands = int(n.Lands)
+	n, err := s.q.CountProjectStuff(r.Context(), ref.Project.ID)
+	if err != nil { // «se pierden 0 cambios» antes de borrar engaña
+		s.fail(w, r, http.StatusInternalServerError, textos.ErroresHCifras.T(r.Context()), err.Error())
+		return
 	}
-	var err error
+	vm.Lands = int(n.Lands)
 	if vm.IsTemplate, err = s.q.IsProjectTemplate(r.Context(), ref.Project.ID); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, textos.ProyectoAjustesAvzNoCargar.T(r.Context()), textos.ProyectoAjustesExtMiraRegistro.T(r.Context()))
 		return

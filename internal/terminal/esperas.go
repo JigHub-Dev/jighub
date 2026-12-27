@@ -126,7 +126,7 @@ func (p *peticion) aguardar(mira func() (vistazo, error)) error {
 		if queda <= 0 {
 			que := dicho
 			if que == "" {
-				que = "lo que pediste"
+				que = p.tr("lo que pediste")
 			}
 			return p.acabarEspera(visto, fallo(salidaPlazo, fmt.Sprintf("Se acabó el tiempo (%s %s) y sigue pendiente: %s.", opcion, dado, que)))
 		}
@@ -247,7 +247,7 @@ func (p *peticion) esperarCambio() error {
 		}
 		v := vistazo{datos: datos, falta: strings.Join(faltan, ", "), pinta: func() {
 			for _, k := range todos {
-				p.di("%s", partes(enClaro(k.State), linea(k.Name), linea(k.Summary), linea(k.URL)))
+				p.di("%s", partes(p.enClaro(k.State), linea(k.Name), linea(k.Summary), linea(k.URL)))
 			}
 		}}
 		switch {
@@ -256,7 +256,7 @@ func (p *peticion) esperarCambio() error {
 		case len(todos) > 0 && len(faltan) == 0:
 			v.acabo, v.motivo = true, espera.MotivoComprobado
 		case len(todos) == 0:
-			v.falta = "que se publique alguna comprobación"
+			v.falta = p.tr("que se publique alguna comprobación")
 		}
 		return v, nil
 	})
@@ -292,13 +292,13 @@ func (p *peticion) esperarRevision() error {
 				reparan = append(reparan, arroba(r.Reviewer))
 			}
 		}
-		v := vistazo{datos: datos, falta: "una revisión", pinta: func() {
+		v := vistazo{datos: datos, falta: p.tr("una revisión"), pinta: func() {
 			for _, r := range todas {
 				retirado := ""
 				if r.WithdrawnAt != "" {
 					retirado = "retirado, no cuenta"
 				}
-				p.di("%s", partes(enClaraF(r.State), arroba(r.Reviewer), deAgente(r.Kind, r.Responsible), retirado, linea(r.ID)))
+				p.di("%s", partes(p.enClaraF(r.State), arroba(r.Reviewer), p.deAgente(r.Kind, r.Responsible), retirado, linea(r.ID)))
 				p.cuerpo(r.Body)
 			}
 		}}
@@ -333,7 +333,7 @@ func (p *peticion) esperarRespuesta() error {
 		if json.Unmarshal(datos, &x) != nil || x.State == "" {
 			return vistazo{}, noSeEntiende()
 		}
-		v := vistazo{datos: datos, falta: "la respuesta de una persona", paso: time.Duration(x.RetryAfter) * time.Second, pinta: func() {
+		v := vistazo{datos: datos, falta: p.tr("la respuesta de una persona"), paso: time.Duration(x.RetryAfter) * time.Second, pinta: func() {
 			p.preguntaLinea(x.preguntaDeAgente)
 			if x.Answer != "" {
 				p.di("  Respuesta:")
@@ -345,7 +345,7 @@ func (p *peticion) esperarRespuesta() error {
 		case "answered":
 			v.acabo, v.motivo = true, espera.MotivoRespondida
 		default:
-			v.acabo, v.err, v.motivo = true, fallo(salidaRechazo, "La pregunta se cerró sin respuesta ("+enClaraF(x.State)+")."), espera.MotivoSinRespuesta
+			v.acabo, v.err, v.motivo = true, fallo(salidaRechazo, "La pregunta se cerró sin respuesta ("+p.enClaraF(x.State)+")."), espera.MotivoSinRespuesta
 		}
 		return v, nil
 	})

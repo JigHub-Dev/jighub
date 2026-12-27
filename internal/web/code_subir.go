@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -159,7 +160,7 @@ func paced(w http.ResponseWriter, r io.Reader) io.Reader {
 }
 
 func init() {
-	flashTexts["subida-entro"] = [2]string{"ok", textos.EntregaAEntraronUno.En(idioma.ES)}
+	flashAdd("subida-entro", "ok", textos.EntregaAEntraronUno)
 	vbase.AuditText("code.upload", textos.EntregaAAuditSubio)
 }
 
@@ -975,11 +976,11 @@ func (s *Server) uploadSave(ctx context.Context, r *http.Request, ref vbase.Proj
 		}
 	}
 	agent, human := s.webIdentity(ctx, u)
-	task := "Subir " + vbase.Plural(len(files), "archivo", "archivos") + " desde la web" // idioma: no (la tarea queda guardada en jig)
+	task := textos.CodigoEditarTareaSubir.T(ctx, textos.CodigoEditarArchivos.T(ctx, len(files)))
 	ctx = jigd.WithIdentity(ctx, jigd.Identity{Handle: u.Handle})
 	// `if_unchanged_since`: jig rechaza en vez de unir a ciegas si alguien tocó una de estas rutas desde la revisión.
 	landed, err := s.jd.Land(ctx, jigd.LandInput{Project: ref.Project.JigdProject, Base: base, IfUnchangedSince: base, Files: files,
-		Task: task, Agent: agent, Human: human, Motive: f.Motive, Notes: editNotes(editForm{Notes: f.Notes}), Replace: replaced, ClobberGuard: true,
+		Task: task, Agent: agent, Human: human, Motive: f.Motive, Notes: editNotes(ctx, editForm{Notes: f.Notes}), Replace: replaced, ClobberGuard: true,
 		Gate: func() error {
 			if authz.DiskFull() {
 				return authz.ErrDiskFull
@@ -1013,7 +1014,7 @@ func (s *Server) uploadPropose(ctx context.Context, r *http.Request, ref vbase.P
 	pr, err := s.props.Create(ctx, ref.Project, u, proposals.Input{Title: f.Motive, Body: f.Notes, BaseTx: base, Files: files})
 	if err != nil {
 		if conv.IsHeld(err) { // primera contribución (primeras.go)
-			return uploadOutcome{}, uploadError(http.StatusConflict, "%s", heldMessage(err))
+			return uploadOutcome{}, uploadError(http.StatusConflict, "%s", heldMessageIn(ctx, err))
 		}
 		var ue *proposals.Error
 		if errors.As(err, &ue) {
@@ -1100,7 +1101,7 @@ func (s *Server) uploadRefused(ctx context.Context, r *http.Request, ref vbase.P
 			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: c.Path, Why: textos.EntregaACambioEn.T(ctx, c.Tx)})
 		}
 		for _, c := range d.Conflicts {
-			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: c.Path, Why: textos.EntregaACambioTronco.T(ctx)})
+			out.Problems = append(out.Problems, vcodigo.UploadProblem{Path: c.Path, Why: cmp.Or(c.Reason(), textos.EntregaACambioTronco.T(ctx))})
 		}
 	case je.Code == "QuotaExceeded":
 		out.Status = http.StatusPaymentRequired

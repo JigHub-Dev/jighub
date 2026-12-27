@@ -3,11 +3,14 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
 	"jighub/internal/authz"
@@ -33,6 +36,7 @@ func init() {
 
 // withReadable pone en el contexto de la petición qué proyectos puede leer quien mira (conv.WithReadable): sin eso, una referencia
 // a otro proyecto no se enlaza. Es la misma regla que s.canView: un proyecto que no se puede leer es como uno que no existe.
+// Los que no se pudieron ni consultar se niegan igual y quedan apuntados (unreadCited) para decirlo en la página.
 func (s *Server) withReadable(r *http.Request, u *store.User) *http.Request {
 	actor := actorOf(u)
 	if a, ok := ctxActor(r.Context()); ok { // petición con token: vale su alcance
@@ -40,6 +44,7 @@ func (s *Server) withReadable(r *http.Request, u *store.User) *http.Request {
 	}
 	var mu sync.Mutex
 	known := map[uuid.UUID]bool{}
+	failed := map[uuid.UUID]bool{}
 	f := func(ctx context.Context, id uuid.UUID) bool {
 		mu.Lock() // nunca mientras se consulta: con db.Juntas la otra lectura se quedaría esperando
 		v, ok := known[id]
@@ -47,7 +52,15 @@ func (s *Server) withReadable(r *http.Request, u *store.User) *http.Request {
 		if ok {
 			return v
 		}
-		if p, err := s.q.ProjectByID(ctx, id); err == nil {
+		p, err := s.q.ProjectByID(ctx, id)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			slog.ErrorContext(ctx, "no se pudo leer un proyecto citado", "proyecto", id, "error", err)
+			mu.Lock()
+			failed[id] = true
+			mu.Unlock()
+			return false // se niega sin recordarlo: otra mirada de la misma petición puede leerlo
+		}
+		if err == nil {
 			v = s.authz.Can(ctx, actor, authz.ProjectRead, authz.ProjectRes(p))
 		}
 		mu.Lock()
@@ -55,7 +68,22 @@ func (s *Server) withReadable(r *http.Request, u *store.User) *http.Request {
 		mu.Unlock()
 		return v
 	}
-	return s.withMember(r.WithContext(conv.WithReadable(r.Context(), f)), u)
+	ctx := context.WithValue(conv.WithReadable(r.Context(), f), unreadCitedKey{}, func() map[uuid.UUID]bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return maps.Clone(failed)
+	})
+	return s.withMember(r.WithContext(ctx), u)
+}
+
+type unreadCitedKey struct{}
+
+// unreadCited son los proyectos citados que no se pudieron consultar en lo que va de petición.
+func unreadCited(ctx context.Context) map[uuid.UUID]bool {
+	if f, ok := ctx.Value(unreadCitedKey{}).(func() map[uuid.UUID]bool); ok {
+		return f()
+	}
+	return nil
 }
 
 // withMember pone en el contexto de qué proyectos es miembro quien mira (conv.WithMember): sin eso, `cola:` no encuentra nada.
@@ -71,11 +99,12 @@ func (s *Server) withMember(r *http.Request, u *store.User) *http.Request {
 }
 
 // transferTargets son los proyectos de la organización donde quien mira puede entrar cambios (triaje): los candidatos a
-// destino, sin el actual ni los archivados.
-func (s *Server) transferTargets(ctx context.Context, ref vbase.ProjectRef, u *store.User) []vbase.TransferTarget {
+// destino, sin el actual ni los archivados. unread: no se pudieron leer, que no es lo mismo que no haber a dónde.
+func (s *Server) transferTargets(ctx context.Context, ref vbase.ProjectRef, u *store.User) (out []vbase.TransferTarget, unread bool) {
 	all, err := s.authz.VisibleProjects(ctx, actorOf(u))
 	if err != nil {
-		return nil
+		slog.WarnContext(ctx, "issue: proyectos a los que transferir", "error", err)
+		return nil, true
 	}
 	var candidates []store.Project
 	for _, p := range all {
@@ -97,13 +126,12 @@ func (s *Server) transferTargets(ctx context.Context, ref vbase.ProjectRef, u *s
 			}
 		}
 	}
-	var out []vbase.TransferTarget
 	for _, p := range candidates {
 		if az.Can(ctx, actor, authz.ProjectLand, authz.ProjectRes(p)) {
 			out = append(out, vbase.TransferTarget{Slug: p.Slug, Name: p.Name, Visibility: p.Visibility, JigdProject: p.JigdProject})
 		}
 	}
-	return out
+	return out, false
 }
 
 // issueTransfer lleva el issue a otro proyecto de la misma organización (POST issues/{n}/transferir). Hace falta project.land en
@@ -120,6 +148,10 @@ func (s *Server) issueTransfer(w http.ResponseWriter, r *http.Request, ref vbase
 		return
 	}
 	dest, err := s.q.GetProject(ctx, store.GetProjectParams{OrgID: ref.Org.ID, Slug: slug})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		s.issueBack(w, r, ref, i, err, "", "gestion") // no se pudo leer: «no se guardó», no «no existe»
+		return
+	}
 	if err != nil || !s.canView(ctx, dest, &u) {
 		s.issueBack(w, r, ref, i, issues.ErrTransferProject, "", "gestion") // un proyecto que no se puede leer es como uno que no existe
 		return

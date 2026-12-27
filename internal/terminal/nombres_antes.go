@@ -4,6 +4,7 @@ package terminal
 
 import (
 	"net/url"
+	"path"
 	"strings"
 
 	"jighub/internal/terminalid"
@@ -14,6 +15,25 @@ func ordenesNombresAntes() []orden {
 		{ruta: "archivo nombres", args: "<org/proyecto> <ruta>", opts: "[--cambio @N]", n: 2, valores: []string{"cambio"}, hacer: (*peticion).archivoNombres,
 			ayuda: "Cómo se llamaba antes un archivo de principal y hasta qué @N."},
 	}
+}
+
+// nombreDeAntes avisa de que la historia por ruta empieza en un renombre: lo de antes está bajo el otro nombre. Es una pista:
+// si no se puede saber, no dice nada. Solo para lo que parece un archivo (tiene extensión).
+func (p *peticion) nombreDeAntes(base, ruta string) {
+	if path.Ext(ruta) == "" {
+		return
+	}
+	_ = leer(p, base+"/former-names", url.Values{"path": {strings.TrimPrefix(ruta, "/")}}, func(x struct {
+		Names []struct {
+			Tx   uint64 `json:"tx"`
+			From string `json:"from"`
+		} `json:"names"`
+	}) {
+		if len(x.Names) > 0 {
+			n := x.Names[0]
+			p.di("Antes de @%s se llamaba %s; su historia de entonces: %s cambios %s --ruta %s", n10(n.Tx), linea(n.From), terminalid.Nombre, linea(p.args[0]), linea(n.From))
+		}
+	})
 }
 
 func (p *peticion) archivoNombres() error {

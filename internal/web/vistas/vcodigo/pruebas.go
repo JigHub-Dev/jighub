@@ -39,7 +39,14 @@ func PositionTxtIn(ctx context.Context, c jigd.Coverage, st *vbase.Status) (kind
 		return "peligro", textos.EntregaCPruRevertido.T(ctx), textos.EntregaCPruSeDeshizo.T(ctx)
 	}
 	if c.FailedIn != nil {
-		return "aviso", textos.EntregaCPruLoJuzgoUnaFallida.T(ctx), textos.EntregaCPruSinVerde.T(ctx)
+		detail = textos.EntregaCPruSinVerde.T(ctx)
+		if st != nil && st.SinVerde {
+			detail = textos.SinVerdeTodavia.T(ctx)
+		}
+		return "aviso", textos.EntregaCPruLoJuzgoUnaFallida.T(ctx), detail
+	}
+	if st != nil && st.SinVerde {
+		return "neutro", textos.EntregaCPruSinProbar.T(ctx), textos.SinVerdeTodavia.T(ctx)
 	}
 	if st != nil && st.SinRunner() {
 		aviso := textos.ComunidadGenteSinRunner.T(ctx) + "."

@@ -84,7 +84,7 @@ func (p *peticion) vistaIssuesVer() error {
 		Project string `json:"project"`
 	}
 	return lista(p, "/api/v1/issues", q, "Nada cumple esa búsqueda.", func(x hallado) {
-		p.di("%s", partes(append([]string{linea(x.Org) + "/" + linea(x.Project)}, resumenIssue(x.issue)...)...))
+		p.di("%s", partes(append([]string{linea(x.Org) + "/" + linea(x.Project)}, p.resumenIssue(x.issue)...)...))
 	})
 }
 

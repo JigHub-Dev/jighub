@@ -42,7 +42,7 @@ func (p *peticion) quienPuso() error {
 			q.Set(k, v)
 		}
 	}
-	efectos := map[string]string{"added": "lo añadió", "removed": "lo quitó", "moved": "lo movió"}
+	efectos := map[string]string{"added": p.tr("lo añadió"), "removed": "lo quitó", "moved": p.tr("lo movió")}
 	return leer(p, base+"/text-history", q, func(x struct {
 		Changes []struct {
 			Tx     uint64 `json:"tx"`
@@ -64,7 +64,7 @@ func (p *peticion) quienPuso() error {
 		} `json:"next"`
 	}) {
 		for _, c := range x.Changes {
-			p.di("%s", partes("@"+n10(c.Tx), efectos[c.Effect], linea(c.Junto(c.Agent)), linea(c.Motive)))
+			p.di("%s", partes("@"+n10(c.Tx), efectos[c.Effect], linea(c.Junto(c.Agent)), p.motivoCorto(c.Motive)))
 			for _, f := range c.Files {
 				p.di("  %s", linea(f.Path))
 			}
@@ -81,7 +81,7 @@ func (p *peticion) quienPuso() error {
 				nombrados[i] = "@" + n10(tx)
 			}
 			if x.UnreadMore > 0 {
-				nombrados = append(nombrados, "y "+strconv.Itoa(x.UnreadMore)+" más")
+				nombrados = append(nombrados, "y "+strconv.Itoa(x.UnreadMore)+p.tr(" más"))
 			}
 			p.di("Con archivos demasiado grandes para leerlos (pueden faltar resultados): %s", strings.Join(nombrados, ", "))
 		}
@@ -144,12 +144,15 @@ func (p *peticion) voyATocar() error {
 		Others    []avisoRuta    `json:"others"`
 		Notes     []notaEnjambre `json:"notes"`
 		MoreNotes int            `json:"more_notes"`
+		// Incomplete: lo que no se pudo leer de los demás.
+		Incomplete []string `json:"incomplete"`
 	}) {
 		p.di("Avisado hasta %s. No bloquea a nadie.", fecha(x.Intent.ExpiresAt))
 		for _, o := range x.Others {
 			p.di("Antes avisó: %s", o.enLinea())
 		}
 		p.notasDeRuta(x.Notes, x.MoreNotes)
+		p.loNoLeido(x.Incomplete)
 	})
 }
 
@@ -205,13 +208,13 @@ func (p *peticion) quienEsta() error {
 		for _, b := range x.InProgress {
 			sinLatido := ""
 			if b.NoSignal {
-				sinLatido = "sin latido"
+				sinLatido = p.tr("sin latido")
 			}
 			p.di("Ahora, sin entrar: %s", partes(linea(b.Agent), "sobre @"+n10(b.BaseTx), strconv.Itoa(b.Total)+" archivos", sinLatido, linea(b.Task)))
 			if len(b.Files) > 0 {
 				mas := ""
 				if b.Total > len(b.Files) {
-					mas = " (y " + strconv.Itoa(b.Total-len(b.Files)) + " más)"
+					mas = " (y " + strconv.Itoa(b.Total-len(b.Files)) + p.tr(" más)")
 				}
 				p.di("    %s%s", linea(strings.Join(b.Files, ", ")), mas)
 			}
@@ -230,7 +233,7 @@ func (p *peticion) quienEsta() error {
 			p.di("Propuestas abiertas que la tocan: %d en total.", x.ProposalsTotal)
 		}
 		for _, c := range x.Recent {
-			p.di("Entró: %s", partes("@"+n10(c.Tx), linea(c.Junto(c.Agent)), linea(c.Motive)))
+			p.di("Entró: %s", partes("@"+n10(c.Tx), linea(c.Junto(c.Agent)), p.motivoCorto(c.Motive)))
 		}
 		p.notasDeRuta(x.Notes, x.MoreNotes)
 		if len(x.Incomplete) > 0 {
@@ -419,7 +422,7 @@ func (p *peticion) lineas() error {
 			if c.FormatOnly {
 				formato = "(solo formato)"
 			}
-			p.di("%s", partes("@"+n10(c.Tx), linea(c.Junto(c.Agent)), linea(c.Motive), formato))
+			p.di("%s", partes("@"+n10(c.Tx), linea(c.Junto(c.Agent)), p.motivoCorto(c.Motive), formato))
 			p.di("  %s:%d-%d", linea(c.Path), c.From, c.To)
 			if m := c.Moved; m != nil {
 				p.di("  movidas tal cual desde %s:%d-%d", linea(m.Path), m.From, m.To)
@@ -441,7 +444,7 @@ func (p *peticion) lineas() error {
 		if n := x.Next; n != nil {
 			p.di("Para seguir: lineas %s %s %s --desde @%s", linea(p.args[0]), linea(n.Path), linea(n.Lines), n10(n.Ref))
 		}
-	}), pistaRuta(p.args[0], p.args[1]))
+	}), p.pistaRuta(p.args[0], p.args[1]))
 }
 
 func (p *peticion) buscarCambios() error {
@@ -478,13 +481,13 @@ func (p *peticion) buscarCambios() error {
 			for _, c := range pr.Changes {
 				notas := ""
 				if c.InNotes {
-					notas = "(coincide en las notas)"
+					notas = p.tr("(coincide en las notas)")
 				}
 				dia := "" // de lo declarado, la fecha del origen
 				if c.Estado == "declared" {
 					dia = fecha(c.CreatedAt)
 				}
-				p.di("  %s", partes("@"+n10(c.Tx), dia, linea(c.Junto(c.Agent)), linea(c.Motive), notas, strings.TrimSpace(c.Marcas())))
+				p.di("  %s", partes("@"+n10(c.Tx), dia, linea(c.Junto(c.Agent)), p.motivoCorto(c.Motive), notas, strings.TrimSpace(c.Marcas())))
 			}
 			if pr.Older > 0 {
 				p.di("  Más antiguos: añade proyecto:%s antes:@%s a la consulta", donde, n10(pr.Older))

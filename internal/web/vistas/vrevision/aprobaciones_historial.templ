@@ -56,7 +56,7 @@ templ approvalsHistoryRow(vm AprobHistoryVM, a AprobHistRow) {
 		<dl class="aprob-datos">
 			if a.Task != "" {
 				<dt>{ textos.ComunTarea.T(ctx) }</dt>
-				<dd>{ a.Task }</dd>
+				<dd>{ textos.TareaGuardada(ctx, a.Task) }</dd>
 			}
 			if len(a.ZoneNames) > 0 {
 				<dt>{ textos.RevisionAgentesAprobZona.T(ctx) }</dt>

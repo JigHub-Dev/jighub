@@ -3,9 +3,11 @@ package proposals
 // Lo de un derivado que ya se unió en su original es un punto común, como lo traído (aldia.go): de ahí parte lo siguiente, se
 // proponga o se traiga. Va ruta por ruta (commonPoint). Al proponer solo cuenta lo que el original conserva: lo que quitó, sea
 // como sea, se vuelve a proponer. Al traer, lo que el original cambió encima llega como cualquier otro cambio suyo, salvo que
-// conste que deshizo lo unido. Lo que se deshizo y se repuso vuelve a contar en los dos sentidos.
+// conste que deshizo lo unido. Lo que se deshizo y se repuso vuelve a contar en los dos sentidos. Si la propuesta se resolvió a mano con otro nombre porque el
+// original había renombrado el archivo, el nombre viejo también cuenta al traer (carried).
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"math"
@@ -25,24 +27,38 @@ type joined struct {
 
 // joinedPaths dice, por ruta y en orden de entrada, lo que de `derived` (por su `trunk`) entró en `origin` hasta su @upto. Se
 // parte de @start del derivado y no se pasa de su @to: una propuesta solo alarga lo unido de una ruta si su rango empieza donde
-// se iba o antes, o si en el hueco la ruta no cambió.
-func (s *Service) joinedPaths(ctx context.Context, origin, derived store.Project, trunk string, start, to, upto uint64) (map[string][]joined, error) {
+// se iba o antes, o si en el hueco la ruta no cambió. `gone` es lo mismo para las rutas que el derivado propuso y ya no iban en la
+// versión que entró.
+func (s *Service) joinedPaths(ctx context.Context, origin, derived store.Project, trunk string, start, to, upto uint64) (out, gone map[string][]joined, err error) {
 	rows, err := s.q.ListJoinedFromSource(rls.WithOrg(ctx, origin.OrgID), store.ListJoinedFromSourceParams{
 		ProjectID: origin.ID, SourceID: derived.ID, SourceTrunk: trunk, Upto: int64(min(upto, math.MaxInt64))})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Antes del corte, el derivado es el original.
 	if tx := derived.OriginTx; trunk == "" && tx != nil {
 		start = max(start, uint64(*tx))
 	}
 	theirs := jigd.WithTrunk(ctx, trunk)
-	out := map[string][]joined{}
+	out, gone = map[string][]joined{}, map[string][]joined{}
+	final := map[uint64][]string{} // lo que sí iba en la versión que entró, por @N de unión
+	for _, r := range rows {
+		if r.Final {
+			final[uint64(max(r.MergedTx, 0))] = append(final[uint64(max(r.MergedTx, 0))], r.Path, r.OldPath)
+		}
+	}
 	for _, r := range rows {
 		from, until := uint64(max(r.FromTx, 0)), uint64(max(r.ToTx, 0))
 		for _, path := range []string{r.Path, r.OldPath} {
 			if path == "" {
 				continue
+			}
+			into := out
+			if !r.Final {
+				if slices.Contains(final[uint64(max(r.MergedTx, 0))], path) {
+					continue
+				}
+				into = gone
 			}
 			at := joined{tx: start}
 			if chain := out[path]; len(chain) > 0 {
@@ -57,20 +73,36 @@ func (s *Service) joinedPaths(ctx context.Context, origin, derived store.Project
 				}
 				a, err := s.fileAt(theirs, 0, derived.JigdProject, at.tx, path)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				b, err := s.fileAt(theirs, len(a.content), derived.JigdProject, from, path)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				if !a.same(b) {
 					continue
 				}
 			}
-			out[path] = append(out[path], joined{tx: until, merged: uint64(max(r.MergedTx, 0)), undone: r.Undone})
+			into[path] = append(into[path], joined{tx: until, merged: uint64(max(r.MergedTx, 0)), undone: r.Undone})
 		}
 	}
-	return out, nil
+	return out, gone, nil
+}
+
+// carried pasa a lo unido el nombre viejo de un archivo que el original renombró y cuyo cambio entró con el nombre nuevo. Solo con
+// el renombrado: una ruta que se sacó de la propuesta no entró, y lo del derivado ahí se conserva.
+func carried(done, gone map[string][]joined, files []jigd.FileDiff) {
+	for _, f := range files {
+		if f.Op != "rename" || f.OldPath == "" {
+			continue
+		}
+		for _, j := range gone[f.OldPath] {
+			if slices.ContainsFunc(done[f.Path], func(n joined) bool { return n.merged == j.merged }) {
+				done[f.OldPath] = append(done[f.OldPath], j)
+			}
+		}
+		slices.SortStableFunc(done[f.OldPath], func(a, b joined) int { return cmp.Compare(a.merged, b.merged) })
+	}
 }
 
 // keeps dice si `now`, lo que tiene el original, conserva lo que va de `was` a `point`. sure es false si por líneas no se sabe:

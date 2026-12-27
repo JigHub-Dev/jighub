@@ -125,7 +125,7 @@ func (s *Service) Rewrite(ctx context.Context, p store.Project, u store.User, nu
 	// Con el cerrojo de versión: «Unir» no lee un título que está cambiando, ni entra a la vez una versión.
 	ver := s.versionLock(cur.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return Proposal{}, diTexto(textos.RevisionUnionPropuestaOcupada)
+		return Proposal{}, ver.ocupada(diTexto(textos.RevisionUnionPropuestaOcupada))
 	}
 	defer ver.Unlock()
 	if cur, err = s.Get(ctx, p, number); err != nil {

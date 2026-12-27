@@ -23,7 +23,9 @@ type correo struct{ to, subject, body, unsubscribe string }
 // buzon es un Mailer que guarda lo que sale. Sin ventana, salvo que la prueba la ponga.
 func buzon(q store.Querier, out *[]correo) *notify.Mailer {
 	return &notify.Mailer{Q: q, Cfg: notify.MailConfig{Addr: "x:25", From: "jighub <j@ejemplo.test>", BaseURL: "https://hub.test", UnsubKey: claveBaja},
-		Subject: func(kind, key string) (string, string) { return "el " + kind + " #" + key, "/" + kind + "s/" + key },
+		Subject: func(_ context.Context, kind, key string) (string, string) {
+			return "el " + kind + " #" + key, "/" + kind + "s/" + key
+		},
 		Transport: func(to, subject, body, unsubscribe, _ string) error {
 			*out = append(*out, correo{to, subject, body, unsubscribe})
 			return nil

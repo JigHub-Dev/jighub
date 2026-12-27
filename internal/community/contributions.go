@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"jighub/internal/db"
 )
 
 // Activity es lo que una cuenta aportó en un día (en UTC): los cambios que siguen en el tronco, las propuestas unidas, los issues
@@ -22,7 +24,7 @@ func (s *Service) Contributions(ctx context.Context, handles []string, users, pr
 	if len(projects) == 0 || len(handles) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `
 		WITH mine AS (`+landsOf+` AND t.landed_at >= $3)
 		SELECT to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), kind, count(*) FROM (
 			SELECT landed_at AS at, CASE WHEN rv THEN 'x' ELSE 'l' END AS kind FROM mine
@@ -66,6 +68,6 @@ func (s *Service) MergedProposals(ctx context.Context, users, projects []uuid.UU
 	if len(users) == 0 || len(projects) == 0 {
 		return n, nil
 	}
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM proposals WHERE state = 'merged' AND author_id = ANY($1) AND project_id = ANY($2)`, users, projects).Scan(&n)
+	err := db.Joined{Pool: s.pool}.QueryRow(ctx, `SELECT count(*) FROM proposals WHERE state = 'merged' AND author_id = ANY($1) AND project_id = ANY($2)`, users, projects).Scan(&n)
 	return n, err
 }

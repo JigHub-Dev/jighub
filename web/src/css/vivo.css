@@ -13,6 +13,7 @@
 .aviso-zonas .i { flex: none; margin-top: 2px }
 .aviso-zonas ul { list-style: none; margin: var(--e2) 0 0; padding: 0; display: grid; gap: var(--e1) }
 .aviso-zonas .mut { color: inherit; opacity: .85 }
+.aviso-zonas > div { min-width: 0; overflow-wrap: anywhere }
 
 .tarjetas { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)) }
 .filas { list-style: none; margin: 0; padding: 0; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
@@ -142,10 +143,13 @@
 .ajustes-avisos fieldset { display: grid; gap: var(--e3); padding: var(--e4) var(--e5); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
 .ajustes-avisos legend { padding: 0 var(--e2); font-weight: 600 }
 .campo-fila { display: flex; align-items: center; justify-content: space-between; gap: var(--e4); font-size: var(--t-cuerpo) }
+.parte-periodo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e3) var(--e5) }
+.parte-periodo .campo-fila { justify-content: flex-start; gap: var(--e2) }
 .campo-fila select { height: 32px; padding: 0 var(--e3); border: 1px solid var(--borde-control); border-radius: var(--r-control); background: var(--sup-panel); color: var(--texto); font: inherit; font-size: var(--t-pequeno) }
 .marca-fila { display: flex; align-items: center; gap: var(--e3); font-size: var(--t-cuerpo) }
 .rechazo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) }
 .rechazo input { width: 15rem; height: 32px }
+.rechazo .prop-alerta, .limite-form .prop-alerta { flex-basis: 100% }
 
 /* Aprobar y rechazar con el pulgar. En el teléfono cada acción ocupa su línea: no se toca una por otra. */
 @media (max-width: 700px), (pointer: coarse) {
@@ -168,7 +172,7 @@
 /* Si la lista ya dice cuántos faltan por probar, la línea del verde no lo repite. */
 .pagina-tronco:has(.via-banda-pendiente) > .franja .fr-sinprobar { display: none }
 /* La cabecera del tronco ya lo dice. */
-.pagina-tronco > .franja .fr-nota { display: none }
+.pagina-tronco > .franja .fr-nota:not(.fr-sinverde) { display: none }
 
 .tropiezos { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e3) }
 .tropiezos li + li { border-top: 1px solid var(--borde); padding-top: var(--e3) }

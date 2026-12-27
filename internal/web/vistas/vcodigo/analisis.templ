@@ -19,7 +19,10 @@ templ AnalysisPageView(vm AnalysisVM) {
 					<h1>{ textos.CodigoAnalisisAnalisis.T(ctx) }</h1>
 					<p>{ textos.CodigoAnalisisIntro.T(ctx) } <a href="/ayuda/analisis">{ textos.CodigoAnalisisComoEnviarlos.T(ctx) }</a></p>
 				</div>
-				<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/analisis/avisos") } hx-boost="false">
+				if vm.FollowingUnread {
+					<p class="mut" role="status">{ textos.ErrAAnalisisSiAvisamos.T(ctx) }</p>
+				}
+				<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/analisis/avisos") } hx-boost="false" hidden?={ vm.FollowingUnread }>
 					if vm.Following {
 						<input type="hidden" name="avisar" value="0"/>
 						@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CodigoAnalisisDejarDeAvisarme.T(ctx), Type: "submit", Small: true})
@@ -32,7 +35,10 @@ templ AnalysisPageView(vm AnalysisVM) {
 			if vm.File != "" {
 				<p class="mut">{ textos.CodigoAnalisisSolo.T(ctx) } <span class="mono">{ vm.File }</span>. <a href={ templ.SafeURL(vm.Proj.Base() + "/analisis") }>{ textos.CodigoAnalisisVerTodo.T(ctx) }</a></p>
 			}
-			if len(vm.Reports) == 0 && vm.Tests == nil {
+			if vm.TestsUnread {
+				@ui.Flash("aviso", textos.ErrAAnalisisPruebas.T(ctx))
+			}
+			if len(vm.Reports) == 0 && vm.Tests == nil && !vm.TestsUnread {
 				@ui.EmptyState(textos.CodigoAnalisisSinInformes.T(ctx), textos.CodigoAnalisisSinInformesTexto.T(ctx), nil)
 			} else if len(vm.Reports) > 0 {
 				@analysisReportsTable(vm, vm.Proj.Base(), vm.Reports)
@@ -330,6 +336,7 @@ templ analysisFindingsTable(vm AnalysisVM, list []analysis.Finding) {
 									<details class="editor">
 										<summary class="btn btn-fantasma btn-pequeno" aria-label={ textos.CodigoAnalisisDescartarEn.T(ctx, analysisWhere(ctx, f)) }><span>{ textos.CodigoAnalisisDescartar.T(ctx) }</span></summary>
 										<form class="form-com" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/analisis/" + f.ID.String() + "/descartar") }>
+											<button type="submit" disabled hidden></button>
 											@analysisCauseSelect("categoria-" + f.ID.String())
 											@ui.TextInput(ui.FieldProps{ID: "motivo-" + f.ID.String(), Name: "motivo", Label: textos.ComunMotivo.T(ctx), Required: true})
 											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoAnalisisDescartarRes.T(ctx), Type: "submit", Small: true})
@@ -362,6 +369,7 @@ templ analysisBatchForm(vm AnalysisVM) {
 		<details class="editor">
 			<summary class="btn btn-fantasma btn-pequeno"><span>{ textos.CodigoAnalisisDescartarMarcas.T(ctx) }</span></summary>
 			<form id="analisis-lote" class="form-com" method="post" action={ templ.SafeURL(vm.Proj.Base() + "/analisis/descartar") } hx-boost="false">
+				<button type="submit" disabled hidden></button>
 				@analysisCauseSelect("categoria-lote")
 				@ui.TextInput(ui.FieldProps{ID: "motivo-lote", Name: "motivo", Label: textos.CodigoAnalisisMotivoTodos.T(ctx), Required: true})
 				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoAnalisisDescartarMarcad.T(ctx), Type: "submit", Small: true})
@@ -376,6 +384,9 @@ templ fileAnalysisNote(vm vbase.FileVM) {
 		<div class="aviso-autoria" role="note">
 			@ui.Icon("shield-check")
 			<div>
+				if a.Unread {
+					<p>{ textos.ErrAAnalisisSinLeer.T(ctx) }</p>
+				}
 				if a.Total > 0 {
 					<details open?={ a.Total <= 5 }>
 						<summary>{ textos.CodigoAnalisisEnEsteArchivo.T(ctx, a.Total) }</summary>
@@ -409,6 +420,12 @@ templ fileAnalysisNote(vm vbase.FileVM) {
 templ AnalysisPanel(vm vbase.ChangeVM) {
 	if a := vm.Analysis; a != nil {
 		@ui.Panel(ui.PanelProps{Title: textos.CodigoAnalisisAnalisis.T(ctx)}) {
+			if a.Unread {
+				@ui.Flash("aviso", textos.ErrAAnalisisSinLeer.T(ctx))
+			}
+			if a.ChangedUnread {
+				<p>{ textos.ErrAAnalisisCambiadas.T(ctx) }</p>
+			}
 			<ul>
 				for _, x := range a.Reports {
 					<li>

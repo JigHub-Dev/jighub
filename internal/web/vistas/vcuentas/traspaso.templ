@@ -39,7 +39,7 @@ templ TransferPage(vm TransferVM) {
 				} else {
 					<ul>
 						for _, k := range vm.Preview.Kept {
-							<li><a href={ templ.SafeURL("/" + k.Handle) }>{ k.Handle }</a>: { roleName(ctx, authz.Role(k.Role)) }</li>
+							<li><a href={ templ.SafeURL("/u/" + k.Handle) }>{ k.Handle }</a>: { roleName(ctx, authz.Role(k.Role)) }</li>
 						}
 					</ul>
 				}

@@ -23,7 +23,7 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels[audit.AgentQueueRulesSet] = "Cambió qué puede tomar un agente de las colas" // idioma: no (etiqueta de auditoría, en vbase)
+	vbase.AuditText(audit.AgentQueueRulesSet, textos.CuentasRegistroAudAgentQueueRulesSet)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("GET "+base+"/cola", s.acct(s.agentQueueRulesView))

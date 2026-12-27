@@ -31,9 +31,9 @@ func init() {
 		p.HandleFunc("POST /{org}/{proj}/pedir-acceso/{id}/aceptar", s.project(s.accessRequestApprove))
 		p.HandleFunc("POST /{org}/{proj}/pedir-acceso/{id}/rechazar", s.project(s.accessRequestReject))
 	})
-	vbase.AuditLabels[audit.ProjectAccessRequested] = textos.CuentasEmpresaAuditPidioAcceso.En(idioma.ES)
-	vbase.AuditLabels[audit.ProjectAccessWithdrawn] = textos.CuentasEmpresaAuditRetiroPide.En(idioma.ES)
-	vbase.AuditLabels[audit.ProjectAccessRejected] = textos.CuentasEmpresaAuditRechazoPide.En(idioma.ES)
+	vbase.AuditText(audit.ProjectAccessRequested, textos.CuentasEmpresaAuditPidioAcceso)
+	vbase.AuditText(audit.ProjectAccessWithdrawn, textos.CuentasEmpresaAuditRetiroPide)
+	vbase.AuditText(audit.ProjectAccessRejected, textos.CuentasEmpresaAuditRechazoPide)
 }
 
 func (s *Server) accessRequestsShow(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {

@@ -87,9 +87,9 @@ func (s *session) setWikiSuggestions(ctx context.Context, in wikiSuggestionsSwit
 		return "", err
 	}
 	if in.Enabled {
-		return "La wiki admite sugerencias de quien la lee y no la edita.", nil
+		return s.dice("La wiki admite sugerencias de quien la lee y no la edita."), nil
 	}
-	return "La wiki ya no admite sugerencias.", nil
+	return s.dice("La wiki ya no admite sugerencias."), nil
 }
 
 func wikiSuggestionsPath(project string) (string, error) {
@@ -217,7 +217,7 @@ func (s *session) wikiResolve(ctx context.Context, in wikiResolveInput) (string,
 		if err := s.call(ctx, http.MethodPost, path+"/accept", map[string]any{"base_rev": in.BaseRev, "overwrite": in.Overwrite}, &out); err != nil {
 			return "", err
 		}
-		return "Aceptada: ya es la versión de la página. " + out.URL, nil
+		return s.dice("Aceptada: ya es la versión de la página. ") + out.URL, nil
 	}
 	if strings.TrimSpace(in.Reason) == "" {
 		return "", errors.New("para rechazar di en reason el motivo (o accept=true para aceptarla)")
@@ -225,5 +225,5 @@ func (s *session) wikiResolve(ctx context.Context, in wikiResolveInput) (string,
 	if err := s.call(ctx, http.MethodPost, path+"/reject", map[string]any{"reason": in.Reason}, nil); err != nil {
 		return "", err
 	}
-	return "Rechazada.", nil
+	return s.dice("Rechazada."), nil
 }

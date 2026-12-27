@@ -280,7 +280,7 @@ func (s *Server) orgActivityAtom(w http.ResponseWriter, r *http.Request) {
 	var motives []motiveIn
 	for i := range feed {
 		if feed[i].Kind == community.ItemWork {
-			motives = append(motives, motiveIn{feed[i].ProjectID, &feed[i].Motive})
+			motives = append(motives, motiveIn{ProjectV: feed[i].ProjectID, text: &feed[i].Motive})
 		}
 	}
 	s.titleMotivesIn(ctx, motives)

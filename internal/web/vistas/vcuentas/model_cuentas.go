@@ -48,6 +48,7 @@ type SecurityVM struct {
 	CanRemove  bool                 // hay más de una forma de entrar
 	Activity   []vbase.AuditRow     // lo último que pasó en tu cuenta
 	LogHidden  bool                 // esta sesión no puede ver el registro (nació de un SSO)
+	LogUnread  bool                 // no se pudo leer: no es que no haya pasado nada
 	Owned      auth.Owned           // lo que «Asegurar la cuenta» revocaría
 }
 

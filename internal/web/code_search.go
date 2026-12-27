@@ -56,7 +56,7 @@ func parseQuery(raw string) vcodigo.Query {
 			case "agente", "agent":
 				q.Agent = strings.Trim(val, `"`)
 				continue
-			case "etiqueta", "tag":
+			case "etiqueta", "label", "tag":
 				q.Tag = strings.Trim(val, `"`)
 				continue
 			case "tarea", "task":
@@ -269,7 +269,7 @@ func (s *Server) search(ctx context.Context, ref vbase.ProjectRef, st vbase.Stat
 		}
 	}
 	s.markDeclaredHits(ctx, p, res.Changes)
-	s.titleMotives(ctx, p.ID, motiveFields(res.Changes, func(h *vcodigo.ChangeHit) *string { return &h.Motive })...)
+	res.ChangeDe = titleListed(ctx, s, p.ID, res.Changes, func(h *vcodigo.ChangeHit) uint64 { return h.Tx }, func(h *vcodigo.ChangeHit) *string { return &h.Motive })
 	autoria.Firmar(ctx, s.q, p.ID, res.Changes, func(h *vcodigo.ChangeHit) uint64 { return h.Tx },
 		func(h *vcodigo.ChangeHit, f autoria.Firma) {
 			h.Agent, h.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con)

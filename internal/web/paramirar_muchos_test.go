@@ -17,7 +17,7 @@ func TestCadaTipoDeAvisoTieneNombre(t *testing.T) {
 		if mailKindLabels[k] == "" {
 			t.Errorf("%s: sin frase en los ajustes", k)
 		}
-		if label, _ := vrevision.KindLabel(string(k)); label == string(k) {
+		if label, _ := vrevision.KindLabel(context.Background(), string(k)); label == string(k) {
 			t.Errorf("%s: sin nombre en «Avisos»", k)
 		}
 	}
@@ -25,7 +25,7 @@ func TestCadaTipoDeAvisoTieneNombre(t *testing.T) {
 
 // El aviso de los topes es también el de la parada que hace una persona y el de una pausa: su rótulo no puede decir que fue un tope.
 func TestLaParadaDeUnaPersonaNoSeRotulaComoTope(t *testing.T) {
-	if label, _ := vrevision.KindLabel(string(notify.KindAgentLimit)); strings.Contains(label, "tope") {
+	if label, _ := vrevision.KindLabel(context.Background(), string(notify.KindAgentLimit)); strings.Contains(label, "tope") {
 		t.Errorf("rótulo: %q", label)
 	}
 	if got := mailKindLabels[notify.KindAgentLimit]; !strings.Contains(got, "persona") {

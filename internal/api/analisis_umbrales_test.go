@@ -9,6 +9,7 @@ import (
 	"jighub/internal/api"
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 )
@@ -92,6 +93,18 @@ func TestAnalisisUmbralesDePropuesta(t *testing.T) {
 	results, err := (&analysis.Service{Q: f.q}).CheckProposal(ctx, f.pub.ID, pr.ID, pr.Rev)
 	if err != nil || analysis.Failing(results) != 2 || analysis.Holds(results) != "" {
 		t.Fatalf("los dos fallan y ninguno bloquea: %+v %v", results, err)
+	}
+
+	// La propuesta enseña cada umbral en el idioma de quien mira.
+	all, err := svc.ToMerge(ctx, f.pub, pr, proposals.Asker{User: f.ana, Member: true, CanLand: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := needs(true)
+	for _, n := range all.In(idioma.Con(ctx, "en")).Items {
+		if old, ok := es[n.Key]; ok && (n.Title == old.Title || n.Detail == old.Detail) {
+			t.Errorf("sin traducir: %q %q", n.Title, n.Detail)
+		}
 	}
 
 	// Una persona enciende el bloqueo.

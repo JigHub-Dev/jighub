@@ -91,7 +91,11 @@ func (s *Server) jigLinkPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 		vm.Seen = *p.JigdDoubtMs
 	case vm.CanRelink: // lo que haya hoy en jig solo lo mira quien puede enlazarlo
 		vm.JigName = *p.JigdUnlinkedName
-		vm.Seen, vm.Same, _ = s.accounts.JigNow(r.Context(), p, vm.JigName)
+		var err error
+		if vm.Seen, vm.Same, err = s.accounts.JigNow(r.Context(), p, vm.JigName); err != nil {
+			slog.ErrorContext(r.Context(), "identidad en jig: no se pudo mirar el proyecto", "proyecto", p.Slug, "error", err)
+			vm.Unread = true
+		}
 	default:
 		vm.JigName = *p.JigdUnlinkedName
 	}

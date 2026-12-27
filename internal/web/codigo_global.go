@@ -174,7 +174,7 @@ func globalCodeResult(ctx context.Context, vm vcodigo.GlobalCodeVM, res codesear
 			row := vcodigo.TextFileVM{Path: fr.Path, Dir: dir, Name: name, Href: l.PermaFile(fr.Path), Perma: l.PermaFile(fr.Path),
 				Matches: fr.Found.Matches, Capped: fr.Found.Capped, Trimmed: fr.Found.Trimmed, Blocks: fr.Found.Blocks}
 			if c, ok := h.Last[fr.LastTx]; ok {
-				row.Last = &vbase.LastChange{Tx: c.Tx, Agent: c.Agent, Motive: mensaje.EnIdioma(ctx, mensaje.Titulo(c.Motive)), At: c.At}
+				row.Last = &vbase.LastChange{Tx: c.Tx, Agent: c.Agent, Motive: mensaje.EnIdioma(ctx, textos.MotivoGuardado(ctx, mensaje.Titulo(c.Motive))), At: c.At}
 				row.LastHref = vbase.TxHref(l.Base, c.Tx)
 			}
 			files = append(files, row)

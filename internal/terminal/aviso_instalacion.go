@@ -49,9 +49,9 @@ func (p *peticion) instalacionAviso() error {
 			return
 		}
 		p.di("%s", linea(v.Text))
-		estado := "A la vista"
+		estado := p.tr("A la vista")
 		if !v.Active {
-			estado = "No está a la vista"
+			estado = p.tr("No está a la vista")
 		}
 		p.di("%s: de %s a %s UTC.", estado, v.Starts.UTC().Format("2006-01-02 15:04"), v.Ends.UTC().Format("2006-01-02 15:04"))
 	}

@@ -351,6 +351,12 @@ func (s *Service) versions(ctx context.Context, pkg uuid.UUID, manifests bool) (
 	return out, rows.Err()
 }
 
+// VersionsToShow es Versions con lo que hace falta para decir cómo instalar: en contenedores, el resumen del manifiesto
+// dice si es una imagen o un chart. Es pequeño; el de npm no, y no se carga.
+func (s *Service) VersionsToShow(ctx context.Context, pkg Package) ([]Version, error) {
+	return s.versions(ctx, pkg.ID, pkg.Format == OCI)
+}
+
 // Find busca una versión en la lista.
 func Find(vs []Version, version string) (Version, bool) {
 	for _, v := range vs {
@@ -410,7 +416,7 @@ func (s *Service) Publish(ctx context.Context, in Publication) (Package, Version
 	case in.File == nil || in.File.Size == 0:
 		return zero, Version{}, invalid("El archivo está vacío.") // idioma: no (lo recibe el cliente de paquetes o la API)
 	case in.File.Size > spec.maxFile:
-		return zero, Version{}, tooBig("El archivo pasa el tope de %s. %s", human(spec.maxFile), shrink) // idioma: no (lo recibe el cliente de paquetes o la API)
+		return zero, Version{}, tooBig("El archivo pasa el tope de %s. %s", human(spec.maxFile), shrinkFor(in.Format)) // idioma: no (lo recibe el cliente de paquetes o la API)
 	case len(in.Manifest) > MaxManifest:
 		return zero, Version{}, tooBig("Los metadatos pasan de %s: acórtalos.", human(MaxManifest)) // idioma: no (lo recibe el cliente de paquetes o la API)
 	case len(in.Tags) > MaxTags:

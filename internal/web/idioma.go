@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/idioma"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
@@ -31,7 +32,7 @@ func idiomaDePeticion(ctx context.Context, h http.Header, r *http.Request) conte
 func (s *Server) elegirIdioma(w http.ResponseWriter, r *http.Request) {
 	l, ok := idioma.Leer(r.PostFormValue("idioma"))
 	if !ok {
-		s.fail(w, r, http.StatusBadRequest, "Unknown language", "Choose English or Español.")
+		s.fail(w, r, http.StatusBadRequest, textos.ErrorWebIdioma.T(r.Context()), textos.ErrorWebIdiomaDetalle.T(r.Context()))
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: idioma.Cookie, Value: string(l), Path: "/", MaxAge: 365 * 24 * 3600, HttpOnly: true, Secure: s.cfg.Secure(), SameSite: http.SameSiteLaxMode})

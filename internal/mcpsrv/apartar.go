@@ -5,11 +5,14 @@ package mcpsrv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"jighub/internal/community"
 )
 
 type claimTaskInput struct {
@@ -78,14 +81,18 @@ func (s *session) claimTask(ctx context.Context, in claimTaskInput) (string, err
 		if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 			return "", err
 		}
-		return "Soltada: ya la puede tomar otra persona.", nil
+		return s.dice("Soltada: ya la puede tomar otra persona."), nil
 	}
 	var c claimView
 	if err := s.call(ctx, http.MethodPut, path, nil, &c); err != nil {
+		var no *apiError
+		if errors.As(err, &no) && no.Code == community.CodeClaimsOff {
+			return "", fmt.Errorf("%s No hace falta apartar para trabajar en un issue: take_issue toma de la cola y, si te pidieron este, trabaja en él y di en un comment que lo llevas", no.Message)
+		}
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
-	t.line("Apartada. Cuenta en un comentario cómo vas para que no caduque; si no puedes, suéltala (claim_task con release=true).")
+	t.line("%s", s.dice("Apartada. Cuenta en un comentario cómo vas para que no caduque; si no puedes, suéltala (claim_task con release=true)."))
 	t.open()
 	claimLine(t, c)
 	t.close()
@@ -164,5 +171,5 @@ func (s *session) setTaskClaims(ctx context.Context, in taskClaimsSettingsInput)
 	if v.Enabled {
 		state = "encendido"
 	}
-	return "Apartar tareas: " + state + ", caducan a los " + strconv.Itoa(v.Days) + " días sin avance, " + strconv.Itoa(v.Max) + " a la vez por persona.", nil
+	return s.dice("Apartar tareas: ") + state + s.dice(", caducan a los ") + strconv.Itoa(v.Days) + s.dice(" días sin avance, ") + strconv.Itoa(v.Max) + s.dice(" a la vez por persona."), nil
 }

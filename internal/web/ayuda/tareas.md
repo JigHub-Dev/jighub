@@ -135,7 +135,7 @@ Son pistas, no un veredicto: el motivo exacto está en el registro (`jh tarea re
 
 La página enseña el final del registro con los colores de terminal (una barra de progreso deja solo su último estado; si cabe entero, cada línea lleva su número, que es un enlace a ella) y **Descargar el registro** lo trae entero, tal como llegó. Si la ejecución dejó varios archivos, **Descargar todos en un zip** los trae juntos. `jh` y la herramienta `task_runs` lo enseñan sin colores; `jh tarea registro --a` guarda lo que llegó.
 
-En el registro los secretos se cambian por `***` (también si el secreto cambia a mitad) y un archivo que contenga uno tal cual no se guarda. **Es una red, no una barrera:** quien puede entrar código que la tarea ejecuta puede sacar el secreto. Por eso se [aprueba también el código](#aprobar-el-código). Usa además un usuario o una máquina aparte para las tareas con secretos.
+En el registro los secretos se cambian por `***` (también si el secreto cambia a mitad) y un archivo que contenga uno tal cual no se guarda. **Es una red, no una barrera:** quien puede entrar código que la tarea ejecuta puede sacar el secreto. Por eso se [aprueba también el código](#aprobar-el-codigo). Usa además un usuario o una máquina aparte para las tareas con secretos.
 
 ## Aprobar el código
 

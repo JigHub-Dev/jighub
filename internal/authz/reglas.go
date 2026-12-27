@@ -104,6 +104,7 @@ func (a *Authorizer) withinDays(ctx context.Context, t *TokenScope, rows []store
 	for _, p := range rows {
 		byOrg[p.OrgID] = append(byOrg[p.OrgID], p.ID)
 	}
+	a.juntarDias(ctx, t, byOrg)
 	gone := map[uuid.UUID]bool{}
 	for org, ids := range byOrg {
 		whole, out, err := a.outOfDays(ctx, t, org, ids)

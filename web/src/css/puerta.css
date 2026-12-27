@@ -1,6 +1,7 @@
 /* La puerta: crear cuenta, invitación y recuperar el acceso. */
 .puerta-nueva { display: grid; gap: var(--e2); justify-self: stretch; border-top: 1px solid var(--borde); padding-top: var(--e4) }
 .puerta-nueva .btn { width: 100%; justify-content: center }
+.puerta-nueva a:not(.btn) { white-space: nowrap } /* «Tengo una invitación» no se parte */
 .puerta-invitacion { justify-self: stretch }
 .puerta-invitacion summary { cursor: pointer; color: var(--accion-texto) }
 .puerta-invitacion .form { margin-top: var(--e3) }

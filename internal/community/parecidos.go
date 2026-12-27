@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/db"
 	"jighub/internal/rls"
 )
 
@@ -29,7 +30,7 @@ const similarPool = 100
 // Similar ordena por temas en común, luego mismo lenguaje principal, luego personas distintas con trabajo en verde esta
 // semana y, solo para desempatar, estrellas.
 func (s *Service) Similar(ctx context.Context, projectID uuid.UUID) ([]SimilarProject, error) {
-	rows, err := s.pool.Query(rls.Maintenance(ctx, "proyectos parecidos: solo públicos"), // idioma: no
+	rows, err := db.Joined{Pool: s.pool}.Query(rls.Maintenance(ctx, "proyectos parecidos: solo públicos"), // idioma: no
 		`
 		SELECT o.slug, p.slug, p.name, p.description,
 		       (SELECT count(*) FROM unnest(p.topics) t WHERE t = ANY(me.topics))::int,

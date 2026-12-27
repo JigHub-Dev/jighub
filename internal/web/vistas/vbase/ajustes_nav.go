@@ -139,8 +139,13 @@ type ajEntrada struct {
 	soloDueno     bool   // la página no se lo enseña a quien no puede tocar el acceso
 }
 
-// AjHallazgo es un resultado del buscador.
-type AjHallazgo struct{ Titulo, Donde, Href string }
+// AjHallazgo es un resultado del buscador. Sin texto salen todos los que quien mira puede abrir: de ahí los toma ⌘K.
+type AjHallazgo struct {
+	Titulo, Donde, Href string
+	Pagina              string // la clave de la página donde está
+	Mas                 string // sinónimos del ajuste
+	Suelto              bool   // un ajuste dentro de la página, no la página entera
+}
 
 var sinTildes = strings.NewReplacer("á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u", "ü", "u", "ñ", "n")
 
@@ -162,7 +167,7 @@ func buscarAjustes(ctx context.Context, q string, secciones []AjSeccion, entrada
 		for _, p := range s.todas() {
 			donde := s.Nombre + " · " + p.Label
 			if casa(p.Label, s.Nombre) {
-				out = append(out, AjHallazgo{Titulo: p.Label, Donde: s.Nombre, Href: p.Href})
+				out = append(out, AjHallazgo{Titulo: p.Label, Donde: s.Nombre, Href: p.Href, Pagina: p.Key})
 			}
 			for _, e := range entradas {
 				if e.pagina != p.Key || (e.soloDueno && !dueno) || !casa(e.titulo.En(idioma.EN), e.titulo.En(idioma.ES), e.mas) {
@@ -172,7 +177,7 @@ func buscarAjustes(ctx context.Context, q string, secciones []AjSeccion, entrada
 				if e.ancla != "" {
 					href += "#" + e.ancla
 				}
-				out = append(out, AjHallazgo{Titulo: e.titulo.T(ctx), Donde: donde, Href: href})
+				out = append(out, AjHallazgo{Titulo: e.titulo.T(ctx), Donde: donde, Href: href, Pagina: p.Key, Mas: e.mas, Suelto: true})
 			}
 		}
 	}

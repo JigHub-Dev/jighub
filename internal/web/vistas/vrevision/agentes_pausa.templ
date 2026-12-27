@@ -30,6 +30,7 @@ templ AgentPauseSection(vm vbase.AgentVM) {
 			<p class="mut">{ textos.RevisionAgentesPausaExplica.T(ctx) }</p>
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/pausa") }>
 				<input type="hidden" name="estado" value="pausar"/>
+				<button type="submit" disabled hidden></button>
 				@ui.TextInput(ui.FieldProps{ID: "pausa-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Optional: true})
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesPausaPoner.T(ctx), Type: "submit"})

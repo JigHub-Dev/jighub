@@ -346,15 +346,24 @@ func (s *Service) release(ctx context.Context, cp conv.Project, number int) erro
 	return nil
 }
 
-// notify avisa a los asignados; si el issue no tiene, a quien responde por la regla. Notify no avisa a quien ya no lo lee.
+// notify avisa a los asignados; si el issue no tiene, a quien responde por la regla. Notify no avisa a quien ya no lo lee, y
+// quien silenció el issue tampoco recibe este recordatorio.
 func (s *Service) notify(ctx context.Context, r Rule, cp conv.Project, number int) error {
 	i, err := s.issues.Load(ctx, cp, number)
 	if err != nil {
 		return err
 	}
 	sub := issues.Subject(cp, number)
+	send := func(user *uuid.UUID, agent string) error {
+		if user != nil {
+			if muted, err := s.conv.Muted(ctx, sub, *user); err != nil || muted {
+				return err
+			}
+		}
+		return s.conv.Notify(ctx, sub, user, agent, "stale", bot, i.Title)
+	}
 	if len(i.Assignees) == 0 {
-		return s.conv.Notify(ctx, sub, r.CreatedBy, "", "stale", bot, i.Title)
+		return send(r.CreatedBy, "")
 	}
 	for _, a := range i.Assignees {
 		agent := ""
@@ -364,7 +373,7 @@ func (s *Service) notify(ctx context.Context, r Rule, cp conv.Project, number in
 			}
 			agent = a.Name
 		}
-		if err := s.conv.Notify(ctx, sub, a.UserID, agent, "stale", bot, i.Title); err != nil {
+		if err := send(a.UserID, agent); err != nil {
 			return err
 		}
 	}

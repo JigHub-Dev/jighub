@@ -58,6 +58,7 @@ templ OrgFreezePageView(vm OrgFreezeVM) {
 					@ui.Flash("peligro", vm.Error)
 				}
 				<form class="form form-ancho" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/congelacion") }>
+					<button type="submit" disabled hidden></button>
 					@ui.Field(ui.FieldProps{ID: "ocg-tronco", Label: textos.EntregaAQueSeCongela.T(ctx)}) {
 						<select class="entrada" id="ocg-tronco" name="tronco">
 							<option value="">{ textos.EntregaACadaProyecto.T(ctx) }</option>

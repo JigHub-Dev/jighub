@@ -299,6 +299,8 @@ templ statsPruebas(vm vbase.StatsVM) {
 				@ui.PillIcon("aviso", "triangle-alert", textos.OrgCVerdeConInestables.T(ctx))
 				<span class="mut">{ textos.OrgCCadaBarra.T(ctx) }</span>
 			</p>
+		} else if vm.SinCorridas {
+			@ui.Flash("aviso", textos.ErrACorridasSinLeer.T(ctx))
 		} else {
 			<p class="panel-nota mut">{ textos.OrgCSinCorridasRango.T(ctx) }</p>
 		}
@@ -456,7 +458,7 @@ templ statsDesglose(vm vbase.StatsVM, titulo, columna string, t estadisticas.Tab
 					<tbody>
 						for _, f := range t.Filas {
 							<tr>
-								<th scope="row"><span class="mono">{ f.Nombre }</span></th>
+								<th scope="row"><span class="mono">{ estadisticas.NombreIn(ctx, f.Nombre) }</span></th>
 								<td class="num">{ vbase.Burbuja(f.Entraron) }</td>
 								if vm.Cifras.HayCorridas {
 									<td class="num">{ vbase.Burbuja(f.EnVerde) }</td>

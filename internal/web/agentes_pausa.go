@@ -13,8 +13,8 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels[audit.AgentPaused] = "Puso en pausa a un agente"    // idioma: no (etiqueta de auditoría, en vbase)
-	vbase.AuditLabels[audit.AgentUnpaused] = "Quitó la pausa a un agente" // idioma: no (etiqueta de auditoría, en vbase)
+	vbase.AuditText(audit.AgentPaused, textos.CuentasRegistroAudAgentPaused)
+	vbase.AuditText(audit.AgentUnpaused, textos.CuentasRegistroAudAgentUnpaused)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("POST "+base+"/pausa", s.acct(s.agentPause))

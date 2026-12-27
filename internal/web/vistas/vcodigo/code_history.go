@@ -13,20 +13,23 @@ import (
 
 // HistRow es una fila de la historia de un archivo o carpeta.
 type HistRow struct {
-	Tx       uint64
-	Op       string
-	Agent    string
-	Motive   string
-	Task     string
-	At       time.Time
-	State    vbase.TxState
-	Files    int    // en una carpeta: cuántos archivos suyos tocó
-	Size     int64  // en un archivo: tamaño tras el cambio
-	Prev     uint64 // @N anterior que tocó la ruta (0 si es el primero); sirve para comparar
-	RevertOf uint64
-	Git      string // confirmación Git del espejo (abreviada), vacía si todavía no la exportó
-	Human    string // la persona detrás del cambio, como la declaró jig
-	Aparte   string // como en vbase.TrunkRow
+	Tx        uint64
+	Op        string
+	Agent     string
+	Motive    string
+	Task      string
+	At        time.Time
+	State     vbase.TxState
+	Files     int    // en una carpeta: cuántos archivos suyos tocó
+	Size      int64  // en un archivo: tamaño tras el cambio
+	Prev      uint64 // @N anterior que tocó la ruta (0 si es el primero); sirve para comparar
+	RevertOf  uint64
+	Git       string // confirmación Git del espejo (abreviada), vacía si todavía no la exportó
+	Human     string // la persona detrás del cambio, como la declaró jig
+	Aparte    string // como en vbase.TrunkRow
+	GitAuthor string // como en vbase.TrunkRow
+	// RenamedFrom: cómo se llamaba el archivo antes de este cambio, si lo renombró.
+	RenamedFrom string
 }
 
 // CodeHistoryVM es el dato de la historia de una ruta.
@@ -36,6 +39,7 @@ type CodeHistoryVM struct {
 	Path    string
 	IsDir   bool
 	Rows    []HistRow
+	De      map[uint64]vbase.DeLaPropuesta // por @N: de qué propuesta viene, como en vbase.TrunkRow
 	NextTo  uint64
 	Total   int // filas leídas (para el encabezado)
 	Pending bool

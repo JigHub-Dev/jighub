@@ -31,7 +31,7 @@ func (p *peticion) moderarRetiradas() error {
 			p.di("No hay nada tuyo oculto ni retirado.")
 			return
 		}
-		estados := map[string]string{"hidden": "oculto", "appealed": "apelación pendiente", "upheld": "se mantiene", "restored": "restaurado"}
+		estados := map[string]string{"hidden": "oculto", "appealed": p.tr("apelación pendiente"), "upheld": "se mantiene", "restored": "restaurado"}
 		for _, x := range list {
 			p.di("%s %s  %s %s  %s, %s", linea(x.Kind), linea(x.Target), linea(x.Project), linea(x.Subject), estados[x.State], x.CreatedAt.UTC().Format("2006-01-02"))
 			if x.Reason != "" {
@@ -50,7 +50,7 @@ func (p *peticion) moderarReportes() error {
 		if len(list) == 0 {
 			p.di("No has reportado nada.")
 		}
-		estados := map[string]string{"open": "sin revisar", "actioned": "se actuó", "dismissed": "no se actuó"}
+		estados := map[string]string{"open": "sin revisar", "actioned": p.tr("se actuó"), "dismissed": p.tr("no se actuó")}
 		for _, x := range list {
 			p.di("%s %s  %s: %s, %s", linea(x.Kind), linea(x.URL), linea(x.Reason), estados[x.State], x.CreatedAt.UTC().Format("2006-01-02"))
 		}

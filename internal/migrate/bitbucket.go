@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,7 +16,7 @@ import (
 	"jighub/internal/issueimport"
 )
 
-// El origen Bitbucket Cloud: la API 2.0 con el cliente de internal/issueimport. Trae el código y los pull requests cerrados.
+// El origen Bitbucket Cloud: la API 2.0 con el cliente de internal/issueimport. Trae el código y los pull requests.
 // Bitbucket no tiene etiquetas, hitos ni versiones, y su issue tracker y sus wikis se retiraron el 20 de agosto de 2026
 // (PieceOffered): esas piezas no se ofrecen y, si alguien las pide, terminan sin nada. Cuesta una petición por página de la
 // lista de pull requests y una por cada pull request (sus comentarios).
@@ -76,6 +77,7 @@ func (b *Bitbucket) ImportIssues(context.Context, IssueEnv, func(IssueProgress))
 type bbUser struct {
 	Nickname    string `json:"nickname"`
 	DisplayName string `json:"display_name"`
+	UUID        string `json:"uuid"`
 }
 
 // bbPlain deja un nombre de origen en una línea, sin caracteres de control ni los que harían una mención o una referencia.
@@ -112,6 +114,16 @@ type bbEnd struct {
 	Branch *struct {
 		Name string `json:"name"`
 	} `json:"branch"`
+	Commit *struct {
+		Hash string `json:"hash"` // abreviado
+	} `json:"commit"`
+}
+
+func (e *bbEnd) hash() string {
+	if e == nil || e.Commit == nil {
+		return ""
+	}
+	return issueimport.Clip(e.Commit.Hash, 64)
 }
 
 func (e *bbEnd) name() string {
@@ -122,7 +134,13 @@ func (e *bbEnd) name() string {
 }
 
 func (b *Bitbucket) PullRequests(ctx context.Context, fn func(PullRequest) error) error {
+	return b.pulls(ctx, []string{"MERGED", "DECLINED", "SUPERSEDED"}, fn)
+}
+
+// pulls entrega los pull requests en alguno de esos estados.
+func (b *Bitbucket) pulls(ctx context.Context, states []string, fn func(PullRequest) error) error {
 	type pr struct {
+		Draft   bool   `json:"draft"`
 		ID      int    `json:"id"`
 		Title   string `json:"title"`
 		Summary struct {
@@ -139,20 +157,26 @@ func (b *Bitbucket) PullRequests(ctx context.Context, fn func(PullRequest) error
 		UpdatedOn   time.Time  `json:"updated_on"`
 		ClosedOn    *time.Time `json:"closed_on"`
 	}
-	q := url.Values{"state": {"MERGED", "DECLINED", "SUPERSEDED"}, "sort": {"created_on"}}
+	q := url.Values{"state": states, "sort": {"created_on"}}
 	return wrap(b.bb.Items(ctx, "/pullrequests", q, 0, func(raw json.RawMessage) error {
 		var x pr
 		if err := json.Unmarshal(raw, &x); err != nil {
 			return issueimport.Unreadable("Bitbucket", err)
 		}
-		if x.ID <= 0 || x.ID > math.MaxInt32 || x.State != "MERGED" && x.State != "DECLINED" && x.State != "SUPERSEDED" {
+		if x.ID <= 0 || x.ID > math.MaxInt32 || !slices.Contains(states, x.State) {
 			return nil
 		}
 		p := PullRequest{Number: x.ID, Title: bbPlain(x.Title, ""), Body: x.Summary.Raw, Author: bbName(x.Author), URL: b.pullURL(x.ID),
 			Merged: x.State == "MERGED", HeadRef: x.Source.name(), BaseRef: x.Destination.name(), CreatedAt: x.CreatedOn, UpdatedAt: x.UpdatedOn}
-		if x.ClosedOn != nil {
+		p.Draft, p.HeadSHA, p.BaseSHA, p.AuthorKey = x.Draft, x.Source.hash(), x.Destination.hash(), "*"
+		if x.Author != nil && x.Author.UUID != "" {
+			p.AuthorKey = x.Author.UUID
+		}
+		switch {
+		case x.State == "OPEN":
+		case x.ClosedOn != nil:
 			p.ClosedAt = *x.ClosedOn
-		} else {
+		default:
 			p.ClosedAt = x.UpdatedOn
 		}
 		if p.Merged {

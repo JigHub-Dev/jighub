@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -299,7 +300,7 @@ func (s *Service) dependable(ctx context.Context, p store.Project, u store.User,
 	}
 	ver := s.versionLock(pr.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return Proposal{}, nil, diTexto(textos.RevisionCompararPropOcupada)
+		return Proposal{}, nil, ver.ocupada(diTexto(textos.RevisionCompararPropOcupada))
 	}
 	if pr, err = s.Get(ctx, p, number); err != nil {
 		ver.Unlock()
@@ -344,7 +345,7 @@ func (s *Service) AddDependency(ctx context.Context, p store.Project, u store.Us
 		return err
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), convActor(u), eventDependsOn, map[string]any{"on": on})
-	s.autoOff(ctx, p, pr.ID, fmt.Sprintf("ahora depende de #%d", on), &u.ID) // idioma: no (se guarda con el evento)
+	s.autoOff(ctx, p, pr.ID, says1(textos.UnionAutoMotivoDependeDe, fmt.Sprintf("#%d", on)), &u.ID)
 	return nil
 }
 
@@ -447,7 +448,7 @@ WHERE id = $1`, pr.ID, on); err != nil {
 }
 
 // tellDependents avisa a quienes proponen algo que espera a la #number de que ya entró o se cerró.
-func (s *Service) tellDependents(ctx context.Context, p store.Project, number int, by *uuid.UUID, who, what string) {
+func (s *Service) tellDependents(ctx context.Context, p store.Project, number int, by *uuid.UUID, who string, what idioma.Texto) {
 	if s.hub == nil {
 		return
 	}
@@ -472,7 +473,7 @@ ORDER BY number LIMIT 100`, p.ID, number)
 			continue
 		}
 		if to, ok := recipientOf(r); ok && (by == nil || to != *by) {
-			s.notifyAuthor(ctx, p, r, by, who, what, "depende")
+			s.notifyAuthorIn(ctx, p, r, by, who, what.T, "depende")
 		}
 	}
 }

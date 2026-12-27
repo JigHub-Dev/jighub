@@ -59,7 +59,7 @@ func (s *Server) incidentReport(w http.ResponseWriter, r *http.Request, ref vbas
 	d, found, err := incidentes.Reunir(ctx, s.q, p, ref.Org.Slug+"/"+p.Slug, v, id, s.notesMember(ctx, p, u))
 	if err != nil {
 		slog.Error("informe del incidente", "proyecto", p.ID, "incidente", id, "error", err)
-		http.Error(w, textos.EntregaFInfNoArmado.T(ctx), http.StatusInternalServerError)
+		s.fail(w, r, http.StatusInternalServerError, textos.EntregaFInfNoArmado.T(ctx), err.Error())
 		return
 	}
 	if !found {

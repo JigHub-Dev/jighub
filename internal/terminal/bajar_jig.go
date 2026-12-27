@@ -154,7 +154,7 @@ func (p *peticion) clonarProyecto(dir string) error {
 		org = t.Personal
 	}
 	if org == "" {
-		return uso(sinEspacioPersonal("de dónde"))
+		return p.sinEspacioPersonal(p.tr("de dónde"))
 	}
 	if nombre == "" {
 		nombre = filepath.Base(dir)
@@ -203,10 +203,10 @@ func (p *peticion) correrClon(origen, destino string) error {
 			if err != nil {
 				return nil, err
 			}
-			a := &avanceJig{w: p.err}
+			a := &avanceJig{w: p.err, ingles: p.ingles}
 			defer a.latir("bajando")()
 			cmd := exec.CommandContext(ctx, bin, args...)
-			cmd.Dir, cmd.Env, cmd.Stderr = dir, entornoJig(), a
+			cmd.Dir, cmd.Env, cmd.Stderr = dir, entornoJig(ctx), a
 			return cmd.Output()
 		}
 	}
@@ -296,7 +296,7 @@ func (p *peticion) ponerAlDia(raiz, como, dir string) error {
 		pasos = append([]string{"cd " + x}, pasos...)
 		recibe := p.jigSoloRecibe(estado.Project)
 		if !recibe {
-			pasos = append(pasos, `jig land "por qué"`)
+			pasos = append(pasos, `jig land p.tr("por qué")`)
 		}
 		msg := "jighub y tú cambiasteis lo mismo en " + algunas(rutas, maxEnLista) + ".\nNo se perdió nada: arregla los tramos que jig marcó (<<<<<<<) y sigue:\n  " +
 			strings.Join(pasos, "\n  ")

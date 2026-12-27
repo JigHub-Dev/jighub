@@ -49,19 +49,19 @@ func (s *session) importDiscussions(ctx context.Context, in importDiscussionsInp
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
-	t.line("Discusiones nuevas: %d. Ya estaban (no se tocaron): %d. Comentarios nuevos: %d.", out.Created, out.Existing, out.Comments)
+	t.line(s.dice("Discusiones nuevas: %d. Ya estaban (no se tocaron): %d. Comentarios nuevos: %d."), out.Created, out.Existing, out.Comments)
 	if out.Hidden > 0 {
-		t.line("Comentarios ocultos o borrados en el origen, que no vienen: %d.", out.Hidden)
+		t.line(s.dice("Comentarios ocultos o borrados en el origen, que no vienen: %d."), out.Hidden)
 	}
 	if len(out.Skipped) > 0 {
-		t.line("No entraron:")
+		t.line("%s", s.dice("No entraron:"))
 		t.open()
 		for _, p := range out.Skipped {
 			t.line("- %s: %s", t.inline(p.Title, 200), t.inline(p.Why, 200))
 		}
 		t.close()
 		if out.More > 0 {
-			t.line("Y %d más.", out.More)
+			t.line(s.dice("Y %d más."), out.More)
 		}
 		if out.Created+out.Existing+out.Comments == 0 {
 			return "", errors.New(t.finish())

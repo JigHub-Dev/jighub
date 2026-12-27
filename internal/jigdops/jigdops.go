@@ -24,6 +24,8 @@ func init() {
 			"runner_list", "runner_allow", "runner_revoke", "runner_revoked", "token_revoke", "runner_claim", "runner_heartbeat", "job_tree", "blob_get", "runner_result"},
 		// El buscador de código de jighubd; sin él se busca en PostgreSQL.
 		{"code_search"},
+		// La lista entera de archivos, de jighubd; sin ella se pide carpeta por carpeta.
+		{"tree_files"},
 		// Tareas en runners: pedidas a jig, que todavía no las tiene.
 		{"task_list", "job_submit", "job_status", "job_cancel"},
 	} {

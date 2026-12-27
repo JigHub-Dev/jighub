@@ -41,7 +41,7 @@ func (w *Watcher) heldNotices(ctx context.Context, p store.Project, st *projStat
 		}
 		if err := w.Hub.HeldRevert(ctx, notify.Event{
 			Project: p, OrgSlug: w.orgSlug(p), Tx: h.Tx, Actor: h.Agent, Subject: heldSubject(h),
-			Title: heldTitle(h, n, w.fullName(p)), Body: short(body, 280), Href: w.base(p) + "/verificacion",
+			Title: heldTitle(h, n, w.fullName(p)), Body: short(body, 280), Href: w.base(p) + "/verificacion#retenido-" + strconv.FormatUint(h.Tx, 10),
 		}, human); err != nil {
 			failed = errors.Join(failed, fmt.Errorf("aviso de %s sin revertir: %w", n, err)) // idioma: no: registro
 		}

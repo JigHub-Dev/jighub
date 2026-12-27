@@ -43,6 +43,10 @@ templ propChain(vm vbase.PropVM) {
 			<p class="mut" role="status">{ vm.Cadena.StatusIn(ctx) }</p>
 		}
 	}
+}
+
+// propOnTop va al final de la caja: arriba se leía como el título de la lista de comprobaciones.
+templ propOnTop(vm vbase.PropVM) {
 	if vm.SignedIn && vm.P.State == proposals.StateOpen && !vbase.ReceiveOnly(ctx) {
 		<p><a href={ templ.SafeURL(vm.CV.Proj.Base() + "/propuestas/nueva?sobre=" + strconv.Itoa(vm.P.Number)) }>{ textos.RevisionPropuestasProponerEncima.T(ctx) }</a></p>
 	}

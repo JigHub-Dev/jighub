@@ -37,7 +37,7 @@ func (p *peticion) vigilarMios() error {
 		}
 		for _, v := range d.Watches {
 			if v.Hidden {
-				p.di("%s", partes(v.ID, "en un proyecto que ya no puedes leer"))
+				p.di("%s", partes(v.ID, p.tr("en un proyecto que ya no puedes leer")))
 				continue
 			}
 			que := ""
@@ -45,7 +45,7 @@ func (p *peticion) vigilarMios() error {
 			case "funcion":
 				que = linea(v.Symbol)
 			case "lineas":
-				que = "líneas " + strconv.Itoa(v.FromLine) + "-" + strconv.Itoa(v.ToLine)
+				que = p.tr("líneas ") + strconv.Itoa(v.FromLine) + "-" + strconv.Itoa(v.ToLine)
 			}
 			p.di("%s", partes(v.ID, linea(v.Project), linea(v.Path), que))
 		}

@@ -358,7 +358,7 @@ templ profileWork(work []vbase.WorkVM) {
 						<b>
 							<a href={ templ.SafeURL(w.TxHref) }>
 								if w.Task != "" {
-									{ w.Task }
+									{ textos.TareaGuardada(ctx, w.Task) }
 								} else {
 									{ w.Motive }
 								}
@@ -425,7 +425,7 @@ templ profileStarred(vm vbase.PublicProfileVM) {
 	<section class="seccion" aria-labelledby="estr-t">
 		<h2 id="estr-t" class="sr">{ textos.ComunidadGenteDestacadosProyectos.T(ctx) }</h2>
 		if vm.StarsCount == 0 {
-			@profileNothing(textos.ComunidadGenteDestacadosNinguno.T(ctx), vm.Self, textos.ComunidadGenteDestacadosBuscarProyecto.T(ctx), "/")
+			@profileNothing(textos.ComunidadGenteDestacadosNinguno.T(ctx), vm.Self, textos.ComunidadGenteDestacadosBuscarProyecto.T(ctx), vbase.GalleryAll)
 		} else {
 			<form class="destacados-filtros" method="get" action={ templ.SafeURL("/u/" + vm.Who.Handle) } role="search">
 				<input type="hidden" name="pestana" value="destacados"/>

@@ -28,7 +28,7 @@ func init() {
 		g.HandleFunc("GET /ajustes/accesos", s.acct(s.ownAccessPage))
 		g.HandleFunc("GET /ajustes/accesos/{formato}", s.acct(s.ownAccessPage))
 	})
-	vbase.AuditLabels[audit.AccessReportExported] = textos.CuentasEmpresaAuditInforme.En(idioma.ES)
+	vbase.AuditText(audit.AccessReportExported, textos.CuentasEmpresaAuditInforme)
 }
 
 func accessFilter(r *http.Request) accounts.ReportFilter {

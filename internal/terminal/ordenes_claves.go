@@ -69,7 +69,7 @@ func (p *peticion) claves() error {
 		if x.Held {
 			estado += ", retenida"
 		}
-		cambio := "sin entrar"
+		cambio := p.tr("sin entrar")
 		if x.Tx > 0 {
 			cambio = "@" + n10(x.Tx)
 		}

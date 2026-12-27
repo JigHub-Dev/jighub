@@ -28,7 +28,7 @@ templ EnvOverviewView(vm EnvOverviewVM) {
 				}
 			</header>
 			if !vm.Member {
-				@ui.EmptyState(textos.EntregaBSonDeQuienes.T(ctx), textos.EntregaBAquiSeVe.T(ctx), nil)
+				@ui.EmptyState(textos.EntregaBSonDeQuienes.T(ctx), textos.EntregaBAquiSeVe.T(ctx), vbase.SignInAction(ctx, vm.Page))
 			} else if len(vm.Envs) == 0 && len(vm.History.Rows) == 0 {
 				if vm.Configure {
 					@ui.EmptyState(textos.EntregaBSinEntornos.T(ctx), textos.EntregaBQueEsEntorno.T(ctx), envStart(vm.Base, true))
@@ -138,6 +138,7 @@ templ EnvPageView(vm EnvPageVM) {
 						}
 					</p>
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/entornos/" + vm.E.S.Name + "/desplegar") }>
+						<button type="submit" disabled hidden></button>
 						@ui.TextInput(ui.FieldProps{ID: "d-cambio", Name: "cambio", Label: textos.EntregaBCambioOVersion.T(ctx), Value: vm.FormTx, Hint: envTxHint(ctx, vm), Required: true})
 						@ui.TextInput(ui.FieldProps{ID: "d-registro", Name: "registro", Label: textos.EntregaBCampoRegistro.T(ctx), Type: "url", Optional: true})
 						@ui.TextArea(ui.FieldProps{ID: "d-nota", Name: "nota", Label: textos.EntregaBNota.T(ctx), Optional: true, Rows: 3, Hint: textos.EntregaBHasta500.T(ctx)})
@@ -278,6 +279,7 @@ templ envState(base string, tip uint64, c EnvCard, back string, link bool) {
 		<details>
 			<summary>{ textos.EntregaBBloquearEntorno.T(ctx) }</summary>
 			<form method="post" action={ templ.SafeURL(base + "/entornos/" + c.S.Name + "/bloquear") }>
+				<button type="submit" disabled hidden></button>
 				<input type="hidden" name="volver" value={ back }/>
 				<label class="entorno-nota">
 					<span>{ textos.EntregaBPorQue.T(ctx) }</span>
@@ -346,7 +348,7 @@ templ envNote(label, text string) {
 }
 
 templ envOpenRow(base string, row DeployRow, back string) {
-	<li class="fila entorno-abierto">
+	<li class="fila entorno-abierto" id={ "desp-" + row.D.ID.String() }>
 		<div class="fila-id">
 			<div>
 				<b><a class="mono" href={ templ.SafeURL(vbase.TxHref(base, row.D.Tx)) }>{ vbase.Txs(row.D.Tx) }</a></b>
@@ -391,6 +393,8 @@ templ envOpenRow(base string, row DeployRow, back string) {
 		<div class="fila-acciones">
 			if row.Approve {
 				<form method="post" action={ templ.SafeURL(base + "/despliegues/" + row.D.ID.String() + "/decidir") }>
+					// Con el primer botón de envío apagado, Intro en la nota no envía nada: se decide pulsando «Dar visto bueno» o «Rechazar».
+					<button type="submit" disabled hidden></button>
 					<input type="hidden" name="volver" value={ back }/>
 					if r := row.Retreat; r != nil {
 						<input type="hidden" name="retira" value={ strconv.FormatUint(r.CurrentTx, 10) }/>
@@ -414,6 +418,7 @@ templ envOpenRow(base string, row DeployRow, back string) {
 			}
 			if row.Skip {
 				<form method="post" action={ templ.SafeURL(base + "/despliegues/" + row.D.ID.String() + "/saltar") }>
+					<button type="submit" disabled hidden></button>
 					<input type="hidden" name="volver" value={ back }/>
 					<label class="entorno-nota">
 						<span>{ textos.EntregaBPorQueNoEsperar.T(ctx) }</span>

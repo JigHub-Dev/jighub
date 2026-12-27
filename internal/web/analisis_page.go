@@ -38,10 +38,10 @@ func init() {
 		p.HandleFunc("GET /{org}/{proj}/diff-rango/{range}/analisis.json", s.project(s.analysisRangeJSON))
 		p.HandleFunc("GET /{org}/{proj}/propuestas/{n}/analisis/{v}", s.project(s.propAnalysisJSON))
 	})
-	vbase.AuditLabels[audit.AnalysisDismissed] = textos.CodigoAnalisisAuditDescarto.En(idioma.ES)
-	vbase.AuditLabels[audit.AnalysisReopened] = textos.CodigoAnalisisAuditReabrio.En(idioma.ES)
-	vbase.AuditLabels[audit.AnalysisReportDeleted] = textos.CodigoAnalisisAuditBorro.En(idioma.ES)
-	vbase.AuditLabels[audit.AnalysisReportRestored] = textos.CodigoAnalisisAuditRestauro.En(idioma.ES)
+	vbase.AuditText(audit.AnalysisDismissed, textos.CodigoAnalisisAuditDescarto)
+	vbase.AuditText(audit.AnalysisReopened, textos.CodigoAnalisisAuditReabrio)
+	vbase.AuditText(audit.AnalysisReportDeleted, textos.CodigoAnalisisAuditBorro)
+	vbase.AuditText(audit.AnalysisReportRestored, textos.CodigoAnalisisAuditRestauro)
 	flashTexts["analisis-descarte"] = [2]string{"ok", textos.CodigoAnalisisFlashDescarte.En(idioma.ES)}
 	flashTexts["analisis-reabierto"] = [2]string{"ok", textos.CodigoAnalisisFlashReabierto.En(idioma.ES)}
 	flashTexts["analisis-motivo"] = [2]string{"aviso", textos.CodigoAnalisisFlashMotivo.En(idioma.ES)}
@@ -92,11 +92,13 @@ func (s *Server) analysisPage(w http.ResponseWriter, r *http.Request, ref vbase.
 	if vm.File == "" {
 		if vm.Tests, err = s.projectTests(ctx, ref.Project); err != nil {
 			slog.ErrorContext(ctx, "análisis: no se pudieron leer las pruebas", "proyecto", ref.Project.Slug, "error", err)
+			vm.TestsUnread = true
 		}
 	}
 	vm.PublicURL = strings.TrimRight(s.cfg.BaseURL, "/")
 	if vm.Following, err = s.analysis.Following(ctx, ref.Project.ID, u.ID); err != nil {
 		slog.ErrorContext(ctx, "análisis: no se pudo leer si pidió avisos", "proyecto", ref.Project.Slug, "error", err)
+		vm.FollowingUnread = true
 	}
 	s.render(w, r, http.StatusOK, vcodigo.AnalysisPageView(vm))
 }
@@ -242,7 +244,7 @@ func (s *Server) fileAnalysis(ctx context.Context, ref vbase.ProjectRef, u *stor
 	out, err := s.loadFileAnalysis(ctx, ref.Project, tx, rel, hash, lines)
 	if err != nil {
 		slog.ErrorContext(ctx, "análisis: no se pudo marcar el archivo", "proyecto", ref.Project.Slug, "error", err)
-		return nil
+		return &vbase.FileAnalysis{Unread: true} // sin marcas no es «sin resultados»
 	}
 	return out
 }
@@ -352,11 +354,12 @@ func (s *Server) changeAnalysis(ctx context.Context, ref vbase.ProjectRef, u *st
 	out, err := s.loadChangeAnalysis(ctx, ref.Project.ID, tx, changed)
 	if err != nil {
 		slog.ErrorContext(ctx, "análisis: no se pudo leer el del cambio", "proyecto", ref.Project.Slug, "error", err)
-		return nil
+		return &vbase.ChangeAnalysis{Unread: true}
 	}
 	if out != nil {
 		if out.Changed, err = s.changedCoverage(ctx, ref.Project, out.Reports, tx, changed); err != nil {
 			logChanged(ctx, ref.Project.Slug, err)
+			out.ChangedUnread = true
 		}
 	}
 	return out

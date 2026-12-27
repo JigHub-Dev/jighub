@@ -44,8 +44,22 @@ func (a *API) failLostPath(w http.ResponseWriter, r *http.Request, p store.Proje
 		a.failPath(w, err)
 		return
 	}
-	failDetails(w, http.StatusNotFound, "not_found", "En @"+strconv.FormatUint(at, 10)+" no está. "+say+" "+noSuchPath,
+	failDetails(w, http.StatusNotFound, "not_found", "En @"+strconv.FormatUint(at, 10)+" no está. "+say+" "+lostStep(found),
 		lostJSON{RemovedIn: found.RemovedIn, MovedTo: found.MovedTo, AddedIn: found.AddedIn, Similar: found.Similar})
+}
+
+// lostStep es qué hacer después de saber qué fue de la ruta; sin saber adónde fue ni cuándo se quitó, cómo ver las que hay.
+func lostStep(f rutaperdida.Found) string {
+	switch {
+	case f.MovedTo != "" && f.Folder:
+		return "Lista esa carpeta: GET …/tree?path=<carpeta> (en MCP, list_files; en jh, «jh archivos <org/proyecto> --ruta <carpeta>»)."
+	case f.MovedTo != "":
+		return "Pide esa ruta: GET …/file?path=<ruta> (en MCP, read_file; en jh, «jh archivo ver <org/proyecto> <ruta>»)."
+	case f.RemovedIn > 0:
+		before := strconv.FormatUint(f.RemovedIn-1, 10)
+		return "Para verlo como estaba, repite con ref=" + before + " (en jh, --cambio @" + before + ")."
+	}
+	return noSuchPath
 }
 
 // failBeyondTip contesta, si err es un «no está» y tx va por delante de la punta, que ese @N no existe y por dónde va el tronco.

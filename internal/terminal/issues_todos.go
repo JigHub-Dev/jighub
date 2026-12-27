@@ -35,7 +35,7 @@ func (p *peticion) issuesTodos() error {
 		Org     string `json:"org"`
 		Project string `json:"project"`
 	}) {
-		campos := camposDeFila(x.issueFila)
+		campos := p.camposDeFila(x.issueFila)
 		campos[0] = linea(x.Org) + "/" + linea(x.Project) + campos[0]
 		p.di("%s", partes(campos...))
 	})

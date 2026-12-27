@@ -10,7 +10,7 @@ const client = new Client("https://hub.example.com", { token: process.env.JIGHUB
 
 try {
   // una página
-  const page = await client.issues.list("acme", "web", { state: "open", limit: 20 });
+  const page = await client.issues.list("acme", "web", { q: "is:open", limit: 20 });
   console.log(page.data.length, page.next_cursor);
 
   // todas, pidiendo páginas según se recorren
@@ -29,8 +29,9 @@ try {
   `next` en las búsquedas entre proyectos.
 - **Límites**: un 429 se reintenta hasta 3 veces respetando `Retry-After` (`maxRetries`, `maxRetryWaitMs`). `onResponse` de
   cada llamada da `rateLimit`.
-- **Sin duplicados**: los POST que crean algo llevan solos una `Idempotency-Key` (la tuya, con `headers` en la llamada) y
-  también se repiten una vez tras un corte de red.
+- **Sin duplicados**: los POST que crean algo llevan solos una `Idempotency-Key` (la tuya, con `headers` en la llamada).
+- **Reinicios**: ante 502, 503 o una conexión cortada se repite hasta 30 s en total las lecturas y las creaciones; lo demás
+  que escribe, solo si consta que no llegó o no se hizo. Si no, el error dice que compruebes antes de repetirlo.
 - **Errores**: `JighubError` con `status`, `code`, `detail`, `requestId`, `details` y `retryAfter`.
 - **ETag**: `ifNoneMatch` en una llamada lanza `NotModifiedError` si no cambió; `etagCache: true` lo hace solo.
 - **Archivos**: `client.code.fileRaw(...)` da los bytes. Las rutas que suben o bajan archivos adjuntos no están en el SDK.

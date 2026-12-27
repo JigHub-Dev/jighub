@@ -3,6 +3,8 @@ package api_test
 import (
 	"context"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"jighub/internal/api"
@@ -72,6 +74,47 @@ func TestAPIEtiquetasDeDiscusion(t *testing.T) {
 	}
 	if n := count("?label=nada", reader); n != 0 {
 		t.Fatalf("una etiqueta que no existe no deja pasar nada: %d", n)
+	}
+
+	// Varias a la vez: todas o ninguna, tanto si un nombre no existe como si la base falla a mitad.
+	on := func() string {
+		code, obj, _ := f.send("GET", base+"/1", reader, "")
+		if code != 200 {
+			t.Fatalf("ficha: %d %v", code, obj)
+		}
+		var names []string
+		got, _ := obj["labels"].([]any)
+		for _, x := range got {
+			names = append(names, x.(map[string]any)["name"].(string))
+		}
+		slices.Sort(names)
+		return strings.Join(names, ",")
+	}
+	if code, obj, _ := f.send("PATCH", base+"/1/labels", reader, `{"add":["mejora"]}`); code != http.StatusForbidden {
+		t.Fatalf("comentar no basta para etiquetar: %d %v", code, obj)
+	}
+	if code, obj, _ := f.send("PATCH", base+"/1/labels", triage, `{"add":["mejora","no-existe"],"remove":["bug"]}`); code != http.StatusNotFound || on() != "bug" {
+		t.Fatalf("con un nombre desconocido no cambia nada: %d %v, %s", code, obj, on())
+	}
+	for _, q := range []string{
+		`CREATE FUNCTION cortar() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'cortado'; END $$`,
+		`CREATE TRIGGER cortar BEFORE INSERT ON label_applications FOR EACH ROW EXECUTE FUNCTION cortar()`,
+	} {
+		if _, err := f.pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, obj, _ := f.send("PATCH", base+"/1/labels", triage, `{"add":["mejora"],"remove":["bug"]}`); code < http.StatusBadRequest || on() != "bug" {
+		t.Fatalf("si falla a mitad no cambia nada: %d %v, %s", code, obj, on())
+	}
+	if _, err := f.pool.Exec(ctx, `DROP TRIGGER cortar ON label_applications`); err != nil {
+		t.Fatal(err)
+	}
+	if code, obj, _ := f.send("PATCH", base+"/1/labels", triage, `{"add":["mejora","pregunta"],"remove":["bug"]}`); code != http.StatusNoContent || on() != "mejora,pregunta" {
+		t.Fatalf("cambiar varias: %d %v, %s", code, obj, on())
+	}
+	if code, obj, _ := f.send("PATCH", base+"/1/labels", triage, `{"add":["bug"],"remove":["mejora","pregunta"]}`); code != http.StatusNoContent || on() != "bug" {
+		t.Fatalf("dejarla como estaba: %d %v, %s", code, obj, on())
 	}
 
 	if _, err := f.pool.Exec(ctx, `UPDATE discussions SET hidden = true WHERE project_id = $1 AND number = 1`, f.pub.ID); err != nil {

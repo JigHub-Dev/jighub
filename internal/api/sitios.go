@@ -74,6 +74,18 @@ func siteProblem(folder, mode string, v SiteServing) (code, detail string) {
 	return "", ""
 }
 
+// SetNoSites contesta las rutas del sitio en una instalación que no sirve sitios. No van en Routes: no salen en la
+// especificación.
+func (a *API) SetNoSites() {
+	// Con o sin credencial se contesta lo mismo: la ruta no existe aquí, y solo se dice algo de la instalación.
+	off := func(w http.ResponseWriter, _ *http.Request) {
+		fail(w, http.StatusNotFound, "not_found", "Esta instalación no tiene sitios web activados: los activa quien la administra, dándoles un dominio aparte en JIGHUB_SITES_DOMAIN.")
+	}
+	for _, m := range []string{"GET", "PUT", "DELETE"} {
+		a.mux.HandleFunc(m+" /api/v1/projects/{org}/{project}/site", off)
+	}
+}
+
 // SetSites registra las rutas de sitios.
 func (a *API) SetSites(t SiteTools) {
 	a.sites = t

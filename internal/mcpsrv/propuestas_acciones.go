@@ -282,7 +282,7 @@ func (s *session) setProposalReviewers(ctx context.Context, in proposalListInput
 		t.line("%s", again)
 	}
 	if len(out.Reviewers) == 0 {
-		t.line("Revisión pedida a: nadie.")
+		t.line("%s", s.dice("Revisión pedida a: nadie."))
 	}
 	for _, r := range out.Reviewers {
 		state := "pendiente"
@@ -335,7 +335,7 @@ func (s *session) setProposalAssignees(ctx context.Context, in proposalListInput
 	}
 	t := newText(ctx, textInput{})
 	if len(out.Assignees) == 0 {
-		t.line("Asignada a: nadie.")
+		t.line("%s", s.dice("Asignada a: nadie."))
 	}
 	for _, a := range out.Assignees {
 		t.line("@%s (%s)", t.inline(a.Handle, 80), map[bool]string{true: "agente", false: "persona"}[a.Kind == "agent"])
@@ -385,7 +385,7 @@ func (s *session) setProposalLabels(ctx context.Context, in proposalListInput) (
 	}
 	t := newText(ctx, textInput{})
 	if len(out.Labels) == 0 {
-		t.line("Sin etiquetas.")
+		t.line("%s", s.dice("Sin etiquetas."))
 		return t.finish(), nil
 	}
 	names := make([]string, len(out.Labels))
@@ -393,7 +393,7 @@ func (s *session) setProposalLabels(ctx context.Context, in proposalListInput) (
 		names[i] = t.inline(l.Name, 80)
 	}
 	t.open()
-	t.line("Etiquetas: %s", strings.Join(names, ", "))
+	t.line(s.dice("Etiquetas: %s"), strings.Join(names, ", "))
 	t.close()
 	return t.finish(), nil
 }

@@ -3,11 +3,13 @@ package web
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/callado"
 	"jighub/internal/community"
 	"jighub/internal/idioma"
 	"jighub/internal/notify"
@@ -50,7 +52,17 @@ func (s *Server) followDigests(ctx context.Context, now time.Time) (int, error) 
 		if err != nil {
 			continue
 		}
-		visible, _ := s.visibleProjects(ctx, &u)
+		visible, _, err := s.readableProjects(ctx, &u)
+		if err != nil { // no se anota la semana: se reintenta
+			slog.Warn("resumen de seguidos: no se pudo leer lo que sigue", "usuario", u.Handle, "error", err)
+			continue
+		}
+		muted, err := callado.Projects(ctx, s.q, u.ID) // lo silenciado no entra en el resumen
+		if err != nil {
+			slog.Warn("resumen de seguidos: no se pudo leer lo silenciado", "usuario", u.Handle, "error", err)
+			continue
+		}
+		visible = slices.DeleteFunc(slices.Clone(visible), func(p store.Project) bool { return muted[p.ID] })
 		in, err := s.com.FollowScope(ctx, actorOf(&u), u.ID, visible, followDigestDays)
 		if err != nil {
 			slog.Warn("resumen de seguidos: no se pudo leer lo que sigue", "usuario", u.Handle, "error", err)

@@ -55,8 +55,7 @@ func (b *bandeja) page(t *testing.T, query string) string {
 
 func (b *bandeja) badge(t *testing.T) int64 {
 	t.Helper()
-	n, _ := b.e.q.CountOpenNotifications(b.ctx, b.u.ID)
-	return n
+	return dbtest.Avisos(t, b.e.q, b.u.ID)
 }
 
 func TestInboxFiltersByTypeAndProjectKeepTheURLAndShowCounters(t *testing.T) {

@@ -1,12 +1,14 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/db"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vbase"
 )
@@ -27,9 +29,20 @@ func (s *Server) homeTalk(r *http.Request, ref vbase.ProjectRef) []vbase.HomeTal
 		return nil
 	}
 	ctx := r.Context()
-	pinned, err := s.q.ListHomePinnedDiscussions(ctx, store.ListHomePinnedDiscussionsParams{ProjectID: ref.Project.ID, MaxRows: homePinnedMax})
-	if err != nil {
-		s.logErr(r, err)
+	since := pgtype.Timestamptz{Time: time.Now().AddDate(0, 0, -homeAnnouncementDays), Valid: true}
+	var pinned []store.ListHomePinnedDiscussionsRow
+	var news []store.ListHomeAnnouncementsRow
+	var pinnedErr, newsErr error
+	_ = db.Juntas(ctx, func(ctx context.Context) error {
+		pinned, pinnedErr = s.q.ListHomePinnedDiscussions(ctx, store.ListHomePinnedDiscussionsParams{ProjectID: ref.Project.ID, MaxRows: homePinnedMax})
+		return nil
+	}, func(ctx context.Context) error {
+		// Se piden de más por los anuncios que ya salieron como fijados.
+		news, newsErr = s.q.ListHomeAnnouncements(ctx, store.ListHomeAnnouncementsParams{ProjectID: ref.Project.ID, Since: since, MaxRows: homePinnedMax + homeAnnouncementsMax})
+		return nil
+	})
+	if pinnedErr != nil {
+		s.logErr(r, pinnedErr)
 		return nil
 	}
 	href := func(n int32) string { return ref.Base() + "/discusiones/" + strconv.Itoa(int(n)) }
@@ -39,11 +52,8 @@ func (s *Server) homeTalk(r *http.Request, ref vbase.ProjectRef) []vbase.HomeTal
 		shown[d.Number] = true
 		out = append(out, vbase.HomeTalk{Title: d.Title, Href: href(d.Number), Pinned: true, At: d.CreatedAt.Time})
 	}
-	since := pgtype.Timestamptz{Time: time.Now().AddDate(0, 0, -homeAnnouncementDays), Valid: true}
-	// Se piden de más por los anuncios que ya salieron como fijados.
-	news, err := s.q.ListHomeAnnouncements(ctx, store.ListHomeAnnouncementsParams{ProjectID: ref.Project.ID, Since: since, MaxRows: homePinnedMax + homeAnnouncementsMax})
-	if err != nil {
-		s.logErr(r, err)
+	if newsErr != nil {
+		s.logErr(r, newsErr)
 		return out
 	}
 	added := 0

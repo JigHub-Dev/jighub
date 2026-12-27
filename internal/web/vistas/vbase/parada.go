@@ -8,6 +8,7 @@ import (
 
 // swarmHaltVM es el estado de parada que enseña la pantalla Enjambre.
 type SwarmHaltVM struct {
+	Unread bool // no se pudo saber si está parado
 	Halted bool
 	Reason string
 	By     string

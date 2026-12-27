@@ -38,10 +38,10 @@ const botones = () => $$('[data-arbol-conmutar]')
 const principal = () => $('.con-arbol-main')
 
 // ---------- estructura ----------
-const itemDe = (el) => (el && el.closest ? el.closest('[role=treeitem]') : null)
+const itemDe = (el) => el?.closest?.('[role=treeitem]')
 const esCarpeta = (li) => li.hasAttribute('aria-expanded')
 const grupoDe = (li) => li.querySelector(':scope > .arbol-grupo')
-const visible = (li) => !li.closest('[hidden]') && !(li.parentElement && li.parentElement.closest('[aria-expanded="false"]'))
+const visible = (li) => !li.closest('[hidden]') && !li.parentElement?.closest('[aria-expanded="false"]')
 const visibles = () => $$('[role=treeitem]', arbol()).filter((li) => visible(li) && li.getAttribute('aria-disabled') !== 'true')
 const buscaPorRuta = (ruta) => $$('[data-ruta]', arbol()).find((li) => li.dataset.ruta === ruta)
 
@@ -361,11 +361,11 @@ const alTecla = (e) => {
   if (ok) e.preventDefault()
 }
 const alEscribir = (e) => {
-  if (e.target && e.target.matches && e.target.matches('[data-arbol-filtro]')) filtra()
+  if (e.target?.matches?.('[data-arbol-filtro]')) filtra()
 }
 
 const alBajar = (e) => {
-  const asa = e.target.closest && e.target.closest('[data-arbol-asa]')
+  const asa = e.target.closest?.('[data-arbol-asa]')
   const p = panel()
   if (!asa || !p || movil()) return
   e.preventDefault()

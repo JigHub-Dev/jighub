@@ -72,7 +72,7 @@ func (p *peticion) pintaAvisoDep(x avisoDep) {
 	if gravedad == "" {
 		gravedad = "unknown"
 	}
-	p.di("%s", partes(linea(x.ID), "["+gravedad+"]", linea(x.Ecosystem+" "+x.Name+" "+x.Version), linea(x.VulnID), "@"+n10(x.SinceTx), enClaro(x.State)))
+	p.di("%s", partes(linea(x.ID), "["+gravedad+"]", linea(x.Ecosystem+" "+x.Name+" "+x.Version), linea(x.VulnID), "@"+n10(x.SinceTx), p.enClaro(x.State)))
 	if x.Summary != "" {
 		p.di("  %s", linea(x.Summary))
 	}
@@ -153,9 +153,9 @@ func (p *peticion) depsAvisosOrg() error {
 		if gravedad == "" {
 			gravedad = "unknown"
 		}
-		arreglo := "sin arreglo publicado"
+		arreglo := p.tr("sin arreglo publicado")
 		if x.FixedIn != "" {
-			arreglo = "arreglado en " + x.FixedIn
+			arreglo = p.tr("arreglado en ") + x.FixedIn
 		}
 		p.di("%s", partes(linea(x.Project), linea(x.ID), "["+gravedad+"]", linea(x.Name+" "+x.Version), linea(x.VulnID), linea(arreglo), "@"+n10(x.SinceTx)))
 		if x.Summary != "" {
@@ -258,9 +258,9 @@ func (p *peticion) depsRevisar() error {
 				if gravedad == "" {
 					gravedad = "unknown"
 				}
-				arreglo := "sin arreglo publicado"
+				arreglo := p.tr("sin arreglo publicado")
 				if f.FixedIn != "" {
-					arreglo = "arreglado en " + f.FixedIn
+					arreglo = p.tr("arreglado en ") + f.FixedIn
 				}
 				p.di("  TRAE [%s] %s en %s (%s): %s", linea(gravedad), linea(f.ID), linea(f.Version), linea(arreglo), linea(f.Summary))
 			}
@@ -272,7 +272,7 @@ func (p *peticion) depsRevisar() error {
 			p.di("No se leyó entero: %s", linea(ruta))
 		}
 		if len(x.NoBase) > 0 {
-			p.di("Aún no se ha revisado %s: falta su base de fallos.", linea(strings.Join(x.NoBase, ", ")))
+			p.di("%s no cuenta como revisado: su base de fallos falta o tiene más de 48 horas.", linea(strings.Join(x.NoBase, ", ")))
 		}
 		if x.Omitted > 0 {
 			p.di("Fuera de los topes: %d.", x.Omitted)
@@ -351,8 +351,15 @@ func (p *peticion) depsVer() error {
 	var st struct {
 		Computed bool   `json:"computed"`
 		Tx       uint64 `json:"tx"`
+		Archived bool   `json:"archived"`
 	}
-	if datos, err := p.api(http.MethodGet, base+"/status", nil, nil); err == nil && json.Unmarshal(datos, &st) == nil && st.Computed {
+	datos, err := p.api(http.MethodGet, base+"/status", nil, nil)
+	leido := err == nil && json.Unmarshal(datos, &st) == nil
+	if leido && st.Archived {
+		p.di("  Proyecto archivado: se calculó en @%d y ya no se recalcula. Para arreglarlo hay que reabrirlo.", st.Tx)
+		return nil
+	}
+	if leido && st.Computed {
 		p.di("  Calculado en @%d: un arreglo que entró después todavía no cuenta.", st.Tx)
 	}
 	p.di("  Arreglado sale como «resolved» al repetir esta orden. Descartarlo es de quien mantiene el proyecto: %s", p.paginaWeb("dependencias"))
@@ -399,6 +406,7 @@ func (p *peticion) depsEstado() error {
 	return leer(p, base+"/status", nil, func(x struct {
 		Computed     bool   `json:"computed"`
 		Tx           uint64 `json:"tx"`
+		Archived     bool   `json:"archived"`
 		OmittedFiles int    `json:"omitted_files"`
 		Omitted      int    `json:"omitted_alerts"`
 		Files        []struct {
@@ -411,6 +419,10 @@ func (p *peticion) depsEstado() error {
 		Missing  []string             `json:"missing"`
 	}) {
 		if !x.Computed && len(x.Files) == 0 {
+			if x.Archived {
+				p.di("El proyecto está archivado y no tiene las dependencias calculadas.")
+				return
+			}
 			p.di("Las dependencias todavía no se calcularon.")
 			return
 		}
@@ -418,7 +430,7 @@ func (p *peticion) depsEstado() error {
 		for _, f := range x.Files {
 			corte := ""
 			if f.Cortado {
-				corte = "hay más paquetes de los que se leen: el resto no se revisa"
+				corte = p.tr("hay más paquetes de los que se leen: el resto no se revisa")
 			}
 			p.di("%s", partes(linea(f.Path), strconv.Itoa(f.Packages)+" paquetes", linea(f.Error), corte))
 		}
@@ -428,8 +440,15 @@ func (p *peticion) depsEstado() error {
 		if x.Omitted > 0 {
 			p.di("Fallos menos graves fuera del tope de avisos: %d.", x.Omitted)
 		}
+		if x.Archived {
+			p.di("Proyecto archivado: ya no se recalcula y los fallos publicados después no se revisan. Las bases de abajo son con las que se comparó.")
+		}
 		if len(x.Missing) > 0 {
-			p.di("Aún sin revisar, que no salgan avisos no dice nada: %s", linea(strings.Join(x.Missing, ", ")))
+			sinRevisar := p.tr("Aún sin revisar")
+			if x.Archived {
+				sinRevisar = p.tr("No se llegó a revisar")
+			}
+			p.di("%s, que no salgan avisos no dice nada: %s", sinRevisar, linea(strings.Join(x.Missing, ", ")))
 		}
 		if len(x.Database) == 0 {
 			if len(x.Missing) == 0 {
@@ -485,14 +504,14 @@ func (p *peticion) depsPaquetes() error {
 		}
 		version := x.Version
 		if version == "" {
-			version = "sin bloqueo"
+			version = p.tr("sin bloqueo")
 		}
 		p.di("%s", partes(linea(x.Ecosystem), linea(x.Name), linea(version), linea(x.File), strings.Join(marcas, ", ")))
 		if x.License != "" {
 			p.di("  licencia: %s", linea(x.License))
 		}
 		for _, d := range x.Declared {
-			p.di("  declarada %s en %s", linea(cmp.Or(d.Spec, "(sin versión)")), linea(d.Manifest))
+			p.di("  declarada %s en %s", linea(cmp.Or(d.Spec, p.tr("(sin versión)"))), linea(d.Manifest))
 		}
 		if len(x.UsedBy) > 0 {
 			p.di("  lo usa: %s", linea(strings.Join(x.UsedBy, ", ")))
@@ -603,12 +622,12 @@ func (p *peticion) depsMapa() error {
 			como := ""
 			switch {
 			case e.ImportFiles > 0:
-				como = "importado en " + strconv.Itoa(e.ImportFiles) + " archivo(s)"
+				como = p.tr("importado en ") + strconv.Itoa(e.ImportFiles) + " archivo(s)"
 			case e.ImportsComplete:
-				como = "sin importaciones vistas"
+				como = p.tr("sin importaciones vistas")
 			}
 			if e.Ambiguous {
-				como = strings.TrimPrefix(como+"; nombre publicado por más de un proyecto", "; ")
+				como = strings.TrimPrefix(como+p.tr("; nombre publicado por más de un proyecto"), "; ")
 			}
 			p.di("%s", partes(linea(e.Project+" usa "+e.Uses), linea(strings.Join(toma, ", ")), como))
 		}
@@ -618,7 +637,7 @@ func (p *peticion) depsMapa() error {
 		for _, o := range x.Order {
 			ciclo := ""
 			if o.Cycle {
-				ciclo = " (ciclo: se usan en círculo)"
+				ciclo = p.tr(" (ciclo: se usan en círculo)")
 			}
 			p.di("  %d. %s%s", o.Level+1, linea(strings.Join(o.Projects, ", ")), ciclo)
 		}

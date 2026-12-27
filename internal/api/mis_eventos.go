@@ -7,6 +7,8 @@ package api
 import (
 	"context"
 	"errors"
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
 	"net/http"
 	"slices"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/db"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -125,13 +128,13 @@ func (a *API) myEvents(w http.ResponseWriter, r *http.Request, c caller) {
 		if err != nil {
 			return false, err
 		}
-		items, _, err := a.myEventsAfter(ctx, c, from, at.Time.Add(-eventsSettle), 1)
+		items, _, err := a.myEventsAfter(ctx, c, r.Header.Get("Accept-Language"), from, at.Time.Add(-eventsSettle), 1)
 		return len(items) > 0, err
 	}
 	for {
 		until := now.Time.Add(-eventsSettle)
 		for round := 0; round < myEventsRounds && len(out.Data) < limit; round++ {
-			items, more, err := a.myEventsAfter(ctx, c, from, until, limit)
+			items, more, err := a.myEventsAfter(ctx, c, r.Header.Get("Accept-Language"), from, until, limit)
 			if err != nil {
 				failed()
 				return
@@ -170,23 +173,35 @@ func (a *API) myEvents(w http.ResponseWriter, r *http.Request, c caller) {
 }
 
 // myEventsAfter lee hasta limit filas de cada fuente a partir de from y las junta en orden. more dice que puede haber más.
-func (a *API) myEventsAfter(ctx context.Context, c caller, from feedCursor, until time.Time, limit int) ([]feedItem, bool, error) {
+func (a *API) myEventsAfter(ctx context.Context, c caller, accept string, from feedCursor, until time.Time, limit int) ([]feedItem, bool, error) {
 	afterNotice, afterMention, err := from.after()
 	if err != nil {
 		return nil, false, err
 	}
 	since := pgtype.Timestamptz{Time: from.at, Valid: true}
 	top := pgtype.Timestamptz{Time: until, Valid: true}
-	notices, err := a.d.Q.ListNotificationsSince(ctx, store.ListNotificationsSinceParams{UserID: c.actor.ID, Since: since, AfterID: afterNotice, Until: top, MaxRows: int32(limit)})
+	var notices []store.ListNotificationsSinceRow
+	var mentions []store.ListNoticesSinceRow
+	var lang idioma.Lengua
+	err = db.Juntas(ctx, // las dos fuentes, en la misma ida
+		func(ctx context.Context) (err error) {
+			notices, err = a.d.Q.ListNotificationsSince(ctx, store.ListNotificationsSinceParams{UserID: c.actor.ID, Since: since, AfterID: afterNotice, Until: top, MaxRows: int32(limit)})
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			if a.t.MentionText != nil {
+				mentions, err = a.d.Q.ListNoticesSince(ctx, store.ListNoticesSinceParams{UserID: c.actor.ID, Since: since, AfterID: afterMention, Until: top, MaxRows: int32(limit)})
+			}
+			return err
+		},
+		func(ctx context.Context) error { // el idioma en que se escriben, en la misma ida
+			lang = a.LanguageOf(ctx, c.actor.ID, accept)
+			return nil
+		})
 	if err != nil {
 		return nil, false, err
 	}
-	var mentions []store.ListNoticesSinceRow
-	if a.t.MentionText != nil {
-		if mentions, err = a.d.Q.ListNoticesSince(ctx, store.ListNoticesSinceParams{UserID: c.actor.ID, Since: since, AfterID: afterMention, Until: top, MaxRows: int32(limit)}); err != nil {
-			return nil, false, err
-		}
-	}
+	in := idioma.Con(ctx, string(lang))
 	base := strings.TrimRight(a.d.BaseURL, "/")
 	readers := notify.NewReader(a.d.Q)
 	var named []uuid.UUID
@@ -201,7 +216,7 @@ func (a *API) myEventsAfter(ctx context.Context, c caller, from feedCursor, unti
 	for _, n := range notices {
 		it := feedItem{at: feedCursor{at: n.UpdatedAt.Time, key: "n" + numKey(n.ID)}}
 		if readers.ShowsToToken(ctx, c.actor, n.Kind, n.ProjectID, n.Detail) {
-			j := notificationJSON{ID: strconv.FormatInt(n.ID, 10), Kind: n.Kind, Urgency: n.Urgency, State: n.State, Title: n.Title, Body: n.Body,
+			j := notificationJSON{ID: strconv.FormatInt(n.ID, 10), Kind: n.Kind, Urgency: n.Urgency, State: n.State, Title: textos.AvisoGuardado(in, n.Kind, n.Title), Body: textos.AvisoGuardado(in, n.Kind, n.Body),
 				Tx: n.Tx, Count: int(n.Count), UpdatedAt: n.UpdatedAt.Time, Saved: n.SavedAt.Valid, HiddenText: hiddenLines(n.Title, n.Body),
 				SnoozedUntil: snoozedUntil(n.SnoozedUntil, n.State == "hecha")}
 			if n.Href != "" {
@@ -214,10 +229,14 @@ func (a *API) myEventsAfter(ctx context.Context, c caller, from feedCursor, unti
 		}
 		items = append(items, it)
 	}
+	var words func(store.ListNoticesForUserRow) (string, string)
+	if len(mentions) > 0 {
+		words = a.mentionWords(in)
+	}
 	for _, m := range mentions {
 		it := feedItem{at: feedCursor{at: m.CreatedAt.Time, key: "m" + m.ID.String()}}
 		if readers.ShowsToToken(ctx, c.actor, m.Kind, &m.ProjectID, nil) {
-			title, path := a.t.MentionText(store.ListNoticesForUserRow(m))
+			title, path := words(store.ListNoticesForUserRow(m))
 			j := notificationJSON{ID: m.ID.String(), Kind: m.Kind, Urgency: string(notify.Immediate), State: "nueva", Title: title, Body: m.Excerpt,
 				URL: base + path, Project: m.OrgSlug + "/" + m.ProjectSlug, Count: 1, UpdatedAt: m.CreatedAt.Time, Saved: m.SavedAt.Valid,
 				SnoozedUntil: snoozedUntil(m.SnoozedUntil, m.ReadAt.Valid), HiddenText: hiddenLines(title, m.Excerpt)}
@@ -227,6 +246,9 @@ func (a *API) myEventsAfter(ctx context.Context, c caller, from feedCursor, unti
 			it.view = &j
 		}
 		items = append(items, it)
+	}
+	if readers.Unchecked() { // el cursor no puede pasar de largo un aviso sin comprobar: no se volvería a pedir
+		return nil, false, errors.New("no se pudo comprobar el permiso de algún aviso") // idioma: no (va al registro)
 	}
 	slices.SortFunc(items, func(x, y feedItem) int { return x.at.compare(y.at) })
 	more := len(notices) == limit || len(mentions) == limit

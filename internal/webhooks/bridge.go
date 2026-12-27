@@ -61,13 +61,16 @@ func (b Bridge) withLabels(ctx context.Context, ev *Event, kind, key string) {
 	}
 }
 
+// project lee el proyecto de un aviso y su organización. Sin ellos el aviso no sale: queda en el registro.
 func (b Bridge) project(ctx context.Context, id uuid.UUID) (store.Organization, store.Project, bool) {
 	p, err := b.S.q.ProjectByID(ctx, id)
 	if err != nil {
+		slog.Warn("webhooks: no se avisa, no se pudo leer el proyecto", "proyecto", id, "error", err)
 		return store.Organization{}, p, false
 	}
 	o, err := b.S.q.OrgByID(ctx, p.OrgID)
 	if err != nil {
+		slog.Warn("webhooks: no se avisa, no se pudo leer la organización", "proyecto", p.Slug, "error", err)
 		return o, p, false
 	}
 	return o, p, true
@@ -141,10 +144,10 @@ func (b Bridge) convert(ctx context.Context, ev store.Event) (Event, bool) {
 		out.Data = map[string]any{"from": data["from"], "to": data["to"], "url": u("")}
 	case notify.KindIncident:
 		out.Type = IncidentOpened
-		out.Data = map[string]any{"id": ev.Subject, "summary": ev.Body, "tests": data["tests"], "suspects": data["suspects"], "url": u("/verificacion")}
+		out.Data = map[string]any{"id": ev.Subject, "summary": ev.Body, "tests": data["tests"], "suspects": data["suspects"], "url": u(incidentPath(ev.Subject))}
 	case notify.KindIncidentClosed:
 		out.Type = IncidentClosed
-		out.Data = map[string]any{"id": ev.Subject, "url": u("/verificacion")}
+		out.Data = map[string]any{"id": ev.Subject, "url": u(incidentPath(ev.Subject))}
 	case notify.KindStall:
 		out.Type = SwarmStalled
 		out.Data = map[string]any{"alert": data["alert"], "title": ev.Title, "detail": ev.Body, "since": data["since"], "url": u("/enjambre")}

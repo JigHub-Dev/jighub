@@ -20,7 +20,9 @@ jig-store.workspace = true
 find-engine.workspace = true
 find-index.workspace = true
 find-source.workspace = true
+blake3.workspace = true
 bytes.workspace = true
+crc32fast.workspace = true
 http-body-util = { workspace = true, features = ["channel"] }
 hyper = { workspace = true, features = ["server", "http1", "http2"] }
 serde.workspace = true

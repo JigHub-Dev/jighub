@@ -54,7 +54,7 @@ func (p *peticion) checks() error {
 		} `json:"reported_by"`
 		UpdatedAt time.Time `json:"updated_at"`
 	}) {
-		p.di("%s", partes(linea(c.Name), enClaro(c.State), arroba(c.ReportedBy.Handle), fecha(c.UpdatedAt)))
+		p.di("%s", partes(linea(c.Name), p.enClaro(c.State), arroba(c.ReportedBy.Handle), fecha(c.UpdatedAt)))
 		if d := partes(linea(c.Summary), linea(c.URL)); d != "" {
 			p.di("  %s", d)
 		}
@@ -81,7 +81,7 @@ func (p *peticion) checkHistorial() error {
 		ReportedBy string    `json:"reported_by"`
 		At         time.Time `json:"at"`
 	}) {
-		p.di("%s", partes(fecha(e.At), enClaro(e.State), arroba(e.ReportedBy), linea(e.Summary), linea(e.URL)))
+		p.di("%s", partes(fecha(e.At), p.enClaro(e.State), arroba(e.ReportedBy), linea(e.Summary), linea(e.URL)))
 	})
 }
 
@@ -96,7 +96,7 @@ func (p *peticion) checkPublicar() error {
 		State  string `json:"state"`
 		WebURL string `json:"web_url"`
 	}) {
-		p.di("Reportado: %s  %s", linea(c.Name), enClaro(c.State))
+		p.di("Reportado: %s  %s", linea(c.Name), p.enClaro(c.State))
 		if c.WebURL != "" {
 			p.di("%s", linea(c.WebURL))
 			p.di("Todos los de ese cambio: %s checks %s %s", terminalid.Nombre, linea(p.args[0]), linea(p.args[1]))

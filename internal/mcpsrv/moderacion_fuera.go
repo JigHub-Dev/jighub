@@ -103,7 +103,7 @@ func (s *session) closeOutside(ctx context.Context, in outsideCloseInput) (strin
 	t := newText(ctx, textInput{})
 	numbers := func(list []int) string {
 		if len(list) == 0 {
-			return "ninguno"
+			return s.dice("ninguno")
 		}
 		parts := make([]string, len(list))
 		for i, n := range list {
@@ -113,12 +113,12 @@ func (s *session) closeOutside(ctx context.Context, in outsideCloseInput) (strin
 	}
 	none := len(out.Failed) > 0 && len(out.Closed.Issues)+len(out.Closed.Discussions)+len(out.Closed.Proposals) == 0
 	if none {
-		t.line("No se cerró nada.")
+		t.line("%s", s.dice("No se cerró nada."))
 	} else {
-		t.line("Cerrado. Issues: %s. Discusiones: %s. Propuestas: %s.", numbers(out.Closed.Issues), numbers(out.Closed.Discussions), numbers(out.Closed.Proposals))
+		t.line(s.dice("Cerrado. Issues: %s. Discusiones: %s. Propuestas: %s."), numbers(out.Closed.Issues), numbers(out.Closed.Discussions), numbers(out.Closed.Proposals))
 	}
 	for _, f := range out.Failed {
-		t.line("Sin cerrar, %s #%d: %s", t.inline(f.Kind, 20), f.Number, t.inline(f.Message, 300))
+		t.line(s.dice("Sin cerrar, %s #%d: %s"), t.inline(f.Kind, 20), f.Number, t.inline(f.Message, 300))
 	}
 	if none {
 		return "", errors.New(t.finish())

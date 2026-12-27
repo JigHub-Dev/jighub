@@ -31,7 +31,7 @@ WHERE kind = sqlc.arg(kind) AND subject = sqlc.arg(subject) AND state <> 'hecha'
 
 -- name: ReadAskNotices :exec
 UPDATE conv_notices SET read_at = now()
-WHERE project_id = sqlc.arg(project_id) AND recipient_user_id = sqlc.arg(user_id) AND kind = 'review'
+WHERE project_id = sqlc.arg(project_id) AND recipient_user_id = sqlc.arg(user_id) AND kind IN ('review', 'follow_version')
   AND subject_kind = sqlc.arg(subject_kind) AND subject_key = sqlc.arg(subject_key) AND read_at IS NULL;
 
 -- Solo ahí puede haber una propuesta de fuera sin contestar (community.OutsideProposals dice cuáles lo son): abierta, lista y
@@ -47,4 +47,21 @@ WHERE pr.project_id = ANY(sqlc.arg(projects)::uuid[]) AND pr.state = 'open' AND 
   AND NOT EXISTS (SELECT 1 FROM project_roles_live r WHERE r.project_id = pr.project_id AND r.user_id = pr.author_id)
 GROUP BY pr.project_id
 ORDER BY min(pr.created_at), pr.project_id
+LIMIT sqlc.arg(most)::int;
+
+-- Las propuestas propias (o de un agente del que responde) que piden algo a quien las subió: un «pido cambios» sobre la versión
+-- actual sin contestar con otra, o una comprobación de esa versión que falló («aplica»: chocó; «verde»: no pasó la
+-- verificación). Si el «pido cambios» pesa lo dice después proposals.ReviewState, como en su página.
+-- name: ListOwnProposalsAsking :many
+SELECT * FROM (
+    SELECT p.project_id, p.number, p.title, p.rev, p.updated_at,
+        EXISTS (SELECT 1 FROM proposal_verdicts v WHERE v.proposal_id = p.id AND v.rev = p.rev AND v.verdict = 'request_changes' AND v.closed_at IS NULL) AS changes,
+        EXISTS (SELECT 1 FROM proposal_checks k WHERE k.proposal_id = p.id AND k.rev = p.rev AND k.name = 'aplica' AND k.state = 'fail') AS clash,
+        EXISTS (SELECT 1 FROM proposal_checks k WHERE k.proposal_id = p.id AND k.rev = p.rev AND k.name = 'verde' AND k.state = 'fail') AS failed
+    FROM proposals p
+    WHERE p.project_id = ANY(sqlc.arg(projects)::uuid[]) AND p.state = 'open' AND NOT p.draft
+      AND (p.responsible_id = sqlc.arg(me)::uuid OR (p.responsible_id IS NULL AND p.author_id = sqlc.arg(me)::uuid))
+) x
+WHERE x.changes OR x.clash OR x.failed
+ORDER BY x.updated_at
 LIMIT sqlc.arg(most)::int;

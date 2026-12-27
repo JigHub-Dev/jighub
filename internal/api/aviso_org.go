@@ -50,6 +50,9 @@ func (a *API) registerOrgAnnouncement() {
 func (a *API) announcementOrg(w http.ResponseWriter, r *http.Request, c caller) (store.Organization, bool) {
 	ctx := r.Context()
 	org, err := a.d.Q.GetOrgBySlug(ctx, r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return org, false
+	}
 	if err != nil || !a.d.Authz.Can(ctx, c.actor, authz.OrgRead, authz.OrgRes(org.ID)) && !a.d.Authz.Can(ctx, c.actor, authz.OrgAnnounce, authz.OrgRes(org.ID)) {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return org, false

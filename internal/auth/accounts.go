@@ -310,6 +310,9 @@ func (s *Service) signUp(ctx context.Context, p social.Profile, d OAuthData, o S
 		if err != nil {
 			return err
 		}
+		if err := recordarIdioma(ctx, q, &u); err != nil {
+			return err
+		}
 		if first {
 			if err := q.SetInstanceAdmin(ctx, store.SetInstanceAdminParams{ID: u.ID, IsInstanceAdmin: true}); err != nil {
 				return err
@@ -523,6 +526,9 @@ func (s *Service) FinishInvitedRegistration(ctx context.Context, ceremony uuid.U
 			return err
 		}
 		if user, err = q.CreateUserWithID(ctx, store.CreateUserWithIDParams{ID: d.UserID, Handle: d.Handle, DisplayName: d.DisplayName}); err != nil {
+			return err
+		}
+		if err := recordarIdioma(ctx, q, &user); err != nil {
 			return err
 		}
 		if err := q.AddCredential(ctx, store.AddCredentialParams{CredentialID: cred.ID, UserID: user.ID, Name: "Primera passkey", Credential: credJSON}); err != nil {

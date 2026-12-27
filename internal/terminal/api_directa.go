@@ -180,7 +180,7 @@ func (p *peticion) apiDirecta() error {
 		return err
 	}
 	if r.cab.Get("Idempotency-Replayed") == "true" {
-		fmt.Fprintln(p.err, "Respuesta repetida: ese envío ya se había hecho con esa clave y no se hizo otra vez.")
+		fmt.Fprintln(p.err, p.tr("Respuesta repetida: ese envío ya se había hecho con esa clave y no se hizo otra vez."))
 	}
 	if p.marcas["ver-etag"] {
 		fmt.Fprintln(p.err, "ETag: "+linea(r.cab.Get("Etag")))
@@ -225,7 +225,7 @@ func (p *peticion) paginarAPI(ruta string, q url.Values, tope int) error {
 				}
 				if espera <= esperaAPIMax {
 					seguidos++
-					fmt.Fprintf(p.err, "El servidor pide ir más despacio: se sigue en %d s.\n", int(espera/time.Second))
+					fmt.Fprintf(p.err, p.tr("El servidor pide ir más despacio: se sigue en %d s.\n"), int(espera/time.Second))
 					if err := p.e.Dormir(p.ctx, espera); err != nil {
 						return err
 					}
@@ -235,7 +235,7 @@ func (p *peticion) paginarAPI(ruta string, q url.Values, tope int) error {
 			if junto == nil {
 				return err
 			}
-			corte, causa = "falló una página", err
+			corte, causa = p.tr("falló una página"), err
 			break
 		}
 		seguidos = 0
@@ -250,7 +250,7 @@ func (p *peticion) paginarAPI(ruta string, q url.Values, tope int) error {
 				break
 			}
 			if siguiente != "" {
-				fmt.Fprintf(p.err, "Esta respuesta no es una lista {data, next_cursor}: solo va la primera página. Sigue con ?cursor=%s\n", linea(siguiente))
+				fmt.Fprintf(p.err, p.tr("Esta respuesta no es una lista {data, next_cursor}: solo va la primera página. Sigue con ?cursor=%s\n"), linea(siguiente))
 			}
 			return p.escribeAPI(res)
 		}
@@ -271,11 +271,11 @@ func (p *peticion) paginarAPI(ruta string, q url.Values, tope int) error {
 		cursor = siguiente
 		q.Set("cursor", cursor)
 		if paginas >= tope {
-			corte = fmt.Sprintf("tope de %d páginas (--max-paginas)", tope)
+			corte = fmt.Sprintf(p.tr("tope de %d páginas (--max-paginas)"), tope)
 			break
 		}
 		if leido >= bytesAPIMax {
-			corte = fmt.Sprintf("tope de %d MiB", bytesAPIMax>>20)
+			corte = fmt.Sprintf(p.tr("tope de %d MiB"), bytesAPIMax>>20)
 			break
 		}
 	}
@@ -292,7 +292,7 @@ func (p *peticion) paginarAPI(ruta string, q url.Values, tope int) error {
 		return err
 	}
 	if corte != "" {
-		fmt.Fprintf(p.err, "Cortado (%s): van %d elementos de %d páginas. Para seguir, la misma orden con cursor=%s en la consulta.\n", corte, len(elementos), paginas, linea(cursor))
+		fmt.Fprintf(p.err, p.tr("Cortado (%s): van %d elementos de %d páginas. Para seguir, la misma orden con cursor=%s en la consulta.\n"), corte, len(elementos), paginas, linea(cursor))
 	}
 	return causa
 }

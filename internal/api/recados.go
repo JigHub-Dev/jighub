@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/issues"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -213,17 +213,20 @@ func (a *API) errandDelete(w http.ResponseWriter, r *http.Request, c caller) {
 
 // ---------- el lado del agente ----------
 
-// errandReader es el agente que pide: el de su token o, con el de una persona, el nombre que diga (asked o Jighub-Agent).
+// errandReader es el agente que pide: el de su token o, con el de una persona, el nombre que diga (asked o Jighub-Agent). A
+// una cuenta de agente el nombre solo le sirve para pedir los de un subagente suyo («cuenta/sub»), como al decir en qué va.
 func (a *API) errandReader(ctx context.Context, r *http.Request, c caller, asked string) (issues.ErrandReader, error) {
-	if c.actor.Kind == "agent" {
-		asked = ""
-	} else if strings.TrimSpace(asked) == "" {
+	if strings.TrimSpace(asked) == "" {
 		asked = r.Header.Get(AgentHeader)
+	}
+	asked = strings.TrimPrefix(strings.TrimSpace(asked), "@")
+	if c.actor.Kind == "agent" && !strings.HasPrefix(asked, c.actor.Handle+"/") {
+		asked = ""
 	}
 	if c.token == nil {
 		return issues.ErrandReader{}, issues.ErrQueueAgent
 	}
-	t, err := a.iss.Issues.QueueTaker(ctx, c.convActor(), c.payer, asked)
+	t, err := a.iss.Issues.ProgressWriter(ctx, c.convActor(), c.payer, asked)
 	return issues.ErrandReaderOf(t), err
 }
 
@@ -235,14 +238,23 @@ func (a *API) errandsFor(ctx context.Context, c caller, reader issues.ErrandRead
 	if err != nil || len(list) == 0 {
 		return []errandJSON{}, err
 	}
+	ids := make([]uuid.UUID, len(list))
+	for i, e := range list {
+		ids[i] = e.ProjectID
+	}
+	rows, err := a.d.Q.ListProjectsByID(ctx, ids) // todos de una vez, no uno por recado
+	if err != nil {
+		return nil, err
+	}
+	projects := make(map[uuid.UUID]store.Project, len(rows))
+	for _, p := range rows {
+		projects[p.ID] = p
+	}
 	out, sent, now := []errandJSON{}, []uuid.UUID{}, a.iss.Issues.Now()
 	for _, e := range list {
-		p, err := a.d.Q.GetProjectByID(ctx, e.ProjectID)
-		if errors.Is(err, pgx.ErrNoRows) {
+		p, found := projects[e.ProjectID]
+		if !found {
 			continue
-		}
-		if err != nil {
-			return nil, err
 		}
 		res := authz.ProjectRes(p)
 		if e.Author == nil || !a.can(ctx, c, authz.ProjectRead, p) {
@@ -281,7 +293,8 @@ func (a *API) announceErrands(w http.ResponseWriter, r *http.Request, c caller) 
 	if err != nil {
 		return
 	}
-	n, err := a.iss.Issues.DueErrands(ctx, reader)
+	// Una herramienta de MCP hace varias lecturas: se cuentan una vez (db.Once; escribir lo olvida).
+	n, err := db.Once(ctx, "announceErrands", reader, func() (int, error) { return a.iss.Issues.DueErrands(ctx, reader) })
 	if err != nil {
 		slog.WarnContext(ctx, "recados: no se pudieron contar", "error", err)
 		return
@@ -336,7 +349,7 @@ func init() {
 	b := "/api/v1/projects/{org}/{project}/errands"
 	for k, v := range map[string]opDoc{
 		"GET " + b: {Tag: tIssues, Summary: "Recados mandados a agentes", Perm: authz.ProjectRead, List: true, Resp: errandJSON{},
-			Query: []Param{{Name: "agent", In: "query", Type: "string", Desc: "Solo los de ese nombre."}},
+			Query: paged(Param{Name: "agent", In: "query", Type: "string", Desc: "Solo los de ese nombre."}),
 			Desc:  "De una persona: los que mandó, los de sus agentes y, si gestiona el proyecto, todos. state dice si le llegó y si acusó."},
 		"POST " + b: {Tag: tIssues, Summary: "Mandar un recado a un agente que trabaja", Perm: authz.AccountSessions, Body: errandIn{}, Resp: errandJSON{}, Status: 201,
 			Desc: "Solo una persona (un agente recibe 403): quien responde por ese agente o quien gestiona el proyecto. Con token, este pide el permiso account.sessions marcado. No concede nada al agente. Hasta 5 sin leer por agente: 409 `errand_limit`."},

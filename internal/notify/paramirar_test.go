@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -52,7 +53,7 @@ func TestSnoozedLeavesTheCounterUntilItReturns(t *testing.T) {
 	ctx, q, _, p, users := setup(t)
 	u := users[1]
 	n := newNotice(t, q, p, u, "incidente 1")
-	count := func() int64 { c, _ := q.CountOpenNotifications(ctx, u.ID); return c }
+	count := func() int64 { return dbtest.Avisos(t, q, u.ID) }
 	if count() != 1 {
 		t.Fatal("un aviso nuevo cuenta")
 	}
@@ -119,12 +120,12 @@ func TestMarkDoneInBulkKeepsSavedAndSnoozedAndUnreadReopens(t *testing.T) {
 	// No leído: vuelve a «nueva», también desde «hecha».
 	_ = q.MarkNotificationSeen(ctx, store.MarkNotificationSeenParams{ID: snoozed.ID, UserID: u.ID})
 	_ = q.WakeNotification(ctx, store.WakeNotificationParams{ID: snoozed.ID, UserID: u.ID})
-	if c, _ := q.CountOpenNotifications(ctx, u.ID); c != 0 {
+	if c := dbtest.Avisos(t, q, u.ID); c != 0 {
 		t.Fatalf("visto no cuenta: %d", c)
 	}
 	_ = q.MarkNotificationUnread(ctx, store.MarkNotificationUnreadParams{ID: snoozed.ID, UserID: u.ID})
 	_ = q.MarkNotificationUnread(ctx, store.MarkNotificationUnreadParams{ID: plain.ID, UserID: u.ID})
-	if c, _ := q.CountOpenNotifications(ctx, u.ID); c != 2 {
+	if c := dbtest.Avisos(t, q, u.ID); c != 2 {
 		t.Fatalf("«no leído» devuelve el aviso al contador, también si estaba hecho: %d", c)
 	}
 }
@@ -139,18 +140,18 @@ func TestStalledNotifiesOnceMutedAgentsAreSkippedAndItCloses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if c, _ := q.CountOpenNotifications(ctx, users[0].ID); c != 1 {
+	if c := dbtest.Avisos(t, q, users[0].ID); c != 1 {
 		t.Fatalf("el aviso de parada llega una vez: %d", c)
 	}
 	hub.Resolve(ctx, p, notify.KindStalled, "parado:jig-01")
-	if c, _ := q.CountOpenNotifications(ctx, users[0].ID); c != 0 {
+	if c := dbtest.Avisos(t, q, users[0].ID); c != 0 {
 		t.Fatal("al volver la actividad el aviso se cierra")
 	}
 	// Quien silenció al agente no recibe la parada.
 	_ = q.MuteAgent(ctx, store.MuteAgentParams{UserID: users[0].ID, Agent: "robot"})
 	ev.Key, ev.Subject = "parado:p:jig-02:1", "parado:jig-02"
 	_, _ = hub.Publish(ctx, ev)
-	if c, _ := q.CountOpenNotifications(ctx, users[0].ID); c != 0 {
+	if c := dbtest.Avisos(t, q, users[0].ID); c != 0 {
 		t.Fatal("un agente silenciado no avisa de su parada")
 	}
 	// ResolveExcept cierra lo que ya no está entre las paradas actuales.
@@ -187,7 +188,7 @@ func TestMailSkipsKindsTheUserTurnedOff(t *testing.T) {
 		t.Fatalf("el correo omite el tipo apagado y lleva el resto:\n%s", sent[0])
 	}
 	// Los avisos siguen en la web.
-	if c, _ := q.CountOpenNotifications(ctx, users[0].ID); c != 2 {
+	if c := dbtest.Avisos(t, q, users[0].ID); c != 2 {
 		t.Fatalf("apagar el correo de un tipo no quita el aviso de la web: %d", c)
 	}
 }

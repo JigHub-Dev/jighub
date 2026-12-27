@@ -28,9 +28,9 @@ func (s *session) setWikiEditors(ctx context.Context, in wikiEditorsInput) (stri
 	}
 	t := &text{}
 	if in.MaintainersOnly {
-		t.line("La wiki la edita solo quien mantiene.")
+		t.line("%s", s.dice("La wiki la edita solo quien mantiene."))
 	} else {
-		t.line("La wiki la edita quien pueda contribuir.")
+		t.line("%s", s.dice("La wiki la edita quien pueda contribuir."))
 	}
 	return t.finish(), nil
 }

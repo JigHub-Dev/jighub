@@ -62,7 +62,17 @@ LIMIT sqlc.arg(max_rows);
 -- dio ya el suyo y, si el entorno elige quién aprueba, está entre ellos. El permiso de aprobar lo mira quien llama.
 SELECT d.id, d.project_id, d.tx, d.requested_by, d.note, d.created_at, e.name AS environment, d.environment_id,
     -- Si hay que mirar que quien aprueba no escribió lo que entra (deployments.WroteIncoming).
-    (e.authors_excluded OR (d.requested_by_id IS NULL AND cardinality(d.responsible_ids) = 0))::boolean AS authors_excluded
+    (e.authors_excluded OR (d.requested_by_id IS NULL AND cardinality(d.responsible_ids) = 0))::boolean AS authors_excluded,
+    -- Aprobarlo retira algo: es anterior a lo puesto, contado como en EnvironmentFloor. Quien aprueba tiene que verlo antes.
+    (d.tx < COALESCE(GREATEST(
+        (SELECT u.tx FROM (
+            SELECT x.tx, x.finished_at AS at FROM deployments x WHERE x.project_id = d.project_id AND x.environment_id = d.environment_id AND x.state = 'correcto'
+            UNION ALL
+            SELECT m.tx, m.at FROM task_marks m WHERE m.project_id = d.project_id AND m.kind = 'deploy:' || e.name
+        ) u ORDER BY u.at DESC LIMIT 1),
+        (SELECT max(y.tx) FROM deployments y WHERE y.project_id = d.project_id AND y.environment_id = d.environment_id AND y.state = 'en_curso'),
+        (SELECT max(r.tx) FROM task_runs r WHERE r.project_id = d.project_id AND r.environment = e.name AND r.state = 'running')
+    ), 0))::boolean AS retires
 FROM deployments d JOIN environments e ON e.id = d.environment_id
 WHERE d.project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND d.state = 'pedido' AND e.removed_at IS NULL
   AND NOT (sqlc.arg(me)::uuid = ANY(d.responsible_ids)) AND NOT (sqlc.arg(me)::uuid = ANY(d.approved_by_ids))

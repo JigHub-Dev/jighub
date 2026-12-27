@@ -136,7 +136,7 @@ func (a *API) lineMentions(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	ctx := rls.WithOrg(r.Context(), p.OrgID)
 	var former []string // sin autoría (binario, muy grande) se busca solo por el nombre de ahora
-	if br, err := a.t.JD.Blame(ctx, p.JigdProject, path, info.Tx); err == nil {
+	if br, _, err := a.t.JD.BlameVersion(ctx, p.JigdProject, path, info.Tx); err == nil {
 		former = br.RenamedFrom
 	}
 	talks, more, err := enlaceslineas.Find(ctx, a.t.SearchDB, enlaceslineas.File{Project: p.ID, Org: org.Slug, Slug: p.Slug, Trunk: trunk,

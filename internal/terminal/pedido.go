@@ -15,7 +15,7 @@ func ordenesPedido() []orden {
 		{ruta: "pedido ver", args: "<org/proyecto> <número>", n: 2, hacer: (*peticion).pedidoVer,
 			ayuda: "Un issue y sus sub-issues de una vez: en qué va cada tarea, los cambios con su verificación y los deshechos, quién trabaja, preguntas\nsin contestar, gasto declarado y desde cuándo no se mueve. Solo cuenta lo que puedes ver."},
 		{ruta: "pedido visto", args: "<org/proyecto> <número|@N>", opts: "[--cambios 12,13]", n: 2, valores: []string{"cambios"}, hacer: (*peticion).pedidoVisto,
-			ayuda: "Da por vistos los cambios del pedido (con --cambios, solo esos @N) y deja tu visto bueno donde las reglas lo admiten. Lo que entre\ndespués queda por ver. Con «@N» en vez del número, el pedido\nautomático que tiene ese cambio. Es de una persona."},
+			ayuda: "Da por vistos los cambios del pedido (con --cambios, solo esos @N). No es un visto bueno: para eso está «revisar». Lo que entre\ndespués queda por ver. Con «@N» en vez del número, el pedido\nautomático que tiene ese cambio. Es de una persona."},
 	}
 }
 
@@ -79,6 +79,7 @@ var pedidoPorques = map[string]string{
 	"question": "hay una pregunta sin contestar", "exhausted": "agotó sus intentos", "changed": "su texto cambió", "not_closed": "un cambio no pudo cerrarla",
 	"says_stuck": "quien la tiene dice que está atascado", "blocked_outside": "la bloquea algo de fuera del pedido", "paused": "el reparto está en pausa",
 	"no_agent": "ningún agente puede tomarla", "awaiting_tests": "esperando las pruebas", "blocked": "espera a otra tarea",
+	"concern": "tiene un reparo abierto", "proposal": "hay una propuesta sin unir",
 }
 
 var pedidoPruebas = map[string]string{
@@ -121,7 +122,13 @@ func (p *peticion) pedidoVer() error {
 			RevertedBy   uint64 `json:"reverted_by"`
 			Shared       bool   `json:"also_outside_request"`
 			Seen         bool   `json:"seen"`
+			Concern      bool   `json:"open_concern"`
 		} `json:"changes"`
+		Proposals []struct {
+			pedidoRef
+			Title string      `json:"title"`
+			Tasks []pedidoRef `json:"tasks"`
+		} `json:"proposals"`
 		Unseen  int  `json:"changes_unseen"`
 		Member  bool `json:"member"`
 		Working []struct {
@@ -145,7 +152,7 @@ func (p *peticion) pedidoVer() error {
 		Left       []archivoDejado `json:"left"`
 	}) {
 		p.di("#%d %s", x.Number, linea(x.Title))
-		p.di("%s · tareas hechas %d de %d, en marcha %d, atascadas %d, esperan a una persona %d", pedidoEstados[x.Status], x.Counts.Done, x.Counts.Total,
+		p.di("%s · tareas hechas %d de %d, en marcha %d, atascadas %d, esperan a una persona %d", p.tr(pedidoEstados[x.Status]), x.Counts.Done, x.Counts.Total,
 			x.Counts.InProgress, x.Counts.Stuck, x.Counts.Waiting)
 		if x.Last != "" {
 			p.di("Último movimiento: %s", linea(x.Last))
@@ -154,8 +161,8 @@ func (p *peticion) pedidoVer() error {
 			p.cuerpo(x.Asked)
 		}
 		for _, t := range x.Tasks {
-			l := t.String() + " " + linea(t.Title) + " · " + pedidoEstados[t.State]
-			if why := pedidoPorques[t.Why]; why != "" {
+			l := t.String() + " " + linea(t.Title) + " · " + p.tr(pedidoEstados[t.State])
+			if why := p.tr(pedidoPorques[t.Why]); why != "" {
 				l += " (" + why + ")"
 			}
 			if t.Agent != "" {
@@ -170,20 +177,30 @@ func (p *peticion) pedidoVer() error {
 			p.di("Cambios: %d, %d por ver.", len(x.Changes), x.Unseen)
 		}
 		for _, c := range x.Changes {
-			l := strings.TrimSpace(c.Project+" @"+strconv.FormatUint(c.Tx, 10)) + " " + linea(c.Motive) + " · " + linea(c.Agent) + " · " + pedidoPruebas[c.Verification]
+			l := strings.TrimSpace(c.Project+" @"+strconv.FormatUint(c.Tx, 10)) + " " + p.motivoCorto(c.Motive) + " · " + linea(c.Agent) + " · " + p.tr(pedidoPruebas[c.Verification])
 			if c.RevertedBy != 0 {
-				l += " por @" + strconv.FormatUint(c.RevertedBy, 10)
+				l += p.tr(" por @") + strconv.FormatUint(c.RevertedBy, 10)
+			}
+			if c.Concern {
+				l += p.tr(" · con un reparo abierto")
 			}
 			if c.Shared {
-				l += " · también de algo fuera del pedido"
+				l += p.tr(" · también de algo fuera del pedido")
 			}
 			if !c.Seen {
-				l += " · por ver"
+				l += p.tr(" · por ver")
 			}
 			p.di("%s", l)
 		}
+		for _, o := range x.Proposals {
+			fixes := make([]string, 0, len(o.Tasks))
+			for _, r := range o.Tasks {
+				fixes = append(fixes, r.String())
+			}
+			p.di("Propuesta sin unir %s: %s · dice arreglar %s", o.String(), linea(o.Title), strings.Join(fixes, ", "))
+		}
 		for _, w := range x.Working {
-			l := "Trabaja en " + w.String() + ": " + linea(w.Agent)
+			l := p.tr("Trabaja en ") + w.String() + ": " + linea(w.Agent)
 			if w.Stuck {
 				l += " (atascado)"
 			}
@@ -195,6 +212,7 @@ func (p *peticion) pedidoVer() error {
 		for _, q := range x.Questions {
 			p.di("Pregunta %s en %s de %s: %s", linea(q.ID), q.String(), linea(q.Agent), linea(q.Text))
 		}
+		p.diEstadoDePrueba(ruta)
 		if len(x.Left) > 0 {
 			p.di("Lo que te dejaron (pedido leer):")
 		}
@@ -214,11 +232,6 @@ func (p *peticion) pedidoVer() error {
 			p.di("No se pudo leer de jig: %s.", linea(strings.Join(x.Incomplete, ", ")))
 		}
 	})
-}
-
-var pedidoSinVistoBueno = map[string]string{
-	"own": "es en parte tuyo: el visto bueno lo da otra persona", "concern": "tiene un reparo abierto", "reverted": "está deshecho",
-	"no_permission": "sin permiso para aprobar ahí", "limit": "tope de revisiones, repite más tarde", "error": "no se pudo",
 }
 
 // listaDeCambios lee --cambios: «12,@13».
@@ -263,18 +276,9 @@ func (p *peticion) pedidoVisto() error {
 		in["changes"] = list
 	}
 	return hecho(p, http.MethodPost, ruta+"/seen", nil, in, func(x struct {
-		Seen        int `json:"seen"`
-		Approved    int `json:"approved"`
-		NotApproved []struct {
-			Project string `json:"project"`
-			Tx      uint64 `json:"tx"`
-			Reason  string `json:"reason"`
-		} `json:"not_approved"`
+		Seen   int `json:"seen"`
 		Unseen int `json:"changes_unseen"`
 	}) {
-		p.di("Vistos %d cambios; con tu visto bueno %d; quedan por ver %d.", x.Seen, x.Approved, x.Unseen)
-		for _, c := range x.NotApproved {
-			p.di("Sin visto bueno %s: %s", strings.TrimSpace(c.Project+" @"+strconv.FormatUint(c.Tx, 10)), pedidoSinVistoBueno[c.Reason])
-		}
+		p.di("Vistos %d cambios; quedan por ver %d.", x.Seen, x.Unseen)
 	})
 }

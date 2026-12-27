@@ -58,8 +58,8 @@ func (s *Server) errandsPage(w http.ResponseWriter, r *http.Request, ref vbase.P
 	s.render(w, r, http.StatusOK, vbase.ErrandsView(vm))
 }
 
-// errandDone vuelve a la página con lo que pasó.
-func (s *Server) errandDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, code string, err error) {
+// errandDone vuelve a la página con lo que pasó. to es a quién iba, cuando ya se sabe.
+func (s *Server) errandDone(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, code string, to issues.ErrandTarget, err error) {
 	switch {
 	case errors.Is(err, issues.ErrErrandText):
 		code = "recado-texto"
@@ -81,13 +81,48 @@ func (s *Server) errandDone(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreParteNoGuardamosRecado.T(r.Context()), err.Error())
 		return
 	}
+	if back := errandFromInicio(r); back != "" {
+		s.errandBack(w, r, ref, back, code, to)
+		return
+	}
 	s.done(w, r, ref, code, "")
+}
+
+// errandFromInicio es a qué vista de Inicio volver; vacío si el recado no salió de allí.
+func errandFromInicio(r *http.Request) string {
+	switch v := r.PostFormValue("volver"); v {
+	case "/", "/?todas=1":
+		return v
+	}
+	return ""
+}
+
+// errandBack vuelve a Inicio, que no pide nada a jig: la portada del proyecto sí, y con jig caído decía que no se había
+// podido cuando el recado ya estaba guardado. Lo que no salió deja escrito lo que se tecleó (finish).
+func (s *Server) errandBack(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, back, code string, to issues.ErrandTarget) {
+	ctx := r.Context()
+	if code != "recado-mandado" {
+		_, text, _ := flashIn(ctx, code)
+		s.finish(w, r, back, errString(text), "")
+		return
+	}
+	lines, err := s.issues.LiveProgress(ctx, ref.Project.ID)
+	stuck := err != nil // sin saberlo, no se dice que ya no lo está
+	for _, l := range lines {
+		stuck = stuck || l.Stuck && l.Account == to.Account && strings.EqualFold(l.Agent, to.Agent)
+	}
+	if !stuck {
+		s.avisoSet(w, "aviso", textos.InicioRecadoYaNo.T(ctx, to.Agent))
+		http.Redirect(w, r, back, http.StatusSeeOther)
+		return
+	}
+	s.finish(w, r, back, nil, textos.InicioRecadoGuardado.T(ctx, to.Agent))
 }
 
 func (s *Server) errandCreate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
 	ctx := r.Context()
 	if !s.errandWebPerson(ctx, ref, &u) {
-		s.done(w, r, ref, "nopuedes", "")
+		s.errandDone(w, r, ref, "nopuedes", issues.ErrandTarget{}, nil)
 		return
 	}
 	number := func(k string) int {
@@ -110,7 +145,7 @@ func (s *Server) errandCreate(w http.ResponseWriter, r *http.Request, ref vbase.
 		_, err = s.issues.AddErrand(ctx, convProject(ref), to, issues.ErrandSender{User: u.ID, Name: u.Handle, Relation: relation},
 			r.PostFormValue("texto"), number("horas"))
 	}
-	s.errandDone(w, r, ref, "recado-mandado", err)
+	s.errandDone(w, r, ref, "recado-mandado", to, err)
 }
 
 func (s *Server) errandRetract(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {
@@ -124,7 +159,7 @@ func (s *Server) errandRetract(w http.ResponseWriter, r *http.Request, ref vbase
 		s.done(w, r, ref, "nopuedes", "")
 		return
 	}
-	s.errandDone(w, r, ref, "recado-retirado", s.issues.DeleteErrand(ctx, s.authz, actorOf(&u), ref.Project, convProject(ref), id))
+	s.errandDone(w, r, ref, "recado-retirado", issues.ErrandTarget{}, s.issues.DeleteErrand(ctx, s.authz, actorOf(&u), ref.Project, convProject(ref), id))
 }
 
 func (s *Server) routesErrands(p *http.ServeMux) {
@@ -136,18 +171,14 @@ func (s *Server) routesErrands(p *http.ServeMux) {
 }
 
 func init() {
-	for k, v := range map[string][2]string{
-		"recado-mandado":   {"ok", "Recado mandado. Aquí verás cuándo le llega y cuándo lo acusa."},                                                    // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recado-retirado":  {"ok", "Recado retirado: si no le había llegado, ya no le llega."},                                                         // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recado-texto":     {"aviso", "Escribe el recado, de hasta 500 caracteres."},                                                                   // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recado-horas":     {"aviso", "Un recado dura de 1 a 168 horas."},                                                                              // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recado-a-quien":   {"aviso", "Di a quién: el nombre con que trabaja el agente o el número del issue que tiene tomado, una de las dos cosas."}, // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recado-nadie":     {"aviso", "Nadie tiene tomado ese issue ahora."},                                                                           // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recado-varios":    {"aviso", "Varias personas trabajan con ese nombre: mándalo al issue que tiene tomado."},                                   // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recado-no-puedes": {"peligro", "Solo puede mandarle un recado quien responde por ese agente o quien gestiona el proyecto."},                   // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recado-tope":      {"aviso", "Hay demasiados recados sin leer: espera a que los lea o retira alguno."},                                        // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recado-no":        {"aviso", "Ese recado ya no está."},                                                                                        // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-	} {
-		flashTexts[k] = v
-	}
+	flashAdd("recado-mandado", "ok", textos.EnjambreParteFlashRecadoMandado)
+	flashAdd("recado-retirado", "ok", textos.EnjambreParteFlashRecadoRetirado)
+	flashAdd("recado-texto", "aviso", textos.EnjambreParteFlashRecadoTexto)
+	flashAdd("recado-horas", "aviso", textos.EnjambreParteFlashRecadoHoras)
+	flashAdd("recado-a-quien", "aviso", textos.EnjambreParteFlashRecadoAQuien)
+	flashAdd("recado-nadie", "aviso", textos.EnjambreParteFlashRecadoNadie)
+	flashAdd("recado-varios", "aviso", textos.EnjambreParteFlashRecadoVarios)
+	flashAdd("recado-no-puedes", "peligro", textos.EnjambreParteFlashRecadoNoPuedes)
+	flashAdd("recado-tope", "aviso", textos.EnjambreParteFlashRecadoTope)
+	flashAdd("recado-no", "aviso", textos.EnjambreParteFlashRecadoNo)
 }

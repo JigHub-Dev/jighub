@@ -23,7 +23,13 @@ func TestEnvioAGit(t *testing.T) {
 	// Sin nada con que confirmar no hay puerta (TestSinFactoresNoHayNadaQueConfirmar): la cuenta necesita un factor.
 	e.activarTOTP(t)
 
-	expect(t, e.get(t, path), 200, "sale de esta instalación", "Envío a git")
+	// Con una versión ya publicada se pregunta si etiquetarla, y de entrada no.
+	ctx := context.Background()
+	if _, err := e.pl.Exec(ctx, `INSERT INTO releases (project_id, trunk, tag, tx, title, state, created_by, published_at)
+		SELECT p.id, 'principal', 'v1', 1, 'v1', 'published', 'ana', now() FROM projects p JOIN organizations o ON o.id = p.org_id WHERE o.slug = 'equipo' AND p.slug = 'jig'`); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.get(t, path), 200, "sale de esta instalación", "Envío a git", `name="etiquetas" value="nuevas" checked`, "También las ya publicadas (1)")
 
 	recent := e.cookie
 
@@ -42,6 +48,33 @@ func TestEnvioAGit(t *testing.T) {
 	if strings.Contains(page, token) {
 		t.Error("la página enseña el token")
 	}
+
+	// Las publicadas antes no salen solas: hay un botón que dice cuántas son.
+	expect(t, e.get(t, path), 200, "Versiones publicadas antes que no se han etiquetado en el destino: 1.", "Etiquetar las anteriores", "disparar automatizaciones")
+	expect(t, e.cpost(t, path+"/reintentar", url.Values{"etiquetas": {"anteriores"}}), 303)
+	if page := body(e.get(t, path)); strings.Contains(page, "Etiquetar las anteriores") {
+		t.Error("el botón sigue tras pedirlas")
+	}
+
+	// Un fallo pasajero dice cuándo se vuelve a probar solo.
+	if _, err := e.pl.Exec(context.Background(), `UPDATE project_push_mirrors SET status = 'activo', error = 'no responde', failures = 3, next_run_at = now() + interval '8 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.get(t, path), 200, "El próximo intento automático es en 8 min.")
+
+	// Las versiones sin etiqueta en el destino, cuál y por qué.
+	if _, err := e.pl.Exec(context.Background(), `UPDATE project_push_mirrors SET tags_skipped =
+		'[{"tag":"v1.2","why":"ya_existe","here":"aaaaaaaaaaaaaaaa","there":"bbbbbbbbbbbbbbbb"},{"tag":"v2.0","why":"otro_tronco"}]'`); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.get(t, path), 200, "v1.2", "en otra confirmación (bbbbbbbbbb; aquí es aaaaaaaaaa)", "v2.0", "se cortó en otro tronco")
+
+	// Si el destino divergió, dice a qué confirmación devolver la rama.
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	if _, err := e.pl.Exec(context.Background(), `UPDATE project_push_mirrors SET status = 'pausado', pause_reason = 'destino_divergio', last_tx = 3, last_head = $1`, head); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.get(t, path), 200, head)
 
 	// Con la instalación apagada se sigue pudiendo apagar, y después la opción no aparece.
 	svc.PushMirrorOff = true

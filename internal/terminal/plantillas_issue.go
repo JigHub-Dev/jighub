@@ -132,7 +132,7 @@ func (p *peticion) plantillaEntera(t plantillaDeIssue) {
 		p.di("Para abrirlo: %s", strings.Join(orden, " "))
 		return
 	}
-	clase := map[string]string{"input": "una línea", "textarea": "texto largo", "dropdown": "una opción", "checkboxes": "casillas"}
+	clase := map[string]string{"input": p.tr("una línea"), "textarea": "texto largo", "dropdown": p.tr("una opción"), "checkboxes": "casillas"}
 	for _, f := range t.Fields {
 		que := clase[f.Type]
 		if que == "" {
@@ -145,7 +145,7 @@ func (p *peticion) plantillaEntera(t plantillaDeIssue) {
 			que += ", obligatorio"
 			orden = append(orden, "--campo "+linea(f.ID)+"=…")
 		} else if len(f.RequiredOptions) > 0 {
-			que += ", con casillas obligatorias"
+			que += p.tr(", con casillas obligatorias")
 			orden = append(orden, "--campo "+linea(f.ID)+"=…")
 		}
 		p.di("  %s (%s): %s", linea(f.ID), que, linea(f.Label))

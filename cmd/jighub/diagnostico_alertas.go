@@ -8,7 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/idioma"
 	"jighub/internal/salud"
+	"jighub/internal/textos"
 )
 
 // diagnosticoAlertas dice en el informe de soporte qué comprobaciones no avisan como de fábrica: explica un aviso que no
@@ -16,17 +18,24 @@ import (
 func diagnosticoAlertas(ctx context.Context, pool *pgxpool.Pool, w io.Writer) {
 	list, err := salud.Avisos(ctx, pool, time.Now())
 	if err != nil {
-		fmt.Fprintf(w, "Avisos de salud: no se pudo mirar: %v\n", err)
+		fmt.Fprintln(w, textos.DiagSaludNoMiro.T(ctx, idioma.Mensaje(ctx, err)))
 		return
 	}
 	for _, a := range list {
 		if a.Correo && a.Webhook && a.Hasta == nil && len(a.Para) == 0 {
 			continue
 		}
-		muted := "no"
+		muted := textos.DiagNo.T(ctx)
 		if a.Hasta != nil {
-			muted = "hasta " + a.Hasta.Format(time.DateTime)
+			muted = textos.DiagSaludHasta.T(ctx, a.Hasta.Format(time.DateTime))
 		}
-		fmt.Fprintf(w, "Aviso de salud «%s»: correo %s, webhook %s, destinatarios elegidos %d, silenciada %s\n", a.Clave, siNo(a.Correo), siNo(a.Webhook), len(a.Para), muted)
+		siONo := func(b bool) string {
+			if b {
+				return textos.DiagSi.T(ctx)
+			}
+			return textos.DiagNo.T(ctx)
+		}
+		fmt.Fprintln(w, textos.DiagSaludLinea.T(ctx, a.Clave, siONo(a.Correo), siONo(a.Webhook))+textos.DiagSaludPara.T(ctx, len(a.Para))+
+			textos.DiagSaludSilenciada.T(ctx, muted))
 	}
 }

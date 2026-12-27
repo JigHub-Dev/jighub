@@ -331,7 +331,11 @@ func (s *session) noSARIF(ctx context.Context, t *text, base string, tx uint64) 
 		Kind string `json:"kind"`
 	}]
 	s.drop()
-	if err := s.get(ctx, base+"/reports?"+q.Encode(), &reports); err != nil || reports.Next != "" {
+	if err := s.get(ctx, base+"/reports?"+q.Encode(), &reports); err != nil {
+		t.line("No se pudo mirar si se envió algún SARIF: que no salga nada no quiere decir que esté limpio.")
+		return
+	}
+	if reports.Next != "" {
 		return
 	}
 	for _, r := range reports.Data {
@@ -418,12 +422,12 @@ func (s *session) triageAnalysisFinding(ctx context.Context, in analysisTriageIn
 		if err := s.post(ctx, path+"/dismiss", map[string]string{"reason": in.Reason, "cause": in.Cause}, nil); err != nil {
 			return "", s.personDecides(err, in.Project, "analisis")
 		}
-		return "Resultado descartado. Queda con tu motivo y en la auditoría.", nil
+		return s.dice("Resultado descartado. Queda con tu motivo y en la auditoría."), nil
 	case "reopen":
 		if err := s.post(ctx, path+"/reopen", nil, nil); err != nil {
 			return "", s.personDecides(err, in.Project, "analisis")
 		}
-		return "Resultado reabierto.", nil
+		return s.dice("Resultado reabierto."), nil
 	}
 	return "", errors.New("«action» es dismiss o reopen")
 }

@@ -12,6 +12,7 @@ func (p *peticion) quienHabla() error {
 	if err != nil {
 		return err
 	}
+	p.tramoDeLaRuta()
 	q := url.Values{"path": {p.args[1]}}
 	p.troncoLeido(q)
 	if err := p.refCambio(q); err != nil {
@@ -20,7 +21,7 @@ func (p *peticion) quienHabla() error {
 	if v := p.valores["lineas"]; v != "" {
 		q.Set("lines", v)
 	}
-	kinds := map[string]string{"issue": "issue", "proposal": "propuesta", "discussion": "discusión", "change": "sin resolver en"}
+	kinds := map[string]string{"issue": "issue", "proposal": "propuesta", "discussion": p.tr("discusión"), "change": p.tr("sin resolver en")}
 	return leer(p, base+"/line-mentions", q, func(x struct {
 		Tx       uint64 `json:"tx"`
 		More     bool   `json:"more"`
@@ -47,15 +48,15 @@ func (p *peticion) quienHabla() error {
 			return strconv.Itoa(from) + "-" + strconv.Itoa(to)
 		}
 		for _, m := range x.Mentions {
-			where := "ya no están así"
+			where := p.tr("ya no están así")
 			switch {
 			case m.CurrentFrom > 0:
-				where = "líneas " + tramo(m.CurrentFrom, m.CurrentTo)
+				where = p.tr("líneas ") + tramo(m.CurrentFrom, m.CurrentTo)
 			case !m.Gone:
-				where = "líneas " + tramo(m.From, m.To) + " de entonces"
+				where = p.tr("líneas ") + tramo(m.From, m.To) + p.tr(" de entonces")
 			}
 			if m.FormerPath != "" {
-				where += " (como " + linea(m.FormerPath) + ")"
+				where += p.tr(" (como ") + linea(m.FormerPath) + ")"
 			}
 			sign := " #"
 			if m.Kind == "change" {

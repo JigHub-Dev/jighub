@@ -38,7 +38,7 @@ templ GlobalSearchPage(vm GlobalSearchVM) {
 			if vm.Text == "" {
 				<p class="mut">{ textos.ComunidadPortalBuscarEscribe.T(ctx) }</p>
 			} else if vm.Empty && !vm.AgentFilter.On {
-				@ui.EmptyState(textos.ComunidadPortalAyudaNadaCon.T(ctx, vm.Text), textos.ComunidadPortalBuscarNadaPistas.T(ctx), nil)
+				@ui.EmptyState(textos.ComunidadPortalAyudaNadaCon.T(ctx, vm.Text), textos.ComunidadPortalBuscarNadaPistas.T(ctx), ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadPortalBuscarEnIssues.T(ctx), Href: issuesSearchHref(vm.Text)}))
 			} else if vm.Empty {
 				@ui.EmptyState(textos.ComunidadPortalBuscarNadaSinAgentes.T(ctx, vm.Text), textos.ComunidadPortalBuscarMostrarAgentes.T(ctx), vbase.AgentFilterChip(vm.AgentFilter))
 			} else {

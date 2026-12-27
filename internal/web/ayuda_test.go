@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"sort"
 	"strings"
@@ -101,6 +102,18 @@ func TestAyuda(t *testing.T) {
 	expect(t, e.get(t, "/ayuda"), 200, "Primeros pasos de tu cuenta")
 }
 
+// Quien lee en inglés recibe la página en inglés; quien lee en español, en español.
+func TestAyudaSegunElIdioma(t *testing.T) {
+	e := newEnv(t)
+	for lang, want := range map[string]string{"en": "Opening an issue", "es": "Abrir un issue"} {
+		r := httptest.NewRequest(http.MethodGet, "http://localhost:8080/ayuda/issues", nil)
+		r.Header.Set("Accept-Language", lang)
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		expect(t, w, http.StatusOK, want)
+	}
+}
+
 // Los archivos de ayuda no llevan rayas largas ni flechas decorativas, y empiezan con una cabecera completa.
 func TestAyudaEstiloDeLosArchivos(t *testing.T) {
 	h, err := web.LoadHelp()
@@ -113,6 +126,9 @@ func TestAyudaEstiloDeLosArchivos(t *testing.T) {
 		}
 		if strings.Contains(p.HTML, "<script") {
 			t.Errorf("%s: la ayuda no lleva scripts", p.Slug)
+		}
+		if strings.Contains(p.HTML, `.md"`) || strings.Contains(p.HTML, `.md#`) {
+			t.Errorf("%s: entre artículos se enlaza sin «.md», que responde 404", p.Slug)
 		}
 	}
 }

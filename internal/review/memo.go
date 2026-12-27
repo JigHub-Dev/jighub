@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/db"
 	"jighub/internal/store"
 )
 
@@ -69,8 +70,8 @@ func (m *memoQ) LinkedAccountForName(ctx context.Context, a store.LinkedAccountF
 
 // recordarVinculos trae en una consulta los vínculos de esos nombres de jig: LinkedAccountForName contesta después sin
 // preguntar, también «sin vínculo». El nombre es el que pregunta autoria.CuentaDeNombre (la sesión, en minúsculas); si no
-// coincidiera, solo se volvería a consultar.
-func (m *memoQ) recordarVinculos(ctx context.Context, org uuid.UUID, written []string) error {
+// coincidiera, solo se volvería a consultar. Devuelve las cuentas vinculadas.
+func (m *memoQ) recordarVinculos(ctx context.Context, org uuid.UUID, written []string) ([]uuid.UUID, error) {
 	var names []string
 	for _, w := range written {
 		if root, _, _ := strings.Cut(w, "/"); root != "" {
@@ -79,15 +80,19 @@ func (m *memoQ) recordarVinculos(ctx context.Context, org uuid.UUID, written []s
 	}
 	slices.Sort(names)
 	if names = slices.Compact(names); len(names) == 0 {
-		return nil
+		return nil, nil
 	}
 	rows, err := m.Querier.ListNameLinksByName(ctx, store.ListNameLinksByNameParams{OrgID: org, Names: names})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var accounts []uuid.UUID
 	linked := make(map[string]uuid.UUID, len(rows))
 	for _, r := range rows {
 		linked[r.Name] = r.UserID
+		if !slices.Contains(accounts, r.UserID) {
+			accounts = append(accounts, r.UserID)
+		}
 	}
 	for _, name := range names {
 		remember(m, "link", store.LinkedAccountForNameParams{OrgID: org, Agent: name}, func() (uuid.UUID, error) {
@@ -97,12 +102,19 @@ func (m *memoQ) recordarVinculos(ctx context.Context, org uuid.UUID, written []s
 			return uuid.Nil, pgx.ErrNoRows
 		})
 	}
-	return nil
+	return accounts, nil
 }
 
-// recordarCuentas trae, con tres consultas como mucho, las cuentas que se llaman o se llamaron como esos nombres y sus
+// recordarCuentas trae, con tres consultas en una ida, las cuentas que se llaman o se llamaron como esos nombres y sus
 // sesiones: lo que approvals pregunta nombre a nombre (antes.User y las borradas). Contesta lo mismo que cada consulta suelta.
 func (m *memoQ) recordarCuentas(ctx context.Context, written []string) error {
+	_, err := m.cuentas(ctx, written)
+	return err
+}
+
+// cuentas es recordarCuentas y devuelve además quién se llamaba antes como alguno de esos nombres, se llame alguien así ahora
+// o no: Candidates lo pregunta de los mismos.
+func (m *memoQ) cuentas(ctx context.Context, written []string) ([]store.UsersByFormerHandlesRow, error) {
 	var names, lower []string // como se preguntan, y en minúsculas, que es como se guardan
 	for _, w := range written {
 		root, _, _ := strings.Cut(w, "/")
@@ -113,11 +125,23 @@ func (m *memoQ) recordarCuentas(ctx context.Context, written []string) error {
 		}
 	}
 	if len(names) == 0 {
-		return nil
+		return nil, nil
 	}
-	now, err := m.Querier.UsersByHandles(ctx, lower)
-	if err != nil {
-		return err
+	var now []store.User
+	var former []store.UsersByFormerHandlesRow
+	var rows []store.ListDeletedUsersByHandlesRow
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { now, err = m.Querier.UsersByHandles(ctx, lower); return err },
+		func(ctx context.Context) (err error) {
+			former, err = m.Querier.UsersByFormerHandles(ctx, lower)
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			rows, err = m.Querier.ListDeletedUsersByHandles(ctx, lower)
+			return err
+		},
+	); err != nil {
+		return nil, err
 	}
 	byHandle := make(map[string]store.User, len(now))
 	for _, u := range now {
@@ -137,11 +161,7 @@ func (m *memoQ) recordarCuentas(ctx context.Context, written []string) error {
 		}
 	}
 	if len(rest) == 0 {
-		return nil
-	}
-	former, err := m.Querier.UsersByFormerHandles(ctx, rest)
-	if err != nil {
-		return err
+		return former, nil
 	}
 	byFormer := make(map[string]store.User, len(former))
 	for _, f := range former {
@@ -160,13 +180,6 @@ func (m *memoQ) recordarCuentas(ctx context.Context, written []string) error {
 			gone = append(gone, n)
 		}
 	}
-	if len(gone) == 0 {
-		return nil
-	}
-	rows, err := m.Querier.ListDeletedUsersByHandles(ctx, gone)
-	if err != nil {
-		return err
-	}
 	deleted := map[string][]store.User{}
 	for _, r := range rows {
 		deleted[r.Written] = append(deleted[r.Written], r.User)
@@ -176,7 +189,7 @@ func (m *memoQ) recordarCuentas(ctx context.Context, written []string) error {
 			remember(m, "deleted", n, func() ([]store.User, error) { return deleted[lower[i]], nil })
 		}
 	}
-	return nil
+	return former, nil
 }
 
 func (m *memoQ) ListAgentLaunchers(ctx context.Context, a store.ListAgentLaunchersParams) ([]uuid.UUID, error) {

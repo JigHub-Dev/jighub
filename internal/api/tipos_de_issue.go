@@ -46,7 +46,8 @@ func init() {
 	docs["PATCH "+issueTypesPath+"/{type}"] = opDoc{Tag: tOrgs, Summary: "Cambiar un tipo de issue", Perm: authz.OrgIssueTypes, Body: orgIssueTypeIn{}, Resp: orgIssueTypeJSON{},
 		Desc: "`{type}` es su nombre o su identificador; lo que no se diga queda como está. " + who}
 	docs["DELETE "+issueTypesPath+"/{type}"] = opDoc{Tag: tOrgs, Summary: "Borrar un tipo de issue", Perm: authz.OrgIssueTypes, Resp: orgIssueTypeRemovedJSON{},
-		Desc: "Sus issues quedan sin tipo. Sin `confirm=true` no borra: dice cuántos issues lo tienen. " + who}
+		Query: []Param{{Name: "confirm", In: "query", Type: "boolean", Desc: "Con `true` borra; sin él solo dice cuántos issues lo tienen."}},
+		Desc:  "Sus issues quedan sin tipo. Sin `confirm=true` no borra: dice cuántos issues lo tienen. " + who}
 }
 
 func (a *API) registerIssueTypes() {

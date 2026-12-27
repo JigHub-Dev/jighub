@@ -61,6 +61,10 @@ func TestPrimeraContribucionEnEsperaEnLaWeb(t *testing.T) {
 	}
 	expect(t, m.other.get(t, "/equipo/jig/en-espera"), 200, "zzretenido comentario", "zzretenido titulo")
 	queue := expect(t, m.owner.get(t, "/equipo/jig/en-espera"), 200, "zzretenido comentario", "beto")
+	// Intro en el motivo no rechaza: el primer botón de envío de ese formulario va apagado.
+	if !strings.Contains(queue, envioApagado) {
+		t.Error("Intro en el motivo no debe rechazar")
+	}
 
 	// Aprobar y rechazar es de personas que mantienen.
 	found := regexp.MustCompile(`/equipo/jig/en-espera/([0-9a-f-]{36})/aprobar`).FindStringSubmatch(queue)

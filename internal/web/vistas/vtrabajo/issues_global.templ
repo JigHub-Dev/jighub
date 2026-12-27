@@ -32,7 +32,7 @@ templ IssueGlobalView(vm vbase.IssueGlobalVM) {
 				<label class="sr" for="iss-q">{ textos.IssuesNBuscarTodos.T(ctx) }</label>
 				<div class="filtro-campo">
 					@ui.Icon("search")
-					<input class="entrada" id="iss-q" name="q" type="search" value={ vm.QText } placeholder="is:open proyecto:jighub etiqueta:bug asignado:yo" autocomplete="off" spellcheck="false" data-iss-buscar/>
+					<input class="entrada" id="iss-q" name="q" type="search" value={ vbase.QueryShown(ctx, vm.QText) } placeholder={ textos.IssuesDEjBusquedaGlobal.T(ctx) } autocomplete="off" spellcheck="false" data-iss-buscar/>
 				</div>
 				<button class="btn btn-secundario" type="submit">{ textos.ComunBuscar.T(ctx) }</button>
 			</form>

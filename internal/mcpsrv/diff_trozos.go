@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 
@@ -120,6 +121,7 @@ func (s *session) diffRest(ctx context.Context, base string, in reviewInput) (st
 			Hidden int    `json:"hidden_lines"`
 			Only   bool   `json:"space_only"`
 		} `json:"changes"`
+		Incomplete []string `json:"incomplete"`
 	}
 	if err := s.get(ctx, base+"/proposals/"+strconv.Itoa(in.Proposal)+"?diff="+url.QueryEscape(in.Path)+in.trimInput.suffix(), &p); err != nil {
 		return "", err
@@ -134,6 +136,10 @@ func (s *session) diffRest(ctx context.Context, base string, in reviewInput) (st
 			t.diffPage([]diffPart{{title, c.Diff}}, in.DiffFrom)
 			return t.finish(), nil
 		}
+	}
+	if slices.Contains(p.Incomplete, "los cambios") {
+		t.unread(p.Incomplete)
+		return t.finish(), nil
 	}
 	t.line("Ese archivo no está en la propuesta.")
 	return t.finish(), nil

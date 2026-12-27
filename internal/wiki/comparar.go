@@ -6,6 +6,7 @@ package wiki
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -23,6 +24,15 @@ type primera struct{ e *Error }
 func (p primera) Error() string       { return p.e.Msg }
 func (p primera) Unwrap() error       { return p.e }
 func (p primera) Texto() idioma.Texto { return textos.RevisionCompararWikiPrimeraVersion }
+
+// DiffText es un texto de la wiki tal como se compara: se guardan sin salto final, y sin ponérselo añadir una línea saldría
+// además como un cambio en la que era la última. Lo que llega de un formulario pierde los que traiga de más.
+func DiffText(body string) string {
+	if body = strings.TrimRight(body, " \t\r\n"); body == "" {
+		return ""
+	}
+	return body + "\n"
+}
 
 // Comparison son dos versiones de una página, con su texto.
 type Comparison struct {

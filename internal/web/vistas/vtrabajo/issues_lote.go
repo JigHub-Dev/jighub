@@ -23,12 +23,24 @@ func bulkSummary(ctx context.Context, r *vbase.BulkReportVM) string {
 		parts = append(parts, textos.IssuesNNAplicados.T(ctx, n))
 	}
 	if n := len(r.Same); n > 0 {
-		parts = append(parts, textos.IssuesNNYaEstaban.T(ctx, n))
+		same := textos.IssuesNNYaEstaban
+		if r.ClosedToo {
+			same = textos.IssuesNNSinCambio
+		}
+		parts = append(parts, same.T(ctx, n))
 	}
 	if n := len(r.Rejected); n > 0 {
 		parts = append(parts, textos.IssuesNNRechazados.T(ctx, n))
 	}
 	return r.Action + ": " + strings.Join(parts, ", ")
+}
+
+// bulkSameWhy dice por qué no cambiaron los que se saltaron.
+func bulkSameWhy(ctx context.Context, r *vbase.BulkReportVM) string {
+	if r.ClosedToo {
+		return textos.IssuesNYaEstabanOCerrados.T(ctx)
+	}
+	return textos.IssuesNYaEstaban.T(ctx)
 }
 
 // issueNumbers escribe «#3, #4 y #9».

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,6 +33,8 @@ type propuesta struct {
 	MergedTx    uint64 `json:"merged_tx"`
 	Pending     string `json:"pending_approval"`
 	Waits       bool   `json:"auto_merge_pending"`
+	// Incomplete es lo que el servidor no pudo leer.
+	Incomplete []string `json:"incomplete"`
 	// Review y Check vienen en las listas; Versions, en el detalle.
 	Review    string               `json:"review"`
 	Check     string               `json:"check"`
@@ -59,7 +62,15 @@ type propuesta struct {
 	DependsOn []otraPropuesta `json:"depends_on"`
 	Body      string          `json:"body"`
 	Visto     string          `json:"text_version"`
-	Labels    []struct {
+	// Source, en el detalle y solo para quien puede leerlo: de qué proyecto salió. NewVersion, solo para quien la propuso.
+	Source *struct {
+		Project    string `json:"project"`
+		Trunk      string `json:"trunk"`
+		From       uint64 `json:"from"`
+		To         uint64 `json:"to"`
+		NewVersion string `json:"new_version_command"`
+	} `json:"source"`
+	Labels []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
 	Changes []struct {
@@ -95,8 +106,9 @@ type propuesta struct {
 }
 
 func (p *peticion) propuestaLinea(x propuesta) {
-	p.di("%s", partes("#"+strconv.Itoa(x.Number), enClaraF(x.State), "versión "+strconv.Itoa(x.Version), linea(x.Title), arroba(x.Author),
-		"+"+strconv.Itoa(x.Added)+" -"+strconv.Itoa(x.Removed), marcasDePropuesta(x.Review, x.Check), seUneSola(x.Waits)))
+	p.di("%s", partes("#"+strconv.Itoa(x.Number), p.enClaraF(x.State), p.tr("versión ")+strconv.Itoa(x.Version), linea(x.Title), arroba(x.Author),
+		"+"+strconv.Itoa(x.Added)+" -"+strconv.Itoa(x.Removed), p.marcasDePropuesta(x.Review, x.Check), p.seUneSola(x.Waits)))
+	p.loNoLeido(x.Incomplete)
 }
 
 func (p *peticion) propuestas() error {
@@ -152,9 +164,15 @@ func (p *peticion) propuestaVer() error {
 	if p.json() {
 		return p.propuestaVerJSON(ruta, q)
 	}
+	cerrada, otra := false, ""
 	err = leer(p, ruta, q, func(x propuesta) {
+		cerrada = x.State == "merged" || x.State == "closed"
 		p.propuestaLinea(x)
 		p.di("Sobre @%d. %s", x.BaseTx, linea(x.URL))
+		if o := x.Source; o != nil {
+			p.di("Sale de %s (%s) @%d..@%d.", linea(o.Project), linea(cmp.Or(o.Trunk, "principal")), o.From, o.To)
+			otra = o.NewVersion
+		}
 		p.quienEscribe(x.Author, "proposal", x.Number)
 		if x.MyReviewed > 0 && x.MyReviewed < x.Version {
 			p.di("Revisaste la versión %d. Solo lo que cambió desde entonces: jh propuesta diff %s %d --desde revision", x.MyReviewed, linea(p.args[0]), x.Number)
@@ -164,7 +182,7 @@ func (p *peticion) propuestaVer() error {
 			for _, l := range c.Below {
 				orden = append(orden, fmt.Sprintf("#%d", l.Number))
 			}
-			orden = append(orden, fmt.Sprintf("#%d (esta)", x.Number))
+			orden = append(orden, fmt.Sprintf(p.tr("#%d (esta)"), x.Number))
 			for _, l := range c.Above {
 				orden = append(orden, fmt.Sprintf("#%d", l.Number))
 			}
@@ -174,10 +192,10 @@ func (p *peticion) propuestaVer() error {
 			}
 		}
 		for _, d := range x.DependsOn {
-			p.di("Depende de #%d (%s): %s", d.Number, estadoDeDependencia[d.State], linea(d.Title))
+			p.di("Depende de #%d (%s): %s", d.Number, p.tr(estadoDeDependencia[d.State]), linea(d.Title))
 		}
 		if x.MergedTx > 0 {
-			p.di("Unida en @%d.", x.MergedTx)
+			p.di("Unida en @%d. Si sigue puesta o ya se deshizo: %s cambio donde %s @%d", x.MergedTx, terminalid.Nombre, linea(p.args[0]), x.MergedTx)
 		}
 		if x.Pending != "" {
 			p.di("Retenida por la aprobación %s.", linea(x.Pending))
@@ -185,7 +203,7 @@ func (p *peticion) propuestaVer() error {
 		if a := x.AutoMerge; a != nil {
 			quien := ""
 			if a.RequestedBy != "" {
-				quien = ", pedido por " + arroba(a.RequestedBy)
+				quien = p.tr(", pedido por ") + arroba(a.RequestedBy)
 			}
 			p.di("Unir cuando pase: la versión %d se une sola cuando pase la verificación%s. «propuesta no-unir» lo cancela.", a.Version, quien)
 		}
@@ -197,7 +215,7 @@ func (p *peticion) propuestaVer() error {
 			for _, l := range x.Labels {
 				nombres = append(nombres, l.Name)
 			}
-			p.di("Etiquetas: %s", enumera(nombres, ""))
+			p.di("Etiquetas: %s", p.enumera(nombres, ""))
 		}
 		p.escondido(x.HiddenText)
 		p.cuerpo(x.Body)
@@ -211,16 +229,16 @@ func (p *peticion) propuestaVer() error {
 				if c.Note != "" {
 					p.di("  %s", linea(c.Note))
 				}
-				if n := notaEspacios(c.Hidden, c.Only); n != "" {
+				if n := p.notaEspacios(c.Hidden, c.Only); n != "" {
 					p.di("  %s", n)
 				}
 			}
 		}
-		if pedido != "" && !hay {
+		if pedido != "" && !hay && !slices.Contains(x.Incomplete, "los cambios") {
 			p.di("Esa ruta no está en la propuesta.")
 		}
 		for _, k := range x.Checks {
-			p.di("%s", partes(enClaro(k.State), linea(k.Name), linea(k.Detail)))
+			p.di("%s", partes(p.enClaro(k.State), linea(k.Name), linea(k.Detail)))
 		}
 		p.versionesDePropuesta(x.Versions)
 		for _, o := range x.Overlaps {
@@ -228,15 +246,15 @@ func (p *peticion) propuestaVer() error {
 			for _, f := range o.Files {
 				archivos = append(archivos, linea(f))
 			}
-			p.di("También toca sus archivos la #%d de %s: %s", o.Number, linea(o.Author), enumera(archivos, ""))
+			p.di("También toca sus archivos la #%d de %s: %s", o.Number, linea(o.Author), p.enumera(archivos, ""))
 		}
 		if m := x.Moved; m != nil {
 			p.di("El original avanzó (faltan %d cambios en la copia) y choca con la propuesta. Para traerlo: jh proyecto por-traer %s", m.Behind, linea(m.Derived))
 		}
 		for _, f := range x.Fixes {
-			puede := "la puedes cerrar al unir (--cierra)"
+			puede := p.tr("la puedes cerrar al unir (--cierra)")
 			if !f.Closes {
-				puede = "no la puedes cerrar"
+				puede = p.tr("no la puedes cerrar")
 			}
 			p.di("Pide cerrar %s#%d (%s): %s", linea(f.Project), f.Number, linea(f.Title), puede)
 		}
@@ -244,8 +262,14 @@ func (p *peticion) propuestaVer() error {
 	if err != nil {
 		return err
 	}
-	if err := leer(p, ruta+"/verdicts", nil, p.revisionDePropuesta); err != nil || !p.marcas["afectados"] {
+	if err := leer(p, ruta+"/verdicts", nil, func(r revisionPropuesta) { p.revisionDePropuesta(r, cerrada) }); err != nil {
 		return err
+	}
+	if otra != "" {
+		p.di(otraVersionDesdeDerivado, linea(otra))
+	}
+	if !p.marcas["afectados"] {
+		return nil
 	}
 	p.di("\nQuién usa fuera lo que toca:")
 	return p.verAfectados(p.afectadosDePropuesta())
@@ -304,45 +328,57 @@ type revisionPropuesta struct {
 	} `json:"verdicts"`
 }
 
-func (p *peticion) revisionDePropuesta(r revisionPropuesta) {
+// revisionDePropuesta enseña los veredictos. En una cerrada el servidor ya no dice cuáles cuentan: solo se listan.
+func (p *peticion) revisionDePropuesta(r revisionPropuesta, cerrada bool) {
+	if cerrada {
+		if len(r.Verdicts) > 0 {
+			p.di("Veredictos que tenía:")
+			p.veredictos(r)
+		}
+		return
+	}
 	var estado []string
 	if r.Approvals > 0 {
-		estado = append(estado, "vistos buenos que cuentan: "+strconv.Itoa(r.Approvals))
+		estado = append(estado, p.tr("vistos buenos que cuentan: ")+strconv.Itoa(r.Approvals))
 	}
 	if len(r.Blocking) > 0 {
 		var quien []string
 		for _, h := range r.Blocking {
 			quien = append(quien, arroba(h))
 		}
-		estado = append(estado, "cambios pedidos por "+enumera(quien, ""))
+		estado = append(estado, p.tr("cambios pedidos por ")+p.enumera(quien, ""))
 	}
 	if r.Required {
 		if r.Need > 1 {
-			estado = append(estado, "el proyecto pide "+strconv.Itoa(r.Need)+" vistos buenos para unir")
+			estado = append(estado, p.tr("el proyecto pide ")+strconv.Itoa(r.Need)+p.tr(" vistos buenos para unir"))
 		} else {
-			estado = append(estado, "el proyecto pide visto bueno para unir")
+			estado = append(estado, p.tr("el proyecto pide visto bueno para unir"))
 		}
 	}
 	if len(estado) == 0 {
-		estado = append(estado, "sin veredictos que cuenten")
+		estado = append(estado, p.tr("sin veredictos que cuenten"))
 	}
 	p.di("Revisión: %s.", strings.Join(estado, "; "))
 	if r.Missing != "" {
 		p.di("%s", linea(r.Missing))
 	}
+	p.veredictos(r)
+	if len(r.Blocking) > 0 {
+		p.di("Lo que piden: %s propuesta comentarios %s %s", terminalid.Nombre, linea(p.args[0]), linea(strings.TrimPrefix(p.args[1], "#")))
+	}
+}
+
+func (p *peticion) veredictos(r revisionPropuesta) {
 	for _, v := range r.Verdicts {
-		dicho := "pide cambios"
+		dicho := p.tr("pide cambios")
 		if v.Verdict == "approve" {
-			dicho = "visto bueno"
+			dicho = p.tr("visto bueno")
 		}
 		nota := ""
 		if !v.Counts && v.Why != "" {
-			nota = "no cuenta: " + linea(v.Why)
+			nota = p.tr("no cuenta: ") + linea(v.Why)
 		}
-		p.di("%s", partes(arroba(v.Reviewer.Handle), dicho, "versión "+strconv.Itoa(v.Version), nota, "veredicto "+linea(v.ID)))
-	}
-	if len(r.Blocking) > 0 {
-		p.di("Lo que piden: %s propuesta comentarios %s %s", terminalid.Nombre, linea(p.args[0]), linea(strings.TrimPrefix(p.args[1], "#")))
+		p.di("%s", partes(arroba(v.Reviewer.Handle), dicho, p.tr("versión ")+strconv.Itoa(v.Version), nota, p.tr("veredicto ")+linea(v.ID)))
 	}
 }
 
@@ -356,9 +392,9 @@ type hilo struct {
 func (p *peticion) hilo(h hilo) {
 	estado := ""
 	if h.Resolved {
-		estado = "resuelto"
+		estado = p.tr("resuelto")
 	}
-	p.di("\n%s", partes("Hilo "+linea(h.ID), estado))
+	p.di("\n%s", partes(p.tr("Hilo ")+linea(h.ID), estado))
 	for _, c := range h.Comments {
 		p.comentario(c)
 	}
@@ -400,7 +436,7 @@ func (p *peticion) comentar(ruta string) error {
 		return err
 	}
 	return hecho(p, http.MethodPost, ruta+"/comments", nil, in, func(c publicado) {
-		p.di("%s", c.dicho(p.valores["hilo"]))
+		p.di("%s", c.diciendo(p.valores["hilo"], p.tr))
 		if c.URL == "" {
 			return
 		}
@@ -439,6 +475,11 @@ func (c publicado) escrito(respondido string) string {
 // dicho lleva lo que piden las órdenes siguientes: el comentario («comentario editar») y el hilo («hilo resolver», --hilo).
 // respondido es el hilo al que se contestó.
 func (c publicado) dicho(respondido string) string {
+	return c.diciendo(respondido, func(s string) string { return s })
+}
+
+// diciendo es dicho en el idioma que dé tr.
+func (c publicado) diciendo(respondido string, tr func(string) string) string {
 	hilo, comentario := respondido, c.ID
 	if hilo == "" {
 		hilo = c.ID
@@ -450,15 +491,15 @@ func (c publicado) dicho(respondido string) string {
 	}
 	var ids []string
 	if comentario != "" {
-		ids = append(ids, "comentario "+linea(comentario))
+		ids = append(ids, tr("comentario ")+linea(comentario))
 	}
 	if hilo != "" {
-		ids = append(ids, "hilo "+linea(hilo))
+		ids = append(ids, tr("hilo ")+linea(hilo))
 	}
 	if len(ids) == 0 {
-		return "Comentario publicado."
+		return tr("Comentario publicado.")
 	}
-	return "Comentario publicado (" + strings.Join(ids, ", ") + ")."
+	return tr("Comentario publicado (") + strings.Join(ids, ", ") + ")."
 }
 
 func (p *peticion) propuestaComentarios() error {
@@ -504,7 +545,7 @@ func (p *peticion) propuestaRevisar() error {
 		return uso("--motivo va con --descartar.")
 	}
 	if len(elegidos) != 1 {
-		return uso("Elige una: --visto-bueno, --pide-cambios, --comentar, --retirar o --descartar.")
+		return uso("Elige una: --visto-bueno, --pide-cambios, --comentar, --retirar o --descartar. Las tres primeras van con --version V.")
 	}
 	if elegidos[0] == "" {
 		return hecho(p, http.MethodDelete, ruta+"/verdicts", nil, nil, func(struct{}) { p.di("Veredicto retirado.") })
@@ -544,12 +585,12 @@ func (p *peticion) propuestaRevisar() error {
 		Counts  bool   `json:"counts"`
 		Why     string `json:"why"`
 	}) {
-		dicho := "Comentario publicado"
+		dicho := p.tr("Comentario publicado")
 		switch x.Verdict {
 		case "approve":
-			dicho = "Visto bueno dado"
+			dicho = p.tr("Visto bueno dado")
 		case "request_changes":
-			dicho = "Cambios pedidos"
+			dicho = p.tr("Cambios pedidos")
 		}
 		p.di("%s en la versión %d.", dicho, x.Version)
 		if x.Verdict != "comment" && !x.Counts && x.Why != "" {
@@ -590,6 +631,9 @@ func (p *peticion) contenido(proyecto string, in map[string]any) error {
 		}
 		tx, archivos, err := p.deCarpeta(proyecto)
 		if err != nil {
+			if strings.Contains(err.Error(), "no es una carpeta de trabajo de jig") {
+				return fallo(salidaOtro, err.Error()+"\nSin carpeta de jig: --base @N (el que dijo «"+terminalid.Nombre+" proyecto descargar») con --poner RUTA.")
+			}
 			return err
 		}
 		in["base_tx"], in["files"] = tx, archivos
@@ -623,9 +667,9 @@ func (p *peticion) contenidoNombrado(in map[string]any) error {
 	envio := make([]envioArchivo, len(archivos))
 	for i, a := range archivos {
 		envio[i] = envioArchivo(a)
-		que := "sube"
+		que := p.tr("sube")
 		if a.Delete {
-			que = "borra"
+			que = p.tr("borra")
 		}
 		fmt.Fprintf(p.err, "%s %s\n", que, linea(a.Path)) // se dice qué sale de la máquina
 	}
@@ -683,6 +727,9 @@ func (p *peticion) propuestaAbrir() error {
 	return p.completarPropuesta(base, datos) // propuesta_al_abrir.go
 }
 
+// otraVersionDesdeDerivado dice a quien propuso desde un derivado la orden con la que sube otra versión.
+const otraVersionDesdeDerivado = "Para subir otra versión, con lo corregido ya en tu derivado («jig land»):\n  %s"
+
 // sigueMiPropuesta dice cómo mirar la revisión y los checks de una propuesta recién subida.
 func (p *peticion) sigueMiPropuesta(proyecto string, n int) {
 	p.di("Síguela: %s propuesta falta %s %d (revisión y checks) o %s esperar propuesta %s %d.", terminalid.Nombre, proyecto, n, terminalid.Nombre, proyecto, n)
@@ -712,8 +759,15 @@ func (p *peticion) propuestaVersion() error {
 	if v := comas(p.valores["permitir-secretos"]); len(v) > 0 {
 		in["allow_secrets"] = v
 	}
+	if p.marcas["mantener"] {
+		if p.valores["poner"] == "" && p.valores["borrar"] == "" {
+			return uso("--mantener va con --poner o --borrar: nombra lo que cambias.")
+		}
+		in["keep_rest"] = true
+	}
 	err = hecho(p, http.MethodPost, ruta+"/versions", nil, in, func(x propuesta) {
 		p.di("Subida la versión %d de la propuesta #%d.", x.Version, x.Number)
+		p.sigueMiPropuesta(linea(p.args[0]), x.Number)
 		p.yaNoToca(x)
 	})
 	if err != nil {
@@ -727,7 +781,7 @@ func (p *peticion) yaNoToca(x propuesta) {
 	if len(x.Dropped) == 0 {
 		return
 	}
-	p.di("Ya no toca estos archivos de la versión anterior: %s", enumera(x.Dropped, ""))
+	p.di("Ya no toca estos archivos de la versión anterior: %s", p.enumera(x.Dropped, ""))
 	p.di("Si no era a propósito, sube otra con --de %d y el cambio entero.", x.Version)
 }
 
@@ -860,9 +914,9 @@ func (p *peticion) propuestaDeshacer() error {
 }
 
 // seUneSola es la marca de una fila que espera para unirse sola; "" si no.
-func seUneSola(espera bool) string {
+func (p *peticion) seUneSola(espera bool) string {
 	if espera {
-		return "se une sola cuando pase"
+		return p.tr("se une sola cuando pase")
 	}
 	return ""
 }
@@ -894,10 +948,10 @@ func (p *peticion) pendientes() error {
 	}
 	nada := "No hay propuestas que cumplan eso."
 	if ver == "pedidas" {
-		nada = "Nadie te ha pedido revisar nada."
+		nada = p.tr("Nadie te ha pedido revisar nada.")
 	}
 	return lista(p, "/api/v1/proposals", q, nada, func(f fila) {
-		p.di("%s", partes(linea(f.Org)+"/"+linea(f.Project)+" #"+strconv.Itoa(f.Number), linea(f.Title), "de "+linea(f.Author), marcasDePropuesta(f.Review, f.Check), seUneSola(f.Waits)))
+		p.di("%s", partes(linea(f.Org)+"/"+linea(f.Project)+" #"+strconv.Itoa(f.Number), linea(f.Title), p.tr("de ")+linea(f.Author), p.marcasDePropuesta(f.Review, f.Check), p.seUneSola(f.Waits)))
 		if f.URL != "" {
 			p.di("  %s", linea(f.URL))
 		}

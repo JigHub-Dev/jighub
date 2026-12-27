@@ -86,6 +86,21 @@ func (s *Service) abandoned(m store.Migration) bool {
 
 type queuedKey struct{}
 
+type attemptKey struct{}
+
+// plainAttempts es cuántos intentos tiene un fallo que no es del origen.
+const plainAttempts = 4
+
+// WithAttempt dice qué intento de la cola es este.
+func WithAttempt(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, attemptKey{}, n)
+}
+
+func attempt(ctx context.Context) int {
+	n, _ := ctx.Value(attemptKey{}).(int)
+	return n
+}
+
 // WithQueuedAt dice desde cuándo está en la cola este trabajo: el plazo total cuenta desde ahí, no desde la primera vez que se pidió.
 func WithQueuedAt(ctx context.Context, t time.Time) context.Context {
 	return context.WithValue(ctx, queuedKey{}, t)

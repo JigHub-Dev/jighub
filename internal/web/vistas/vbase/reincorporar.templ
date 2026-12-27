@@ -24,7 +24,7 @@ templ FormerMembersPage(vm FormerMembersVM) {
 					for _, m := range vm.Rows {
 						<li class="fila">
 							<div class="fila-id">
-								<a href={ templ.SafeURL("/" + m.Handle) }>{ "@" + m.Handle }</a>
+								<a href={ templ.SafeURL("/u/" + m.Handle) }>{ "@" + m.Handle }</a>
 								<small class="mut">
 									{ formerRole(ctx, authz.Role(m.Role)) } · { textos.CuentasEmpresaQuitadosQuitadoEl.T(ctx, idioma.Dia(ctx, m.RemovedAt.Time.Local())) }
 									if m.RemovedByHandle != "" {

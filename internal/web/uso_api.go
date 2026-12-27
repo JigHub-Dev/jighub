@@ -78,9 +78,8 @@ func (s *Server) appUsageView(w http.ResponseWriter, r *http.Request, u store.Us
 	if !ok {
 		return
 	}
-	app, _, err := s.oauth.App(r.Context(), c, id)
-	if err != nil {
-		s.notFound(w, r)
+	app, _, ok := s.ownApp(w, r, u, c, orgSlug, id)
+	if !ok {
 		return
 	}
 	base := appBase(orgSlug) + "/" + id.String()

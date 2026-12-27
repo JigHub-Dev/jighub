@@ -13,8 +13,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/db"
 	"jighub/internal/estadisticas"
 	"jighub/internal/idioma"
+	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -57,11 +59,32 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request, ref vbase.Project
 		estadisticas.ServirCSV(w, p.Slug+"-"+strconv.Itoa(dias)+"d", c, now)
 		return
 	}
-	// El idioma va en la clave: StatsData lleva textos ya escritos.
-	d, err := memo(s.cache, fmt.Sprintf("estad:%s:%d:%t:%s", p.ID, dias, miembro, idioma.Actual(ctx)), 5*time.Second, func() (vbase.StatsData, error) {
-		return s.loadStats(ctx, p, dias, miembro, time.Now())
-	})
-	if err != nil {
+	// El panel, la revisión, lo que espera y los costes no dependen unos de otros: se leen a la vez (db.Juntas).
+	var d vbase.StatsData
+	var rv estadisticas.Revision
+	var esp estadisticas.Esperando
+	var top issues.CostTop
+	var errRv, errEsp, errTop error
+	conCostes := miembro && !p.IssuesOff && s.issues != nil
+	lecturas := []func(context.Context) error{func(ctx context.Context) (err error) {
+		// El idioma va en la clave: StatsData lleva textos ya escritos.
+		d, err = memo(s.cache, fmt.Sprintf("estad:%s:%d:%t:%s", p.ID, dias, miembro, idioma.Actual(ctx)), 5*time.Second, func() (vbase.StatsData, error) {
+			return s.loadStats(ctx, p, dias, miembro, time.Now())
+		})
+		return err
+	}}
+	if miembro {
+		lecturas = append(lecturas,
+			func(ctx context.Context) error { rv, errRv = s.revisionDe(r.WithContext(ctx), p, dias); return nil },
+			func(ctx context.Context) error { esp, errEsp = s.esperandoDe(r.WithContext(ctx), p); return nil })
+	}
+	if conCostes {
+		lecturas = append(lecturas, func(ctx context.Context) error {
+			top, errTop = s.issues.TopCosts(ctx, convProject(ref), dias)
+			return nil
+		})
+	}
+	if err := db.Juntas(ctx, lecturas...); err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
@@ -70,20 +93,20 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request, ref vbase.Project
 		vm.Rangos = append(vm.Rangos, vbase.RangoLink{Dias: n, Href: ref.Base() + "/estadisticas?dias=" + strconv.Itoa(n), Actual: n == dias})
 	}
 	if miembro {
-		if rv, err := s.revisionDe(r, p, dias); err != nil {
-			s.logErr(r, err)
+		if errRv != nil {
+			s.logErr(r, errRv)
 		} else {
 			vm.Revision = &rv
 		}
-		if e, err := s.esperandoDe(r, p); err != nil {
-			s.logErr(r, err)
+		if errEsp != nil {
+			s.logErr(r, errEsp)
 		} else {
-			vm.Esperando = &e
+			vm.Esperando = &esp
 		}
 	}
-	if miembro && !p.IssuesOff && s.issues != nil {
-		if top, err := s.issues.TopCosts(ctx, convProject(ref), dias); err != nil {
-			s.logErr(r, err)
+	if conCostes {
+		if errTop != nil {
+			s.logErr(r, errTop)
 		} else {
 			vm.Costs = &top
 		}
@@ -202,6 +225,9 @@ func (s *Server) loadStats(ctx context.Context, p store.Project, dias int, miemb
 		if rs.NextBefore != nil && len(rs.Runs) > 0 && !time.UnixMilli(rs.Runs[len(rs.Runs)-1].FinishedMs).Before(desde) {
 			d.Truncadas = true
 		}
+	} else {
+		slog.Warn("estadísticas: corridas de jig", "proyecto", p.JigdProject, "error", err)
+		d.SinCorridas = true
 	}
 	return d, nil
 }

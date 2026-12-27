@@ -179,6 +179,20 @@ type Conflict struct {
 	MineHash   string   `json:"mine_hash"`
 	TheirsHash string   `json:"theirs_hash"`
 	Txs        []uint64 `json:"txs"`
+	// Rule es la regla con la que jig quiso unir el archivo; «file», el archivo entero.
+	Rule string `json:"rule"`
+	// Note es lo que jig explica de este choque: en la primera línea qué pasó, y debajo la orden que lo cierra en una carpeta.
+	Note string `json:"note"`
+}
+
+// Reason es qué pasó según jig, cuando las huellas no bastan para saberlo (un archivo que cada lado renombró a un sitio);
+// vacío si no lo explica. Sin la orden de `jig resolve`: quien une desde aquí no tiene carpeta donde correrla.
+func (c Conflict) Reason() string {
+	if c.Rule != "file" {
+		return ""
+	}
+	what, _, _ := strings.Cut(strings.TrimSpace(c.Note), "\n")
+	return strings.TrimSpace(what)
 }
 
 // MergeConflict es el detalle de un `Conflict` de `land` o `graft`.

@@ -11,6 +11,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/store"
+	"jighub/internal/tokens"
 )
 
 type conSSO struct {
@@ -125,6 +126,13 @@ func TestTokenSinAutorizarConSSO(t *testing.T) {
 	// La autorización es de un token, no de la persona.
 	second := f.token(t, f.ana, f.ana, authz.ProjectRead)
 	f.status(t, ssoPrivate, second, 403, "sso_required")
+	// Sin nada público que listar: al miembro sin autorizar se le dice que falta SSO; a quien no es miembro, que no está.
+	f.exec(t, `UPDATE projects SET visibility = 'private'`)
+	f.status(t, "/api/v1/orgs/acme/projects", second, 403, "sso_required")
+	f.status(t, "/api/v1/orgs/acme/projects", ana, 200, "")
+	beto := f.token(t, f.beto, f.beto, authz.ProjectRead)
+	f.exec(t, `DELETE FROM org_members WHERE user_id = $1`, f.beto.ID)
+	f.status(t, "/api/v1/orgs/acme/projects", beto, 404, "not_found")
 }
 
 func TestAutorizacionSSOSeAnula(t *testing.T) {
@@ -185,4 +193,97 @@ func TestAgentesYSSO(t *testing.T) {
 	f.status(t, ssoPrivate, org, 403, "agent_access_closed")
 	f.status(t, ssoPrivate, f.token(t, ci, f.ana, authz.ProjectRead), 200, "")
 	f.status(t, ssoPrivate, mine, 403, "sso_required")
+}
+
+// Una lista que sale sin una organización que exige SSO lo dice, y solo a sus miembros.
+func TestLasListasDicenDondeFaltaSSO(t *testing.T) {
+	f := conSSOPrevio(t)
+	ctx := context.Background()
+	const header = "X-Jighub-SSO-Pendiente"
+	ana := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.OrgRead)
+	noProjects := f.token(t, f.ana, f.ana, authz.UserRead)
+	limited, _, err := f.tok.Create(ctx, f.caller(f.ana), tokens.CreateInput{Owner: f.ana, Name: "corto", Permissions: []authz.Action{authz.ProjectRead}, ProjectIDs: []uuid.UUID{f.pub.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := f.token(t, f.bot, f.ana, authz.ProjectRead)
+	other := f.token(t, f.bot, f.ana, authz.ProjectRead)
+	beto := f.token(t, f.beto, f.beto, authz.ProjectRead, authz.OrgRead)
+	f.exec(t, `DELETE FROM org_members WHERE user_id = $1`, f.beto.ID)
+	says := func(name, path, token, want string) {
+		t.Helper()
+		code, obj, _, h := f.get(path, token)
+		if code != 200 || h.Get(header) != want {
+			t.Errorf("%s %s: %d «%s» %v; se esperaba «%s»", name, path, code, h.Get(header), obj, want)
+		}
+	}
+	paths := []string{"/api/v1/projects", "/api/v1/orgs"}
+	for _, p := range paths {
+		says("sin exigir SSO", p, ana, "")
+	}
+	f.requireSSO(t)
+	for _, p := range paths {
+		says("miembro", p, ana, "acme")
+		says("quien no es miembro", p, beto, "")
+	}
+	says("sin cuenta", "/api/v1/projects", "", "")
+	says("token sin leer proyectos", "/api/v1/projects", noProjects, "")
+	says("token limitado a otros", "/api/v1/projects", limited, "")
+	says("agente sin nada que le falte", "/api/v1/projects", other, "")
+	if err := f.q.SetProjectUserRole(ctx, store.SetProjectUserRoleParams{OrgID: f.org.ID, ProjectID: f.priv.ID, UserID: &f.bot.ID, Role: "contributor"}); err != nil {
+		t.Fatal(err)
+	}
+	says("agente de un miembro", "/api/v1/projects", agent, "acme")
+	// authorize autoriza el último token emitido a la persona.
+	second := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.OrgRead)
+	f.authorize(t, f.ana)
+	says("otro token de la misma persona", "/api/v1/projects", ana, "acme")
+	ana = second
+	for _, p := range paths {
+		says("autorizado", p, ana, "")
+	}
+	f.exec(t, `DELETE FROM org_members WHERE user_id = $1 AND org_id = $2`, f.ana.ID, f.org.ID)
+	says("agente de quien salió", "/api/v1/projects", agent, "")
+}
+
+// Lo mismo cuando la organización exige un segundo factor y la cuenta no lo tiene.
+func TestLasListasDicenDondeFaltanLosDosPasos(t *testing.T) {
+	f := conSSOPrevio(t)
+	ctx := context.Background()
+	const header = "X-Jighub-Dos-Pasos-Pendiente"
+	ana := f.token(t, f.ana, f.ana, authz.ProjectRead, authz.OrgRead)
+	noProjects := f.token(t, f.ana, f.ana, authz.UserRead)
+	limited, _, err := f.tok.Create(ctx, f.caller(f.ana), tokens.CreateInput{Owner: f.ana, Name: "corto", Permissions: []authz.Action{authz.ProjectRead}, ProjectIDs: []uuid.UUID{f.pub.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := f.token(t, f.bot, f.ana, authz.ProjectRead)
+	other := f.token(t, f.bot, f.ana, authz.ProjectRead)
+	beto := f.token(t, f.beto, f.beto, authz.ProjectRead, authz.OrgRead)
+	f.exec(t, `DELETE FROM org_members WHERE user_id = $1`, f.beto.ID)
+	says := func(name, path, token, want string) {
+		t.Helper()
+		code, obj, _, h := f.get(path, token)
+		if code != 200 || h.Get(header) != want {
+			t.Errorf("%s %s: %d «%s» %v; se esperaba «%s»", name, path, code, h.Get(header), obj, want)
+		}
+	}
+	paths := []string{"/api/v1/projects", "/api/v1/orgs"}
+	for _, p := range paths {
+		says("sin exigirlos", p, ana, "")
+	}
+	f.exec(t, `UPDATE organizations SET require_strong_auth = true WHERE id = $1`, f.org.ID)
+	for _, p := range paths {
+		says("miembro", p, ana, "acme")
+		says("quien no es miembro", p, beto, "")
+	}
+	says("sin cuenta", "/api/v1/projects", "", "")
+	says("token sin leer proyectos", "/api/v1/projects", noProjects, "")
+	says("token limitado a otros", "/api/v1/projects", limited, "")
+	says("agente de un miembro", "/api/v1/projects", other, "acme")
+	f.exec(t, `INSERT INTO user_totp (user_id, secret_sealed, confirmed_at) VALUES ($1, '\x00', now())`, f.ana.ID)
+	for _, p := range paths {
+		says("con los dos pasos", p, ana, "")
+	}
+	says("agente con su responsable al día", "/api/v1/projects", agent, "")
 }

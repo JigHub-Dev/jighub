@@ -130,22 +130,22 @@ func (s *session) wikiSearch(ctx context.Context, in wikiSearchInput) (string, e
 	if err := s.get(ctx, withCursor(path, in.Cursor), &list); err != nil {
 		return "", err
 	}
-	t := newText(ctx, in.textInput)
+	t := s.sheet(ctx, in.textInput)
 	if len(list.Data) == 0 {
 		if q == "" {
-			return "La wiki de " + in.Project + " no tiene páginas.", nil
+			return fmt.Sprintf(t.dice("La wiki de %s no tiene páginas."), in.Project), nil
 		}
-		return "Ninguna página de la wiki de " + in.Project + " lo dice.", nil
+		return fmt.Sprintf(t.dice("Ninguna página de la wiki de %s lo dice."), in.Project), nil
 	}
 	t.line("Wiki de %s (page: título):", in.Project)
 	t.open()
 	for _, p := range list.Data {
 		hidden := ""
 		if p.Hidden {
-			hidden = " [oculta]"
+			hidden = t.dice(" [oculta]")
 		}
 		if p.Pinned {
-			hidden += " [fijada]"
+			hidden += t.dice(" [fijada]")
 		}
 		t.line("- %s: %s (%s)%s", t.path(p.Slug), t.inline(p.Title, 160), day(p.UpdatedAt), hidden)
 		// El trozo es un recorte del Markdown: cortado por la mitad de un comentario HTML enseñaría lo que la web no enseña, y
@@ -180,9 +180,9 @@ func (s *session) wikiSearchAll(ctx context.Context, in wikiSearchInput) (string
 	if err := s.get(ctx, withCursor("/api/v1/search/wiki?"+q.Encode(), in.Cursor), &list); err != nil {
 		return "", err
 	}
-	t := newText(ctx, in.textInput)
+	t := s.sheet(ctx, in.textInput)
 	if len(list.Data) == 0 {
-		return "Ninguna página de las wikis a tu alcance lo dice.", nil
+		return t.dice("Ninguna página de las wikis a tu alcance lo dice."), nil
 	}
 	t.line("Páginas de wiki (proyecto, page, título); se leen con wiki_read(project, page):")
 	t.open()
@@ -225,12 +225,12 @@ func (s *session) wikiRead(ctx context.Context, in wikiReadInput) (string, error
 			return "", err
 		}
 		if !old.Kept {
-			return "El texto de esa versión ya no se conserva.", nil
+			return s.ficha("El texto de esa versión ya no se conserva."), nil
 		}
 		old.Slug, old.URL, old.UpdatedAt = cur.Slug, cur.URL, old.At
 		p = old
 	}
-	t := newText(ctx, in.textInput)
+	t := s.sheet(ctx, in.textInput)
 	t.inProject(cur.URL)
 	t.line("Página %s de %s. Versión %d de %d (base_rev para editar: %d; page_id: %s). %s", t.path(cur.Slug), in.Project, p.Rev, cur.Rev, cur.Rev, cur.ID, cur.URL)
 	t.open()
@@ -308,13 +308,13 @@ func (s *session) wikiHistory(ctx context.Context, in wikiReadInput, path string
 	if err := s.get(ctx, withCursor(path+"/history", in.Cursor), &list); err != nil {
 		return "", err
 	}
-	t := newText(ctx, in.textInput)
+	t := s.sheet(ctx, in.textInput)
 	t.line("Historia de la página (rev, quién, cuándo, motivo):")
 	t.open()
 	for _, v := range list.Data {
 		lost := ""
 		if !v.Kept {
-			lost = " [texto no conservado]"
+			lost = t.dice(" [texto no conservado]")
 		}
 		t.line("- %d: %s, %s. %s%s", v.Rev, t.who(v.author()), day(v.At), t.inline(v.Note, 240), lost)
 	}
@@ -339,7 +339,7 @@ func (s *session) wikiWrite(ctx context.Context, in wikiWriteInput) (string, err
 		if err := s.post(ctx, base+"/pages", map[string]any{"title": *in.Title, "body": *in.Body, "note": in.Note}, &out); err != nil {
 			return "", err
 		}
-		return "Creada la página " + out.Slug + " (rev " + strconv.Itoa(out.Rev) + ", page_id " + out.ID + "). " + out.URL + undoHint("wiki_delete la quita (se recupera con wiki_restore)"), nil
+		return "Creada la página " + out.Slug + " (rev " + strconv.Itoa(out.Rev) + ", page_id " + out.ID + "). " + out.URL + s.deshacer("wiki_delete la quita (se recupera con wiki_restore)"), nil
 	}
 	path, err := wikiPagePath(base, in.Page)
 	if err != nil {
@@ -382,7 +382,7 @@ func (s *session) wikiWrite(ctx context.Context, in wikiWriteInput) (string, err
 			"wiki_update_links con page " + out.Slug + " las cambia."
 	}
 	return "Guardada la página " + out.Slug + " (rev " + strconv.Itoa(out.Rev) + ", page_id " + out.ID + "). " + out.URL + moved +
-		undoHint("wiki_restore con rev="+strconv.Itoa(in.BaseRev)+" y base_rev="+strconv.Itoa(out.Rev)+" vuelve a como estaba"), nil
+		s.deshacer("wiki_restore con rev="+strconv.Itoa(in.BaseRev)+" y base_rev="+strconv.Itoa(out.Rev)+" vuelve a como estaba"), nil
 }
 
 // wikiConflict añade a un choque de versiones de una página cómo ver qué cambió y seguir.

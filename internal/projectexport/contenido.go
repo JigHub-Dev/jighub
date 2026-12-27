@@ -7,6 +7,8 @@ import (
 	"archive/zip"
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -118,6 +120,7 @@ type index struct {
 	Releases    []indexEntry      `json:"versiones"`
 	Changes     *changeCounts     `json:"cambios,omitempty"`
 	Wiki        []indexEntry      `json:"wiki"`
+	Suggested   int               `json:"sugerencias_a_la_wiki,omitempty"`
 	Left        int               `json:"archivos_dejados,omitempty"`   // los de dejado/, con su índice
 	Proofs      int               `json:"pruebas_de_pedidos,omitempty"` // las de dejado/pruebas.json
 	Notes       []string          `json:"recortado"`
@@ -283,6 +286,9 @@ func (c *codeSink) Symlink(name, target string) error {
 }
 
 func (w *writing) code(ctx context.Context) error {
+	if err := w.leftOut(ctx); err != nil {
+		return err
+	}
 	if w.s.Code == nil {
 		w.noteT(textos.EntregaACodigoNoServidor.T)
 		return nil
@@ -305,6 +311,29 @@ func (w *writing) code(ctx context.Context) error {
 		w.noteT(func(ctx context.Context) string { return textos.EntregaANombreNoZip.T(ctx, sink.rejected) })
 	}
 	return nil
+}
+
+// leftOut escribe lo que la subida del código dejó fuera (ruta y motivo, lo que mandó `jh`): quien exporta es el dueño.
+func (w *writing) leftOut(ctx context.Context) error {
+	row, err := store.New(w.s.Pool).GetUploadExcluded(ctx, w.p.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var files []struct {
+		Path string `json:"path"`
+		Why  string `json:"why"`
+	}
+	if err := json.Unmarshal(row.Files, &files); err != nil {
+		return err
+	}
+	doc := leftOutDoc{Total: int(row.Total), Files: []leftOutFile{}}
+	for _, f := range files {
+		doc.Files = append(doc.Files, leftOutFile{Path: f.Path, Why: f.Why})
+	}
+	return w.b.json(LeftOutName, doc)
 }
 
 // ---------- issues ----------
@@ -501,6 +530,19 @@ type commentDoc struct {
 	Hidden     bool       `json:"oculto,omitempty"`
 }
 
+// LeftOutName es la lista de los archivos del código que no llegaron a subir.
+const LeftOutName = "codigo-excluido.json"
+
+type leftOutDoc struct {
+	Total int           `json:"total"`
+	Files []leftOutFile `json:"archivos"`
+}
+
+type leftOutFile struct {
+	Path string `json:"ruta"`
+	Why  string `json:"motivo"`
+}
+
 // reviewDoc es historia: nada de revisiones.jsonl vale como visto bueno al montar el proyecto en otro sitio.
 type reviewDoc struct {
 	Kind   string          `json:"que"`
@@ -579,7 +621,7 @@ func (w *writing) proposals(ctx context.Context) error {
 				return err
 			}
 			switch {
-			case size == 0:
+			case len(changes) == 0:
 			case diffs+size > w.max.DiffBytes:
 				cut++
 			default:
@@ -617,22 +659,56 @@ func (w *writing) diff(name string, changes []store.ListProposalChangesRow) erro
 		return err
 	}
 	for _, c := range changes {
-		if c.Diff == "" {
-			continue
-		}
-		old := c.OldPath
-		if old == "" {
-			old = c.Path
-		}
-		head := ""
-		if !strings.HasPrefix(c.Diff, "--- ") && !strings.HasPrefix(c.Diff, "diff ") {
-			head = "--- a/" + old + "\n+++ b/" + c.Path + "\n"
-		}
-		if _, err := io.WriteString(out, "diff --git a/"+old+" b/"+c.Path+"\n"+head+strings.TrimSuffix(c.Diff, "\n")+"\n"); err != nil {
+		if _, err := io.WriteString(out, gitDiff(c)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// emptyHash es el SHA-256 de un archivo vacío.
+var emptyHash = func() string { h := sha256.Sum256(nil); return hex.EncodeToString(h[:]) }()
+
+// gitDiff es el cambio de un archivo con las cabeceras de git, como proposals.Patch: así lo que se crea, se borra o se mueve
+// vuelve a leerse como tal. Lo que no tiene texto guardado sale como binario, que no se aplica a medias.
+func gitDiff(c store.ListProposalChangesRow) string {
+	old := c.Path
+	if c.Op == "rename" && c.OldPath != "" {
+		old = c.OldPath
+	}
+	quoted := func(prefix, path string) string {
+		if strings.Contains(path, " ") {
+			return prefix + path + "\t"
+		}
+		return prefix + path
+	}
+	from, to := quoted("a/", old), quoted("b/", c.Path)
+	mode := "100644"
+	if c.Executable {
+		mode = "100755"
+	}
+	s := "diff --git a/" + old + " b/" + c.Path + "\n"
+	switch c.Op {
+	case "add":
+		s += "new file mode " + mode + "\n"
+		from = "/dev/null"
+	case "delete":
+		s += "deleted file mode " + mode + "\n"
+		to = "/dev/null"
+	case "rename":
+		s += "rename from " + old + "\nrename to " + c.Path + "\n"
+	}
+	empty := func(h string) bool { return h == "" || h == emptyHash }
+	switch {
+	case c.IsBinary || (c.Diff == "" && c.BaseHash != c.NewHash && !(empty(c.BaseHash) && empty(c.NewHash))):
+		s += "Binary files " + strings.TrimSuffix(from, "\t") + " and " + strings.TrimSuffix(to, "\t") + " differ\n"
+	case c.Diff != "":
+		if !strings.HasPrefix(c.Diff, "--- ") && !strings.HasPrefix(c.Diff, "diff ") {
+			s += "--- " + from + "\n+++ " + to + "\n"
+		}
+		s += strings.TrimSuffix(c.Diff, "\n") + "\n"
+	}
+	return s
 }
 
 // comments escribe en comentarios.jsonl la conversación de un sujeto; devuelve cuántos van ocultos.
@@ -669,7 +745,7 @@ func (w *writing) comments(ctx context.Context, q *store.Queries, dir, kind, key
 					hidden++
 				} else {
 					out.Body = c.Body
-					if kind == "discussion" && strings.Contains(c.Body, "-/") {
+					if (kind == "discussion" || kind == "land") && strings.Contains(c.Body, "-/") {
 						w.talk = append(w.talk, talkText{comment: c.ID, body: c.Body})
 					}
 				}
@@ -927,6 +1003,9 @@ func (w *writing) wiki(ctx context.Context) error {
 	if err := w.b.json("wiki/paginas.json", pages); err != nil {
 		return err
 	}
+	if err := w.wikiSuggestions(ctx, who, pages); err != nil {
+		return err
+	}
 	images, err := w.s.Wiki.Images(ctx, w.p, who)
 	if err != nil {
 		return err
@@ -981,6 +1060,9 @@ func readme(ctx context.Context, x index, said map[string]textos.EntregaAFrase) 
 	b.WriteString(textos.EntregaALeemePropuestas.T(ctx, len(x.Proposals)))
 	b.WriteString(textos.EntregaALeemeVersiones.T(ctx, len(x.Releases)))
 	b.WriteString(textos.EntregaALeemeWiki.T(ctx, len(x.Wiki)))
+	if x.Suggested > 0 {
+		b.WriteString(textos.EntregaBLeemeSugerencias.T(ctx, x.Suggested))
+	}
 	b.WriteString(textos.EntregaALeemeDiscusion.T(ctx, len(x.Discussions)))
 	if x.Left > 0 {
 		b.WriteString(textos.EntregaALeemeDejado.T(ctx, x.Left))
@@ -1026,4 +1108,59 @@ func readme(ctx context.Context, x index, said map[string]textos.EntregaAFrase) 
 		b.WriteString("- " + n.T(ctx) + "\n")
 	}
 	return b.String()
+}
+
+type suggestionDoc struct {
+	Number    int32      `json:"numero"`
+	Page      string     `json:"pagina,omitempty"` // vacío: propone una página nueva que no existe
+	Title     string     `json:"titulo"`
+	Body      string     `json:"texto,omitempty"`
+	Note      string     `json:"nota,omitempty"`
+	By        string     `json:"autor"`
+	State     string     `json:"estado"`
+	Reason    string     `json:"respuesta,omitempty"`
+	DecidedBy string     `json:"resuelta_por,omitempty"`
+	DecidedAt *time.Time `json:"resuelta,omitempty"`
+	At        time.Time  `json:"escrita"`
+}
+
+// wikiSuggestions escribe lo que propusieron a la wiki quienes no la editan: es lo único de la wiki que no está en sus
+// páginas. Solo van las de páginas que también van (las de una oculta o borrada llevan copias de su texto).
+func (w *writing) wikiSuggestions(ctx context.Context, who wiki.Who, pages []pageDoc) error {
+	if who.User.ID == uuid.Nil || who.Actor.IsAnonymous() {
+		return nil
+	}
+	list, err := w.s.Wiki.Suggestions(ctx, w.p, who, "")
+	if err != nil {
+		return err
+	}
+	exported := map[string]bool{}
+	for _, p := range pages {
+		exported[p.Slug] = true
+	}
+	var out *json.Encoder
+	for _, it := range list {
+		if it.Gone || it.Withheld || it.Slug == "" && !it.New || it.Slug != "" && !exported[it.Slug] {
+			continue
+		}
+		one, err := w.s.Wiki.Suggestion(ctx, w.p, who, it.Number)
+		if errors.Is(err, wiki.ErrNoSuggestion) { // cambió mientras se exportaba
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if out == nil {
+			if out, err = w.b.lines("wiki/sugerencias.jsonl"); err != nil {
+				return err
+			}
+		}
+		doc := suggestionDoc{Number: one.Number, Page: one.Slug, Title: one.Title, Body: one.Body, Note: one.Note, By: one.By,
+			State: one.State, Reason: one.Reason, DecidedBy: one.DecidedBy, DecidedAt: one.DecidedAt, At: one.At.UTC()}
+		if err := out.Encode(doc); err != nil {
+			return err
+		}
+		w.idx.Suggested++
+	}
+	return nil
 }

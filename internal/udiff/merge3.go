@@ -13,6 +13,16 @@ import (
 // entra una vez; si cambiaron distinto el mismo tramo (o tramos pegados), ok es false y no hay resultado. Tampoco lo hay si los
 // textos pasan de los topes de una comparación (ver Make) o no queda hueco para compararlos.
 func Merge3(ctx context.Context, base, mine, theirs string) (merged string, ok bool) {
+	return merge3(ctx, base, mine, theirs, nil)
+}
+
+// Merge3Marked es Merge3 para que alguien lo resuelva a mano: lo que los dos cambiaron distinto sale entre marcas, como en git
+// (<<<<<<< mineLabel, lo de mine, =======, lo de theirs, >>>>>>> theirsLabel). ok es false solo si no se pudo comparar.
+func Merge3Marked(ctx context.Context, base, mine, theirs, mineLabel, theirsLabel string) (merged string, ok bool) {
+	return merge3(ctx, base, mine, theirs, &[2]string{mineLabel, theirsLabel})
+}
+
+func merge3(ctx context.Context, base, mine, theirs string, labels *[2]string) (merged string, ok bool) {
 	if tooLong(base) || tooLong(mine) || tooLong(theirs) {
 		return "", false
 	}
@@ -70,6 +80,18 @@ func Merge3(ctx context.Context, base, mine, theirs string) (merged string, ok b
 			res = append(res, y...)
 		case slices.Equal(y, was), slices.Equal(x, y):
 			res = append(res, x...)
+		case labels != nil:
+			// Una línea sin salto antes de una marca lo necesita.
+			nl := func(ls []string) {
+				for _, l := range ls {
+					res = append(res, strings.TrimSuffix(l, "\x00"))
+				}
+			}
+			res = append(res, "<<<<<<< "+labels[0])
+			nl(x)
+			res = append(res, "=======")
+			nl(y)
+			res = append(res, ">>>>>>> "+labels[1])
 		default:
 			return false
 		}

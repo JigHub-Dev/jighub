@@ -283,5 +283,5 @@ func (s *session) deleteRecurringIssue(ctx context.Context, in deleteRecurringIs
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Borrada. Los issues que creó se quedan." + trashedByAgent, nil
+	return s.dice("Borrada. Los issues que creó se quedan.") + s.dice(trashedByAgent), nil
 }

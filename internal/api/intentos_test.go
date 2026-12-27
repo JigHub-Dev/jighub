@@ -79,7 +79,7 @@ func TestAttempts(t *testing.T) {
 	}
 	got := ask("")
 	if !slices.Equal(refs(got), []string{"reverted @1"}) || got[0]["title"] != "cache por archivo" || got[0]["url"] != "/acme/cerrado/cambio/1" ||
-		!strings.Contains(fmt.Sprint(got[0]["reason"]), "@2") {
+		!strings.HasPrefix(fmt.Sprint(got[0]["reason"]), "Revertido en @2 ") { // en español, como el resto de la API
 		t.Fatalf("lo revertido: %v", got)
 	}
 	if got := refs(ask("?path=otro.go&path=a.go")); !slices.Equal(got, []string{"reverted @1"}) {

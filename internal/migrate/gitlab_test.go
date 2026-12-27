@@ -277,6 +277,7 @@ func TestGitLabConversation(t *testing.T) {
 		{"id": 11, "body": "Se ve bien", "author": map[string]any{"username": "luis"}, "created_at": "2024-02-01T11:00:00Z", "system": false, "type": nil},
 		{"id": 12, "body": "cambió la etiqueta a bug", "author": map[string]any{"username": "ana"}, "created_at": "2024-02-01T11:05:00Z", "system": true},
 		{"id": 13, "body": "Nota interna", "author": map[string]any{"username": "ana"}, "created_at": "2024-02-01T11:06:00Z", "internal": true},
+		{"id": 17, "body": "Nota confidencial", "author": map[string]any{"username": "ana"}, "created_at": "2024-02-01T11:07:00Z", "confidential": true},
 		{"id": 14, "body": "Aquí falta un caso", "author": map[string]any{"username": "luis"}, "created_at": "2024-02-01T12:00:00Z", "type": "DiffNote",
 			"position": map[string]any{"new_path": "src/a.go", "old_path": "src/a.go", "new_line": 42, "old_line": nil}},
 		{"id": 15, "body": "   ", "author": map[string]any{"username": "luis"}, "created_at": "2024-02-01T12:01:00Z"},
@@ -507,7 +508,7 @@ func TestOriginVocabulary(t *testing.T) {
 	if PullWord("gitlab") != "merge request" || PullWord("github") != "pull request" {
 		t.Fatal("vocabulario de lo que se une")
 	}
-	if PieceTitleFor("gitlab", PiecePulls) != "Merge requests cerrados" || PieceTitleFor("github", PiecePulls) != PieceTitle(PiecePulls) || PieceTitleFor("gitlab", PieceLabels) != "Etiquetas" {
+	if PieceTitleFor("gitlab", PiecePulls) != "Merge requests" || PieceTitleFor("github", PiecePulls) != PieceTitle(PiecePulls) || PieceTitleFor("gitlab", PieceLabels) != "Etiquetas" {
 		t.Fatal("títulos de las piezas por origen")
 	}
 	if capital("merge request") != "Merge request" || capital("") != "" {

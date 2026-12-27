@@ -170,8 +170,19 @@ func (c *Core) transport(ctx context.Context, err error) error {
 	if cerr := ctx.Err(); cerr != nil {
 		return &bilingual{say, &plainErr{msg: say.es(), cause: cerr}}
 	}
-	return c.technical(say, err)
+	if cert != nil { // un certificado malo no se arregla esperando
+		return c.technical(say, err)
+	}
+	return unreachable{c.technical(say, err)}
 }
+
+// ErrUnreachable marca un fallo pasajero del origen: no contestó o contestó con un 5xx. Repetir más tarde suele bastar.
+var ErrUnreachable = errors.New("origen inalcanzable") // idioma: no (error interno: se compara, no se pinta)
+
+type unreachable struct{ error }
+
+func (u unreachable) Unwrap() error        { return u.error }
+func (u unreachable) Is(target error) bool { return target == ErrUnreachable }
 
 // Stop es un motivo para parar una importación que quien la pidió puede leer (lo usa la comprobación de la web).
 func Stop(msg string) error { return &plainErr{msg: msg} }

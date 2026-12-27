@@ -62,8 +62,8 @@ func actualEn(puesto bool) templ.Attributes {
 
 func gallerySortItems(ctx context.Context, vm GalleryVM) []ui.TabItem {
 	moving := GalleryHref(vm.Topic, community.SortMoving, 1)
-	if moving == "/" && vm.Visitor {
-		moving = vbase.GalleryAll // vm.All lleva el orden puesto: aquí hace falta el otro
+	if moving == "/" {
+		moving = vbase.GalleryAll // «/» es Inicio o la portada, no la galería
 	}
 	return []ui.TabItem{
 		{Key: community.SortMoving, Label: textos.ComunidadGenteOrdenMovimiento.T(ctx), Href: moving},

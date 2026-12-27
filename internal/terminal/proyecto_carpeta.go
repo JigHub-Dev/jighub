@@ -387,7 +387,7 @@ func (p *peticion) conProyectoDeCarpeta(o orden, dir string, sueltos []string) (
 		}
 		return nil, uso("No se sacó el proyecto de la carpeta de jig: " + err.Error() + "\nDilo en la orden. Uso: " + usoDe(o))
 	}
-	p.proyectoPuesto = proyecto + " (el de esta carpeta de jig)"
+	p.proyectoPuesto = proyecto + p.tr(" (el de esta carpeta de jig)")
 	// «./docs/api» es como se escribe una ruta que parece un proyecto.
 	if len(sueltos) > 0 && strings.HasPrefix(o.args, "<org/proyecto> <ruta") {
 		sueltos = slices.Clone(sueltos)

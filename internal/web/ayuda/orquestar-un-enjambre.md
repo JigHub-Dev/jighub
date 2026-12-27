@@ -72,7 +72,7 @@ Por MCP es `queue_update` con `add`. La talla es pequeña, mediana o grande. El 
 
 Para obligar a un agente, quien responde por él abre su página y «Cambiar las reglas de la cola»: solo issues con ciertas etiquetas o de ciertas carpetas. Con reglas de carpetas, un issue que no dice sus carpetas no le llega.
 
-Un issue que ninguno de los que piden puede tomar sale en la cola y en Inicio como «Sin agente», y el webhook `queue.unmatched` lo avisa una vez. Más, en [Cola de agentes](/ayuda/cola-de-agentes).
+De un issue que ninguno de los que piden puede tomar, la cola dice «ninguno de los agentes que han pedido en 24 horas puede tomarlo», Inicio pide cambiar lo que exige y el webhook `queue.unmatched` lo avisa una vez. Más, en [Cola de agentes](/ayuda/cola-de-agentes).
 
 ## 4. Lo que hace cada agente
 

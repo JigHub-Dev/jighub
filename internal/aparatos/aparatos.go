@@ -75,12 +75,50 @@ type Item struct {
 	ApprovedBy string // quién la aprobó, si no es la misma cuenta
 	Created    time.Time
 	LastUsed   time.Time
-	Expires    time.Time
-	IP         string // desde donde se abrió (solo el navegador lo guarda)
-	LastIP     string // desde donde se usó por última vez
-	Current    bool   // es la credencial con la que se está pidiendo
+	Expires    time.Time // en jh, jig y aplicaciones, cuándo se apaga si no se usa; ya pasada: ver Expired
+	IP         string    // desde donde se abrió (solo el navegador lo guarda)
+	LastIP     string    // desde donde se usó por última vez
+	Current    bool      // es la credencial con la que se está pidiendo
+	Replaced   bool      // token ya rotado: tiene sucesor y solo espera a apagarse
+	Managed    bool      // su cuenta es la propia o la de un agente a cargo de quien mira
+	OfOrg      bool      // su cuenta es la de un agente de una organización, que no entra en «cerrar todas las demás»
+	Revoked    time.Time // cuándo se cerró (solo en Past)
 
 	org *uuid.UUID // organización responsable del agente, para su auditoría
+}
+
+// Expired dice que ya no puede actuar aunque siga en la lista: una sesión de jh o jig, o una aplicación, que dejó de usarse.
+func (i Item) Expired() bool { return !i.Expires.IsZero() && !i.Expires.After(time.Now()) }
+
+const (
+	pairingWindow = 10 * time.Minute    // recién aprobada, jig todavía no ha recogido su token
+	idleLife      = 30 * 24 * time.Hour // lo que dura un token de refresco (oauthsrv.RefreshTTL)
+)
+
+// grantEnds es cuándo se apaga una autorización de jh, jig o aplicación si no se usa; until es lo que dura su último token sin
+// revocar (cero: no queda ninguno). Cero: recién aprobada, todavía sin token.
+func grantEnds(now, created, lastUsed, until time.Time) time.Time {
+	switch {
+	case until.After(now):
+		return until
+	case now.Sub(created) <= pairingWindow:
+		return time.Time{}
+	case !until.IsZero():
+		return until
+	}
+	// Sus tokens vencidos ya se borraron.
+	if lastUsed.IsZero() {
+		lastUsed = created
+	}
+	if end := lastUsed.Add(idleLife); end.Before(now) {
+		return end
+	}
+	return now
+}
+
+// GrantExpired es Item.Expired para las páginas que listan autorizaciones por su cuenta.
+func GrantExpired(created, lastUsed, until time.Time) bool {
+	return Item{Expires: grantEnds(time.Now(), created, lastUsed, until)}.Expired()
 }
 
 // Viewer es quien pide.
@@ -206,7 +244,8 @@ func (s *Service) ownsOrg(ctx context.Context, actor authz.Actor, org *uuid.UUID
 	return role.AtLeast(authz.RoleOwner), nil
 }
 
-// List es lo que ve quien pide: por cuenta (la suya primero), lo de ahora arriba y lo demás del uso más reciente al más viejo.
+// List es lo que ve quien pide: por cuenta (la suya primero), lo de ahora arriba, lo demás del uso más reciente al más viejo y
+// lo caducado al final.
 func (s *Service) List(ctx context.Context, v Viewer) ([]Item, error) {
 	_, items, err := s.list(ctx, v)
 	return items, err
@@ -237,7 +276,8 @@ func (s *Service) list(ctx context.Context, v Viewer) ([]account, []Item, error)
 	}
 	for i := range items {
 		if a, ok := byID[items[i].Account]; ok {
-			items[i].Handle, items[i].Agent, items[i].org = a.handle, a.agent, a.org
+			items[i].Handle, items[i].Agent, items[i].org, items[i].Managed = a.handle, a.agent, a.org, true
+			items[i].OfOrg = a.org != nil && a.id != v.Actor.ID
 		}
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -250,6 +290,9 @@ func (s *Service) list(ctx context.Context, v Viewer) ([]account, []Item, error)
 		}
 		if a.Current != b.Current {
 			return a.Current
+		}
+		if x, y := a.Expired(), b.Expired(); x != y {
+			return y
 		}
 		return seen(a).After(seen(b))
 	})
@@ -304,7 +347,8 @@ func (s *Service) grants(ctx context.Context, v Viewer, ids []uuid.UUID) ([]Item
 	}
 	rows, err := s.pool.Query(ctx, `SELECT g.id, g.user_id, u.handle, u.kind = 'agent', a.name, a.client_id, g.jkt <> '', g.machine, g.machine_os,
 			COALESCE(ap.handle, ''), g.created_at, g.last_used_at, COALESCE(g.last_used_ip, ''),
-			COALESCE(g.id = (SELECT t.grant_id FROM oauth_tokens t WHERE t.id = $3), false)
+			COALESCE(g.id = (SELECT t.grant_id FROM oauth_tokens t WHERE t.id = $3), false),
+			(SELECT max(k.expires_at) FROM oauth_tokens k WHERE k.grant_id = g.id AND k.revoked_at IS NULL)
 		FROM oauth_grants g
 		JOIN oauth_apps a ON a.id = g.app_id
 		JOIN users u ON u.id = g.user_id
@@ -318,12 +362,14 @@ func (s *Service) grants(ctx context.Context, v Viewer, ids []uuid.UUID) ([]Item
 		it                               Item
 		app, client, machine, approvedBy string
 		bound                            bool
-		created, last                    pgtype.Timestamptz
+		created, last, until             pgtype.Timestamptz
 	)
+	now := time.Now()
 	_, err = pgx.ForEachRow(rows, []any{&it.ID, &it.Account, &it.Handle, &it.Agent, &app, &client, &bound, &machine, &it.System,
-		&approvedBy, &created, &last, &it.LastIP, &it.Current}, func() error {
+		&approvedBy, &created, &last, &it.LastIP, &it.Current, &until}, func() error {
 		x := it
 		x.Created, x.LastUsed = created.Time, last.Time
+		x.Expires = grantEnds(now, x.Created, x.LastUsed, until.Time)
 		switch {
 		case client == terminalid.ClientID:
 			x.Kind, x.Name = Terminal, machine
@@ -345,8 +391,9 @@ func (s *Service) grants(ctx context.Context, v Viewer, ids []uuid.UUID) ([]Item
 }
 
 func (s *Service) tokens(ctx context.Context, v Viewer, ids []uuid.UUID) ([]Item, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, user_id, name, created_at, expires_at, last_used_at, COALESCE(last_used_ip, ''), id = $2
-		FROM api_tokens WHERE user_id = ANY($1) AND revoked_at IS NULL AND expires_at > now()`, ids, v.TokenID)
+	rows, err := s.pool.Query(ctx, `SELECT id, user_id, name, created_at, expires_at, last_used_at, COALESCE(last_used_ip, ''), id = $2,
+			EXISTS (SELECT 1 FROM api_tokens n WHERE n.rotated_from = t.id AND n.revoked_at IS NULL)
+		FROM api_tokens t WHERE user_id = ANY($1) AND revoked_at IS NULL AND expires_at > now()`, ids, v.TokenID)
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +402,7 @@ func (s *Service) tokens(ctx context.Context, v Viewer, ids []uuid.UUID) ([]Item
 		it                     Item
 		created, expires, last pgtype.Timestamptz
 	)
-	_, err = pgx.ForEachRow(rows, []any{&it.ID, &it.Account, &it.Name, &created, &expires, &last, &it.LastIP, &it.Current}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&it.ID, &it.Account, &it.Name, &created, &expires, &last, &it.LastIP, &it.Current, &it.Replaced}, func() error {
 		x := it
 		x.Kind, x.Created, x.LastUsed, x.Expires = Token, created.Time, last.Time, expires.Time
 		out = append(out, x)

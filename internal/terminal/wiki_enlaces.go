@@ -31,10 +31,10 @@ func (p *peticion) paginasRotos() error {
 				nota = "(imagen)"
 			}
 			if l.Section {
-				nota = "(falta la sección)"
+				nota = p.tr("(falta la sección)")
 			}
 			if l.Suggestion != "" {
-				nota = partes(nota, "quizá "+linea(l.Suggestion))
+				nota = partes(nota, p.tr("quizá ")+linea(l.Suggestion))
 			}
 			p.di("%s", partes(linea(l.Slug), linea(l.Target), nota))
 		}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/conv"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 )
@@ -63,17 +64,30 @@ func (s *Service) CountUnseen(ctx context.Context, viewer uuid.UUID, changes []P
 	return n, nil
 }
 
-// MarkChangesSeen apunta que viewer vio esos cambios, con sus reversiones. Que pueda leer sus proyectos lo comprueba quien
-// llama: PedidoChanges ya solo da los que lee.
-func (s *Service) MarkChangesSeen(ctx context.Context, viewer uuid.UUID, changes []PedidoChange) error {
+// MarkChangesSeen da por vistos, con sus reversiones, los changes que se leen desde el proyecto own (los demás ni se marcan ni se
+// cuentan) y devuelve cuántos estaban por ver. Vale para cualquier selección de cambios: de cada uno bastan Project.ID, Tx y
+// RevertedBy. No es un visto bueno. Que viewer pueda dar por visto en own lo comprueba quien llama.
+func (s *Service) MarkChangesSeen(ctx context.Context, own, viewer uuid.UUID, changes []PedidoChange) (marked int, err error) {
+	changes = slices.DeleteFunc(slices.Clone(changes), func(c PedidoChange) bool { return !conv.CanRead(ctx, own, c.Project.ID) })
+	if err := s.fillSeen(ctx, viewer, changes); err != nil {
+		return 0, err
+	}
+	unseen := map[costChange]bool{}
 	byProject := map[uuid.UUID][]int64{}
 	for _, c := range changes {
+		if c.Seen {
+			continue
+		}
+		unseen[costChange{c.Project.ID, int64(c.Tx)}] = true
 		byProject[c.Project.ID] = append(byProject[c.Project.ID], int64(c.Tx))
 		if c.RevertedBy != 0 {
 			byProject[c.Project.ID] = append(byProject[c.Project.ID], int64(c.RevertedBy))
 		}
 	}
-	return s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+	if len(unseen) == 0 {
+		return 0, nil
+	}
+	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		for project, txs := range byProject {
 			if err := q.MarkChangesSeen(ctx, store.MarkChangesSeenParams{UserID: viewer, ProjectID: project, Txs: txs}); err != nil {
 				return err
@@ -81,6 +95,10 @@ func (s *Service) MarkChangesSeen(ctx context.Context, viewer uuid.UUID, changes
 		}
 		return nil
 	})
+	if err != nil {
+		return 0, err
+	}
+	return len(unseen), nil
 }
 
 // Cómo quedó verificado un cambio.

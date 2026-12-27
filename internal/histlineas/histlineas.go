@@ -87,8 +87,11 @@ type Step struct {
 	Born bool
 	// Moved: el cambio no escribió estas líneas, las trajo tal cual de aquí; el recorrido sigue allí.
 	Moved *Moved
-	Rows  []Row
-	More  int // filas que no caben en MaxRows
+	// PriorPath y PriorFrom: dónde mirar el tramo justo antes de este cambio. PriorPath vacío: el cambio creó el archivo.
+	PriorPath string
+	PriorFrom int
+	Rows      []Row
+	More      int // filas que no caben en MaxRows
 }
 
 // Stop dice por qué se dejó de mirar.
@@ -235,6 +238,14 @@ func Walk(ctx context.Context, src Source, project string, at Point) (Result, er
 				step := Step{Record: rec, Path: path, From: from, To: to, Born: born, Moved: moved}
 				if f.Op == "rename" {
 					step.OldPath = f.OldPath
+				}
+				switch {
+				case moved != nil:
+					step.PriorPath, step.PriorFrom = moved.Path, moved.From
+				case f.Op == "rename" && f.OldPath != "":
+					step.PriorPath, step.PriorFrom = f.OldPath, oldFrom
+				case f.Op != "add":
+					step.PriorPath, step.PriorFrom = path, oldFrom
 				}
 				step.Rows, step.Added, step.Removed, step.More = excerpt(lines, blocks, from, to)
 				res.Steps = append(res.Steps, step)

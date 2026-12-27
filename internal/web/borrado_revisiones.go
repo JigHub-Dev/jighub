@@ -12,62 +12,113 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
+	"jighub/internal/review"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
-// reviewPurges son los textos de revisión del cambio @tx que who puede eliminar, por objetivo.
-func (s *Server) reviewPurges(ctx context.Context, ref vbase.ProjectRef, tx uint64, who conv.Purger, x vbase.ChangeConv) (map[string]vbase.PurgeButton, error) {
-	pending, err := s.pendingPurges(ctx, ref, who.UserID, func(t conv.Target) bool { return t.Kind == "review" || t.Kind == "summary" })
-	if err != nil {
-		return nil, err
+// purgasDeRevision junta los textos de revisión del cambio @tx que who puede eliminar. Cada parte se lee en cuanto se sabe de
+// qué textos se trata, junto con el resto de la página; en un nil, ninguna hace nada.
+type purgasDeRevision struct {
+	s       *Server
+	ref     vbase.ProjectRef
+	tx      uint64
+	who     conv.Purger
+	pending map[string]vbase.PendingPurge
+	own     map[string]bool // por objetivo: el texto es suyo
+	err     error           // el primero que falle: sin todo no se ofrece eliminar nada
+}
+
+func (p *purgasDeRevision) fail(err error) {
+	if p.err == nil {
+		p.err = err
 	}
-	out := map[string]vbase.PurgeButton{}
-	add := func(target string, w conv.Writer) error {
-		own, _, err := s.conv.WroteAs(ctx, ref.Project.ID, who.UserID, w)
-		if err != nil || !own && !who.Moderator {
-			return err
-		}
-		b := vbase.PurgeButton{Second: !own}
-		if p, ok := pending[target]; ok && !own {
-			b.Pending = &p
-		}
-		out[target] = b
-		return nil
+}
+
+func (p *purgasDeRevision) pendientes(ctx context.Context) error {
+	pending, err := p.s.pendingPurges(ctx, p.ref, p.who.UserID, func(t conv.Target) bool { return t.Kind == "review" || t.Kind == "summary" })
+	p.pending = pending
+	p.fail(err)
+	return nil
+}
+
+func (p *purgasDeRevision) add(ctx context.Context, target string, w conv.Writer) error {
+	own, _, err := p.s.conv.WroteAs(ctx, p.ref.Project.ID, p.who.UserID, w)
+	if err != nil || !own && !p.who.Moderator {
+		return err
 	}
-	for _, it := range x.Review {
+	p.own[target] = own
+	return nil
+}
+
+// revisiones mira los textos de las revisiones, cada una a la vez que las demás.
+func (p *purgasDeRevision) revisiones(ctx context.Context, items []review.Item) {
+	if p == nil {
+		return
+	}
+	var reads []func(context.Context) error
+	for _, it := range items {
 		if it.Raw == "" && it.Resolution == "" {
 			continue
 		}
-		r, err := s.q.GetReview(ctx, it.ID)
-		if err != nil {
-			return nil, err
-		}
-		for field, text := range map[string]string{conv.ReviewBody: r.Body, conv.ReviewResolution: r.Resolution} {
-			if text == "" {
-				continue
-			}
-			w, err := s.conv.ReviewWriter(ctx, r, field)
+		reads = append(reads, func(ctx context.Context) error {
+			r, err := p.s.q.GetReview(ctx, it.ID)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			if err := add(conv.ReviewTarget(r.ID, field), w); err != nil {
-				return nil, err
+			for _, field := range []string{conv.ReviewBody, conv.ReviewResolution} {
+				if field == conv.ReviewBody && r.Body == "" || field == conv.ReviewResolution && r.Resolution == "" {
+					continue
+				}
+				w, err := p.s.conv.ReviewWriter(ctx, r, field)
+				if err != nil {
+					return err
+				}
+				if err := p.add(ctx, conv.ReviewTarget(r.ID, field), w); err != nil {
+					return err
+				}
 			}
-		}
+			return nil
+		})
 	}
-	for _, e := range x.Conv.Entries {
+	p.fail(db.Juntas(ctx, reads...))
+}
+
+// resumenes mira los resúmenes que la conversación guarda como eventos.
+func (p *purgasDeRevision) resumenes(ctx context.Context, entries []conv.Entry) {
+	if p == nil {
+		return
+	}
+	var reads []func(context.Context) error
+	for _, e := range entries {
 		if e.Event == nil || e.Event.Kind != "review_submitted" || vbase.Str(e.Event.Data["body"]) == "" {
 			continue
 		}
-		w, err := s.conv.WriterNamed(ctx, e.Event.Actor.Name, e.Event.At)
-		if err != nil {
-			return nil, err
+		reads = append(reads, func(ctx context.Context) error {
+			w, err := p.s.conv.WriterNamed(ctx, e.Event.Actor.Name, e.Event.At)
+			if err != nil {
+				return err
+			}
+			return p.add(ctx, conv.SummaryTarget(p.tx, e.Event.ID), w)
+		})
+	}
+	p.fail(db.Juntas(ctx, reads...))
+}
+
+// botones son los textos que se pueden eliminar, por objetivo.
+func (p *purgasDeRevision) botones() (map[string]vbase.PurgeButton, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+	out := map[string]vbase.PurgeButton{}
+	for target, own := range p.own {
+		b := vbase.PurgeButton{Second: !own}
+		if pending, ok := p.pending[target]; ok && !own {
+			b.Pending = &pending
 		}
-		if err := add(conv.SummaryTarget(tx, e.Event.ID), w); err != nil {
-			return nil, err
-		}
+		out[target] = b
 	}
 	return out, nil
 }

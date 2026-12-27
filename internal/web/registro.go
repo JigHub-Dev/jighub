@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/accounts"
+	"jighub/internal/aparatos"
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/hojacsv"
@@ -30,10 +34,10 @@ func init() {
 		g.HandleFunc("GET /ajustes/registro", s.acct(s.securityLogView))
 		g.HandleFunc("GET /ajustes/registro.csv", s.acct(s.securityLogCSV))
 	})
-	vbase.AuditLabels[audit.RecoveryLinkCreated] = "Emitió un enlace de recuperación de la cuenta"
-	vbase.AuditLabels[audit.AccountLoginFailed] = "Intento de entrada fallido"
+	vbase.AuditText(audit.RecoveryLinkCreated, textos.CuentasRegistroAudRecoveryLinkCreated)
+	vbase.AuditText(audit.AccountLoginFailed, textos.CuentasRegistroAudAccountLoginFailed)
 	if vbase.AuditLabels[audit.AccessClosed] == "" {
-		vbase.AuditLabels[audit.AccessClosed] = "Cerró o revocó de golpe accesos de la cuenta"
+		vbase.AuditText(audit.AccessClosed, textos.CuentasRegistroAudAccessClosed)
 	}
 }
 
@@ -57,6 +61,10 @@ func securityLogFilterOf(r *http.Request, now time.Time) (f accounts.SecurityLog
 			warn = textos.CuentasEntrarFechaFinal.T(r.Context())
 		}
 	}
+	if id, err := uuid.Parse(q.Get("credencial")); err == nil {
+		f.Credential = &id
+		f.Kind, form.Action = "", ""
+	}
 	if f.From.IsZero() {
 		form.From = now.UTC().AddDate(0, 0, -accounts.AuditDefaultDays).Format("2006-01-02")
 		f.From, _ = time.Parse("2006-01-02", form.From)
@@ -71,10 +79,14 @@ var securityLogForeignKeys = []string{"rol", "organización", "nueva", "origen",
 // securityLogRow prepara una línea para la persona user: de lo que hizo otro no salen su nombre, su dirección ni su detalle
 // libre. La excepción es la dirección de un intento de entrada fallido: nadie sabe quién fue y es lo que permite reconocerlo.
 func securityLogRow(ctx context.Context, user store.User, a store.ListAccountLogRow) (vbase.AuditRow, []byte) {
-	row := vbase.AuditRow{At: a.At.Time, Action: vbase.AuditLabel(a.Action), Resource: auditResource(a.ResourceKind, a.ResourceID), Result: a.Result, OrgSlug: a.OrgSlug}
+	row := vbase.AuditRow{At: a.At.Time, Action: vbase.AuditLabelIn(ctx, a.Action), Resource: auditResourceIn(ctx, a.ResourceKind, a.ResourceID), Result: a.Result, OrgSlug: a.OrgSlug}
+	row.Credential, row.CredentialName = a.CredentialID, a.CredentialName
 	detail := a.Detail
 	if a.ActorID != nil && *a.ActorID == user.ID {
 		row.Actor, row.IP = textos.CuentasEntrarTu.T(ctx), a.Ip
+	} else if a.AgentHandle != "" && a.CredentialID != "" {
+		// Un agente a cargo, con una credencial suya: desde dónde y con qué es lo que hay que ver.
+		row.Actor, row.IP = "@"+a.AgentHandle, a.Ip
 	} else {
 		switch {
 		case a.ActorKind == audit.ActorScim:
@@ -128,7 +140,7 @@ func securityLogRow(ctx context.Context, user store.User, a store.ListAccountLog
 		}
 		detail, _ = json.Marshal(keep)
 	}
-	row.Detail = auditDetail(detail)
+	row.Detail = auditDetailIn(ctx, detail)
 	return row, detail
 }
 
@@ -163,6 +175,13 @@ func (s *Server) securityLogView(w http.ResponseWriter, r *http.Request, u store
 		vm.Kinds = append(vm.Kinds, vbase.AuditOption{Value: k.Key, Label: k.Label.T(r.Context())})
 	}
 	qs := url.Values{}
+	if f.Credential != nil {
+		qs.Set("credencial", f.Credential.String())
+		if vm.Credential, err = s.credentialSummary(r, c, *f.Credential); err != nil {
+			s.securityLogFail(w, r, err)
+			return
+		}
+	}
 	if form.Action != "" {
 		qs.Set("tipo", form.Action)
 	}
@@ -176,6 +195,9 @@ func (s *Server) securityLogView(w http.ResponseWriter, r *http.Request, u store
 		vm.Window = textos.CuentasEntrarDesde.T(r.Context(), form.From)
 	}
 	vm.Active = len(qs) > 0
+	if f.Credential != nil && vm.Credential == nil && len(rows) == 0 {
+		vm.FlashKind, vm.Flash = "aviso", textos.CuentasCortarNoEsTuya.T(r.Context())
+	}
 	vm.CSV = "/ajustes/registro.csv"
 	if len(qs) > 0 {
 		vm.CSV += "?" + qs.Encode()
@@ -191,6 +213,18 @@ func (s *Server) securityLogView(w http.ResponseWriter, r *http.Request, u store
 	}
 	noStore(w)
 	s.render(w, r, http.StatusOK, vcuentas.SecurityLogPage(vm))
+}
+
+// credentialSummary es el token o sesión por el que se filtra; uno ajeno o que no existe no se distingue.
+func (s *Server) credentialSummary(r *http.Request, c accounts.Caller, id uuid.UUID) (*aparatos.Item, error) {
+	items, err := aparatos.New(s.pool, s.authz).Past(r.Context(), s.devicesViewer(r, c), &id)
+	if err != nil || len(items) == 0 {
+		if errors.Is(err, aparatos.ErrForbidden) {
+			err = nil
+		}
+		return nil, err
+	}
+	return &items[0], nil
 }
 
 func (s *Server) securityLogCSV(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

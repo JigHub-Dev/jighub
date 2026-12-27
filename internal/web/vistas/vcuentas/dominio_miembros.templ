@@ -18,7 +18,12 @@ templ memberDomainSection(vm OrgSecurityVM) {
 		</h2>
 		<p class="mut">{ textos.CuentasEmpresaDominioNota.T(ctx) }</p>
 		if len(vm.Domain.Domains) == 0 {
-			<p class="mut">{ textos.CuentasEmpresaDominioNinguno.T(ctx) } <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/sso") }>{ textos.CuentasEmpresaDominioVerifica.T(ctx) }</a>.</p>
+			<p class="mut">
+				{ textos.CuentasEmpresaDominioNinguno.T(ctx) }
+				if vm.EnterpriseClosed == "" {
+					<a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/sso") }>{ textos.CuentasEmpresaDominioVerifica.T(ctx) }</a>.
+				}
+			</p>
 		} else {
 			<p class="mut">{ textos.CuentasEmpresaDominioVerificados.T(ctx, vbase.JoinList(vm.Domain.Domains)) }</p>
 			if len(vm.Domain.Outsiders) > 0 {

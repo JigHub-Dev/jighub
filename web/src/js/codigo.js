@@ -11,8 +11,10 @@ import { destinoCodigo } from './a-codigo.js'
 const $ = (s, r = document) => r.querySelector(s)
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
 const H = document.documentElement
-const enCampo = (t) => t && t.closest && t.closest('input,textarea,select,[contenteditable],dialog')
-const toast = (m, t) => (window.jighub && window.jighub.toast ? window.jighub.toast(m, t) : 0)
+// La fila de la línea n. En un archivo largo puede estar aún en un bloque: tramos.js la arma (llanas.js).
+const filaDe = (n) => window.jighub.filaDe?.(n) || document.getElementById('L' + n)
+const enCampo = (t) => t?.closest?.('input,textarea,select,[contenteditable],dialog')
+const toast = (m, t) => window.jighub.toast(m, t) // shell.js, que es quien descarga este guion
 
 let ancla = 0 // línea del último clic, para extender con Mayús
 
@@ -43,7 +45,7 @@ const marcaHabla = (rango) => {
 }
 const acciones = (rango) => {
   marcaHabla(rango)
-  const hay = !!(rango && document.getElementById('L' + rango[0]))
+  const hay = !!(rango && filaDe(rango[0]))
   const copia = $('[data-copiar-lineas]')
   if (copia) copia.hidden = !hay
   const historia = $('[data-historia-lineas]')
@@ -73,7 +75,7 @@ const marca = (rango, desplaza) => {
   // Quien llega a una línea plegada (un enlace, una definición) la ve.
   if (desplaza) revela(a, b)
   for (let i = a; i <= b; i++) {
-    const f = document.getElementById('L' + i)
+    const f = filaDe(i)
     if (!f) break
     f.classList.add('sel')
   }
@@ -156,19 +158,44 @@ const muestraAutoria = (fila, conTeclado) => {
   if (!v || !getComputedStyle(v).getPropertyValue('--autoria-al-tocar').trim()) return
   // Los datos van en la primera línea del bloque (y al empezar cada trozo): se busca hacia arriba la del mismo cambio.
   let cab = fila
-  while (cab && !$('.bl-n', cab) && cab.previousElementSibling?.dataset.tx === fila.dataset.tx) cab = cab.previousElementSibling
+  while (cab && !cab.classList.contains('f-cab') && cab.previousElementSibling?.dataset.tx === fila.dataset.tx) cab = cab.previousElementSibling
   const bl = cab && $('.bl', cab)
   if (!bl || !$('.bl-n', bl)) return
   const crea = (tag, clase) => Object.assign(document.createElement(tag), { className: clase })
   const { panel, cerrar } = abreHoja(fila.id.slice(1), (devuelve) => devuelve && $('.n', fila)?.focus({ preventScroll: true }))
   const quien = crea('div', 'autoria-linea-quien')
-  for (const s of ['.bl-n', '.bl-ag', 'time', '.bl-prev']) {
+  for (const s of ['.bl-n', '.bl-ag', 'time']) {
     const el = $(s, bl)
     if (el) quien.append(el.cloneNode(true))
   }
   panel.append(quien)
   const motivo = $('.bl-mo', bl)
   if (motivo) panel.append(motivo.cloneNode(true))
+  // Sin ratón no hay títulos: «ver antes» y «historia de estas líneas» van con su nombre, y lo apagado dice por qué.
+  const acciones = crea('div', 'autoria-linea-acciones')
+  for (const marca of $$('.bl-salto', bl)) acciones.append(Object.assign(crea('p', ''), { textContent: `${marca.textContent} ${marca.title}` }))
+  for (const el of $$('.bl-prev', bl)) {
+    if (el.tagName !== 'A') {
+      acciones.append(Object.assign(crea('p', ''), { textContent: el.title }))
+      continue
+    }
+    const a = el.cloneNode(true)
+    a.className = 'btn btn-secundario'
+    a.removeAttribute('aria-label')
+    a.append(el.title)
+    acciones.append(a)
+  }
+  // El botón de la barra queda lejos al bajar por el archivo: aquí se pregunta por la línea tocada.
+  const barra = $('[data-porque-abrir]')
+  if (barra) {
+    const porque = Object.assign(crea('button', 'btn btn-secundario'), { type: 'button', textContent: barra.textContent.trim() })
+    porque.addEventListener('click', () => {
+      cierraHoja()
+      barra.click()
+    })
+    acciones.append(porque)
+  }
+  panel.append(acciones)
   // La hoja no debe tapar la línea tocada.
   fila.style.scrollMarginBottom = `${panel.offsetHeight}px`
   fila.scrollIntoView({ block: 'nearest' })
@@ -188,13 +215,13 @@ const resalta = (fila) => {
 
 document.addEventListener('click', (e) => {
   const t = e.target
-  const pliegue = t.closest && t.closest('.f > .pliegue')
+  const pliegue = t.closest?.('.f > .pliegue')
   if (pliegue) return alterna(pliegue)
-  if (t.closest && t.closest('[data-plegar-todo]')) {
+  if (t.closest?.('[data-plegar-todo]')) {
     toast(pliegaTodo() ? tx('Blocks folded', 'Bloques plegados') : tx('Blocks unfolded', 'Bloques desplegados'), 'ok')
     return
   }
-  const n = t.closest && t.closest('.f > .n')
+  const n = t.closest?.('.f > .n')
   if (n) {
     e.preventDefault()
     const l = +n.dataset.n
@@ -206,21 +233,21 @@ document.addEventListener('click', (e) => {
     muestraAutoria(n.parentElement, e.detail === 0)
     return
   }
-  const texto = t.closest && t.closest('.vista-codigo .f > .l')
+  const texto = t.closest?.('.vista-codigo .f > .l')
   if (texto && !t.closest('a, button') && getSelection().isCollapsed) {
     muestraAutoria(texto.parentElement, false)
     return
   }
-  if (t.closest && t.closest('[data-ir-linea-abrir]')) {
+  if (t.closest?.('[data-ir-linea-abrir]')) {
     abreIrLinea()
     return
   }
-  if (t.closest && t.closest('[data-copiar-lineas]')) {
+  if (t.closest?.('[data-copiar-lineas]')) {
     const texto = $$('.f.sel>.l,.sel.llana').map((l) => l.textContent).join('\n')
     navigator.clipboard?.writeText(texto).then(() => toast(tx('Lines copied', 'Líneas copiadas'), 'ok'), () => toast(tx('Couldn’t copy', 'No se pudo copiar'), 'error'))
     return
   }
-  const au = t.closest && t.closest('[data-autoria-conmutar]')
+  const au = t.closest?.('[data-autoria-conmutar]')
   if (au) {
     try {
       localStorage.setItem('jighub_autoria', guardada() === '0' ? '1' : '0')
@@ -230,18 +257,18 @@ document.addEventListener('click', (e) => {
 })
 
 document.addEventListener('mouseover', (e) => {
-  const f = e.target.closest && e.target.closest('.f[data-tx]')
+  const f = e.target.closest?.('.f[data-tx]')
   if (f && f.dataset.tx) resalta(f)
 })
 document.addEventListener('mouseout', (e) => {
   const a = e.relatedTarget
-  if (!a || !a.closest || !a.closest('.codigo')) resalta(null)
+  if (!a?.closest?.('.codigo')) resalta(null)
 })
 
 // l: ir a una línea; b: mostrar u ocultar la autoría
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || enCampo(e.target)) return
-  if ((e.key !== 'l' && e.key !== 'b') || (window.jighub?.atajos && !window.jighub.atajos())) return
+  if ((e.key !== 'l' && e.key !== 'b') || !window.jighub.atajos()) return
   if (e.key === 'l') {
     if (abreIrLinea()) e.preventDefault()
     else if (!$('.codigo .f > .n')) {
@@ -264,7 +291,7 @@ document.addEventListener('keydown', (e) => {
 // y: fija la dirección a la permanente (con @N) sin recargar, como en GitHub
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || enCampo(e.target)) return
-  if (e.key === 'y' && (!window.jighub || !window.jighub.atajos || window.jighub.atajos())) {
+  if (e.key === 'y' && window.jighub.atajos()) {
     const v = $('#vista-codigo[data-perma]')
     const base = v ? v.dataset.perma : ''
     if (base) {

@@ -5,6 +5,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -12,7 +13,6 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/tokens"
@@ -24,13 +24,14 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/accesos/tokens", s.acct(s.orgTokenAccessPage))
 		g.HandleFunc("POST /orgs/{org}/accesos/tokens/{id}/quitar", s.acct(s.fresh(s.orgTokenAccessCut)))
+		g.HandleFunc("POST /orgs/{org}/accesos/tokens/quitar-todo", s.acct(s.fresh(s.orgTokenAccessCutAll)))
 		g.HandleFunc("POST /orgs/{org}/accesos/tokens/{id}/aprobar", s.acct(s.fresh(s.orgTokenAccessApprove)))
 		g.HandleFunc("POST /orgs/{org}/accesos/tokens/aprobacion", s.acct(s.fresh(s.orgTokenApprovalSet)))
 		g.HandleFunc("POST /orgs/{org}/accesos/tokens/tope-agentes", s.acct(s.fresh(s.orgAgentCeilingSet)))
 	})
-	vbase.AuditLabels[audit.TokenOrgApproved] = textos.CuentasEmpresaAuditAprobarAcceso.En(idioma.ES)
-	vbase.AuditLabels[audit.TokenApprovalChanged] = textos.CuentasEmpresaAuditAprobacion.En(idioma.ES)
-	vbase.AuditLabels[audit.AgentCeilingChanged] = textos.CuentasEmpresaAuditTopeAgentes.En(idioma.ES)
+	vbase.AuditText(audit.TokenOrgApproved, textos.CuentasEmpresaAuditAprobarAcceso)
+	vbase.AuditText(audit.TokenApprovalChanged, textos.CuentasEmpresaAuditAprobacion)
+	vbase.AuditText(audit.AgentCeilingChanged, textos.CuentasEmpresaAuditTopeAgentes)
 }
 
 func (s *Server) orgTokenAccessPage(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -41,7 +42,7 @@ func (s *Server) orgTokenAccessPage(w http.ResponseWriter, r *http.Request, u st
 	if !ok {
 		return
 	}
-	account := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(r.URL.Query().Get("cuenta")), "@"))
+	account := accountName(r.URL.Query().Get("cuenta"))
 	list, truncated, err := s.tokens.OrgReaching(r.Context(), c, org, tokens.OrgAccessFilter{Account: account})
 	if err != nil {
 		s.failClosed(w, r, err)
@@ -75,6 +76,46 @@ func (s *Server) orgTokenAccessCut(w http.ResponseWriter, r *http.Request, u sto
 	}
 	err = s.tokens.CutOrgAccess(r.Context(), c, org, id)
 	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/tokens", err, textos.CuentasEmpresaTokensCortado.T(r.Context(), org.Name))
+}
+
+// orgTokenAccessCutAll quita de una vez todo lo que una cuenta tiene llegando a la organización: lo mismo, acceso por acceso,
+// que con el botón de cada fila.
+func (s *Server) orgTokenAccessCutAll(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
+	org, ok := s.loadOrgSecurity(w, r, c)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	account := accountName(r.PostFormValue("cuenta"))
+	if account == "" { // nunca los de toda la organización
+		s.notFound(w, r)
+		return
+	}
+	list, truncated, err := s.tokens.OrgReaching(r.Context(), c, org, tokens.OrgAccessFilter{Account: account})
+	if err != nil {
+		s.failClosed(w, r, err)
+		return
+	}
+	n := 0
+	for _, a := range list {
+		err = s.tokens.CutOrgAccess(r.Context(), c, org, a.ID)
+		if accounts.KindOf(err) == accounts.KindNotFound { // se cerró mientras tanto
+			err = nil
+			continue
+		}
+		if err != nil {
+			break
+		}
+		n++
+	}
+	msg := textos.CuentasCortarOrgHecho.T(r.Context(), n, account)
+	if truncated { // quedan más: la página lo dice y el botón vuelve a salir
+		msg += " " + textos.CuentasEmpresaTokensMasAccesos.T(r.Context())
+	}
+	s.finish(w, r, "/orgs/"+org.Slug+"/accesos/tokens?cuenta="+url.QueryEscape(account), err, msg)
+}
+
+func accountName(v string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(v), "@"))
 }
 
 func (s *Server) orgTokenAccessApprove(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

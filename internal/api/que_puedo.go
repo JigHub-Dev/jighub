@@ -181,6 +181,7 @@ func (a *API) whatCanIDo(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		out.Can = append(out.Can, hereActionJSON{Permission: string(act), Label: authz.ActionLabel(act)})
 	}
+	hereSaid(w, out.Can, out.Cannot, out.PeopleOnly)
 
 	if a.com.Com != nil && !p.IssuesOff && !p.ArchivedAt.Valid {
 		q := community.StarterQuery{Label: labels.FirstChange, Project: &p.ID, Limit: hereStarters}
@@ -205,6 +206,17 @@ func (a *API) whatCanIDo(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 	}
 	ok(w, out)
+}
+
+// hereSaid dice en el idioma de quien llama los nombres de las acciones y cómo conseguir lo que falta.
+func hereSaid(w http.ResponseWriter, can []hereActionJSON, cannot []hereDeniedJSON, peopleOnly []string) {
+	saidAll(w, peopleOnly)
+	for i := range can {
+		can[i].Label = said(w, can[i].Label)
+	}
+	for i := range cannot {
+		cannot[i].Label, cannot[i].How = said(w, cannot[i].Label), said(w, cannot[i].How)
+	}
 }
 
 // hereDenial dice si la acción se le niega a quien llama y por qué. Lo que se apagó o se frenó en el proyecto va antes que el

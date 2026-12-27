@@ -27,6 +27,8 @@ func (a *API) registerOutsideRemove() {
 
 func init() {
 	docs[outsideRemoveRoute] = opDoc{Tag: tOrgs, Summary: "Quitar el acceso a un colaborador externo", Perm: authz.OrgOutsideRemove, Resp: outsideRemovedJSON{},
+		Query: []Param{{Name: "confirm", In: "query", Type: "boolean", Desc: "Con `true` quita el acceso; sin él no quita nada y dice a qué proyectos llega."},
+			{Name: "project", In: "query", Type: "string", Desc: "Solo el acceso a ese proyecto de la organización (su identificador); sin él, todo."}},
 		Desc: "Con `project` quita ese acceso; sin él, todo lo que la cuenta tiene en la organización (también sus tokens, runners e invitaciones). " +
 			"Sin `confirm=true` no quita nada: dice a qué proyectos llega. Pide `org.outside.remove` marcado y ser dueño (o que lo sea quien responde por el agente)."}
 }

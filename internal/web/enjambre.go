@@ -11,8 +11,10 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/autoria"
 	"jighub/internal/claves"
+	"jighub/internal/db"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/vistazo"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vrevision"
@@ -51,8 +53,9 @@ func (s *Server) swarm(w http.ResponseWriter, r *http.Request, ref vbase.Project
 		return
 	}
 	if !vm.Outsider {
-		vm.Facts = s.projectFacts(r.Context(), ref.Project)
-		vm.Suits = s.swarmSuits(r.Context(), ref)
+		_ = db.Juntas(r.Context(),
+			func(ctx context.Context) error { vm.Facts = s.projectFacts(ctx, ref.Project); return nil },
+			func(ctx context.Context) error { vm.Suits = s.swarmSuits(ctx, ref); return nil })
 	}
 	s.render(w, r, http.StatusOK, vrevision.SwarmPage(vm))
 }
@@ -68,7 +71,7 @@ func (s *Server) swarmFragment(w http.ResponseWriter, r *http.Request, ref vbase
 
 func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) (vrevision.SwarmVM, bool) {
 	ctx := r.Context()
-	pg, err := s.projectPage(ctx, ref, u, "enjambre", "Enjambre", vbase.Crumb{Label: "Enjambre"})
+	pg, err := s.projectPage(ctx, ref, u, "enjambre", textos.BarraEnjambre.T(ctx), vbase.Crumb{Label: textos.BarraEnjambre.T(ctx)})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return vrevision.SwarmVM{}, false
@@ -81,14 +84,14 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 			vm.Free++
 		}
 	}
-	vm.Halt, vm.CanHalt = s.swarmHaltState(ctx, ref.Project), u != nil && s.can(ctx, u, authz.ProjectSettings, ref)
+	vm.CanHalt = u != nil && s.can(ctx, u, authz.ProjectSettings, ref)
 	if vm.Outsider {
+		vm.Halt = s.swarmHaltState(ctx, ref.Project)
 		// Un anónimo solo ve cuántos agentes trabajan y el verde (COMUNIDAD §3 y decisión 7): las carpetas enseñan tareas y
 		// rutas sin terminar.
 		return vm, true
 	}
 	vm.Vista = s.swarmVista(ctx, ref, u, st.Folders)
-	vm.Intents, vm.IntentsUnread = s.swarmIntents(ctx, ref.Project)
 	vm.Forecast = s.swarmForecast(ctx, ref)
 	board := s.loadSwarmRaw(ctx, ref.Project)
 	vm.Hot, vm.Concerns, vm.Approvals = board.HotZones, board.Concerns, board.Approvals
@@ -98,7 +101,17 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		byFolder[b.Folder] = b
 	}
 	s.refreshInline(ctx, ref.Project, st.Tip)
-	rows, _ := s.q.ListRecentTrunk(ctx, store.ListRecentTrunkParams{ProjectID: ref.Project.ID, Limit: swarmWindow})
+	var rows []store.TrunkIndex
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error { vm.Halt = s.swarmHaltState(ctx, ref.Project); return nil },
+		func(ctx context.Context) error {
+			vm.Intents, vm.IntentsUnread = s.swarmIntents(ctx, ref.Project)
+			return nil
+		},
+		func(ctx context.Context) error {
+			rows, _ = s.q.ListRecentTrunk(ctx, store.ListRecentTrunkParams{ProjectID: ref.Project.ID, Limit: swarmWindow})
+			return nil
+		})
 	byAgent := map[string][]vrevision.LandRef{}
 	counts := map[string]int{}
 	var order []string
@@ -179,7 +192,7 @@ func (s *Server) swarmVM(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 
 // swarmIntents son los avisos de «voy a tocar» que aún no vencieron; unread dice que no se pudieron leer. Solo para miembros.
 func (s *Server) swarmIntents(ctx context.Context, p store.Project) (live []autoria.Intent, unread bool) {
-	live, err := autoria.LiveIntents(ctx, s.pool, p.ID, time.Now())
+	live, err := autoria.LiveIntents(ctx, db.Joined{Pool: s.pool}, p.ID, time.Now())
 	if err != nil {
 		slog.WarnContext(ctx, "web: avisos de intención del enjambre", "proyecto", p.Slug, "error", err)
 		return nil, true

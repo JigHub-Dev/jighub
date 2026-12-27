@@ -9,7 +9,8 @@ import (
 	"jighub/internal/web/vistas/vbase"
 )
 
-// Estados de CI externa sobre un @N (internal/checks). Solo se pinta si alguna CI reportó algo.
+// Estados de CI externa sobre un @N (internal/checks). Los reportados van en la prueba del cambio (vrevision/prueba.templ);
+// aquí queda la invitación a conectar una CI cuando no hay ninguno.
 
 func checkPill(state string) (kind, icon string, label idioma.Texto) {
 	switch state {
@@ -24,33 +25,36 @@ func checkPill(state string) (kind, icon string, label idioma.Texto) {
 }
 
 templ ChecksPanel(vm vbase.ChangeVM) {
-	if len(vm.Checks) > 0 || vm.CITokenHref != "" {
+	if vm.ChecksUnread || (len(vm.Checks) == 0 && vm.CITokenHref != "") {
 		<section class="caja" id="comprobaciones-ci" aria-labelledby="ci-titulo">
 			<header class="caja-cab"><h2 id="ci-titulo">{ textos.ProyectoAjustesCheckTitulo.T(ctx) }</h2></header>
 			<div class="caja-cuerpo">
-				if len(vm.Checks) == 0 {
+				if vm.ChecksUnread {
+					@ui.Flash("aviso", textos.ErrAComprobacionesLeer.T(ctx))
+				} else {
 					<p class="mut">{ textos.ProyectoAjustesCheckNinguna.T(ctx) }</p>
-				}
-				<ul class="ci-lista" role="list">
-					for _, c := range vm.Checks {
-						<li class="ci-fila">
-							@ui.PillIcon(checkPillArgs(ctx, c.State))
-							<span class="ci-nombre">{ c.Name }</span>
-							if c.URL != "" {
-								<a class="ci-enlace" href={ templ.SafeURL(c.URL) } rel="noopener noreferrer">{ textos.ProyectoAjustesDetalle.T(ctx) }<span class="sr">{ textos.ProyectoAjustesCheckDetalleDe.T(ctx, c.Name) }</span></a>
-							}
-							if c.Summary != "" {
-								<p class="ci-resumen">{ c.Summary }</p>
-							}
-						</li>
-					}
-				</ul>
-				if vm.CITokenHref != "" {
 					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ProyectoAjustesCheckCrearToken.T(ctx), Href: vm.CITokenHref, Icon: "key-round"})
 				}
 			</div>
 		</section>
 	}
+}
+
+templ ChecksLista(list []checks.Check) {
+	<ul class="ci-lista" role="list">
+		for _, c := range list {
+			<li class="ci-fila">
+				@ui.PillIcon(checkPillArgs(ctx, c.State))
+				<span class="ci-nombre">{ c.Name }</span>
+				if c.URL != "" {
+					<a class="ci-enlace" href={ templ.SafeURL(c.URL) } rel="noopener noreferrer">{ textos.ProyectoAjustesDetalle.T(ctx) }<span class="sr">{ textos.ProyectoAjustesCheckDetalleDe.T(ctx, c.Name) }</span></a>
+				}
+				if c.Summary != "" {
+					<p class="ci-resumen">{ c.Summary }</p>
+				}
+			</li>
+		}
+	</ul>
 }
 
 func checkPillArgs(ctx context.Context, state string) (string, string, string) {

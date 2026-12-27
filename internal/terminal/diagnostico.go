@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -194,7 +195,7 @@ func (d *diagnostico) servidores() ([]*servidorMirado, error) {
 		return []*servidorMirado{s}
 	}
 	if p.fija != nil { // el token del entorno manda, como en las demás órdenes
-		d.bien("servidor", p.fija.Servidor, "Se usa el token del entorno contra "+p.fija.Servidor+" ("+variableServidor+").")
+		d.bien("servidor", p.fija.Servidor, d.p.tr("Se usa el token del entorno contra ")+p.fija.Servidor+" ("+variableServidor+").")
 		return uno(p.fija.Servidor), nil
 	}
 	if v, ok := p.valores["servidor"]; ok {
@@ -208,7 +209,7 @@ func (d *diagnostico) servidores() ([]*servidorMirado, error) {
 	if err != nil {
 		d.falla(salidaOtro, "servidor", "", err.Error())
 	} else if base != "" {
-		d.bien("servidor", base, "En esta carpeta se usa "+base+" («"+terminalid.Nombre+" servidor soltar» lo quita).")
+		d.bien("servidor", base, d.p.tr("En esta carpeta se usa ")+base+" («"+terminalid.Nombre+d.p.tr(" servidor soltar» lo quita)."))
 		return uno(base), nil
 	}
 	hay, err := p.alm.guardadas()
@@ -229,12 +230,12 @@ func (d *diagnostico) servidores() ([]*servidorMirado, error) {
 		for _, b := range d.sesionesDeJig() {
 			arreglo = append(arreglo, terminalid.Nombre+" entrar "+b)
 		}
-		msg := "No has entrado en ningún jighub con " + terminalid.Nombre + "."
+		msg := d.p.tr("No has entrado en ningún jighub con ") + terminalid.Nombre + "."
 		if len(arreglo) == 0 {
-			msg += " Usa la dirección del tuyo (la que abres en el navegador)."
-			arreglo = []string{terminalid.Nombre + " entrar https://jighub.tu-empresa.com"}
+			msg += d.p.tr(" Usa la dirección del tuyo (la que abres en el navegador).")
+			arreglo = []string{terminalid.Nombre + d.p.tr(" entrar <dirección de tu jighub>")}
 		} else {
-			msg += " jig ya tiene sesión en la dirección de abajo."
+			msg += d.p.tr(" jig ya tiene sesión en la dirección de abajo.")
 		}
 		d.falla(salidaSesion, "sesion", "", msg, arreglo...)
 	}
@@ -306,12 +307,12 @@ func (d *diagnostico) red(s *servidorMirado) {
 		return
 	}
 	if estado == http.StatusBadGateway || estado == http.StatusServiceUnavailable || estado == http.StatusGatewayTimeout {
-		d.falla(salidaServidor, "servidor", s.base, fmt.Sprintf("%s contesta %d: la instalación está parada o en mantenimiento. Espera y repite; si sigue, avisa a quien la administra.", s.base, estado),
+		d.falla(salidaServidor, "servidor", s.base, fmt.Sprintf(d.p.tr("%s contesta %d: la instalación está parada o en mantenimiento. Espera y repite; si sigue, avisa a quien la administra."), s.base, estado),
 			"curl -i "+citar(s.base+"/salud"))
 		return
 	}
 	s.llega = true
-	d.bien("servidor", s.base, s.base+" contesta.")
+	d.bien("servidor", s.base, fmt.Sprintf(d.p.tr("%s contesta."), s.base))
 	if estado == http.StatusOK {
 		var x struct {
 			Version string `json:"version"`
@@ -336,14 +337,14 @@ func (d *diagnostico) reloj(base string, desfase time.Duration) {
 	if strings.Contains(strings.ToLower(d.p.e.Sistema), "darwin") {
 		arreglo = "sudo sntp -sS time.apple.com"
 	}
-	msg := fmt.Sprintf("El reloj de esta máquina va %d s descuadrado del servidor", int(desfase/time.Second))
+	msg := fmt.Sprintf(d.p.tr("El reloj de esta máquina va %d s descuadrado del servidor"), int(desfase/time.Second))
 	switch {
 	case desfase > ventanaDPoP:
-		d.falla(salidaSesion, "reloj", base, msg+": jigd rechaza lo que pasa de 60 s (DPoP) y «jig clone», «sync» y «land» fallan.", arreglo)
+		d.falla(salidaSesion, "reloj", base, msg+d.p.tr(": jigd rechaza lo que pasa de 60 s (DPoP) y «jig clone», «sync» y «land» fallan."), arreglo)
 	case desfase > ventanaDPoP/2:
-		d.aviso("reloj", base, msg+": pasados 60 s jigd rechaza las peticiones de jig (DPoP).", arreglo)
+		d.aviso("reloj", base, msg+d.p.tr(": pasados 60 s jigd rechaza las peticiones de jig (DPoP)."), arreglo)
 	default:
-		d.bien("reloj", base, "El reloj va a la par del servidor.")
+		d.bien("reloj", base, d.p.tr("El reloj va a la par del servidor."))
 	}
 }
 
@@ -364,23 +365,23 @@ func (d *diagnostico) problemaDeRed(base string, err error) (string, []string) {
 	var lento net.Error
 	switch {
 	case errors.As(err, &nombre):
-		return "El nombre " + host + " no se resuelve: mira que la dirección esté bien escrita y revisa la red, el DNS o la VPN.",
+		return d.p.tr("El nombre ") + host + d.p.tr(" no se resuelve: mira que la dirección esté bien escrita y revisa la red, el DNS o la VPN."),
 			[]string{"nslookup " + citar(host), terminalid.Nombre + " entrar https://la-direccion-correcta"}
 	case errors.As(err, &certificado):
 		return d.problemaDeCertificado(base, host, certificado)
 	case errors.Is(err, syscall.ECONNREFUSED):
-		return "En " + base + " no escucha nadie (conexión rechazada): la instalación está parada o el puerto no es ese.", []string{curl}
+		return d.p.tr("En ") + base + d.p.tr(" no escucha nadie (conexión rechazada): la instalación está parada o el puerto no es ese."), []string{curl}
 	case errors.As(err, &lento) && lento.Timeout():
-		return base + " no contestó a tiempo: revisa la red, la VPN o el cortafuegos." + d.proxy(), []string{curl}
+		return base + d.p.tr(" no contestó a tiempo: revisa la red, la VPN o el cortafuegos.") + d.proxy(), []string{curl}
 	case strings.Contains(err.Error(), "HTTP response to HTTPS client"):
-		return base + " habla HTTP sin cifrar donde se esperaba HTTPS: entra con la dirección https del proxy de la instalación.", []string{curl}
+		return base + d.p.tr(" habla HTTP sin cifrar donde se esperaba HTTPS: entra con la dirección https del proxy de la instalación."), []string{curl}
 	}
-	return "No se pudo hablar con " + base + ": " + linea(err.Error()) + "." + d.proxy(), []string{curl}
+	return d.p.tr("No se pudo hablar con ") + base + ": " + linea(err.Error()) + "." + d.proxy(), []string{curl}
 }
 
 func (d *diagnostico) proxy() string {
 	if d.p.e.Var("HTTPS_PROXY") != "" || d.p.e.Var("https_proxy") != "" {
-		return " Tienes HTTPS_PROXY puesto: las peticiones pasan por ese proxy (prueba «unset HTTPS_PROXY»)."
+		return d.p.tr(" Tienes HTTPS_PROXY puesto: las peticiones pasan por ese proxy (prueba «unset HTTPS_PROXY»).")
 	}
 	return ""
 }
@@ -392,38 +393,38 @@ func (d *diagnostico) problemaDeCertificado(base, host string, e *tls.Certificat
 	switch {
 	case errors.As(e.Err, &deNombre) && deNombre.Certificate != nil:
 		nombres := deNombre.Certificate.DNSNames
-		msg := "El certificado de " + base + " es de otro nombre (" + algunas(nombres, 4) + "), no de " + host + "."
+		msg := d.p.tr("El certificado de ") + base + d.p.tr(" es de otro nombre (") + algunas(nombres, 4) + d.p.tr("), no de ") + host + "."
 		if i := slices.IndexFunc(nombres, reNombreHost.MatchString); i >= 0 {
-			return msg + " Entra con el nombre del certificado.", []string{terminalid.Nombre + " entrar https://" + nombres[i]}
+			return msg + d.p.tr(" Entra con el nombre del certificado."), []string{terminalid.Nombre + " entrar https://" + nombres[i]}
 		}
-		return msg + " Usa la dirección exacta de tu jighub.", nil
+		return msg + d.p.tr(" Usa la dirección exacta de tu jighub."), nil
 	case errors.As(e.Err, &invalido) && invalido.Reason == x509.Expired && invalido.Cert != nil:
-		return fmt.Sprintf("El certificado de %s está fuera de fecha: vale del %s al %s. Mira la hora de esta máquina; si está bien, lo renueva quien administra la instalación.",
+		return fmt.Sprintf(d.p.tr("El certificado de %s está fuera de fecha: vale del %s al %s. Mira la hora de esta máquina; si está bien, lo renueva quien administra la instalación."),
 			base, invalido.Cert.NotBefore.Format(time.DateOnly), invalido.Cert.NotAfter.Format(time.DateOnly)), []string{"date"}
 	case errors.As(e.Err, &deAutoridad):
 		emisor := ""
 		if len(e.UnverifiedCertificates) > 0 {
-			emisor = " (emitido por «" + linea(e.UnverifiedCertificates[0].Issuer.CommonName) + "»)"
+			emisor = d.p.tr(" (emitido por «") + linea(e.UnverifiedCertificates[0].Issuer.CommonName) + "»)"
 		}
 		confiar := []string{"sudo cp autoridad.pem /usr/local/share/ca-certificates/jighub.crt && sudo update-ca-certificates"}
 		if strings.Contains(strings.ToLower(d.p.e.Sistema), "darwin") {
 			confiar = []string{"sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain autoridad.pem"}
 		}
 		// La dirección de jig no es la de la web y sin confiar en el certificado no se puede preguntar.
-		return "El certificado de " + base + emisor + " lo firma una autoridad que esta máquina no conoce. Pide a quien administra la instalación su certificado de autoridad (autoridad.pem) y confía en él. jig además lo puede recibir al entrar, con la dirección de jig (no la de la web), que este mismo diagnóstico dice cuando el certificado ya se acepte.",
+		return d.p.tr("El certificado de ") + base + emisor + d.p.tr(" lo firma una autoridad que esta máquina no conoce. Pide a quien administra la instalación su certificado de autoridad (autoridad.pem) y confía en él. jig además lo puede recibir al entrar, con la dirección de jig (no la de la web), que este mismo diagnóstico dice cuando el certificado ya se acepte."),
 			append(confiar, "jig login DIRECCION_DE_JIG --ca autoridad.pem")
 	}
-	return "El certificado de " + base + " no se acepta: " + linea(e.Err.Error()) + ".", []string{"curl -v " + citar(base+"/salud")}
+	return d.p.tr("El certificado de ") + base + d.p.tr(" no se acepta: ") + linea(e.Err.Error()) + ".", []string{"curl -v " + citar(base+"/salud")}
 }
 
 // ---- esta máquina ----
 
 func (d *diagnostico) entorno() {
 	if d.p.e.Var("JIG_TOKEN_FILE") != "" {
-		d.aviso("entorno", "", "JIG_TOKEN_FILE está puesto: jig usa ese token y no la sesión de «jig login». Si no es a propósito, quítalo.", "unset JIG_TOKEN_FILE")
+		d.aviso("entorno", "", d.p.tr("JIG_TOKEN_FILE está puesto: jig usa ese token y no la sesión de «jig login». Si no es a propósito, quítalo."), "unset JIG_TOKEN_FILE")
 	}
 	if d.p.e.Var(variableConfig) != "" {
-		d.bien("entorno", "", variableConfig+" está puesto: la sesión de "+terminalid.Nombre+" se guarda en "+linea(d.p.alm.dir)+".")
+		d.bien("entorno", "", variableConfig+d.p.tr(" está puesto: la sesión de ")+terminalid.Nombre+d.p.tr(" se guarda en ")+linea(d.p.alm.dir)+".")
 	}
 }
 
@@ -445,7 +446,7 @@ func (d *diagnostico) salidaDePrograma(ruta string, args ...string) (string, err
 	ctx, cortar := context.WithTimeout(d.p.ctx, plazoDiagnostico)
 	defer cortar()
 	cmd := exec.CommandContext(ctx, ruta, args...)
-	cmd.Dir, cmd.Env = os.TempDir(), entornoJig()
+	cmd.Dir, cmd.Env = os.TempDir(), entornoJig(ctx)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	return string(out), err
@@ -457,19 +458,19 @@ var reVersionGit = regexp.MustCompile(`git version (\d+)\.(\d+)`)
 func (d *diagnostico) git() {
 	ruta := d.enPath("git")
 	if ruta == "" {
-		d.salta("git", "", "Sin git: no hace falta, salvo que quieras usar «"+terminalid.Nombre+" subir» o «bajar --git» con un repositorio de git.")
+		d.salta("git", "", d.p.tr("Sin git: no hace falta, salvo que quieras usar «")+terminalid.Nombre+d.p.tr(" subir» o «bajar --git» con un repositorio de git."))
 		return
 	}
 	out, err := d.salidaDePrograma(ruta, "--version")
 	m := reVersionGit.FindStringSubmatch(out)
 	if err != nil || m == nil {
-		d.salta("git", "", "git está en "+linea(ruta)+" pero no arranca; solo importa si quieres usar git.")
+		d.salta("git", "", d.p.tr("git está en ")+linea(ruta)+d.p.tr(" pero no arranca; solo importa si quieres usar git."))
 		return
 	}
 	mayor, _ := strconv.Atoi(m[1])
 	menor, _ := strconv.Atoi(m[2])
 	if mayor < 2 || mayor == 2 && menor < 31 {
-		d.salta("git", "", fmt.Sprintf("git %d.%d: «"+terminalid.Nombre+" subir» pide 2.31 o posterior; solo importa si quieres usar git.", mayor, menor))
+		d.salta("git", "", fmt.Sprintf(d.p.tr("git %d.%d: «")+terminalid.Nombre+d.p.tr(" subir» pide 2.31 o posterior; solo importa si quieres usar git."), mayor, menor))
 		return
 	}
 	d.bien("git", "", fmt.Sprintf("git %d.%d.", mayor, menor))
@@ -486,7 +487,7 @@ func numerosDeJig(cambio, corte string) []uint64 {
 
 func textoDeJig(v []uint64) string {
 	if len(v) != 2 {
-		return "sin número de cambio"
+		return "@?"
 	}
 	if v[1] > 0 {
 		return fmt.Sprintf("@%d-r%d", v[0], v[1])
@@ -516,7 +517,12 @@ func (d *diagnostico) ponerEnElPath() []string {
 	case "fish":
 		return []string{"fish_add_path ~/.jig/bin"}
 	case "bash":
-		return []string{"echo '" + exportar + "' >> ~/.bashrc", exportar}
+		// En macOS la terminal abre bash como sesión de entrada, que no lee ~/.bashrc.
+		rc := "~/.bashrc"
+		if runtime.GOOS == "darwin" {
+			rc = "~/.bash_profile"
+		}
+		return []string{"echo '" + exportar + "' >> " + rc, exportar}
 	case "zsh":
 		return []string{"echo '" + exportar + "' >> ~/.zshrc", exportar}
 	}
@@ -538,12 +544,20 @@ func instalarJig(servidores []*servidorMirado, actualizar bool) []string {
 	return nil
 }
 
-// sinInstalador es lo que se dice cuando no hay de dónde bajar jig.
-func sinInstalador(servidores []*servidorMirado) string {
-	if slices.ContainsFunc(servidores, func(s *servidorMirado) bool { return s.llega }) {
-		return " Tu jighub no reparte jig: está en https://github.com/jighub-dev/jig (o pídelo a quien administra la instalación)."
+// enLa encabeza un aviso sobre una organización: «En x» en español, «x:» en inglés.
+func (d *diagnostico) enLa(org string) string {
+	if d.p.ingles {
+		return linea(org) + ":"
 	}
-	return " Se instala desde tu jighub: curl -fsSL https://jighub.tu-empresa.com/install.sh | sh"
+	return "En " + linea(org)
+}
+
+// sinInstalador es lo que se dice cuando no hay de dónde bajar jig.
+func (d *diagnostico) sinInstalador(servidores []*servidorMirado) string {
+	if slices.ContainsFunc(servidores, func(s *servidorMirado) bool { return s.llega }) {
+		return d.p.tr(" Tu jighub no reparte jig: está en https://github.com/jighub-dev/jig (o pídelo a quien administra la instalación).")
+	}
+	return d.p.tr(" Se instala desde tu jighub: curl -fsSL <dirección de tu jighub>/install.sh | sh")
 }
 
 func (d *diagnostico) jig(servidores []*servidorMirado) jigDeAqui {
@@ -559,9 +573,9 @@ func (d *diagnostico) jig(servidores []*servidorMirado) jigDeAqui {
 		j.ruta = propio
 	}
 	if j.ruta == "" {
-		msg, arreglo := "No está jig en esta máquina.", instalarJig(servidores, false)
+		msg, arreglo := d.p.tr("No está jig en esta máquina."), instalarJig(servidores, false)
 		if arreglo == nil {
-			msg += sinInstalador(servidores)
+			msg += d.sinInstalador(servidores)
 		} else {
 			arreglo = append(arreglo, d.ponerEnElPath()...)
 		}
@@ -570,28 +584,28 @@ func (d *diagnostico) jig(servidores []*servidorMirado) jigDeAqui {
 	}
 	version, es := d.versionDeJig(j.ruta)
 	if !es {
-		d.falla(salidaOtro, "jig", "", "Lo que hay en "+linea(j.ruta)+" no arranca o no es jig (otro programa con el mismo nombre).",
+		d.falla(salidaOtro, "jig", "", d.p.tr("Lo que hay en ")+linea(j.ruta)+d.p.tr(" no arranca o no es jig (otro programa con el mismo nombre)."),
 			append([]string{"which -a jig"}, d.ponerEnElPath()...)...)
 		return j
 	}
 	j.version = version
 	ayuda, err := d.salidaDePrograma(j.ruta, "git", "--help")
 	if err != nil || !strings.Contains(ayuda, "git upload") {
-		msg, arreglo := "El jig de "+linea(j.ruta)+" ("+textoDeJig(version)+") es demasiado viejo: no sabe «jig git upload».", instalarJig(servidores, true)
+		msg, arreglo := d.p.tr("El jig de ")+linea(j.ruta)+" ("+textoDeJig(version)+d.p.tr(") es demasiado viejo: no sabe «jig git upload»."), instalarJig(servidores, true)
 		if arreglo == nil {
-			msg += sinInstalador(servidores)
+			msg += d.sinInstalador(servidores)
 		}
 		d.falla(salidaOtro, "jig", "", msg, arreglo...)
 		return j
 	}
 	j.sirve = true
-	d.bien("jig", "", "jig "+textoDeJig(version)+" en "+linea(j.ruta)+".")
+	d.bien("jig", "", "jig "+textoDeJig(version)+d.p.tr(" en ")+linea(j.ruta)+".")
 	switch {
 	case enPath == "":
-		d.aviso("path", "", "jig está en ~/.jig/bin pero no en tu PATH: "+terminalid.Nombre+" lo encuentra, y al escribir «jig» sale «command not found».", d.ponerEnElPath()...)
+		d.aviso("path", "", d.p.tr("jig está en ~/.jig/bin pero no en tu PATH: ")+terminalid.Nombre+d.p.tr(" lo encuentra, y al escribir «jig» sale «command not found»."), d.ponerEnElPath()...)
 	case propio != "" && !elMismoEjecutable(enPath, propio):
 		if otra, ok := d.versionDeJig(propio); ok && slices.Compare(otra, version) > 0 {
-			d.aviso("path", "", "En tu PATH manda un jig más viejo ("+linea(enPath)+", "+textoDeJig(version)+") que el de ~/.jig/bin ("+textoDeJig(otra)+").", d.ponerEnElPath()...)
+			d.aviso("path", "", d.p.tr("En tu PATH manda un jig más viejo (")+linea(enPath)+", "+textoDeJig(version)+d.p.tr(") que el de ~/.jig/bin (")+textoDeJig(otra)+").", d.ponerEnElPath()...)
 		}
 	}
 	return j
@@ -620,7 +634,7 @@ func (d *diagnostico) jigd(j jigDeAqui, servidores []*servidorMirado) {
 			ruta = d.enPath(puesto)
 		}
 		if ruta == "" {
-			d.falla(salidaOtro, "jigd", "", "JIG_JIGD apunta a "+linea(puesto)+", que no es un programa"+sinEl, "unset JIG_JIGD")
+			d.falla(salidaOtro, "jigd", "", d.p.tr("JIG_JIGD apunta a ")+linea(puesto)+d.p.tr(", que no es un programa")+d.p.tr(sinEl), "unset JIG_JIGD")
 			return
 		}
 	case j.ruta != "":
@@ -647,9 +661,9 @@ func (d *diagnostico) jigd(j jigDeAqui, servidores []*servidorMirado) {
 		return arreglo
 	}
 	if ruta == "" {
-		msg, arreglo := "No está jigd"+sinEl, reinstalar()
+		msg, arreglo := d.p.tr("No está jigd")+d.p.tr(sinEl), reinstalar()
 		if arreglo == nil {
-			msg += sinInstalador(servidores)
+			msg += d.sinInstalador(servidores)
 		}
 		d.falla(salidaOtro, "jigd", "", msg, arreglo...)
 		return
@@ -657,29 +671,29 @@ func (d *diagnostico) jigd(j jigDeAqui, servidores []*servidorMirado) {
 	out, err := d.salidaDePrograma(ruta, "--version", "--json")
 	var sale *exec.ExitError
 	if err != nil && !(errors.As(err, &sale) && bytes.HasPrefix(sale.Stderr, []byte("jigd:"))) {
-		d.falla(salidaOtro, "jigd", "", "jigd está en "+linea(ruta)+" pero no arranca (de otro sistema, dañado o no es jigd)"+sinEl, reinstalar()...)
+		d.falla(salidaOtro, "jigd", "", d.p.tr("jigd está en ")+linea(ruta)+d.p.tr(" pero no arranca (de otro sistema, dañado o no es jigd)")+d.p.tr(sinEl), reinstalar()...)
 		return
 	}
-	msg := "jigd en " + linea(ruta)
+	msg := "jigd" + d.p.tr(" en ") + linea(ruta)
 	suya := versionDicha(out)
 	if m := reVersionJigd.FindStringSubmatch(out); m != nil { // la 313 no atiende a --json
 		suya = numerosDeJig(m[1], m[2])
 	}
 	switch {
 	case suya != nil:
-		msg = "jigd " + textoDeJig(suya) + " en " + linea(ruta)
+		msg = "jigd " + textoDeJig(suya) + d.p.tr(" en ") + linea(ruta)
 	case junto && j.version != nil:
-		msg += ", junto a tu jig (" + textoDeJig(j.version) + ")"
+		msg += d.p.tr(", junto a tu jig (") + textoDeJig(j.version) + ")"
 	}
 	if j.ruta != "" && !junto && d.p.e.Var("JIG_JIGD") == "" {
-		d.aviso("jigd", "", msg+": no está junto a tu jig ("+linea(j.ruta)+") y puede ser de otra versión.", reinstalar()...)
+		d.aviso("jigd", "", msg+d.p.tr(": no está junto a tu jig (")+linea(j.ruta)+d.p.tr(") y puede ser de otra versión."), reinstalar()...)
 		return
 	}
 	// «jig --version» añade la del jigd que está en marcha, sin arrancar ninguno.
 	if j.ruta != "" && j.version != nil {
 		dice, _ := d.salidaDePrograma(j.ruta, "--version", "--json")
 		if v := versionEnMarcha(dice); v != nil && slices.Compare(v, j.version) != 0 {
-			d.aviso("jigd", "", msg+". El que está en marcha es "+textoDeJig(v)+" y tu jig "+textoDeJig(j.version)+": páralo y el siguiente arranca al día.", "pkill -x jigd")
+			d.aviso("jigd", "", msg+d.p.tr(". El que está en marcha es ")+textoDeJig(v)+d.p.tr(" y tu jig ")+textoDeJig(j.version)+d.p.tr(": páralo y el siguiente arranca al día."), "pkill -x jigd")
 			return
 		}
 	}
@@ -698,7 +712,7 @@ func (d *diagnostico) cuenta(s *servidorMirado) {
 	p := d.p
 	entrar := terminalid.Nombre + " entrar " + citar(s.base)
 	if Version != "dev" && masNueva(s.jhNuevo, Version) {
-		d.aviso("jh", s.base, "Hay un "+terminalid.Nombre+" más nuevo ("+linea(s.jhNuevo)+"; tienes "+linea(Version)+").", terminalid.Nombre+" actualizar --servidor "+citar(s.base))
+		d.aviso("jh", s.base, d.p.tr("Hay un ")+terminalid.Nombre+d.p.tr(" más nuevo (")+linea(s.jhNuevo)+"; tienes "+linea(Version)+").", terminalid.Nombre+" actualizar --servidor "+citar(s.base))
 	}
 	if s.errAlm != nil {
 		arreglo := arregloDePermisos(s.errAlm.Error())
@@ -712,12 +726,12 @@ func (d *diagnostico) cuenta(s *servidorMirado) {
 	var err error
 	if p.fija != nil {
 		guardada = *p.fija
-		entrar = "export " + variableTokenArchivo + "=<archivo con un token que sirva>"
+		entrar = "export " + variableTokenArchivo + d.p.tr("=<archivo con un token que sirva>")
 	} else {
 		guardada, err = s.alm.leerPropia()
 	}
 	if errors.Is(err, errSinSesion) {
-		d.falla(salidaSesion, "sesion", s.base, "No has entrado en "+s.base+".", entrar)
+		d.falla(salidaSesion, "sesion", s.base, d.p.tr("No has entrado en ")+s.base+".", entrar)
 		return
 	} else if err != nil {
 		arreglo := arregloDePermisos(err.Error())
@@ -728,7 +742,7 @@ func (d *diagnostico) cuenta(s *servidorMirado) {
 		return
 	}
 	if !s.llega {
-		d.salta("sesion", s.base, "Tu sesión está guardada; no se comprobó porque no se llega al servidor.")
+		d.salta("sesion", s.base, d.p.tr("Tu sesión está guardada; no se comprobó porque no se llega al servidor."))
 		return
 	}
 	if guardada.Clase == claseToken && p.fija == nil {
@@ -746,14 +760,14 @@ func (d *diagnostico) cuenta(s *servidorMirado) {
 		if errors.As(err, &f) {
 			salida = f.salida
 		}
-		d.falla(salida, "sesion", s.base, "Tu sesión en "+s.base+" no sirve: "+linea(err.Error()), entrar)
+		d.falla(salida, "sesion", s.base, d.p.tr("Tu sesión en ")+s.base+d.p.tr(" no sirve: ")+linea(err.Error()), entrar)
 		return
 	}
 	s.sesion, s.agente = true, u.Kind == "agent"
-	d.bien("sesion", s.base, "Entraste en "+s.base+" como @"+linea(u.Handle)+" ("+linea(u.Kind)+").")
+	d.bien("sesion", s.base, d.p.tr("Entraste en ")+s.base+d.p.tr(" como @")+linea(u.Handle)+" ("+linea(u.Kind)+").")
 	if t := u.Token; t != nil && !t.ExpiresAt.IsZero() && guardada.Clase == claseToken {
 		if queda := t.ExpiresAt.Sub(p.e.Ahora()); queda < 7*24*time.Hour {
-			d.aviso("token", s.base, "El token con el que entraste vence el "+fecha(t.ExpiresAt)+".", entrar)
+			d.aviso("token", s.base, d.p.tr("El token con el que entraste vence el ")+fecha(t.ExpiresAt)+".", entrar)
 		}
 	}
 }
@@ -761,11 +775,11 @@ func (d *diagnostico) cuenta(s *servidorMirado) {
 func (d *diagnostico) jigDelServidor(s *servidorMirado, j jigDeAqui) {
 	p := d.p
 	if j.sirve && s.instalador != nil && j.version != nil && slices.Compare(s.instalador, j.version) > 0 {
-		d.aviso("jig-version", s.base, "Tu jig ("+textoDeJig(j.version)+") es anterior al que reparte esta instalación ("+textoDeJig(s.instalador)+").",
+		d.aviso("jig-version", s.base, d.p.tr("Tu jig (")+textoDeJig(j.version)+d.p.tr(") es anterior al que reparte esta instalación (")+textoDeJig(s.instalador)+").",
 			instalarJig([]*servidorMirado{s}, true)...)
 	}
 	if !s.sesion {
-		d.salta("jig-sesion", s.base, "La sesión de jig no se comprobó: primero tiene que estar la de "+terminalid.Nombre+".")
+		d.salta("jig-sesion", s.base, d.p.tr("La sesión de jig no se comprobó: primero tiene que estar la de ")+terminalid.Nombre+".")
 		return
 	}
 	p.elegida = &s.alm
@@ -773,21 +787,21 @@ func (d *diagnostico) jigDelServidor(s *servidorMirado, j jigDeAqui) {
 	if err != nil {
 		var f *falla
 		if errors.As(err, &f) && f.salida == salidaRechazo {
-			d.aviso("jig-red", s.base, s.base+" no recibe jig por red (ni «"+terminalid.Nombre+" subir» ni «jig clone»): lo abre quien administra la instalación.")
+			d.aviso("jig-red", s.base, s.base+d.p.tr(" no recibe jig por red (ni «")+terminalid.Nombre+d.p.tr(" subir» ni «jig clone»): lo abre quien administra la instalación."))
 		} else {
-			d.falla(salidaServidor, "jig-red", s.base, "No se pudo preguntar la dirección de jig: "+linea(err.Error()))
+			d.falla(salidaServidor, "jig-red", s.base, d.p.tr("No se pudo preguntar la dirección de jig: ")+linea(err.Error()))
 		}
 		return
 	}
 	s.topes = t
 	if !j.sirve {
-		d.salta("jig-sesion", s.base, "La sesión de jig no se comprobó: primero arregla jig.")
+		d.salta("jig-sesion", s.base, d.p.tr("La sesión de jig no se comprobó: primero arregla jig."))
 		return
 	}
 	entra := "jig login " + citar(t.Remoto)
 	_, err = p.jigAlcanza(t.Remoto, proyectoSonda)
 	if errors.Is(err, errSinJig) {
-		d.salta("jig-sesion", s.base, "La sesión de jig no se comprobó: no se pudo arrancar jig.")
+		d.salta("jig-sesion", s.base, d.p.tr("La sesión de jig no se comprobó: no se pudo arrancar jig."))
 		return
 	}
 	if err != nil {
@@ -799,15 +813,15 @@ func (d *diagnostico) jigDelServidor(s *servidorMirado, j jigDeAqui) {
 		}
 		// Un agente trabaja sin «jig login», con «jh jig»: no es un fallo, salvo que pregunte por una carpeta que quiere subir.
 		if s.agente && t.JigAgente && motivoDeJig(err) == jigSinSesion && (len(p.args) == 0 || reProyecto.MatchString(p.args[0])) {
-			d.aviso("jig-sesion", s.base, "jig no tiene sesión en "+t.Remoto+". Para trabajar no te hace falta: con tu token, «"+terminalid.Nombre+
-				" jig <org/proyecto> -- clone». La piden «"+terminalid.Nombre+" subir», «"+terminalid.Nombre+" bajar» y «jig clone»: «"+entra+"» (lo aprueba quien responde por ti).")
+			d.aviso("jig-sesion", s.base, d.p.tr("jig no tiene sesión en ")+t.Remoto+d.p.tr(". Para trabajar no te hace falta: con tu token, «")+terminalid.Nombre+
+				d.p.tr(" jig <org/proyecto> -- clone». La piden «")+terminalid.Nombre+d.p.tr(" subir», «")+terminalid.Nombre+d.p.tr(" bajar» y «jig clone»: «")+entra+d.p.tr("» (lo aprueba quien responde por ti)."))
 			return
 		}
-		d.falla(salidaSesion, "jig-sesion", s.base, "jig no pudo hablar con "+t.Remoto+": "+linea(msg), arreglo...)
+		d.falla(salidaSesion, "jig-sesion", s.base, d.p.tr("jig no pudo hablar con ")+t.Remoto+": "+linea(msg), arreglo...)
 		return
 	}
 	s.jig = true
-	d.bien("jig-sesion", s.base, "jig tiene sesión en "+t.Remoto+". Si al crear un proyecto dice que el token no tiene el alcance, repite «"+entra+"».")
+	d.bien("jig-sesion", s.base, d.p.tr("jig tiene sesión en ")+t.Remoto+d.p.tr(". Si al crear un proyecto dice que el token no tiene el alcance, repite «")+entra+"».")
 }
 
 // fueraDeJig dice si la sesión de jig no llega a ese proyecto; si jig falla por otra cosa, no se afirma.
@@ -828,14 +842,18 @@ func (d *diagnostico) organizaciones(s *servidorMirado) {
 	if err != nil || json.Unmarshal(datos, &u) != nil {
 		return
 	}
+	if len(u.Incomplete) > 0 {
+		d.aviso("organizaciones", s.base, d.p.tr("No se pudieron leer tus organizaciones: vuelve a pasar el diagnóstico antes de dar ninguna por inexistente."))
+		return
+	}
 	if sinVerOrganizaciones(u) {
-		d.aviso("organizaciones", s.base, sinOrgRead(s.base))
+		d.aviso("organizaciones", s.base, d.p.sinOrgRead(s.base))
 		return
 	}
 	var si, no []string
 	for i, o := range u.Orgs {
 		if i == maxOrgsMiradas {
-			d.salta("organizaciones", s.base, fmt.Sprintf("Quedan %d organizaciones sin mirar: «%s que-puedo <organización>».", len(u.Orgs)-i, terminalid.Nombre))
+			d.salta("organizaciones", s.base, fmt.Sprintf(d.p.tr("Quedan %d organizaciones sin mirar: «%s que-puedo <organización>»."), len(u.Orgs)-i, terminalid.Nombre))
 			break
 		}
 		m := orgMirada{Servidor: s.base, Org: o.Slug, Rol: o.Role}
@@ -868,17 +886,17 @@ func (d *diagnostico) organizaciones(s *servidorMirado) {
 		d.inf.Orgs = append(d.inf.Orgs, m)
 		switch {
 		case m.Crear == nil:
-			no = append(no, linea(o.Slug)+" (no se pudo mirar)")
+			no = append(no, linea(o.Slug)+d.p.tr(" (no se pudo mirar)"))
 		case !*m.Crear:
 			no = append(no, linea(o.Slug)+" ("+m.Porque+")")
 		default:
 			texto := linea(o.Slug)
 			var cupo []string
 			if m.Proyectos != nil {
-				cupo = append(cupo, fmt.Sprintf("caben %d proyectos más", *m.Proyectos))
+				cupo = append(cupo, fmt.Sprintf(d.p.tr("caben %d proyectos más"), *m.Proyectos))
 			}
 			if m.EspacioMB != nil {
-				cupo = append(cupo, fmt.Sprintf("quedan %d MiB", *m.EspacioMB))
+				cupo = append(cupo, fmt.Sprintf(d.p.tr("quedan %d MiB"), *m.EspacioMB))
 			}
 			if len(cupo) > 0 {
 				texto += " (" + strings.Join(cupo, ", ") + ")"
@@ -886,29 +904,31 @@ func (d *diagnostico) organizaciones(s *servidorMirado) {
 			si = append(si, texto)
 		}
 		if m.Proyectos != nil && *m.Proyectos == 0 {
-			d.aviso("cupo", s.base, "En "+linea(o.Slug)+" no cabe ningún proyecto más en su plan. Libera cupo o pide un plan mayor en "+s.base+"/orgs/"+url.PathEscape(o.Slug)+"/facturacion")
+			d.aviso("cupo", s.base, d.enLa(o.Slug)+d.p.tr(" no cabe ningún proyecto más en su plan. Libera cupo o pide un plan mayor en ")+s.base+"/orgs/"+url.PathEscape(o.Slug)+"/facturacion")
 		}
 		if m.EspacioMB != nil && *m.EspacioMB == 0 {
-			d.aviso("cupo", s.base, "En "+linea(o.Slug)+" no queda espacio en su plan. Libera espacio o pide un plan mayor en "+s.base+"/orgs/"+url.PathEscape(o.Slug)+"/facturacion")
+			d.aviso("cupo", s.base, d.enLa(o.Slug)+d.p.tr(" no queda espacio en su plan. Libera espacio o pide un plan mayor en ")+s.base+"/orgs/"+url.PathEscape(o.Slug)+"/facturacion")
 		}
 	}
 	switch {
 	case len(si) > 0:
-		msg := "Puedes crear proyectos en: " + strings.Join(si, ", ") + "."
+		msg := d.p.tr("Puedes crear proyectos en: ") + strings.Join(si, ", ") + "."
 		if len(no) > 0 {
-			msg += " No en: " + strings.Join(no, "; ") + "."
+			msg += d.p.tr(" No en: ") + strings.Join(no, "; ") + "."
 		}
 		d.bien("organizaciones", s.base, msg)
 	case len(no) > 0:
-		d.aviso("organizaciones", s.base, "No puedes crear proyectos en ninguna organización: "+strings.Join(no, "; ")+". Para subir a uno que ya exista basta con poder entrar cambios en él.")
+		d.aviso("organizaciones", s.base, d.p.tr("No puedes crear proyectos en ninguna organización: ")+strings.Join(no, "; ")+d.p.tr(". Para subir a uno que ya exista basta con poder entrar cambios en él."))
+	case s.agente: // un agente no crea organizaciones ni recibe invitaciones: lo hace quien responde por él
+		d.aviso("organizaciones", s.base, d.p.tr("No estás en ninguna organización: pídele a tu responsable que te dé acceso a una."))
 	default:
-		d.aviso("organizaciones", s.base, "No estás en ninguna organización. Crea una en "+s.base+"/orgs o pide que te inviten.")
+		d.aviso("organizaciones", s.base, d.p.tr("No estás en ninguna organización. Crea una en ")+s.base+d.p.tr("/orgs o pide que te inviten."))
 	}
 	var altas struct {
 		Quedan *int `json:"new_projects_left"`
 	}
 	if datos, err := p.api(http.MethodGet, "/api/v1/user/upload", nil, nil); err == nil && json.Unmarshal(datos, &altas) == nil && altas.Quedan != nil && *altas.Quedan == 0 {
-		d.aviso("cupo", s.base, "Ya no te quedan altas de proyectos en las últimas 24 horas: espera para crear otro. Subir a los que ya existen sigue yendo.")
+		d.aviso("cupo", s.base, d.p.tr("Ya no te quedan altas de proyectos en las últimas 24 horas: espera para crear otro. Subir a los que ya existen sigue yendo."))
 	}
 }
 
@@ -924,15 +944,15 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 			arreglo = append(arreglo, repetir+" --servidor "+citar(s.base))
 		}
 		if arreglo == nil {
-			d.salta("leer", "", "No se miró "+nombre+": primero entra.")
+			d.salta("leer", "", d.p.tr("No se miró ")+nombre+": primero entra.")
 			return
 		}
-		d.falla(salidaUso, "leer", "", "Tienes sesión en varios jighub: di en cuál mirar "+nombre+".", arreglo...)
+		d.falla(salidaUso, "leer", "", d.p.tr("Tienes sesión en varios jighub: di en cuál mirar ")+nombre+".", arreglo...)
 		return
 	}
 	s := servidores[0]
 	if !s.sesion {
-		d.salta("leer", s.base, "No se miró "+nombre+": arregla antes la sesión y repite.")
+		d.salta("leer", s.base, d.p.tr("No se miró ")+nombre+d.p.tr(": arregla antes la sesión y repite."))
 		return
 	}
 	p.elegida = &s.alm
@@ -963,10 +983,10 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 			salida = f.salida
 		}
 		if salida == salidaNoExiste {
-			d.falla(salida, "leer", s.base, "No puedes leer "+nombre+", o no existe («"+terminalid.Nombre+" proyectos» enseña los que ves). En un proyecto privado no basta tu papel en la organización: hace falta uno en el proyecto. Pásale esta dirección a quien lo mantiene.", acceso)
+			d.falla(salida, "leer", s.base, d.p.tr("No puedes leer ")+nombre+d.p.tr(", o no existe («")+terminalid.Nombre+d.p.tr(" proyectos» enseña los que ves). En un proyecto privado no basta tu papel en la organización: hace falta uno en el proyecto. Pásale esta dirección a quien lo mantiene."), acceso)
 			return
 		}
-		d.falla(salida, "leer", s.base, "No se pudo mirar "+nombre+": "+linea(err.Error()), repetir)
+		d.falla(salida, "leer", s.base, d.p.tr("No se pudo mirar ")+nombre+": "+linea(err.Error()), repetir)
 		return
 	}
 	var ver struct {
@@ -982,13 +1002,13 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 	if enJig && s.topes.Remoto != "" {
 		clonar = []string{ordenDeClonar(s.topes.Remoto, ver.JigProject)}
 	}
-	papel := "sin papel en el proyecto"
+	papel := d.p.tr("sin papel en el proyecto")
 	if x.Role != "" {
-		papel = "papel " + enClaroRol(x.Role)
+		papel = d.p.tr("papel ") + d.p.enClaroRol(x.Role)
 	}
-	d.bien("leer", s.base, "Puedes leer "+nombre+" ("+papel+").", clonar...)
+	d.bien("leer", s.base, d.p.tr("Puedes leer ")+nombre+" ("+papel+").", clonar...)
 	if enJig && s.jig && d.fueraDeJig(s, ver.JigProject) {
-		d.aviso("alcance", s.base, "Tu sesión de jig no alcanza "+ver.JigProject+" (¿te dieron acceso después de entrar, o no lo marcaste al aprobar?).",
+		d.aviso("alcance", s.base, d.p.tr("Tu sesión de jig no alcanza ")+ver.JigProject+d.p.tr(" (¿te dieron acceso después de entrar, o no lo marcaste al aprobar?)."),
 			"jig login "+citar(s.topes.Remoto))
 	}
 	puede := map[string]bool{}
@@ -997,13 +1017,13 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 	}
 	switch {
 	case x.Archived:
-		d.aviso("escribir", s.base, nombre+" está archivado: es de solo lectura.")
+		d.aviso("escribir", s.base, nombre+d.p.tr(" está archivado: es de solo lectura."))
 		return
 	case ver.ReceiveOnly:
 		d.bien("escribir", s.base, nombre+" solo recibe. "+authz.ReceiveOnlyPhrase)
 		return
 	case puede["project.land"]:
-		d.bien("escribir", s.base, "Puedes escribir (entrar cambios) en "+nombre+".")
+		d.bien("escribir", s.base, d.p.tr("Puedes escribir (entrar cambios) en ")+nombre+".")
 		return
 	}
 	porque, motivo, falta := "", "", ""
@@ -1014,11 +1034,11 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 	}
 	// La cuenta llega y es esta sesión de jh la que se aprobó sin ese permiso: jig va con la suya.
 	if (motivo == "token_permission" || motivo == "token_scope") && falta == "" {
-		d.aviso("escribir", s.base, "Tu cuenta puede escribir en "+nombre+", pero esta sesión de "+terminalid.Nombre+" no lleva el permiso. jig va con su propia sesión: al aprobar «jig login» tiene que ir marcado entrar cambios.",
+		d.aviso("escribir", s.base, d.p.tr("Tu cuenta puede escribir en ")+nombre+d.p.tr(", pero esta sesión de ")+terminalid.Nombre+d.p.tr(" no lleva el permiso. jig va con su propia sesión: al aprobar «jig login» tiene que ir marcado entrar cambios."),
 			terminalid.Nombre+" entrar "+citar(s.base))
 		return
 	}
-	msg := "No puedes escribir (entrar cambios) en " + nombre + ": " + porque
+	msg := d.p.tr("No puedes escribir (entrar cambios) en ") + nombre + ": " + porque
 	arreglo := []string{terminalid.Nombre + " que-puedo " + nombre}
 	if motivo == "role" || falta != "" {
 		if puede["project.comment"] {
@@ -1028,7 +1048,7 @@ func (d *diagnostico) proyecto(nombre string, servidores []*servidorMirado) {
 		}
 	}
 	if puede["project.propose"] {
-		d.aviso("escribir", s.base, msg+" Sí puedes proponer cambios.", arreglo...)
+		d.aviso("escribir", s.base, msg+d.p.tr(" Sí puedes proponer cambios."), arreglo...)
 		return
 	}
 	d.falla(salidaPermiso, "escribir", s.base, msg, arreglo...)
@@ -1078,17 +1098,17 @@ func (d *diagnostico) carpeta(carpeta string, servidores []*servidorMirado) {
 		return
 	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		d.falla(salidaUso, "carpeta", "", "«"+linea(carpeta)+"» no es una carpeta.")
+		d.falla(salidaUso, "carpeta", "", "«"+linea(carpeta)+d.p.tr("» no es una carpeta."))
 		return
 	}
 	// Lo mismo que mira «jh subir»: en la misma carpeta, jig gana a git.
 	if hay := p.mirarCarpeta(dir); hay.clase == hayJig {
 		d.inf.Carpeta.Estado = "jig"
-		es := "Va con jig (gana a git, si también lo tiene): sus cambios entran desde una carpeta de «jig start»."
+		es := d.p.tr("Va con jig (gana a git, si también lo tiene): sus cambios entran desde una carpeta de «jig start».")
 		if hay.trabajo {
-			es = "Es una carpeta de trabajo de jig: lo que hagas en ella entra con «jig land \"por qué\"», no con git."
+			es = d.p.tr("Es una carpeta de trabajo de jig: lo que hagas en ella entra con «jig land \"por qué\"», no con git.")
 		}
-		d.bien("carpeta", "", es+" Para llevarlo a jighub: «"+terminalid.Nombre+" subir "+x+"».")
+		d.bien("carpeta", "", es+d.p.tr(" Para llevarlo a jighub: «")+terminalid.Nombre+" subir "+x+"».")
 		return
 	}
 	repo, err := abrirRepo(p.ctx, dir, p.valores["rama"])
@@ -1102,15 +1122,15 @@ func (d *diagnostico) carpeta(carpeta string, servidores []*servidorMirado) {
 			arreglo = append(arreglo, terminalid.Nombre+" doctor "+x+" --servidor "+citar(s.base))
 		}
 		if arreglo == nil {
-			d.salta("carpeta", "", "Es un repositorio de git (rama "+linea(repo.rama)+"). Frente a jighub no se miró: primero entra.")
+			d.salta("carpeta", "", d.p.tr("Es un repositorio de git (rama ")+linea(repo.rama)+d.p.tr("). Frente a jighub no se miró: primero entra."))
 			return
 		}
-		d.falla(salidaUso, "carpeta", "", "Tienes sesión en varios jighub: di con cuál mirar la carpeta.", arreglo...)
+		d.falla(salidaUso, "carpeta", "", d.p.tr("Tienes sesión en varios jighub: di con cuál mirar la carpeta."), arreglo...)
 		return
 	}
 	s := servidores[0]
 	if !s.sesion || !s.jig {
-		d.salta("carpeta", s.base, "Es un repositorio de git (rama "+linea(repo.rama)+"). Frente al proyecto no se miró: arregla antes lo de arriba y repite.")
+		d.salta("carpeta", s.base, d.p.tr("Es un repositorio de git (rama ")+linea(repo.rama)+d.p.tr("). Frente al proyecto no se miró: arregla antes lo de arriba y repite."))
 		return
 	}
 	p.elegida = &s.alm
@@ -1159,7 +1179,7 @@ func (d *diagnostico) carpeta(carpeta string, servidores []*servidorMirado) {
 		Avisos   []string        `json:"warnings"`
 	}
 	if json.Unmarshal(buf.Bytes(), &v) != nil {
-		d.falla(salidaOtro, "carpeta", s.base, "No se entendió el estado del repositorio.", terminalid.Nombre+" subir "+destino+" --estado")
+		d.falla(salidaOtro, "carpeta", s.base, d.p.tr("No se entendió el estado del repositorio."), terminalid.Nombre+" subir "+destino+" --estado")
 		return
 	}
 	d.inf.Carpeta.Estado, d.inf.Carpeta.Proyecto = v.Estado, v.Proyecto
@@ -1170,34 +1190,34 @@ func (d *diagnostico) carpeta(carpeta string, servidores []*servidorMirado) {
 		crear := slices.IndexFunc(d.inf.Orgs, func(m orgMirada) bool { return m.Servidor == s.base && strings.EqualFold(m.Org, org) })
 		switch {
 		case crear >= 0 && d.inf.Orgs[crear].Crear != nil && !*d.inf.Orgs[crear].Crear:
-			d.falla(salidaPermiso, "carpeta", s.base, donde+" no existe y no puedes crear proyectos en "+linea(org)+": "+d.inf.Orgs[crear].Porque,
+			d.falla(salidaPermiso, "carpeta", s.base, donde+d.p.tr(" no existe y no puedes crear proyectos en ")+linea(org)+": "+d.inf.Orgs[crear].Porque,
 				terminalid.Nombre+" subir "+x+" --dueno OTRA-ORGANIZACION")
 		case crear >= 0 && d.inf.Orgs[crear].Proyectos != nil && *d.inf.Orgs[crear].Proyectos == 0:
-			d.falla(salidaRechazo, "carpeta", s.base, donde+" no existe y en "+linea(org)+" no cabe ningún proyecto más.",
+			d.falla(salidaRechazo, "carpeta", s.base, donde+d.p.tr(" no existe y en ")+linea(org)+d.p.tr(" no cabe ningún proyecto más."),
 				terminalid.Nombre+" subir "+x+" --dueno OTRA-ORGANIZACION")
 		case crear < 0 && len(d.inf.Orgs) > 0 && len(d.inf.Orgs) < maxOrgsMiradas:
-			d.aviso("carpeta", s.base, "Se crearía "+donde+", pero no estás en la organización "+linea(org)+" (o tu token no la ve).",
+			d.aviso("carpeta", s.base, d.p.tr("Se crearía ")+donde+d.p.tr(", pero no estás en la organización ")+linea(org)+d.p.tr(" (o tu token no la ve)."),
 				terminalid.Nombre+" subir "+x+" --dueno OTRA-ORGANIZACION")
 		case crear < 0 || d.inf.Orgs[crear].Crear == nil:
-			d.aviso("carpeta", s.base, "Todavía no está en jighub: se crearía "+donde+" con la rama "+linea(repo.rama)+
-				" y cabe, pero no se comprobó que puedas crear proyectos en "+linea(org)+".", subir)
+			d.aviso("carpeta", s.base, d.p.tr("Todavía no está en jighub: se crearía ")+donde+d.p.tr(" con la rama ")+linea(repo.rama)+
+				d.p.tr(" y cabe, pero no se comprobó que puedas crear proyectos en ")+linea(org)+".", subir)
 		default:
-			d.bien("carpeta", s.base, "Todavía no está en jighub: se crearía "+donde+" con la rama "+linea(repo.rama)+" y todo cabe.", subir)
+			d.bien("carpeta", s.base, d.p.tr("Todavía no está en jighub: se crearía ")+donde+d.p.tr(" con la rama ")+linea(repo.rama)+" y todo cabe.", subir)
 		}
 	case loteSubir, estadoPorSubir, estadoSinSubir:
-		d.bien("carpeta", s.base, donde+": hay cosas por subir y todo cabe.", subir)
+		d.bien("carpeta", s.base, donde+d.p.tr(": hay cosas por subir y todo cabe."), subir)
 	case estadoJigAvanzo:
-		d.aviso("carpeta", s.base, donde+": jighub tiene cambios que tu copia no.", v.Pasos...)
+		d.aviso("carpeta", s.base, donde+d.p.tr(": jighub tiene cambios que tu copia no."), v.Pasos...)
 	default:
-		d.bien("carpeta", s.base, donde+": al día, no hay nada que subir ni que bajar.")
+		d.bien("carpeta", s.base, donde+d.p.tr(": al día, no hay nada que subir ni que bajar."))
 	}
 	if y := v.Proyecto; y != nil && reProyectoJig.MatchString(y.JigProject) {
 		if s.jig && d.fueraDeJig(s, y.JigProject) {
-			d.aviso("alcance", s.base, "Tu sesión de jig no alcanza "+y.JigProject+" (¿se creó después de entrar, o no lo marcaste al aprobar?).",
+			d.aviso("alcance", s.base, d.p.tr("Tu sesión de jig no alcanza ")+y.JigProject+d.p.tr(" (¿se creó después de entrar, o no lo marcaste al aprobar?)."),
 				"jig login "+citar(s.topes.Remoto))
 		}
 		if y.JigProject != y.Org+"."+y.Slug {
-			d.bien("nombre-en-jig", s.base, "En jig ese proyecto se llama "+y.JigProject+" (en --project va ese nombre, tal cual).",
+			d.bien("nombre-en-jig", s.base, d.p.tr("En jig ese proyecto se llama ")+y.JigProject+d.p.tr(" (en --project va ese nombre, tal cual)."),
 				ordenDeClonar(s.topes.Remoto, y.JigProject))
 		}
 	}
@@ -1234,11 +1254,11 @@ func (d *diagnostico) informar() error {
 	} else {
 		marcas := map[string]string{diagBien: "bien ", diagAviso: "aviso", diagFalla: "FALLA", diagNada: "  -  "}
 		for _, c := range d.inf.Cosas {
-			texto := marcas[c.Estado] + "  " + linea(c.Mensaje)
+			texto := d.p.tr(marcas[c.Estado]) + "  " + linea(c.Mensaje)
 			if len(c.Arreglo) > 0 {
-				titulo := "  Arréglalo: "
+				titulo := d.p.tr("  Arréglalo: ")
 				if c.Estado == diagBien {
-					titulo = "  Sigue: "
+					titulo = d.p.tr("  Sigue: ")
 				}
 				// « ; » deja la línea pegable tal cual en el intérprete.
 				texto += titulo + linea(strings.Join(c.Arreglo, " ; "))

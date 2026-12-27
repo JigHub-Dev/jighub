@@ -25,7 +25,7 @@ jh org exportar-proyectos mi-organizacion --en mudanza
 
 Al aprobar la terminal marca el permiso de exportar proyectos. Si se corta, repite la orden y sigue donde quedó. Esta orden no trae la historia del código.
 
-El zip lleva el código de ahora, los issues, las propuestas, lo dicho de cada cambio (motivo, revisiones y comentarios), las discusiones, las versiones con sus adjuntos, la wiki con su historia, lo dejado en los pedidos y sus pruebas (carpeta `dejado/`), los ajustes y los despliegues. Su `LEEME.md` dice qué se recortó.
+El zip lleva el código de ahora, los issues, las propuestas, lo dicho de cada cambio (motivo, revisiones y comentarios), las discusiones, las versiones con sus adjuntos, la wiki con su historia y sus sugerencias, lo dejado en los pedidos y sus pruebas (carpeta `dejado/`), los ajustes y los despliegues. Su `LEEME.md` dice qué se recortó.
 
 Los correos que alguien escribió a mano dentro de un comentario, una revisión, un motivo o una nota salen tal cual, porque son
 texto de quien los escribió. En el registro de cambios solo se quita el de las firmas «Nombre <correo>».

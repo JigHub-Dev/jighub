@@ -200,7 +200,7 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgESSONombreHasta)
 	}
 	if err := d.Client.CheckIssuer(in.Issuer); err != nil {
-		return store.SsoConnection{}, invalid("%s", capitalize(err.Error())+".")
+		return store.SsoConnection{}, invalidFrom(err)
 	}
 	if in.ClientID == "" || len(in.ClientID) > 512 {
 		return store.SsoConnection{}, errFijo(KindInvalid, textos.OrgESSOClientID)
@@ -235,7 +235,7 @@ func (s *Service) SaveSSOConnection(ctx context.Context, c Caller, org store.Org
 		for _, raw := range in.AllowedDomains {
 			dom, err := sso.NormalizeDomain(raw)
 			if err != nil {
-				return invalid("%s", capitalize(err.Error())+".")
+				return invalidFrom(err)
 			}
 			if !contains(verified, dom) {
 				return errCon1(KindInvalid, textos.OrgESSODominioSinVerificar, dom)
@@ -331,7 +331,7 @@ func (s *Service) ProbeSSO(ctx context.Context, c Caller, org store.Organization
 	}
 	issuer = strings.TrimRight(strings.TrimSpace(issuer), "/")
 	if err := d.Client.CheckIssuer(issuer); err != nil {
-		return sso.Discovery{}, invalid("%s", capitalize(err.Error())+".")
+		return sso.Discovery{}, invalidFrom(err)
 	}
 	pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -563,7 +563,7 @@ func (s *Service) AddOrgDomain(ctx context.Context, c Caller, org store.Organiza
 	}
 	domain, err := sso.NormalizeDomain(raw)
 	if err != nil {
-		return store.OrgDomain{}, invalid("%s", capitalize(err.Error())+".")
+		return store.OrgDomain{}, invalidFrom(err)
 	}
 	var d store.OrgDomain
 	err = s.tx(ctx, &org.ID, func(q *store.Queries) (err error) {

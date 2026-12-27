@@ -1,0 +1,38 @@
+package textos
+
+import "jighub/internal/idioma"
+
+// Alta de un agente con su proyecto y «Conectarlo», en su página (grupo CuentasAlta).
+var (
+	CuentasAltaProyecto      = t("Project it will work on", "Proyecto en el que trabajará")
+	CuentasAltaProyectoPista = t("Gives it access in the same step. You can leave it for later.", "Le da acceso en este mismo paso. Puedes dejarlo para luego.")
+	CuentasAltaNinguno       = t("None for now", "Ninguno por ahora")
+	CuentasAltaRol           = t("Role in that project", "Rol en ese proyecto")
+	CuentasAltaSinDar        = idioma.Nuevo1[string]("You can’t give access in %s: ask whoever maintains it.", "En %s no puedes dar acceso: pídeselo a quien lo mantiene.")
+	CuentasAltaNoPuedes      = idioma.Nuevo1[string]("You can’t give that role in %s to this agent. The agent wasn’t created.", "No puedes dar ese rol en %s a este agente. No se creó el agente.")
+	CuentasAltaSoloLectura   = t("The project is archived: it is read-only.", "El proyecto está archivado: es de solo lectura.")
+	CuentasAltaArchivado     = idioma.Nuevo1[string]("%s is archived. The agent wasn’t created.", "%s está archivado. No se creó el agente.")
+	CuentasAltaCreado        = idioma.Nuevo1[string]("Agent created with access to %s. Now connect it.", "Agente creado con acceso a %s. Ahora conéctalo.")
+	CuentasAltaSinAcceso     = idioma.Nuevo2[string, string]("Agent created, but without access to %s: %s", "Agente creado, pero sin acceso a %s: %s")
+	CuentasAltaDarDeAlta     = t("Create an agent for this project", "Dar de alta un agente para este proyecto")
+	CuentasAltaDosEnUno      = t("The account and its access are created together, and its page has the commands to connect it.", "La cuenta y su acceso se crean a la vez, y su página trae las órdenes para conectarlo.")
+	CuentasAltaYaTienes      = t("Already have one? Give it access in", "¿Ya tienes uno? Dale acceso en")
+	CuentasAltaCuentaPropia  = t("For an agent with its own account,", "Si el agente va a tener cuenta propia,")
+	CuentasAltaConSuAcceso   = t("create it with its access", "dalo de alta con su acceso")
+	CuentasAltaPaginaTrae    = t("its page shows these commands filled in and whether it has connected.", "su página trae estas órdenes rellenas y dice si ya se conectó.")
+	CuentasAltaConectarlo    = t("Connect it", "Conectarlo")
+	CuentasAltaSinSenal      = t("No signal yet: none of its tokens or sessions has been used.", "Sin señal todavía: no se ha usado ningún token ni sesión suya.")
+	CuentasAltaConectado     = t("Connected. Last signal:", "Se conectó. Última señal:")
+	CuentasAltaSinLeer       = t("Couldn’t read whether it has connected.", "No se pudo leer si ya se conectó.")
+	CuentasAltaSinProyecto   = t("It doesn’t have access to any project yet: add it in the project, under Settings → Access.", "Todavía no tiene acceso a ningún proyecto: añádelo en el proyecto, en Ajustes → Acceso.")
+	CuentasAltaIrAcceso      = idioma.Nuevo1[string]("Give it access in %s", "Darle acceso en %s")
+	CuentasAltaOrdenes       = t("Commands to connect it", "Órdenes para conectarlo")
+	CuentasAltaConJig        = idioma.Nuevo1[string]("To change the code of %s with jig", "Para cambiar el código de %s con jig")
+	CuentasAltaAprueba       = idioma.Nuevo1[string]("jig login shows a code: approve it choosing %s under «On behalf of», in", "jig login da un código: apruébalo eligiendo %s en «En nombre de», en")
+	CuentasAltaDespues       = t("Then open your agent in that folder and ask for what you need: it lands the change with jig land and frees the folder with jig release.", "Después abre tu agente en esa carpeta y pídele lo que necesites: entra el cambio con jig land y suelta la carpeta con jig release.")
+	CuentasAltaPorMCP        = t("Claude Code over MCP, with its token", "Claude Code por MCP, con su token")
+	CuentasAltaPegaToken     = t("It uses a token of this agent (create it below, in “Create a token for the agent”): it waits for you to paste it and press Enter, so it isn’t saved in the terminal history.", "Usa un token de este agente (créalo más abajo, en «Crear un token para el agente»): espera a que lo pegues y pulses Intro, así no queda en el historial de la terminal.")
+	CuentasAltaOtrosClientes = t("Codex, Cursor or another client", "Codex, Cursor u otro cliente")
+	CuentasAltaPideAlgo      = idioma.Nuevo1[string]("Then ask it, for example: «With jighub, look at what is pending in %s and take an issue».", "Después pídele, por ejemplo: «Con jighub, mira lo pendiente en %s y coge un issue».")
+	CuentasAltaRecarga       = t("Reload this page to see whether it has connected.", "Recarga esta página para ver si ya se conectó.")
+)

@@ -16,7 +16,7 @@ done
 [[ ! -f scripts/generar.sh ]] || bash scripts/generar.sh
 
 # Su propio PostgreSQL, como la batería: carpeta de esta corrida y el primer puerto libre desde 54331, aparte del de la
-# batería (54330) y del de quien prueba a mano (54329). Al salir se para y se borra.
+# batería (24330) y del de quien prueba a mano (54329). Al salir se para y se borra.
 export JIGHUB_PG_CARPETA=${JIGHUB_PRUEBAS:-$HOME/.jighub-pruebas}/pg-repetir.$$ JIGHUB_PG_PUERTO=54331
 . scripts/jig/pg-memoria.sh "repetir.$$" 54331
 . scripts/jig/pg.sh

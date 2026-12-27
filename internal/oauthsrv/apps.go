@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
@@ -137,8 +138,12 @@ func ownerOf(a store.OauthApp) Owner {
 // appFor carga una aplicación y comprueba que quien pide la gestiona. Quien no puede recibe «no existe».
 func (s *Service) appFor(ctx context.Context, c accounts.Caller, id uuid.UUID) (store.OauthApp, error) {
 	app, err := s.q.GetOAuthApp(ctx, id)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return app, notFound()
+	}
+	if err != nil { // no es que no exista: no se pudo leer
+		slog.ErrorContext(ctx, "oauth: no se pudo leer una aplicación", "app", id, "error", err)
+		return app, err
 	}
 	if app.Dynamic {
 		return app, notFound() // sin dueño: nadie las edita
@@ -514,10 +519,23 @@ func (s *Service) keepBytes(ctx context.Context, app store.OauthApp, add int64, 
 	return err
 }
 
+// UsersUnknown es la cuenta de personas cuando no se pudo leer: un cero diría que borrarla no le quita el acceso a nadie.
+const UsersUnknown int32 = -1
+
+// appUsers cuenta las personas que tienen autorizada la aplicación; UsersUnknown si no se puede leer.
+func (s *Service) appUsers(ctx context.Context, id uuid.UUID) int32 {
+	n, err := s.q.CountOAuthAppUsers(ctx, id)
+	if err != nil {
+		slog.ErrorContext(ctx, "oauth: no se pudo contar quién usa una aplicación", "app", id, "error", err)
+		return UsersUnknown
+	}
+	return n
+}
+
 // AppRow es una aplicación de la lista de su dueño.
 type AppRow struct {
 	App   store.OauthApp
-	Users int32 // personas que la tienen autorizada
+	Users int32 // personas que la tienen autorizada, o UsersUnknown
 }
 
 // AppsOf lista las aplicaciones de un dueño.
@@ -537,8 +555,7 @@ func (s *Service) AppsOf(ctx context.Context, c accounts.Caller, owner Owner) ([
 	}
 	out := make([]AppRow, 0, len(apps))
 	for _, a := range apps {
-		n, _ := s.q.CountOAuthAppUsers(ctx, a.ID)
-		out = append(out, AppRow{App: a, Users: n})
+		out = append(out, AppRow{App: a, Users: s.appUsers(ctx, a.ID)})
 	}
 	return out, nil
 }
@@ -549,8 +566,7 @@ func (s *Service) App(ctx context.Context, c accounts.Caller, id uuid.UUID) (sto
 	if err != nil {
 		return app, 0, err
 	}
-	n, _ := s.q.CountOAuthAppUsers(ctx, id)
-	return app, n, nil
+	return app, s.appUsers(ctx, id), nil
 }
 
 // Logo devuelve el logo de una aplicación por su identificador de cliente; vacío si no tiene. Es público: se muestra en la

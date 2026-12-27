@@ -5,7 +5,7 @@ grupo: Conceptos de jig en la web
 orden: 12
 ---
 
-La portada de un proyecto (`/{org}/{proyecto}`) es **Código y README**, como en GitHub. Arriba lleva una franja con el estado vivo del tronco. Desde ahí:
+La portada de un proyecto (`/{org}/{proyecto}`) es **Inicio**: el README y los documentos, con el estado vivo del tronco. Los archivos están en la pestaña **Código** (un proyecto sin README abre directamente en ella). Desde ahí:
 
 - **Árbol y archivos**: `/{org}/{proyecto}/arbol/{ruta}` y `/archivo/{ruta}` muestran el contenido del tronco. La lista de una carpeta es solo de nombres; para ver de cada entrada quién hizo su último cambio y por qué, `jh archivos organización/proyecto --ruta carpeta --motivos`, `changes=true` en `GET …/tree` o `changes` en la herramienta `list_files` de MCP (solo en principal).
 - **Historia de un archivo**: `/historia/{ruta}` lista los cambios que lo tocaron, con agente, motivo y tarea. Si antes tuvo otro nombre, dice en qué `@N` pasó a llamarse así y enlaza la historia con el nombre anterior; sin la web, `jh archivo nombres organización/proyecto ruta`, `former_names` en MCP o `GET …/former-names?path=`.
@@ -38,7 +38,11 @@ En una propuesta, las líneas anteriores no dicen nada si no se puede saber con 
 
 Desde tu máquina es `jig why <ruta>:<línea>`. La respuesta sale de jig, no se reconstruye en jighub.
 
-**Código movido.** Si un cambio movió un bloque tal cual, de otro archivo o de otro sitio del mismo, la columna no se lo da a quien lo movió: las líneas llevan el cambio, el agente y el motivo de **quien las escribió**, con «↷» delante, y al tocarlas se dice en qué `@N` se movieron y desde dónde. «Ver antes de este cambio» abre entonces el sitio del que salieron. Hace falta que el texto sea idéntico (también el sangrado), que venga seguido y que tenga al menos 40 letras o números; copiar sin quitar no cuenta. **Ver sin seguirlas** enseña la columna sin este paso. Para agentes y la terminal: `follow_moves=true` en `GET …/blame`, `follow_moves` en `line_authors` y `jh autoria org/proyecto ruta --movidas`.
+**Código movido.** Si un cambio movió un bloque tal cual, de otro archivo o de otro sitio del mismo, la columna no se lo da a quien lo movió: las líneas llevan el cambio, el agente y el motivo de **quien las escribió**, con «↷» delante, y al tocarlas se dice en qué `@N` se movieron y desde dónde. «Ver antes de este cambio» abre entonces el sitio del que salieron. Hace falta que el texto sea idéntico (también el sangrado), que venga seguido y que tenga al menos 40 letras o números; copiar sin quitar no cuenta. **Ver sin seguirlas** enseña la columna sin este paso. Los agentes y la terminal reciben el mismo autor sin pedirlo (`GET …/blame`, `line_authors` y `jh autoria`): el tramo dice en qué `@N` se movió y desde dónde.
+
+**Cambios revertidos.** Lo que devolvió una reversión no queda a nombre de quien revirtió: esas líneas llevan el cambio, el agente y el motivo de quien las había escrito, con «↶» delante, y un aviso nombra la reversión. **Ver a nombre de la reversión** las enseña como las da jig. Agentes y terminal reciben el mismo autor: el tramo dice con qué reversión volvió y qué cambio deshizo (`restored_in` y `reverted_change` en la API).
+
+**Ver antes de este cambio** (el icono de reloj de la columna) abre el archivo justo antes de ese `@N`, con el nombre y la línea que tenía entonces, aunque después se renombrara o la línea se corriera. Si ese cambio creó el archivo, lleva a la historia de la línea, que lo dice.
 
 La diferencia con `git blame` es el motivo: cada cambio entra con un "por qué" escrito por quien lo hizo, así que la autoría por línea responde a la pregunta que importa al leer código ajeno.
 

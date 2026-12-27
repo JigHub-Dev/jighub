@@ -63,7 +63,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *;
 
 -- Las sesiones de jig (no de runner) que la persona aprobó, que actúan en su nombre o en el de sus agentes.
 -- name: ListMachineGrants :many
-SELECT g.id, g.user_id, g.approved_by, g.scopes, g.project_ids, g.machine, g.machine_os, g.created_at, g.last_used_at, g.last_used_ip,
+SELECT (SELECT max(k.expires_at) FROM oauth_tokens k WHERE k.grant_id = g.id AND k.revoked_at IS NULL)::timestamptz AS tokens_until,
+       g.id, g.user_id, g.approved_by, g.scopes, g.project_ids, g.machine, g.machine_os, g.created_at, g.last_used_at, g.last_used_ip,
        u.handle, u.kind AS user_kind, ap.handle AS approver_handle, a.client_id
 FROM oauth_grants g
 JOIN oauth_apps a ON a.id = g.app_id

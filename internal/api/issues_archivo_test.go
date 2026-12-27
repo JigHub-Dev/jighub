@@ -174,7 +174,7 @@ func exportRoutes(base, id string) [][2]string {
 
 func importRoutes(base, id string) [][2]string {
 	return [][2]string{{"GET", base + "/issue-imports"}, {"POST", base + "/issue-imports"}, {"GET", base + "/issue-imports/" + id},
-		{"POST", base + "/issue-imports/" + id + "/confirm"}, {"DELETE", base + "/issue-imports/" + id}}
+		{"POST", base + "/issue-imports/" + id + "/confirm"}, {"POST", base + "/issue-imports/" + id + "/assignees"}, {"DELETE", base + "/issue-imports/" + id}}
 }
 
 func (f *mudanza) refused(t *testing.T, token string, routes [][2]string, status int, code string) {

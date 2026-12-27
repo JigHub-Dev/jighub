@@ -11,11 +11,11 @@ func (p *peticion) proyectoPlantilla() error {
 	if err != nil {
 		return err
 	}
-	metodo, queda := http.MethodPut, "queda como plantilla"
+	metodo, queda := http.MethodPut, p.tr("queda como plantilla")
 	switch p.args[1] {
 	case "si":
 	case "no":
-		metodo, queda = http.MethodDelete, "ya no es plantilla"
+		metodo, queda = http.MethodDelete, p.tr("ya no es plantilla")
 	default:
 		return fallo(salidaUso, "Di «si» o «no».")
 	}

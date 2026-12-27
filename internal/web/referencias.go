@@ -5,6 +5,7 @@ package web
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -63,8 +64,28 @@ func (s *Server) listRefs(ctx context.Context) *listRefs {
 	return &listRefs{s: s, ctx: ctx, rules: map[uuid.UUID][]md.Autolink{}}
 }
 
+// load lee de una vez las reglas de los proyectos de las n filas que las van a pedir a beside; row da la fila i.
+func (l *listRefs) load(n int, row func(i int) (store.Project, string)) {
+	var ids, orgs []uuid.UUID
+	seen := map[uuid.UUID]bool{}
+	for i := range n {
+		p, text := row(i)
+		if _, known := l.rules[p.ID]; known || seen[p.ID] || p.ID == uuid.Nil || !citesNumber(text) {
+			continue
+		}
+		seen[p.ID] = true
+		ids, orgs = append(ids, p.ID), append(orgs, p.OrgID)
+	}
+	if len(ids) < 2 { // uno solo lo lee beside
+		return
+	}
+	maps.Copy(l.rules, l.s.conv.AutolinksAmong(rls.WithOrgs(l.ctx, orgs...), ids))
+}
+
+func citesNumber(text string) bool { return strings.ContainsAny(text, "0123456789") }
+
 func (l *listRefs) beside(p store.Project, text string) templ.Component {
-	if !strings.ContainsAny(text, "0123456789") {
+	if !citesNumber(text) {
 		return nil
 	}
 	rules, known := l.rules[p.ID]

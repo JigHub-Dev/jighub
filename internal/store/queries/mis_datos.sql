@@ -8,7 +8,7 @@
 SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
     SELECT u.handle AS nombre_de_usuario, u.display_name AS nombre, u.email AS correo, u.bio AS sobre_ti, u.avatar_url AS avatar,
            u.company AS organizacion, u.location AS lugar, (SELECT '/avatar/' || a.hash FROM avatars a WHERE a.user_id = u.id) AS foto,
-           u.profile_readme AS presentacion, u.profile_hidden AS perfil_oculto, u.created_at AS creada
+           u.profile_readme AS presentacion, u.profile_hidden AS perfil_oculto, u.language AS idioma_elegido, u.created_at AS creada
     FROM users u WHERE u.id = sqlc.arg(user_id)::uuid
 ) t;
 

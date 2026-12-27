@@ -14,7 +14,6 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/cuentas"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -24,7 +23,7 @@ func init() {
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /admin/cuentas.csv", s.adminOnly(s.adminAccountsCSV))
 	})
-	vbase.AuditLabels[audit.InstanceAccountsRead] = textos.CuentasDatosAuditListaAccesos.En(idioma.ES)
+	vbase.AuditText(audit.InstanceAccountsRead, textos.CuentasDatosAuditListaAccesos)
 }
 
 // SetInstanceAccounts conecta la lista: la usan /admin y la API.

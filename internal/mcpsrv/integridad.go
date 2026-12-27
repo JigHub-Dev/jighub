@@ -30,9 +30,9 @@ func (s *session) startInstanceIntegrity(ctx context.Context, _ startInstanceInt
 	}
 	t := newText(ctx, textInput{})
 	if out.Started {
-		t.line("Comprobación en marcha. Cuando termine: instance_integrity con last.")
+		t.line("%s", s.dice("Comprobación en marcha. Cuando termine: instance_integrity con last."))
 	} else {
-		t.line("Ya había una en marcha.")
+		t.line("%s", s.dice("Ya había una en marcha."))
 	}
 	return t.finish(), nil
 }

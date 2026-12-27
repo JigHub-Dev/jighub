@@ -30,6 +30,7 @@ mod alloc;
 mod build;
 mod codec;
 mod definitions;
+mod delta;
 mod file;
 mod later;
 mod lineage;

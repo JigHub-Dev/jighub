@@ -58,7 +58,10 @@ type route struct {
 
 // skipQuery son parámetros que la especificación declara y el SDK no expone en las opciones (cambian la forma de la respuesta);
 // la misma lista que skipParams de cmd/sdkgen. La clave es «operationId:parámetro».
-var skipQuery = map[string]bool{"get_projects_org_project_file:format": true}
+var skipQuery = map[string]bool{
+	"get_projects_org_project_file:format": true,
+	"get_instance_metering:format":         true, // `format=csv` no es JSON
+}
 
 // notInRaw son parámetros de una operación que un método escrito a mano no manda porque con su forma de respuesta no valen.
 var notInRaw = map[string]bool{"Code.FileRaw:lines": true} // «lines» solo vale en json

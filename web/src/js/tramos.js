@@ -1,12 +1,17 @@
 // Los tramos de un archivo largo: cada uno llega como texto plano y se colorea al acercarse. No pasa por htmx: con cientos de
 // filas, limpiar y preparar cada elemento costaba más que pintarlas. shell.js descarga este guion solo donde hay tramos.
 
+import { abre, abreTodo, filaDe, lineas, numera } from './llanas.js'
+
 const pide = new WeakSet()
 
 // cambia pone un trozo pintado donde estaba el plano y le pasa lo que ya tenía: la selección y el plegado (plegado.js).
 const cambia = (viejo, nuevo) => {
   const viejas = viejo.querySelectorAll('.f')
-  nuevo.querySelectorAll('.f').forEach((n, i) => {
+  const nuevas = nuevo.querySelectorAll('.f')
+  // Un bloque sin abrir (llanas.js) no tiene filas, pero sí los bloques plegables que le apuntó plegado.js.
+  if (viejo.classList.contains('llano')) for (const [k, fin] of viejo.jhFines || []) nuevas[k].dataset.fin = fin
+  nuevas.forEach((n, i) => {
     const v = viejas[i]
     if (v?.dataset.fin) {
       n.dataset.fin = v.dataset.fin
@@ -71,11 +76,26 @@ const vigia = new IntersectionObserver(
   },
   { rootMargin: '600px 0px', scrollMargin: '600px 0px' },
 )
+// Con líneas ajustadas cada número va con su fila: la columna de un bloque sin abrir no puede seguirlas.
+const ajusta = () => {
+  if (document.documentElement?.dataset.ajuste !== 'si' || !document.querySelector('.llano')) return
+  abreTodo()
+  // Las filas de arriba crecieron: la elegida vuelve a la vista.
+  document.querySelector('.f.sel')?.scrollIntoView({ block: 'center' })
+}
+if (globalThis.MutationObserver) new MutationObserver(ajusta).observe(document.documentElement, { attributeFilter: ['data-ajuste'] })
 const mira = () => {
   for (const t of document.querySelectorAll('.tramo[data-tramo]')) vigia.observe(t)
+  numera()
+  ajusta()
 }
 mira()
 document.addEventListener('htmx:afterSettle', mira)
+
+// Lo que piden codigo.js, plegado.js, cabecera-fija.js y porque.js.
+if (globalThis.jighub) Object.assign(globalThis.jighub, { abre, abreTodo, filaDe, lineas })
+// Quien abrió con #L antes de que llegara este guion: codigo.js vuelve a aplicarla y ahora la fila se puede armar.
+if (globalThis.location?.hash.startsWith('#L')) dispatchEvent(new HashChangeEvent('hashchange'))
 
 // Los enlaces de un tramo pintado aún no saben nada de htmx: se preparan cuando alguien va a usarlos.
 const prepara = (e) => {

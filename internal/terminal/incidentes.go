@@ -76,19 +76,19 @@ func (p *peticion) cabeceraIncidente(i incidenteJSON) {
 	}
 	dueno := ""
 	if i.Owner != nil {
-		dueno = "lo tiene " + arroba(i.Owner.Handle)
+		dueno = p.tr("lo tiene ") + arroba(i.Owner.Handle)
 		if i.Owner.Agent != "" {
 			dueno += " (" + linea(i.Owner.Agent) + ")"
 		}
 		if i.Owner.Stale {
-			dueno += ", sin señales: se puede relevar"
+			dueno += p.tr(", sin señales: se puede relevar")
 		}
 	} else if i.Open {
-		dueno = "sin dueño"
+		dueno = p.tr("sin dueño")
 	}
 	tronco := ""
 	if i.Trunk != "" {
-		tronco = "del tronco " + linea(i.Trunk)
+		tronco = p.tr("del tronco ") + linea(i.Trunk)
 	}
 	notas := ""
 	if i.Notes != nil && *i.Notes > 0 {
@@ -96,7 +96,7 @@ func (p *peticion) cabeceraIncidente(i incidenteJSON) {
 	}
 	tarea := ""
 	if i.Issue != 0 {
-		tarea = "en la cola como issue #" + n10(uint64(i.Issue))
+		tarea = p.tr("en la cola como issue #") + n10(uint64(i.Issue))
 	}
 	p.di("%s", partes("#"+n10(uint64(i.ID)), estado, linea(enclaro.RazonDeIncidente(i.Reason)), abierto, tronco, dueno, tarea, notas))
 }

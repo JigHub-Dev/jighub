@@ -15,6 +15,7 @@ func TestOpen(t *testing.T) {
 		"/o/p/troncos?tronco=v1":                       {"", ""},
 		"/o/p/preguntas#p-" + id:                       {"pregunta ver o/p " + id, `get_answer project="o/p" id="` + id + `"`},
 		"/o/p/aprobaciones":                            {"aprobaciones o/p", "waiting_for_me"},
+		"/o/p/incidentes/5":                            {"incidente ver o/p 5", `incidents project="o/p" id=5`},
 		"/o/p/verificacion":                            {"incidentes o/p", `incidents project="o/p"`},
 		"/o/p/despliegues/" + id:                       {"despliegue ver o/p " + id, `get_deployment project="o/p" id="` + id + `"`},
 		"/o/p/issues/importar":                         {"", ""},

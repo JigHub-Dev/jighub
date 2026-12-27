@@ -3,6 +3,8 @@ node_modules/
 /jighub
 /tmp/
 /data/
+# Lo deja quien instala desde «jig export» (docs/ACTUALIZAR.md): dice de qué @N se construye.
+/VERSION
 # motor/ (Rust): lo compilado, y la configuración local de cargo, que puede llevar rutas de esta máquina.
 /motor/target/
 /motor/.cargo/

@@ -62,6 +62,8 @@ type Jigd interface {
 	GitMirror(ctx context.Context, project string, sync bool) (jigd.GitMirrorInfo, error)
 	AcceptsGitBundle(ctx context.Context) (bool, error)
 	GitBundle(ctx context.Context, project string, base uint64, path string, max int64) (jigd.GitBundle, error)
+	// GitCommits: qué confirmación es cada @N, para las etiquetas de las versiones.
+	GitCommits(ctx context.Context, project string, from, to uint64) ([]jigd.GitCommit, error)
 }
 
 // Service reúne crear, archivar y borrar proyectos, y el envío a un repositorio externo.
@@ -365,8 +367,9 @@ func (s *Service) Create(ctx context.Context, c accounts.Caller, in NewProject) 
 	if err := s.Daily.Check(ctx, c.Actor.ID); err != nil {
 		return store.Project{}, err
 	}
+	lang, asked := idioma.DeLaPeticion(ctx)
 	filesFor := func(jigdName string) map[string]string {
-		return in.Initial.Files(Names{Slug: slug, Jigd: jigdName, Title: title, Cloud: s.Cloud, Net: s.Remote != ""}, desc)
+		return in.Initial.Files(Names{Slug: slug, Jigd: jigdName, Title: title, Cloud: s.Cloud, Net: s.Remote != "", En: asked && lang == idioma.EN}, desc)
 	}
 	// El título, la descripción y el titular van dentro de esos archivos: una clave no entra en la historia. No hay confirmación:
 	// en un nombre o una descripción no tiene sentido.

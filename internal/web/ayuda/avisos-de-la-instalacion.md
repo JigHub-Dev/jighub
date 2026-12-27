@@ -18,6 +18,7 @@ Para quien administra la instalación. jighub se mira a sí mismo cada minuto y 
 | Índice del código | algún cambio no se pudo indexar en las últimas 24 horas; el resto sigue al día |
 | Respaldo | el último completo tiene más de 26 horas, falló el último intento, la restauración de prueba o la copia fuera de la máquina |
 | Sitio para respaldos | el respaldo dice que se le acaba |
+| Código guardado | jig encontró en el último día algo guardado que está dañado, al leerlo o al copiar un proyecto, o un proyecto que no abre |
 | Disco | ocupado al 80 % |
 | Memoria | menos del 5 % libre durante 10 minutos (solo en Linux) |
 | Certificado (el de jighub, el de jigd y el de los sitios) | le quedan menos de 14 días, venció o no es de ese nombre |
@@ -25,6 +26,9 @@ Para quien administra la instalación. jighub se mira a sí mismo cada minuto y 
 
 Cada comprobación dice **Bien**, **Mal** o **Sin dato**. «Sin dato» es que desde dentro no se puede saber (por ejemplo, el
 certificado cuando el servidor no llega a su propia dirección): nunca avisa.
+
+Lo que sale **Mal** dice además si afecta ya a quien usa la instalación, qué hacer (la página, el ajuste o la orden) y si se
+arregla solo.
 
 ## Elegir qué avisa y a quién
 
@@ -42,7 +46,7 @@ conteste lo dice siempre.
 - Para agentes: `instance_alerts` y `set_instance_alert`; en la API, `GET /api/v1/instance/alerts` y `PUT` o `DELETE
   /api/v1/instance/alerts/{key}`.
 
-Claves: `base`, `jigd`, `cola`, `trabajos`, `vulnerabilidades`, `indice`, `respaldo_atrasado`, `respaldo_fallido`, `respaldo_sitio`, `disco`,
+Claves: `base`, `jigd`, `cola`, `trabajos`, `vulnerabilidades`, `indice`, `respaldo_atrasado`, `respaldo_fallido`, `respaldo_sitio`, `danado`, `disco`,
 `memoria`, `certificado`, `certificado_jigd`, `certificado_sitios` y `correo`. Para verlo o cambiarlo hace falta administrar la instalación y,
 con un token, `instance.manage`. Cada cambio queda en la auditoría.
 

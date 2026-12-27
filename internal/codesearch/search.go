@@ -336,8 +336,9 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 	}
 	mode := secondMode.Load()
 	if mode == secondAnswers && req.expressible() {
-		// La mitad del plazo como mucho: si no contesta, a PostgreSQL le queda la otra.
-		if res, ok := answer(ctx, req, maxMatches, min(limit/2, engineWait)); ok {
+		// Mientras exista PostgreSQL, contesta él si el motor falla o se queda a medias leyendo sin índice (cause): por eso, hasta
+		// saber que va con índice, el motor solo gasta la mitad del plazo.
+		if res, cause := collect(ctx, req, maxMatches, min(limit/2, engineWait), limit); cause == "" {
 			res.Elapsed = time.Since(start)
 			return res, nil
 		}
@@ -346,20 +347,16 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 		}
 		limit -= time.Since(start)
 	}
-	var searchable map[string]bool // solo al comparar
-	if mode == secondCompare && req.Second != nil {
-		searchable = map[string]bool{}
-	}
-	res, err := searchIndex(ctx, db, req, maxMatches, time.Now().Add(limit), searchable)
+	res, err := searchIndex(ctx, db, req, maxMatches, time.Now().Add(limit))
 	res.Elapsed = time.Since(start)
-	if err == nil && searchable != nil {
-		compare(req, res, searchable)
+	if err == nil && mode == secondCompare && req.Second != nil {
+		compare(req, res, maxMatches)
 	}
 	return res, err
 }
 
-// searchIndex es la búsqueda en PostgreSQL y RE2. Con searchable apunta las huellas cuyo texto está en el índice.
-func searchIndex(ctx context.Context, db DB, req Request, maxMatches int, deadline time.Time, searchable map[string]bool) (Result, error) {
+// searchIndex es la búsqueda en PostgreSQL y RE2.
+func searchIndex(ctx context.Context, db DB, req Request, maxMatches int, deadline time.Time) (Result, error) {
 	work := new(atomic.Int64)
 	if h, ok := ctx.Value(heldKey{}).(*held); ok {
 		work = &h.work
@@ -411,13 +408,6 @@ func searchIndex(ctx context.Context, db DB, req Request, maxMatches int, deadli
 		after, err := indexed(ctx, db, req.Project, hashes)
 		if err != nil {
 			return res, err
-		}
-		if searchable != nil {
-			for h, skip := range after {
-				if skip == "" {
-					searchable[h] = true
-				}
-			}
 		}
 		isCand := make(map[string]bool, len(cands))
 		for _, h := range cands {

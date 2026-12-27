@@ -49,7 +49,7 @@ func (p *peticion) instalacionCuentas() error {
 		for _, a := range x.Accounts {
 			var clients []string
 			for _, c := range a.Clients {
-				clients = append(clients, fmt.Sprintf("%s %s (%.10s)", linea(c.Client), cmp.Or(linea(c.Version), "sin versión"), linea(c.SeenAt)))
+				clients = append(clients, fmt.Sprintf("%s %s (%.10s)", linea(c.Client), cmp.Or(linea(c.Version), p.tr("sin versión")), linea(c.SeenAt)))
 			}
 			p.di("%s (%s) administra=%t desactivada=%t código=%t passkeys=%d sesiones=%d tokens=%d última=%s clientes=%s",
 				linea(a.Handle), linea(a.Kind), a.Admin, a.Disabled, a.TOTP, a.Passkeys, a.Sessions, a.Tokens, linea(a.LastActive),

@@ -16,6 +16,19 @@ templ revokeOwnedField(id string, o auth.Owned) {
 	</p>
 }
 
+// removePasskeyField es elegir la passkey que se quita en el mismo acto, por ejemplo la del aparato perdido.
+templ removePasskeyField(id string, keys []PasskeyRow) {
+	<div class="campo">
+		<label for={ id }>{ textos.CuentasEntrarPasskeyAQuitar.T(ctx) }</label>
+		<select class="entrada" id={ id } name="passkey">
+			<option value="">{ textos.CuentasEntrarNingunaPasskey.T(ctx) }</option>
+			for _, k := range keys {
+				<option value={ k.ID }>{ textos.CuentasEntrarNombreCreada.T(ctx, k.Name, cuentasEntrarDia(ctx, k.Created)) }</option>
+			}
+		</select>
+	</div>
+}
+
 // ---------- Ajustes → Sesiones ----------
 
 templ SessionsPage(vm SessionsVM) {
@@ -38,11 +51,14 @@ templ SessionsPage(vm SessionsVM) {
 						<p class="mut">{ textos.CuentasEntrarVencenSesiones.T(ctx) }</p>
 					</div>
 				</div>
-				if vm.Others > 0 || vm.Owned.Total() > 0 {
+				if vm.Others > 0 || vm.Owned.Total() > 0 || len(vm.Passkeys) > 0 {
 					<form class="form cerrar-otras" method="post" action="/ajustes/sesiones/cerrar-otras">
+						if len(vm.Passkeys) > 0 {
+							@removePasskeyField("cerrar-passkey", vm.Passkeys)
+						}
 						@revokeOwnedField("cerrar-nota", vm.Owned)
 						<div>
-							if vm.Others > 0 {
+							if vm.Others > 0 || len(vm.Passkeys) > 0 {
 								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarCerrarDemas.T(ctx), Icon: "log-out", Type: "submit"})
 							} else {
 								@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarRevocarMaquinas.T(ctx), Type: "submit"})
@@ -50,6 +66,13 @@ templ SessionsPage(vm SessionsVM) {
 						</div>
 					</form>
 				}
+				if vm.OnlyPasskey {
+					<p class="mut">{ textos.CuentasCortarSoloUnaPasskey.T(ctx) } <a href="/ajustes/seguridad">{ textos.CuentasCortarSeguridad.T(ctx) }</a>.</p>
+				}
+				if names := orgAgents(vm.Devices); names != "" {
+					<p class="mut">{ textos.CuentasCortarAgentesDeOrg.T(ctx, names) }</p>
+				}
+				<p class="mut">{ textos.CuentasCortarMiraRegistro.T(ctx) } <a href="/ajustes/registro">{ textos.CuentasCortarRegistro.T(ctx) }</a>.</p>
 				<ul class="filas sesiones" role="list">
 					for _, r := range vm.Sessions {
 						<li class="fila" id={ "sesion-" + r.ID }>
@@ -88,6 +111,9 @@ templ SessionsPage(vm SessionsVM) {
 				}
 			</section>
 			@devicesSection(vm.Devices)
+			if len(vm.Closed) > 0 {
+				@closedSection(vm.Closed)
+			}
 		</div>
 	}
 }

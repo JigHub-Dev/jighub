@@ -30,6 +30,7 @@ import (
 
 	"jighub/internal/campoerr"
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/labels"
@@ -542,11 +543,14 @@ func (s *Service) Get(ctx context.Context, projectID uuid.UUID, tag string) (Rel
 
 // Assets lista los archivos descargables de una versión.
 func (s *Service) Assets(ctx context.Context, relID uuid.UUID) ([]Asset, error) {
-	rows, err := s.q.ListReleaseAssets(ctx, relID)
-	if err != nil {
+	var rows []store.ReleaseAsset
+	var counts map[string]int64
+	if err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) { rows, err = s.q.ListReleaseAssets(ctx, relID); return },
+		func(ctx context.Context) error { counts = s.DownloadCounts(ctx, relID); return nil },
+	); err != nil {
 		return nil, err
 	}
-	counts := s.DownloadCounts(ctx, relID)
 	out := make([]Asset, 0, len(rows))
 	for _, a := range rows {
 		out = append(out, assetFromRow(a, counts[a.Name]))
@@ -558,34 +562,39 @@ func assetFromRow(a store.ReleaseAsset, downloads int64) Asset {
 	return Asset{ID: a.ID, Format: a.Format, Name: a.Name, State: a.State, Size: a.Size, SHA256: a.Sha256, Error: a.Error, BuiltAt: a.BuiltAt.Time, Downloads: downloads}
 }
 
-// FilesOf es Assets y Attachments de varias versiones a la vez, para una lista: las mismas consultas sean cuantas sean. Lo que no
-// se puede leer sale vacío.
-func (s *Service) FilesOf(ctx context.Context, relIDs []uuid.UUID) (map[uuid.UUID][]Asset, map[uuid.UUID][]Attachment) {
+// FilesOf es Assets y Attachments de varias versiones a la vez, para una lista: las mismas consultas sean cuantas sean. Con
+// error, los mapas traen lo que sí se pudo leer.
+func (s *Service) FilesOf(ctx context.Context, relIDs []uuid.UUID) (map[uuid.UUID][]Asset, map[uuid.UUID][]Attachment, error) {
 	assets, attached := map[uuid.UUID][]Asset{}, map[uuid.UUID][]Attachment{}
 	if len(relIDs) == 0 {
-		return assets, attached
+		return assets, attached, nil
 	}
-	if rows, err := s.q.ListAssetsOfReleases(ctx, relIDs); err == nil {
+	rows, assetsErr := s.q.ListAssetsOfReleases(ctx, relIDs)
+	var countsErr error
+	if assetsErr == nil {
 		type file struct {
 			rel  uuid.UUID
 			name string
 		}
 		counts := map[file]int64{}
-		if n, err := s.q.DownloadCountsOfReleases(ctx, relIDs); err == nil {
-			for _, r := range n {
-				counts[file{r.ReleaseID, r.Name}] = r.Count
-			}
+		n, err := s.q.DownloadCountsOfReleases(ctx, relIDs)
+		countsErr = err
+		for _, r := range n {
+			counts[file{r.ReleaseID, r.Name}] = r.Count
 		}
 		for _, a := range rows {
 			assets[a.ReleaseID] = append(assets[a.ReleaseID], assetFromRow(a, counts[file{a.ReleaseID, a.Name}]))
 		}
 	}
-	if rows, err := s.q.ListAttachmentsOfReleases(ctx, relIDs); err == nil {
-		for _, r := range rows {
-			attached[r.ReleaseID] = append(attached[r.ReleaseID], s.attachmentFromRow(r.ID, r.Name, r.Mime, r.Size, r.Sha256, r.UploadedBy, r.UploadedAt.Time, r.Downloads))
-		}
+	att, attErr := s.q.ListAttachmentsOfReleases(ctx, relIDs)
+	for _, r := range att {
+		attached[r.ReleaseID] = append(attached[r.ReleaseID], s.attachmentFromRow(r.ID, r.Name, r.Mime, r.Size, r.Sha256, r.UploadedBy, r.UploadedAt.Time, r.Downloads))
 	}
-	return assets, attached
+	err := errors.Join(assetsErr, countsErr, attErr)
+	if err != nil {
+		slog.ErrorContext(ctx, "versiones: no se pudieron leer los archivos de la lista", "error", err)
+	}
+	return assets, attached, err
 }
 
 // Input es lo que pide crear una versión.
@@ -672,6 +681,9 @@ func (s *Service) Create(ctx context.Context, p store.Project, cp conv.Project, 
 	}
 	raw, _ := json.Marshal(sum)
 	state := "draft"
+	if in.Imported {
+		ctx = trunks.Quiet(ctx) // el marcador de algo que ya existía no se anuncia
+	}
 	if in.Publish {
 		state = "published"
 		// Con el marcador puesto, la versión se guarda aunque la petición se corte: si no, la etiqueta queda gastada.

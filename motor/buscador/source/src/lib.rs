@@ -11,6 +11,25 @@ use anyhow::Result;
 /// BLAKE3 of a content.
 pub type Hash = [u8; 32];
 
+/// A content bigger than this is not searched.
+pub const LARGEST: u64 = 1 << 20;
+/// Nor is one with a longer line: it was generated, not written.
+const LONGEST_LINE: usize = 20_000;
+
+/// Whether a content is text that is searched: neither binary, nor too big, nor of endless lines.
+pub fn is_text(content: &[u8]) -> bool {
+    content.len() as u64 <= LARGEST
+        && !content.contains(&0)
+        && std::str::from_utf8(content).is_ok()
+        && no_endless_line(content)
+}
+
+fn no_endless_line(content: &[u8]) -> bool {
+    // With a `\n` in every half of the limit no line reaches it, and looking for one is much faster than splitting.
+    content.chunks_exact(LONGEST_LINE / 2).all(|half| half.contains(&b'\n'))
+        || content.split(|&b| b == b'\n').all(|line| line.len() <= LONGEST_LINE)
+}
+
 /// What happened to one path in one change. Only regular files; everything else is left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileChange {

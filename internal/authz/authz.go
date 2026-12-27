@@ -144,10 +144,7 @@ const (
 	VisPublic   = "public"
 )
 
-// VisibilityLabel es el nombre que ve la persona, en español.
-func VisibilityLabel(v string) string { return visibilityLabel(v).En(idioma.ES) }
-
-// VisibilityLabelIn es VisibilityLabel en el idioma de ctx.
+// VisibilityLabelIn es el nombre de la visibilidad que ve la persona, en el idioma de ctx.
 func VisibilityLabelIn(ctx context.Context, v string) string { return visibilityLabel(v).T(ctx) }
 
 func visibilityLabel(v string) idioma.Texto {
@@ -460,7 +457,10 @@ func IsTokenGrantable(a Action) bool {
 
 // TokenScope es el alcance de un token: lo que declara, no lo que su titular puede (eso se intersecta al decidir).
 type TokenScope struct {
-	ID          uuid.UUID
+	ID uuid.UUID
+	// Grant, en el token de una aplicación, jh o jig, es su autorización: ID cambia cada vez que se renueva. Cero en un token
+	// de la API.
+	Grant       uuid.UUID
 	Permissions map[Action]bool
 	// ProjectIDs vacío (nil) significa «todos los proyectos a los que el titular tiene acceso».
 	ProjectIDs map[uuid.UUID]bool
@@ -1310,15 +1310,29 @@ const pageBatch = 200
 // VisibleProjectsPage es VisibleProjects de a páginas: los primeros limit que van después de (afterOrg, afterSlug), en orden de
 // organización y proyecto. Lee de la base por tandas y no carga la lista entera (salvo, para un agente, la de su responsable).
 func (a *Authorizer) VisibleProjectsPage(ctx context.Context, actor Actor, afterOrg, afterSlug string, limit int) ([]store.Project, error) {
+	out, _, err := a.VisibleProjectsPageCut(ctx, actor, afterOrg, afterSlug, limit)
+	return out, err
+}
+
+// VisibleProjectsPageCut es VisibleProjectsPage diciendo además de qué organizaciones dejó algo fuera (Cortadas), de lo que ya
+// se miró para filtrar.
+func (a *Authorizer) VisibleProjectsPageCut(ctx context.Context, actor Actor, afterOrg, afterSlug string, limit int) ([]store.Project, Cortadas, error) {
+	var cut Cortadas
 	if actor.Disabled {
-		return nil, nil
+		return nil, cut, nil
 	}
 	s, err := a.standing(ctx, actor)
 	if err != nil || !s.ok {
-		return nil, err
+		return nil, cut, err
 	}
 	var out []store.Project
 	seen := &visibility{blocked: map[uuid.UUID]bool{}}
+	nombrables := func(orgs []uuid.UUID) []uuid.UUID {
+		return slices.DeleteFunc(orgs, func(org uuid.UUID) bool { return !seNombra(actor, ProjectRead, org) })
+	}
+	done := func() ([]store.Project, Cortadas, error) {
+		return out, Cortadas{SSO: nombrables(seen.cut.SSO), DosPasos: nombrables(seen.cut.DosPasos)}, nil
+	}
 	for {
 		var rows []store.Project
 		switch {
@@ -1328,23 +1342,24 @@ func (a *Authorizer) VisibleProjectsPage(ctx context.Context, actor Actor, after
 			rows, err = a.q.PageProjectsVisibleTo(ctx, store.PageProjectsVisibleToParams{AfterOrg: afterOrg, AfterSlug: afterSlug, UserID: actor.ID, MaxRows: pageBatch})
 		}
 		if err != nil {
-			return nil, err
+			return nil, cut, err
 		}
 		kept, err := a.narrowVisible(ctx, actor, s, rows, seen)
 		if err != nil {
-			return nil, err
+			return nil, cut, err
 		}
 		out = append(out, kept...)
 		if len(out) >= limit {
-			return out[:limit], nil
+			out = out[:limit]
+			return done()
 		}
 		if len(rows) < pageBatch {
-			return out, nil
+			return done()
 		}
 		last := rows[len(rows)-1]
 		org, err := a.q.GetOrg(ctx, last.OrgID)
 		if err != nil {
-			return nil, err
+			return nil, cut, err
 		}
 		afterOrg, afterSlug = org.Slug, last.Slug
 	}
@@ -1355,6 +1370,7 @@ type visibility struct {
 	blocked map[uuid.UUID]bool // organizaciones que exigen algo que el actor no tiene
 	shut    map[uuid.UUID]bool // organizaciones que exigen SSO y no autorizaron este token
 	sponsor map[uuid.UUID]bool // lo que ve quien responde por el agente
+	cut     Cortadas
 }
 
 // narrowVisible quita de lo que la base da por visible lo que además niegan las políticas, el responsable y el token.
@@ -1370,6 +1386,8 @@ func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing,
 			return p.Visibility != VisPublic && seenFrom(ctx, actor, p.OrgID).IsAnonymous()
 		})
 	}
+	// Lo que preguntan los dos filtros siguientes, en una ida (juntar.go).
+	a.juntarListas(ctx, actor, s.sponsor, rows, v)
 	if HasOrigin(ctx) && !actor.IsAnonymous() { // redes de la organización: de fuera, solo lo que ve cualquiera
 		kept := rows[:0:0]
 		for _, p := range rows {
@@ -1395,10 +1413,15 @@ func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing,
 			if p.Visibility != VisPublic {
 				shut, seen := v.shut[p.OrgID]
 				if !seen {
-					if _, shut, err = a.fromCredential(ctx, actor, p.OrgID); err != nil {
+					var why string
+					if _, why, err = a.credential(ctx, actor, p.OrgID); err != nil {
 						return nil, err
 					}
+					shut = why != ""
 					v.shut[p.OrgID] = shut
+					if why == SSOTokenUnauthorized {
+						v.cut.SSO = append(v.cut.SSO, p.OrgID)
+					}
 				}
 				if shut {
 					continue
@@ -1416,6 +1439,9 @@ func (a *Authorizer) narrowVisible(ctx context.Context, actor Actor, s standing,
 			if !seen {
 				if b, err = a.StrongAuthBlocked(ctx, actor, p.OrgID); err != nil {
 					return nil, err
+				}
+				if b {
+					v.cut.DosPasos = append(v.cut.DosPasos, p.OrgID)
 				}
 				if !b {
 					if b, err = a.SSOBlocked(ctx, actor, p.OrgID); err != nil { // política «exigir SSO» (ver sso.go)

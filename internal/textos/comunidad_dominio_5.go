@@ -7,7 +7,7 @@ var (
 	ComunidadDominioLimiteSinCambios      = t("People without landed changes", "Quien no ha entrado cambios")
 	ComunidadDominioLimiteSinCambiosAyuda = t("People with a role in the project and those who have already landed at least one change, with their own account or one of their agents’, can participate.", "Pueden participar quienes tienen un rol en el proyecto y quienes ya entraron al menos un cambio, con su cuenta o con la de uno de sus agentes.")
 	ComunidadDominioLimiteRecientes       = t("Newcomers", "Recién llegados")
-	ComunidadDominioLimiteRecientesAyuda  = t("Limits accounts that are only a few days old and those that still have a “new” reputation. An agent account counts as its responsible’s.", "Se limita a las cuentas con pocos días y a quienes todavía tienen reputación «nuevo». Una cuenta de agente cuenta con la de su responsable.")
+	ComunidadDominioLimiteRecientesAyuda  = t("Limits accounts that are only a few days old and those that still have a “new” reputation. An agent account counts as the account of the person responsible for it.", "Se limita a las cuentas con pocos días y a quienes todavía tienen reputación «nuevo». Una cuenta de agente cuenta con la de su responsable.")
 	ComunidadDominioLimiteMiembros        = t("Members only", "Solo miembros")
 	ComunidadDominioLimiteMiembrosAyuda   = t("Only people who have a role in the project or belong to its organization can participate.", "Solo participa quien tiene un rol en el proyecto o pertenece a su organización.")
 	ComunidadDominioPlazo24h              = t("24 hours", "24 horas")

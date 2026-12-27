@@ -70,6 +70,7 @@ func (a *API) SetTools(t Tools) {
 	a.handle("DELETE "+b+"/changes/{tx}/comments/{id}", a.need(a.changeCommentDelete))             // comentarios_borrar.go
 	a.handle("PUT "+b+"/changes/{tx}/comments/{id}/resolved", a.need(a.changeThreadResolve(true))) // propuestas_hilos.go
 	a.handle("DELETE "+b+"/changes/{tx}/comments/{id}/resolved", a.need(a.changeThreadResolve(false)))
+	a.handle("PATCH "+b+"/changes/{tx}/labels", a.need(a.changeLabelsPatch)) // etiquetas_juntas.go
 	a.handle("PUT "+b+"/changes/{tx}/labels/{label}", a.need(a.changeLabelPut))
 	a.handle("DELETE "+b+"/changes/{tx}/labels/{label}", a.need(a.changeLabelDelete))
 	a.handle("GET "+b+"/changes/{tx}/reviews", a.any(a.reviewList))
@@ -169,12 +170,18 @@ func (a *API) failJD(w http.ResponseWriter, err error) {
 		fail(w, http.StatusNotFound, "not_found", "No existe eso en el tronco.")
 	case jigd.IsUnsupportedFile(err):
 		fail(w, http.StatusUnprocessableEntity, "unsupported", "Ese archivo no se puede leer como texto o es demasiado grande.")
+	case errors.Is(err, authz.ErrDiskFull):
+		fail(w, http.StatusServiceUnavailable, "disk_full", authz.DiskFullMessage)
 	case errors.Is(err, jigd.ErrUnavailable):
 		fail(w, http.StatusServiceUnavailable, "unavailable", "jigd no responde ahora; reintenta en unos segundos.")
 	default:
 		var je *jigd.Error
 		if errors.As(err, &je) && (je.Code == "InvalidArgument" || je.Code == "Invalid") {
 			fail(w, http.StatusUnprocessableEntity, "invalid", jigd.Plain(err))
+			return
+		}
+		if jigd.IsDamaged(err) {
+			fail(w, http.StatusBadGateway, "upstream_error", jigd.Plain(err))
 			return
 		}
 		fail(w, http.StatusBadGateway, "upstream_error", "jigd contestó con un error.")
@@ -356,6 +363,8 @@ type trunkJSON struct {
 	Agents     int     `json:"agents_working"`
 	Badge      string  `json:"status"` // green | red | unverified
 	URL        string  `json:"url"`
+	// NoGreenYet solo viene cuando las pruebas fallan y nunca hubo verde: lo dice en el idioma de Accept-Language.
+	NoGreenYet string `json:"no_green_yet,omitempty"`
 }
 
 // StatusOf resume el estado del tronco en una palabra: green, red (incidente abierto) o unverified.
@@ -381,7 +390,15 @@ func (a *API) trunkState(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failJD(w, err)
 		return
 	}
-	ok(w, trunkJSON{Project: p.Slug, Tip: f.Tip, Green: f.Trunk.Green, GreenFull: f.Trunk.GreenFull, GreenScope: f.Trunk.GreenScope,
+	var noGreen string
+	if f.Trunk.Green == nil && f.Trunk.Unverified > 0 { // el motivo no viene con las carpetas: solo entonces se pregunta
+		if v, err := a.t.JD.VerifyStatus(r.Context(), p.JigdProject); err != nil {
+			slog.WarnContext(r.Context(), "api: no se pudo preguntar por el verde", "proyecto", p.Slug, "error", err)
+		} else if v.NeverGreen() {
+			noGreen = a.noGreenYet(r, c)
+		}
+	}
+	ok(w, trunkJSON{NoGreenYet: noGreen, Project: p.Slug, Tip: f.Tip, Green: f.Trunk.Green, GreenFull: f.Trunk.GreenFull, GreenScope: f.Trunk.GreenScope,
 		Incident: len(f.Trunk.Incident) > 0 && string(f.Trunk.Incident) != "null", Unverified: f.Trunk.Unverified, Unfull: f.Trunk.Unfull, Verifying: f.Trunk.Verifying,
 		Agents: f.Busy(), Badge: StatusOf(f), URL: a.base(org, p)})
 }
@@ -817,6 +834,16 @@ func (a *API) changeGet(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// `show` lista como mucho 1000 archivos: pasado eso hay que pedirlos todos.
 	files, total := show.Changes, max(show.Files, len(show.Changes))
+	// `show` cuenta un renombre como un alta y una baja: con las dos cosas se pregunta al diff, y cuenta una vez, como en
+	// `…/diff`. Solo con la lista entera: cortada, las páginas siguientes no seguirían el mismo orden.
+	if total == len(files) && jigd.HayAltaYBaja(files) {
+		if d, err := a.t.JD.DiffStat(r.Context(), p.JigdProject, tx); err != nil {
+			slog.ErrorContext(r.Context(), "api: renombres del cambio", "proyecto", p.ID, "tx", tx, "error", err)
+		} else {
+			files = jigd.ConRenombres(files, d)
+			total, out.changeJSON.Files = len(files), len(files)
+		}
+	}
 	if offset+limit > len(files) && total > len(files) {
 		if r, good = a.heavy(w, r, listMemory); !good {
 			return
@@ -1399,33 +1426,48 @@ func (a *API) changeLabelDelete(w http.ResponseWriter, r *http.Request, c caller
 	a.changeLabel(w, r, c, false)
 }
 
-func (a *API) changeLabel(w http.ResponseWriter, r *http.Request, c caller, on bool) {
+// changeLabelTarget es el cambio al que se le cambian etiquetas (project.land).
+func (a *API) changeLabelTarget(w http.ResponseWriter, r *http.Request, c caller) (conv.Subject, bool) {
 	_, p, cp, good := a.projectFor(w, r, c)
 	if !good {
-		return
+		return conv.Subject{}, false
 	}
 	if !a.can(r.Context(), c, authz.ProjectLand, p) {
 		a.deny(w, r, c, authz.ProjectLand, "project", p.ID.String())
-		return
+		return conv.Subject{}, false
 	}
 	tx, good := txParam(w, r)
 	if !good {
-		return
+		return conv.Subject{}, false
 	}
 	if !a.landExists(r.Context(), p, tx) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese cambio.")
+		return conv.Subject{}, false
+	}
+	return a.landSubject(cp, tx), true
+}
+
+func (a *API) changeLabelsPatch(w http.ResponseWriter, r *http.Request, c caller) {
+	if sub, good := a.changeLabelTarget(w, r, c); good {
+		a.labelsChange(w, r, c, a.t.Labels, sub)
+	}
+}
+
+func (a *API) changeLabel(w http.ResponseWriter, r *http.Request, c caller, on bool) {
+	sub, good := a.changeLabelTarget(w, r, c)
+	if !good {
 		return
 	}
-	id, found := a.labelByName(r.Context(), cp, r.PathValue("label"))
+	id, found := a.labelByName(r.Context(), sub.Project, r.PathValue("label"))
 	if !found {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa etiqueta en el proyecto.")
 		return
 	}
 	var err error
 	if on {
-		_, err = a.t.Labels.Apply(r.Context(), a.landSubject(cp, tx), id, c.convActor())
+		_, err = a.t.Labels.Apply(r.Context(), sub, id, c.convActor())
 	} else {
-		_, err = a.t.Labels.Remove(r.Context(), a.landSubject(cp, tx), id, c.convActor())
+		_, err = a.t.Labels.Remove(r.Context(), sub, id, c.convActor())
 	}
 	if err != nil {
 		a.failConv(w, err)

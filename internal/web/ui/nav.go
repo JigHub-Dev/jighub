@@ -312,6 +312,30 @@ func isPersonalTab(key string) bool {
 	return false
 }
 
+// NavLabels son los nombres de todo lo que la cabecera alcanza, y de sus grupos: ⌘K los busca también en el otro idioma
+// (internal/web/paleta_menus.go). Son nombres, no permisos: qué se ofrece lo decide cada página.
+func NavLabels() []idioma.Texto {
+	out := []idioma.Texto{textos.ComunAjustes, textos.BarraAutomatizaciones, textos.BarraIssuesRepetidos, textos.BarraImportarIssues,
+		textos.BarraExportarIssues, textos.BarraPersonal, textos.BarraNavegar, textos.BarraCuenta}
+	add := func(items ...NavItem) {
+		for _, it := range items {
+			out = append(out, it.Label)
+		}
+	}
+	for _, s := range ProjectSections("") {
+		add(s.NavItem)
+		for _, sub := range s.Sub {
+			add(sub)
+			add(sub.Items...)
+		}
+	}
+	add(PersonalNav()...)
+	add(searchNav()...)
+	add(ExploreNav()...)
+	add(accountNav(ShellProps{Admin: true, News: true})...)
+	return out
+}
+
 // destination es una opción «Ir a» de la paleta ⌘K; los nombres cortos son el contrato con la isla (islands/paleta.jsx).
 type destination struct {
 	T string `json:"t"`

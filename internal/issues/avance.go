@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/autoria"
 	"jighub/internal/claves"
 	"jighub/internal/conv"
 	"jighub/internal/store"
@@ -170,6 +172,33 @@ func (s *Service) SayProgress(ctx context.Context, p conv.Project, t Taker, line
 		s.stuckBegan(ctx, p, account, t.Agent, out.StuckSince)
 	}
 	return out, nil
+}
+
+// unstick retira el «estoy atascado» de quien entró el @tx que cierra un issue, si lo dijo antes de entrarlo: ya no espera a
+// nadie, y sin esto la persona lo seguía viendo parado hasta que caducaba. Si algo no se puede leer, caduca como siempre.
+func (s *Service) unstick(ctx context.Context, p conv.Project, tx int64) {
+	rec, err := s.q.GetTrunkRecord(ctx, store.GetTrunkRecordParams{ProjectID: p.ID, Tx: tx})
+	if err != nil || rec.Agent == "" || !rec.LandedAt.Valid {
+		return
+	}
+	by, err := autoria.DeCambio(ctx, s.q, p.ID, uint64(tx))
+	if err != nil {
+		return
+	}
+	for _, account := range []*uuid.UUID{by.Autor, by.Unio} {
+		if account == nil {
+			continue
+		}
+		old, err := s.q.ProgressGet(ctx, store.ProgressGetParams{ProjectID: p.ID, Account: *account, Agent: rec.Agent})
+		if err != nil || !old.Stuck || old.StuckSince.Time.After(rec.LandedAt.Time) {
+			continue
+		}
+		if err := s.q.ProgressUpdate(ctx, store.ProgressUpdateParams{ProjectID: p.ID, Account: *account, Agent: rec.Agent,
+			SaidAt: old.SaidAt, ExpiresAt: queueTime(s.Now())}); err != nil {
+			slog.WarnContext(ctx, "avance: no se pudo retirar el atasco", "proyecto", p.Slug, "tx", tx, "error", err)
+		}
+		return
+	}
 }
 
 // LiveProgress es lo vigente del proyecto, lo atascado primero. Es de los miembros: lo comprueba quien llama.

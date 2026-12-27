@@ -100,18 +100,21 @@ func (s *Service) OrgCounts(ctx context.Context, projects []uuid.UUID) ([]OrgCou
 	return out, rows.Err()
 }
 
-// Unchecked dice, por proyecto, los ecosistemas que usa y todavía no se cruzaron con su base de fallos (no se ha
-// descargado, o el proyecto no se ha recalculado desde que llegó). Cero avisos de ellos no quiere decir nada.
+// Unchecked dice, por proyecto, los ecosistemas que usa sin revisar (reviewed): su base no se ha descargado, está vieja o el
+// proyecto no se ha recalculado desde que llegó; de uno archivado, solo los que nunca se compararon. Cero avisos de ellos no
+// quiere decir nada.
 func (s *Service) Unchecked(ctx context.Context, projects []uuid.UUID) (map[uuid.UUID][]string, error) {
 	out := map[uuid.UUID][]string{}
 	if len(projects) == 0 {
 		return out, nil
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT f.project_id, f.ecosystem
-		FROM deps_file f LEFT JOIN deps_state d ON d.project_id = f.project_id
+	synced, err := s.base(s.Q).Synced(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT f.project_id, f.ecosystem, coalesce(d.osv_sync, ''), p.archived_at IS NOT NULL
+		FROM deps_file f JOIN projects p ON p.id = f.project_id LEFT JOIN deps_state d ON d.project_id = f.project_id
 		WHERE f.project_id = ANY($1::uuid[]) AND f.packages > 0 AND f.ecosystem <> ''
-		  AND (strpos(';' || coalesce(d.osv_sync, ''), ';' || f.ecosystem || '=') = 0
-		    OR NOT EXISTS (SELECT 1 FROM osv_sync o WHERE o.ecosystem = f.ecosystem))
 		ORDER BY 1, 2`, projects)
 	if err != nil {
 		return nil, err
@@ -119,11 +122,14 @@ func (s *Service) Unchecked(ctx context.Context, projects []uuid.UUID) (map[uuid
 	defer rows.Close()
 	for rows.Next() {
 		var id uuid.UUID
-		var eco string
-		if err := rows.Scan(&id, &eco); err != nil {
+		var eco, mark string
+		var archived bool
+		if err := rows.Scan(&id, &eco, &mark, &archived); err != nil {
 			return nil, err
 		}
-		out[id] = append(out[id], eco)
+		if _, ok := reviewed(mark, eco, synced, archived); !ok {
+			out[id] = append(out[id], eco)
+		}
 	}
 	return out, rows.Err()
 }

@@ -166,10 +166,10 @@ func TestEditOpYNotas(t *testing.T) {
 			t.Errorf("editOp(%+v) = %s; quería %s", c.f, got, c.want)
 		}
 	}
-	if !strings.Contains(editNotes(editForm{}), "editor web") || !strings.HasPrefix(editNotes(editForm{Notes: "Por esto"}), "Por esto\n\n") {
+	if !strings.Contains(editNotes(codigoEditarES, editForm{}), "editor web") || !strings.HasPrefix(editNotes(codigoEditarES, editForm{Notes: "Por esto"}), "Por esto\n\n") {
 		t.Error("las notas llevan siempre de dónde vienen")
 	}
-	if editTask("rename", "b.md", "a.md") != "Renombrar a.md a b.md desde la web" {
+	if editTask(codigoEditarES, "rename", "b.md", "a.md") != "Renombrar a.md a b.md desde la web" {
 		t.Error("tarea de renombrar")
 	}
 }

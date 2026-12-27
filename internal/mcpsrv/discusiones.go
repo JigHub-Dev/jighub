@@ -193,7 +193,7 @@ func (s *session) editDiscussionCategory(ctx context.Context, in discussionCateg
 		if err := s.post(ctx, base, body, &out); err != nil {
 			return "", err
 		}
-		return "Creada la categoría " + out.Slug + " en " + in.Project + ".", nil
+		return s.dice("Creada la categoría ") + out.Slug + s.dice(" en ") + in.Project + ".", nil
 	}
 	slug := strings.TrimSpace(in.Category)
 	if slug == "" || slug == "." || slug == ".." {
@@ -222,7 +222,7 @@ func (s *session) editDiscussionCategory(ctx context.Context, in discussionCateg
 	if err := s.call(ctx, method, base+"/"+url.PathEscape(slug), payload, nil); err != nil {
 		return "", err
 	}
-	return "Hecho.", nil
+	return s.dice("Hecho."), nil
 }
 
 func (s *session) listDiscussions(ctx context.Context, in discussionListInput) (string, error) {
@@ -413,7 +413,7 @@ func (s *session) openDiscussion(ctx context.Context, in discussionOpenInput) (s
 	}
 	n := strconv.Itoa(d.Number)
 	return "Abierta la discusión " + n + " de " + in.Project + ": " + d.URL + "\nLas respuestas, con get_discussion (number=" + n + ") o wait_for." +
-		undoHint("set_discussion con number="+n+" y state=cerrada la cierra"), nil
+		s.deshacer("set_discussion con number="+n+" y state=cerrada la cierra"), nil
 }
 
 func (s *session) setDiscussion(ctx context.Context, in discussionSetInput) (string, error) {

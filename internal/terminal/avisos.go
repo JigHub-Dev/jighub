@@ -67,14 +67,14 @@ func (p *peticion) avisoNoLeido() error {
 func (p *peticion) avisoGuardar() error {
 	return p.avisoCambia(map[string]any{"saved": true}, func(_ string, guardado bool, _ *time.Time) string {
 		if !guardado {
-			return "no se guardó; los hechos y los resúmenes no se guardan"
+			return p.tr("no se guardó; los hechos y los resúmenes no se guardan")
 		}
 		return "guardado"
 	})
 }
 
 func (p *peticion) avisoSoltar() error {
-	return p.avisoCambia(map[string]any{"saved": false}, func(string, bool, *time.Time) string { return "quitado de guardados" })
+	return p.avisoCambia(map[string]any{"saved": false}, func(string, bool, *time.Time) string { return p.tr("quitado de guardados") })
 }
 
 func (p *peticion) avisoPosponer() error {
@@ -84,7 +84,7 @@ func (p *peticion) avisoPosponer() error {
 	}
 	return p.avisoCambia(map[string]any{"snooze": cuando}, func(_ string, _ bool, hasta *time.Time) string {
 		if hasta == nil {
-			return "no se pospuso; los hechos y los resúmenes no se posponen"
+			return p.tr("no se pospuso; los hechos y los resúmenes no se posponen")
 		}
 		return "pospuesto hasta " + fecha(*hasta)
 	})
@@ -99,9 +99,9 @@ func (p *peticion) avisoSilenciar() error {
 	silenciar := !p.marcas["quitar"]
 	return p.avisoCambia(map[string]any{"mute": silenciar}, func(string, bool, *time.Time) string {
 		if silenciar {
-			return "silenciada su conversación; las menciones directas te siguen llegando"
+			return p.tr("silenciada su conversación; las menciones directas te siguen llegando")
 		}
-		return "su conversación ya no está silenciada"
+		return p.tr("su conversación ya no está silenciada")
 	})
 }
 

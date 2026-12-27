@@ -3,7 +3,34 @@
 // que `jh` lo pueda importar.
 package firmado
 
-import "strings"
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// unidoRE es el motivo de un cambio unido desde una propuesta con su título ya puesto delante (autoria.Titular).
+var unidoRE = regexp.MustCompile(`^(.+) · Unir \[jh-[0-9a-f]{12}\] \(propuesta #([1-9][0-9]{0,8}) de @[^ ,()]+, unida por @[^ ,()]+\)(?: \(injerto de [^()]*\))*$`)
+
+// Unido separa ese motivo en el título y el número de la propuesta. Lo que no tiene exactamente esa forma no se toca.
+func Unido(motivo string) (titulo string, propuesta int, ok bool) {
+	m := unidoRE.FindStringSubmatch(motivo)
+	if m == nil {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(m[2])
+	return m[1], n, err == nil
+}
+
+// Corto es el motivo como lo lista `jh`: de un cambio unido, el título y de qué propuesta viene. de es la frase que va antes del
+// número, en el idioma de quien lee.
+func Corto(motivo, de string) string {
+	titulo, n, ok := Unido(motivo)
+	if !ok {
+		return motivo
+	}
+	return titulo + " · " + de + strconv.Itoa(n)
+}
 
 // Otros va incrustado en lo que la API da de un cambio y en lo que se lee de ella. Vacío si el cambio no vino de una
 // propuesta o la unió quien la propuso y nadie más aportó.

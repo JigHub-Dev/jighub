@@ -66,6 +66,23 @@ func registryPath(p string) bool {
 	return strings.HasPrefix(p, registryPrefix) || p == "/v2" || strings.HasPrefix(p, ociPrefix)
 }
 
+// registryFormat es el formato que habla la dirección de un registro.
+func registryFormat(p string) string {
+	switch {
+	case strings.HasPrefix(p, npmRegistryPath):
+		return packages.NPM
+	case strings.HasPrefix(p, genericPrefix):
+		return packages.Generic
+	case strings.HasPrefix(p, cargoPrefix):
+		return packages.Cargo
+	case strings.HasPrefix(p, pypiPrefix):
+		return packages.PyPI
+	case strings.HasPrefix(p, ociPrefix):
+		return packages.OCI
+	}
+	return ""
+}
+
 // registryOrg es la organización que nombra una dirección de los registros, para fijarla en la seguridad por filas (rls.go).
 func registryOrg(p string) string {
 	if rest, ok := strings.CutPrefix(p, ociPrefix); ok {
@@ -129,6 +146,13 @@ func (s *Server) registryCaller(w http.ResponseWriter, r *http.Request) (regCall
 	actor := authz.Anonymous()
 	h := r.Header.Get("Authorization")
 	raw, known := regToken(r.URL.Path, h)
+	refuse := regError
+	if strings.HasPrefix(r.URL.Path, pypiPrefix) && r.Method == http.MethodPost {
+		refuse = pypiError // de un JSON, uv al subir solo enseña `code`
+	}
+	if strings.HasPrefix(r.URL.Path, ociPrefix) {
+		refuse = ociFail
+	}
 	if h != "" && !(known && raw == ociAnonymous && strings.HasPrefix(r.URL.Path, ociPrefix)) {
 		var err error = errors.New("credencial no admitida") // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 		if known {
@@ -146,7 +170,7 @@ func (s *Server) registryCaller(w http.ResponseWriter, r *http.Request) (regCall
 			tope.Refused(r.Context(), tope.ByHeader)
 			if retry, allowed := s.api.BadToken(clientIP(r)); !allowed {
 				tope.SetRetryAfter(w.Header(), retry)
-				regError(w, &packages.Error{Status: http.StatusTooManyRequests, Msg: "Demasiados tokens no válidos desde tu dirección; espera " + tope.Wait(retry) + "."}) // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
+				refuse(w, &packages.Error{Status: http.StatusTooManyRequests, Msg: "Demasiados tokens no válidos desde tu dirección; espera " + tope.Wait(retry) + "."}) // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 				return regCall{}, false
 			}
 			s.regChallenge(w, r)
@@ -154,7 +178,7 @@ func (s *Server) registryCaller(w http.ResponseWriter, r *http.Request) (regCall
 			if !known {
 				msg = "El registro solo admite «Authorization: Bearer <token>»: en npm usa _authToken, no _auth ni usuario y contraseña." // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 			}
-			regError(w, &packages.Error{Status: http.StatusUnauthorized, Msg: msg})
+			refuse(w, &packages.Error{Status: http.StatusUnauthorized, Msg: msg})
 			return regCall{}, false
 		}
 	}
@@ -166,7 +190,7 @@ func (s *Server) registryCaller(w http.ResponseWriter, r *http.Request) (regCall
 				err = s.registrySSOError(org.Slug)
 			}
 			if err != nil {
-				regError(w, err)
+				refuse(w, err)
 				return regCall{}, false
 			}
 		}
@@ -244,6 +268,8 @@ func ociCode(status int, code string) string {
 		return "NAME_INVALID"
 	case status == http.StatusMethodNotAllowed:
 		return "UNSUPPORTED"
+	case status < http.StatusInternalServerError:
+		return "DENIED" // un «no» firme: con UNKNOWN los clientes lo reintentan
 	}
 	return "UNKNOWN"
 }
@@ -733,6 +759,10 @@ func (s *Server) npmPublish(w http.ResponseWriter, c regCall, orgSlug, name stri
 		}
 		var err error
 		file, err = s.pkgs.Stage(ctx, org.ID, data, r.ContentLength/4*3, packages.MaxNPMFile)
+		var own *packages.Error
+		if errors.As(err, &own) && own.Status == http.StatusRequestEntityTooLarge {
+			return &packages.Error{Status: own.Status, Code: own.Code, Msg: packages.TooLargeMsgFor(packages.NPM)}
+		}
 		return err
 	})
 	if err != nil {
@@ -1032,8 +1062,8 @@ func (s *Server) genericRoute(w http.ResponseWriter, c regCall, rest string) {
 		return
 	}
 	v, ok := packages.Find(vs, version)
-	if !ok {
-		regError(w, packages.ErrNotFound)
+	if !ok || !v.Retracted.IsZero() && r.Method != http.MethodDelete {
+		regError(w, packages.NoVersion(name, version))
 		return
 	}
 	switch {
@@ -1053,6 +1083,8 @@ func (s *Server) genericRoute(w http.ResponseWriter, c regCall, rest string) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Disposition", descargaDisposition(segs[4]))
 		_, _ = io.WriteString(w, v.File.SHA256+"  "+v.File.Name+"\n")
+	case len(segs) == 5 && (r.Method == http.MethodGet || r.Method == http.MethodHead) && v.File != nil:
+		regError(w, &packages.Error{Status: http.StatusNotFound, Code: "not_found", Msg: "La versión " + v.Version + " no tiene ese archivo: el suyo es «" + v.File.Name + "»."}) // idioma: no (protocolo del registro: lo recibe el cliente de paquetes)
 	default:
 		regError(w, packages.ErrNotFound)
 	}

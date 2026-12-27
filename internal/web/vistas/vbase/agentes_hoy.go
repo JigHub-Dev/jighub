@@ -25,7 +25,7 @@ func (d AgentDay) Needs() bool {
 }
 
 func NeedsRank(a AgentRow) int {
-	if a.Day != nil && a.Day.Needs() {
+	if a.DayUnread || a.Day != nil && a.Day.Needs() { // lo que no se pudo leer no se esconde
 		return 0
 	}
 	return 1

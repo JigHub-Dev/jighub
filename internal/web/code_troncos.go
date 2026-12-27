@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/textos"
+	"jighub/internal/trunks"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -275,7 +277,10 @@ func (s *Server) overlayTrunk(ctx context.Context, p store.Project, st *vbase.St
 	if t.GreenFull != nil {
 		st.GreenFull = *t.GreenFull
 	}
-	st.Incident = t.HasIncident()
+	st.Incident, st.IncidentID, st.IncidentTrunk = t.HasIncident(), 0, ""
+	if t.Incident != nil {
+		st.IncidentID, st.IncidentTrunk = int64(*t.Incident), name
+	}
 }
 
 // trunkBanner arma el aviso del tronco de la referencia; nil si se mira principal o si jig no lo conoce.
@@ -289,6 +294,7 @@ func (s *Server) trunkBanner(ctx context.Context, ref vbase.ProjectRef) *vbase.T
 	}
 	b := &vbase.TroncoVM{Name: t.Name, Purpose: t.Purpose, Closed: t.IsClosed(), Tip: t.Tip, SummaryRef: vcodigo.TrunkHref(ref.Base(), t.Name), Principal: ref.Base()}
 	s.titleMotives(ctx, ref.Project.ID, &b.Purpose)
+	b.Purpose = trunks.ProposalPurposeIn(ctx, b.Name, b.Purpose)
 	if t.Origin != nil {
 		from := t.Origin.Trunk
 		if from == "" {
@@ -353,7 +359,7 @@ func (s *Server) fillBlameTrunk(ctx context.Context, vm *vbase.FileVM, p store.P
 		vm.BState, vm.BNote = vbase.BlameNone, textos.RevisionAgentesTroncoSinAutoria.T(ctx, blame.MaxLines)
 		return
 	}
-	tx := vm.Ref.Tx
+	tx := cmp.Or(vm.Version, vm.Ref.Tx) // el último que cambió el archivo, como en principal y en la API (jigd.BlameVersion)
 	br, err := s.blameMemo(ctx, p, rel, tx)
 	if err != nil {
 		if jigd.IsUnsupportedFile(err) || jigd.IsNotFound(err) {
@@ -402,7 +408,11 @@ func (s *Server) fillBlameTrunk(ctx context.Context, vm *vbase.FileVM, p store.P
 			lineTx[i] = older
 		}
 	}
-	if mv, ok := s.followLines(ctx, vm, p, rel, data, tx, lineTx, br.RenamedFrom); ok {
+	times := make([]int64, len(br.Ranges))
+	for i, rg := range br.Ranges {
+		times[i] = rg.TimeUnixMs
+	}
+	if mv, ok := s.followLines(ctx, vm, p, rel, data, tx, lineTx, br.RenamedFrom, times, nil); ok {
 		for i, from := range mv.From {
 			if from.By == 0 {
 				continue
@@ -410,7 +420,8 @@ func (s *Server) fillBlameTrunk(ctx context.Context, vm *vbase.FileVM, p store.P
 			older := mv.LineTx[i]
 			rg := mv.Info[older]
 			lines[i] = vbase.BlameLine{Tx: older, Agent: rg.Agent, Motive: rg.Motive, At: time.UnixMilli(rg.TimeUnixMs), Href: vm.Proj.TxHref(older),
-				Skipped: lines[i].Skipped, MovedBy: from.By, MovedFrom: from.Path, MovedLine: from.Line}
+				Skipped: lines[i].Skipped}
+			markOrigin(&lines[i], from)
 		}
 	}
 	s.titleMotives(ctx, p.ID, motiveFields(lines, blameMotive)...)
@@ -479,6 +490,7 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 			break
 		}
 		row := vcodigo.HistRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.ListedMotive(), Task: rec.Task, At: rec.Time(), Files: rec.Files, State: st.StateOfCtx(ctx, rec)}
+		row.GitAuthor, _ = rec.GitAuthor()
 		if rec.Kind.Of != nil {
 			row.RevertOf = *rec.Kind.Of
 		}
@@ -493,7 +505,7 @@ func (s *Server) historyTrunk(ctx context.Context, w http.ResponseWriter, r *htt
 		}
 		vm.Rows = append(vm.Rows, row)
 	}
-	s.titleMotives(ctx, p.ID, motiveFields(vm.Rows, histMotive)...)
+	vm.De = titleListed(ctx, s, p.ID, vm.Rows, histTx, histMotive)
 	vm.Total = len(vm.Rows)
 	if rel != "" {
 		crumbs := s.pathCrumbs(vm.L, rel, true)
@@ -545,7 +557,7 @@ func (s *Server) rangeChangesTrunk(ctx context.Context, p store.Project, st vbas
 		recs, total = lr.Records, int64(b-a) // el tronco es lineal: entre @A y @B hay B-A cambios
 	}
 	rows := rowsOfRecordsCtx(ctx, st, recs)
-	s.titleMotives(ctx, p.ID, motiveFields(rows, trunkMotive)...)
+	s.titleTrunk(ctx, p.ID, rows)
 	s.signTrunk(ctx, p.ID, rows)
 	return rows, total, nil
 }
@@ -561,6 +573,7 @@ func rowsOfRecordsCtx(ctx context.Context, st vbase.Status, recs []jigd.Record) 
 	for _, rec := range recs {
 		row := vbase.TrunkRow{Tx: rec.Tx, Agent: rec.Agent, Motive: rec.ListedMotive(), Task: rec.Task, Files: rec.Files, At: rec.Time(),
 			State: st.StateOfCtx(ctx, rec), IsTip: rec.Tx == st.Tip, IsGreen: st.Green != 0 && rec.Tx == st.Green}
+		row.GitAuthor, _ = rec.GitAuthor()
 		if rec.Model != nil {
 			row.Model = *rec.Model
 		}
@@ -620,7 +633,7 @@ func (s *Server) trunkLog(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	}
 	vm.NextTo = next
 	vm.Rows = rowsOfRecordsCtx(ctx, st, recs)
-	s.titleMotives(ctx, ref.Project.ID, motiveFields(vm.Rows, trunkMotive)...)
+	s.titleTrunk(ctx, ref.Project.ID, vm.Rows)
 	vm.MotiveRefs = s.conv.Autolinks(ctx, ref.Project.ID)
 	s.render(w, r, http.StatusOK, vcodigo.TrunkLogPageView(vm))
 }

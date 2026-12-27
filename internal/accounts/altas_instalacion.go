@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/audit"
-	"jighub/internal/authz"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 )
@@ -154,13 +153,9 @@ func CheckSignupRules(in SignupRules, configuredDomains []string) error {
 	return nil
 }
 
-// mustChangeSignup es mustAdmin, y además admite el token sin recortar de quien administra que lleva instance.manage (la
-// API), como el aviso de la instalación.
+// mustChangeSignup es mustAdmin, y además admite el token de quien administra (la API), como el aviso de la instalación.
 func (s *Service) mustChangeSignup(ctx context.Context, c Caller) error {
-	if t := c.Actor.Token; t != nil && c.Actor.IsHuman() && t.Permissions[authz.InstanceManage] && !t.ListsProjects() {
-		c.Actor.Token = nil // c es una copia: la auditoría sigue apuntando el token
-	}
-	return s.mustAdmin(ctx, c, "altas")
+	return s.mustAdminWithToken(ctx, c, "altas")
 }
 
 // SetSignupRules guarda lo que la administración cierra (CheckSignupRules).

@@ -1,5 +1,7 @@
 package textos
 
+import "jighub/internal/idioma"
+
 // El correo del resumen, en los ajustes de avisos.
 var (
 	ResumenCorreoTitulo     = t("Email summary", "Resumen por correo")
@@ -9,4 +11,14 @@ var (
 	ResumenCorreoDesde      = t("From", "A partir de las")
 	ResumenCorreoZona       = t("Time zone", "Zona horaria")
 	ResumenCorreoProyectos  = t("Projects (none checked means all)", "Proyectos (sin marcar ninguno, todos)")
+)
+
+// Lo que contesta al guardar la frecuencia (web/hoy.go).
+var (
+	ResumenCorreoSinCorreo  = t("This server doesn’t send email.", "Este servidor no envía correo.")
+	ResumenCorreoElige      = t("Choose never, daily or weekly.", "Elige nunca, cada día o cada semana.")
+	ResumenCorreoDemasiados = idioma.Nuevo1[int]("Choose up to %d projects you’re a member of.", "Elige hasta %d proyectos de los que seas miembro.")
+	ResumenCorreoApagado    = t("You won’t get the email summary any more.", "Ya no te llegará el resumen por correo.")
+	ResumenCorreoCadaDia    = t("You’ll get the summary at your notification address, on days when something happened.", "Te llegará el resumen a tu correo de avisos, los días en que haya pasado algo.")
+	ResumenCorreoCadaSemana = t("You’ll get the summary at your notification address, on weeks when something happened.", "Te llegará el resumen a tu correo de avisos, las semanas en que haya pasado algo.")
 )

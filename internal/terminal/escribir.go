@@ -299,9 +299,9 @@ func (p *peticion) escribir() error {
 	}
 	// Se dice qué sale de la máquina. Va por la salida de errores para no estropear --json.
 	for _, a := range archivos {
-		que := "sube"
+		que := p.tr("sube")
 		if a.Delete {
-			que = "borra"
+			que = p.tr("borra")
 		}
 		fmt.Fprintf(p.err, "%s %s\n", que, linea(a.Path))
 	}
@@ -334,7 +334,7 @@ func (p *peticion) escribir() error {
 			p.di("Entró @%d. %s", x.Tx, linea(x.URL))
 		}
 		if x.CheckSkipped != "" {
-			p.di("Sin comprobación previa: %s", sinCheck(x.CheckSkipped))
+			p.di("Sin comprobación previa: %s", p.tr(sinCheck(x.CheckSkipped)))
 		}
 		for _, w := range x.Warnings {
 			p.di("Aviso: %s", linea(w))
@@ -346,6 +346,7 @@ func (p *peticion) escribir() error {
 // sigueLaPropuesta dice qué hacer con la propuesta que salió de una orden que quería escribir: repetirla igual devuelve la misma.
 func (p *peticion) sigueLaPropuesta(n int) {
 	proyecto := linea(p.args[0])
+	p.avisoDeDerivado(proyecto)
 	p.sigueMiPropuesta(proyecto, n)
 	p.di("Para cambiarla no repitas esta orden con otros cambios: usa %s propuesta version %s %d --de 1 --base @N --poner ruta[=archivo],... con el cambio entero.", terminalid.Nombre, proyecto, n)
 }

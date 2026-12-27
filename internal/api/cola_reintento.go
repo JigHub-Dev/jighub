@@ -16,6 +16,7 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -171,10 +172,10 @@ func (a *API) deliverRetry(ctx context.Context, c caller, p store.Project, got *
 		return
 	}
 	if !a.can(ctx, c, authz.ProjectRead, p) {
-		out.Brief += fmt.Sprintf("\nHubo %d cambios para este issue que se revirtieron. Tu token no lee el proyecto (project.read): no van aquí.\n", got.RevertedTotal)
+		out.Brief += "\n" + textos.EncargoSinReversiones.T(ctx, got.RevertedTotal) + "\n"
 		return
 	}
 	a.retryEvidence(ctx, p, got.Reverted)
-	out.Brief += issues.RevertedText(got.Reverted, got.RevertedTotal)
+	out.Brief += issues.RevertedTextIn(ctx, got.Reverted, got.RevertedTotal)
 	out.Reverted = revertedTriesJSON(got.Reverted)
 }

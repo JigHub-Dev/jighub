@@ -16,7 +16,9 @@ type TestHistoryVM struct {
 	// OwnerName: quién tomó el incidente abierto que la nombra.
 	OwnerName string
 	CanClaim  bool
-	Repairs   []jigd.RepairNotice
+	// OwnerUnread: no se pudo leer quién lo lleva.
+	OwnerUnread bool
+	Repairs     []jigd.RepairNotice
 }
 
 // testHref es la historia de una prueba. El nombre va en la consulta porque puede llevar «/» y espacios.

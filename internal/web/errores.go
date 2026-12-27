@@ -30,7 +30,7 @@ func clientGone(ctx context.Context) bool {
 // unreadSessionError es la página de un rechazo que sale sin leer la sesión: sus salidas valen con y sin ella.
 func unreadSessionError(r *http.Request, code int, head, detail string) vbase.ErrVM {
 	back := "/"
-	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host && vbase.SafeReturn(ref.RequestURI()) {
+	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host && vbase.SafeReturn(ref.RequestURI()) && !vbase.PersonalLink(ref.RequestURI()) {
 		back = ref.RequestURI()
 	}
 	return vbase.ErrVM{Page: vbase.Page{Title: head, SesionSinLeer: true}, Code: code, Head: head, Detail: detail, Back: back}
@@ -42,6 +42,13 @@ func (s *Server) errorVM(r *http.Request, code int, head, detail, tech string) v
 	u, ok := s.currentUser(r)
 	if ok {
 		vm.User = &u
+	} else if code == http.StatusForbidden || code == http.StatusNotFound {
+		// «Entrar» vuelve a donde se iba; tras un envío, a la página desde la que se mandó. Sale solo de la petición.
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			vm.Back = r.URL.RequestURI()
+		} else {
+			vm.Back = s.refererPath(r, "")
+		}
 	}
 	if code >= http.StatusInternalServerError {
 		vm.RequestID = obs.RequestID(r.Context())

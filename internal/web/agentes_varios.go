@@ -78,7 +78,11 @@ func (s *Server) bulkList(w http.ResponseWriter, r *http.Request, u store.User, 
 		}
 		vm.Agents = append(vm.Agents, pick)
 	}
-	vm.Projects, _ = s.projectOpts(r, u)
+	projects, ok := s.projectChoices(w, r, u)
+	if !ok {
+		return vm, nil, false
+	}
+	vm.Projects = projects
 	vm.Page = s.pageFor(w, r, u, textos.RevisionAgentesVariosTitulo.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAgentes.T(ctx), Href: vm.List}, vbase.Crumb{Label: textos.RevisionAgentesLoteConfigurarVarios.T(ctx)})
 	return vm, mine, true
 }
@@ -320,7 +324,7 @@ func (s *Server) agentsBulkRun(w http.ResponseWriter, r *http.Request, u store.U
 			case note != "":
 				x.Problems = []string{note}
 			default:
-				x.Problems = []string{textos.RevisionAgentesVariosRolEn.T(ctx, f.Role.Label(), projects[0].Name)}
+				x.Problems = []string{textos.RevisionAgentesVariosRolEn.T(ctx, f.Role.LabelIn(ctx), projects[0].Name)}
 			}
 			vm.Done = append(vm.Done, x)
 		}

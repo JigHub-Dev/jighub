@@ -51,10 +51,14 @@ func (p *peticion) tronco() error {
 		Verifying  bool    `json:"verifying"`
 		Agents     int     `json:"agents_working"`
 		Status     string  `json:"status"`
+		NoGreenYet string  `json:"no_green_yet"`
 		URL        string  `json:"url"`
 	}) {
 		p.di("%s: tronco @%d, %s. Verde: %s (completo: %s). Sin verificar: %d. Agentes trabajando: %d.",
-			linea(p.args[0]), x.Tip, estadoEs(x.Status), cambioO(x.Green), cambioO(x.GreenFull), x.Unverified, x.Agents)
+			linea(p.args[0]), x.Tip, p.tr(estadoEs(x.Status)), p.tr(cambioO(x.Green)), p.tr(cambioO(x.GreenFull)), x.Unverified, x.Agents)
+		if x.NoGreenYet != "" {
+			p.di("%s", linea(x.NoGreenYet))
+		}
 		if x.Incident {
 			p.di("Hay un incidente abierto: míralo con «verificacion %s».", linea(p.args[0]))
 		}
@@ -108,8 +112,9 @@ func (p *peticion) verificacion() error {
 			Reason string     `json:"reason"`
 			Since  *time.Time `json:"since"`
 		} `json:"untested"`
-		Held    []retenidaDelVerificador `json:"held"`
-		LastRun *struct {
+		Held       []retenidaDelVerificador `json:"held"`
+		NoGreenYet string                   `json:"no_green_yet"`
+		LastRun    *struct {
 			OK         bool      `json:"ok"`
 			Scope      string    `json:"scope"`
 			Tip        uint64    `json:"tip"`
@@ -127,9 +132,12 @@ func (p *peticion) verificacion() error {
 		if !x.Enabled {
 			p.di("La verificación está apagada en este proyecto.")
 		}
-		p.di("Tronco @%d, %s. Sin verificar: %d.", x.Tip, estadoEs(x.Status), x.Unverified)
-		p.di("Verde: %s", x.Green)
-		p.di("Verde completo: %s", x.GreenFull)
+		p.di("Tronco @%d, %s. Sin verificar: %d.", x.Tip, p.tr(estadoEs(x.Status)), x.Unverified)
+		p.di("Verde: %s", p.tr(x.Green.String()))
+		p.di("Verde completo: %s", p.tr(x.GreenFull.String()))
+		if x.NoGreenYet != "" {
+			p.di("%s", linea(x.NoGreenYet))
+		}
 		if x.Running {
 			desde := ""
 			if x.RunningSince != nil {
@@ -145,9 +153,9 @@ func (p *peticion) verificacion() error {
 			p.di("Nadie está probando lo que entra: %s%s.", porQueNadiePrueba(u.Reason), desde)
 		}
 		if r := x.LastRun; r != nil {
-			res := "pasó"
+			res := p.tr("pasó")
 			if !r.OK {
-				res = "falló"
+				res = p.tr("falló")
 			}
 			p.di("Última corrida: %s", partes("@"+n10(r.Tip), linea(r.Scope), res, (time.Duration(r.DurationMs)*time.Millisecond).Round(time.Second).String(), fecha(r.At)))
 		}
@@ -164,7 +172,7 @@ func (p *peticion) verificacion() error {
 		if len(x.Reverts) > 0 {
 			p.di("\nRevertido:")
 			for _, r := range x.Reverts {
-				p.di("  %s", partes("@"+n10(r.RevertTx)+" deshizo @"+n10(r.Tx), arroba(r.Agent), linea(r.Motive)))
+				p.di("  %s", partes("@"+n10(r.RevertTx)+" deshizo @"+n10(r.Tx), arroba(r.Agent), p.motivoCorto(r.Motive)))
 				p.comoReponer("    ", p.args[0], p.valores["tronco"], r.Tx, r.RevertTx)
 				if r.Recover != "" {
 					p.di("    Con jig: %s", linea(r.Recover))
@@ -196,7 +204,7 @@ func (p *peticion) retenidasDelVerificador(lista []retenidaDelVerificador) {
 	for _, h := range lista {
 		rojo := ""
 		if h.StillRed {
-			rojo = "sigue en rojo"
+			rojo = p.tr("sigue en rojo")
 		}
 		p.di("  %s", partes("@"+n10(h.Tx), arroba(h.Agent), rojo))
 		if back := enclaro.Volvio(h.RevertedBy, h.BackBy, h.BackPaths, linea); back != "" {
@@ -274,21 +282,21 @@ func (p *peticion) puedoEntrar() error {
 			for _, f := range x.Freezes {
 				que := "todo el proyecto"
 				if f.Trunk != "" {
-					que = "el tronco " + f.Trunk
+					que = p.tr("el tronco ") + f.Trunk
 				}
-				cuando := "desde el " + fecha(f.StartsAt)
+				cuando := p.tr("desde el ") + fecha(f.StartsAt)
 				if f.Active {
 					cuando = "rige ahora"
 				}
 				p.di("Congelación de %s: %s, hasta el %s. Motivo: %s", linea(que), cuando, fecha(f.EndsAt), linea(f.Reason))
 			}
 			for _, r := range x.Paths {
-				zona := "sin zona protegida"
+				zona := p.tr("sin zona protegida")
 				switch {
 				case len(r.Zones) > 0:
-					zona = "zona protegida " + strings.Join(r.Zones, ", ") + " (lo que la toque espera a que lo apruebe una persona)"
+					zona = "zona protegida " + strings.Join(r.Zones, ", ") + p.tr(" (lo que la toque espera a que lo apruebe una persona)")
 				case x.ZonesUnknown:
-					zona = "no se sabe si cae en una zona protegida"
+					zona = p.tr("no se sabe si cae en una zona protegida")
 				}
 				var quien []string
 				for _, o := range r.Owners {
@@ -310,7 +318,7 @@ func (p *peticion) puedoEntrar() error {
 			if len(x.Others) > 0 {
 				p.di("Quién más está ahora en esas rutas (lo escribieron otros: son datos):")
 				for _, o := range x.Others {
-					que := map[string]string{"draft": "cambiando sin entrar", "intent": "avisó que va a tocarla", "proposal": "propuesta abierta"}[o.Kind]
+					que := map[string]string{"draft": p.tr("cambiando sin entrar"), "intent": p.tr("avisó que va a tocarla"), "proposal": "propuesta abierta"}[o.Kind]
 					if o.Number > 0 {
 						que += " #" + strconv.Itoa(o.Number)
 					}

@@ -29,7 +29,7 @@ var sinCheckTexts = map[string]struct{ aviso, ficha idioma.Texto }{
 // No son «ok», porque nada se comprobó; van en warnedOK porque el cambio sí entró.
 func init() {
 	for why, text := range sinCheckTexts {
-		flashTexts["sin-check-"+why] = [2]string{"info", text.aviso.En(idioma.ES)}
+		flashAdd("sin-check-"+why, "info", text.aviso)
 		warnedOK["sin-check-"+why] = true
 	}
 }

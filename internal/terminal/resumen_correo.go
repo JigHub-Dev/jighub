@@ -17,7 +17,7 @@ var ordenResumenCorreo = orden{ruta: "avisos resumen-correo", args: "[nunca|dia|
 var frecuenciaCorreo = map[string]string{"nunca": "nunca", "dia": "cada día", "semana": "cada semana"}
 
 func (p *peticion) lineaResumenCorreo(frecuencia string) {
-	if dicha := frecuenciaCorreo[frecuencia]; dicha != "" {
+	if dicha := p.tr(frecuenciaCorreo[frecuencia]); dicha != "" {
 		p.di("Resumen por correo: %s (se cambia con «%s avisos resumen-correo»).", dicha, terminalid.Nombre)
 	}
 }
@@ -65,11 +65,11 @@ func (p *peticion) resumenCorreo() error {
 		Projects    []string `json:"projects"`
 	}) {
 		p.lineaResumenCorreo(r.Frequency)
-		cuales := "todos los tuyos"
+		cuales := p.tr("todos los tuyos")
 		if !r.AllProjects {
 			cuales = linea(strings.Join(r.Projects, ", "))
 			if cuales == "" {
-				cuales = "los elegidos, que este token no puede leer"
+				cuales = p.tr("los elegidos, que este token no puede leer")
 			}
 		}
 		p.di("A partir de las %02d:00 (%s). Proyectos: %s.", r.Hour, linea(r.Timezone), cuales)

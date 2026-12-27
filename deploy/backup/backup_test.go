@@ -539,3 +539,103 @@ func TestElBucleRecogeElPedido(t *testing.T) {
 		t.Fatalf("se esperaba un respaldo del pedido: %v", c)
 	}
 }
+
+// Un proyecto que jig no puede copiar no deja sin respaldo a los demás: va como estaba, noche tras noche, y no se da por bueno.
+func TestUnProyectoDanadoNoDejaSinRespaldoALosDemas(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("sin python3")
+	}
+	d := nuevoDisco(t, disco{total: 100 * mb, base: mb, copia: mb})
+	hogar := filepath.Join(d.raiz, "hogar", "projects")
+	for _, p := range []string{"dos", "tres", "uno"} {
+		if err := os.MkdirAll(filepath.Join(hogar, p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(hogar, p, "project.json"), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// jig de mentira: falla con el proyecto que lleva la marca «roto», y con el que no tiene project.json.
+	jig := `#!/bin/sh
+o="$JIG_HOME/projects/$4"
+[ ! -e "$o/roto" ] && [ -f "$o/project.json" ] || { echo "dañado: $4" >&2; exit 1; }
+d="$2/jig-backup-$(date +%s)-$4"
+mkdir -p "$d/projects/$4/blobs/ab"
+echo "$4-$(date +%s)" >"$d/projects/$4/blobs/ab/cd"
+printf '{"format":1,"projects":[{"name":"%s","tip":1}],"home_dirs":[]}' "$4" >"$d/MANIFEST.json"
+`
+	if err := os.WriteFile(filepath.Join(d.raiz, "bin", "jig"), []byte(jig), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	respaldar := func(espera int) string {
+		t.Helper()
+		time.Sleep(1100 * time.Millisecond) // el nombre del respaldo lleva el segundo
+		antes := len(d.copias(t))
+		codigo, salida := d.respaldar(t, "JIG_HOME="+filepath.Dir(hogar))
+		c := d.copias(t)
+		if codigo != espera || espera != 1 && len(c) != antes+1 || espera == 1 && len(c) != antes {
+			t.Fatalf("código %d (esperaba %d), copias %v\n%s", codigo, espera, c, salida)
+		}
+		return filepath.Join(d.raiz, "copias", c[len(c)-1])
+	}
+	contenido := func(copia, proyecto string) string {
+		t.Helper()
+		rutas, _ := filepath.Glob(filepath.Join(copia, "jigd", "jig-backup-*", "projects", proyecto, "blobs", "ab", "cd"))
+		if len(rutas) != 1 {
+			t.Fatalf("%s en %s: %v", proyecto, copia, rutas)
+		}
+		b, err := os.ReadFile(rutas[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	exito := func() string {
+		b, _ := os.ReadFile(filepath.Join(d.raiz, "estado", "last_success"))
+		return string(b)
+	}
+
+	sana := respaldar(0)
+	bueno := exito()
+	if bueno == "" {
+		t.Fatal("el respaldo sano no se anotó")
+	}
+	if err := os.WriteFile(filepath.Join(hogar, "dos", "roto"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(hogar, "tres", "project.json")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		copia := respaldar(4)
+		for _, p := range []string{"dos", "tres"} {
+			if contenido(copia, p) != contenido(sana, p) {
+				t.Errorf("%s no va como estaba", p)
+			}
+		}
+		if contenido(copia, "uno") == contenido(sana, "uno") {
+			t.Error("el sano no se copió de nuevo")
+		}
+		indice, _ := filepath.Glob(filepath.Join(copia, "jigd", "jig-backup-*", "MANIFEST.json"))
+		if len(indice) != 1 {
+			t.Fatalf("un solo jig backup por respaldo: %v", indice)
+		}
+		b, err := os.ReadFile(indice[0])
+		for _, p := range []string{`"uno"`, `"dos"`, `"tres"`} {
+			if strings.Count(string(b), p) != 1 {
+				t.Errorf("MANIFEST.json no nombra %s una vez: %s %v", p, b, err)
+			}
+		}
+		if info, err := os.ReadFile(filepath.Join(copia, "INFO.txt")); !strings.Contains(string(info), "de la copia anterior: dos tres\n") {
+			t.Errorf("INFO.txt no lo dice: %s %v", info, err)
+		}
+		if exito() != bueno {
+			t.Error("se anotó como bueno")
+		}
+	}
+	// Si jig falla con todos, no hay respaldo.
+	if err := os.WriteFile(filepath.Join(hogar, "uno", "roto"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	respaldar(1)
+}

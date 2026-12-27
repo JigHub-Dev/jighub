@@ -55,9 +55,9 @@ func (s *session) closeSession(ctx context.Context, in closeSessionInput) (strin
 		return "", err
 	}
 	if s.c.pr.Actor.IsHuman() {
-		return "Cerrada. Eso no para a tus agentes: los tokens que no cierres siguen activos (se paran en /ajustes/agentes).", nil
+		return s.dice("Cerrada. Eso no para a tus agentes: los tokens que no cierres siguen activos (se paran en /ajustes/agentes)."), nil
 	}
-	return "Cerrada.", nil
+	return s.dice("Cerrada."), nil
 }
 
 func (s *session) closeAllSessions(ctx context.Context, in closeAllSessionsInput) (string, error) {

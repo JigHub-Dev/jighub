@@ -23,7 +23,7 @@ templ QueueLimitsView(vm QueueLimitsVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ textos.RevisionCompararColaAjustesDe.T(ctx, vm.PS.Ref.Project.Name) }</h1>
-					<p>{ textos.RevisionCompararColaTuRol.T(ctx, vm.PS.MyRole.Label()) }</p>
+					<p>{ textos.RevisionCompararColaTuRol.T(ctx, vm.PS.MyRole.LabelIn(ctx)) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.PS)
@@ -65,15 +65,18 @@ templ QueueLimitsView(vm QueueLimitsVM) {
 						<b>{ textos.RevisionCompararColaApagado.T(ctx) }</b>
 					}
 				</p>
-				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/cola/cortacircuitos") } hx-boost="false" novalidate>
+				if vm.BreakerAlert != "" {
+					<p class="prop-alerta" role="alert" tabindex="-1" autofocus>@ui.Icon("triangle-alert")<span>{ vm.BreakerAlert }</span></p>
+				}
+				<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.PS.Ref.Base() + "/ajustes/cola/cortacircuitos") } hx-boost="false" novalidate data-conserva>
 					<div class="campo">
 						<label for="cc-revertidos">{ textos.RevisionCompararColaRevertidosSaltar.T(ctx) }</label>
-						<input class="entrada" id="cc-revertidos" type="number" name="revertidos" min="0" max="50" step="1" value={ breakerValue(vm.Breaker.Reverts) } aria-describedby="cc-revertidos-ayuda"/>
+						<input class="entrada" id="cc-revertidos" type="number" name="revertidos" min="0" max="50" step="1" value={ vm.BreakerInput(0) } aria-describedby="cc-revertidos-ayuda"/>
 						<p class="campo-ayuda" id="cc-revertidos-ayuda">{ textos.RevisionCompararColaRevertidosAyuda.T(ctx, vbase.Nstr(issues.BreakerSuggestedReverts)) }</p>
 					</div>
 					<div class="campo">
 						<label for="cc-horas">{ textos.RevisionCompararColaEnCuantasHoras.T(ctx) }</label>
-						<input class="entrada" id="cc-horas" type="number" name="horas" min="1" max="168" step="1" value={ breakerValue(vm.Breaker.Hours) } aria-describedby="cc-horas-ayuda"/>
+						<input class="entrada" id="cc-horas" type="number" name="horas" min="1" max="168" step="1" value={ vm.BreakerInput(1) } aria-describedby="cc-horas-ayuda"/>
 						<p class="campo-ayuda" id="cc-horas-ayuda">{ textos.RevisionCompararColaHorasAyuda.T(ctx, vbase.Nstr(issues.BreakerSuggestedHours)) }</p>
 					</div>
 					<div class="form-acciones">

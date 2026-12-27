@@ -23,6 +23,7 @@ type ProjectOption struct {
 	ID      uuid.UUID
 	Label   string // organización/proyecto
 	Checked bool
+	NoRole  bool // público y sin rol: una máquina de jig no lo recibe
 }
 
 // DeviceApproveVM es la pantalla que aprueba o rechaza una petición.
@@ -43,8 +44,17 @@ type DeviceApproveVM struct {
 	Marked      []string                    // permisos marcados para el programa de terminal
 	MarkedAll   bool                        // se pidió «Todo lo que puede hacer un agente»
 	First       bool                        // el programa de terminal y una cuenta sin rol en ningún proyecto
+	Shortcut    string                      // el atajo que se pulsó (ShortcutPropose, ShortcutFork) o vacío
+	Wanted      string                      // el proyecto escrito junto a los atajos
+	Unknown     bool                        // lo escrito no es ningún proyecto de la lista
 	SSOOrgs     []store.ListSSOGatedOrgsRow // dónde habrá que autorizar la sesión con SSO; un runner, en ninguna
 }
+
+// Los atajos de la aprobación del programa de terminal, como viajan en «marcar».
+const (
+	ShortcutPropose = "proponer"
+	ShortcutFork    = "derivar"
+)
 
 // DeviceDoneVM es la pantalla de después de decidir.
 type DeviceDoneVM struct {
@@ -68,6 +78,7 @@ type MachineRow struct {
 	Reach             string
 	Created, LastUsed time.Time
 	LastIP            string
+	Expired           bool // dejó de usarse: ya no puede actuar
 }
 
 // RunnerRow es un runner en la lista.

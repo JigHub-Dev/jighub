@@ -136,9 +136,9 @@ func (p *peticion) ranura() (almacen, error) {
 				case g.err == nil:
 					cuales = append(cuales, g.s.Servidor)
 				case g.s.Servidor != "":
-					cuales = append(cuales, g.s.Servidor+" (no se puede leer)")
+					cuales = append(cuales, g.s.Servidor+p.tr(" (no se puede leer)"))
 				default:
-					cuales = append(cuales, g.alm.dir+" (no se puede leer)")
+					cuales = append(cuales, g.alm.dir+p.tr(" (no se puede leer)"))
 				}
 			}
 			return almacen{}, uso("Tienes sesión en varios jighub: " + strings.Join(cuales, ", ") + ". Di cuál con --servidor <dirección> o apunta el de esta carpeta con " +

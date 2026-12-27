@@ -2,16 +2,15 @@ package web
 
 import (
 	"jighub/internal/audit"
-	"jighub/internal/idioma"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	vbase.AuditLabels[audit.ProfileUpdated] = textos.ComunidadPortalAuditPerfilCambiado.En(idioma.ES)
-	vbase.AuditLabels[audit.ProfileListCreated] = textos.ComunidadPortalAuditListaPerfilCreada.En(idioma.ES)
-	vbase.AuditLabels[audit.ProfileListUpdated] = textos.ComunidadPortalAuditListaPerfilCambiada.En(idioma.ES)
-	vbase.AuditLabels[audit.ProfileListDeleted] = textos.ComunidadPortalAuditListaPerfilBorrada.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgPageUpdated] = textos.ComunidadPortalAuditPaginaOrgCambiada.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgMemberListing] = textos.ComunidadPortalAuditMiembroEnPagina.En(idioma.ES)
+	vbase.AuditText(audit.ProfileUpdated, textos.ComunidadPortalAuditPerfilCambiado)
+	vbase.AuditText(audit.ProfileListCreated, textos.ComunidadPortalAuditListaPerfilCreada)
+	vbase.AuditText(audit.ProfileListUpdated, textos.ComunidadPortalAuditListaPerfilCambiada)
+	vbase.AuditText(audit.ProfileListDeleted, textos.ComunidadPortalAuditListaPerfilBorrada)
+	vbase.AuditText(audit.OrgPageUpdated, textos.ComunidadPortalAuditPaginaOrgCambiada)
+	vbase.AuditText(audit.OrgMemberListing, textos.ComunidadPortalAuditMiembroEnPagina)
 }

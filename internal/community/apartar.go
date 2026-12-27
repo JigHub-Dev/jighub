@@ -242,28 +242,56 @@ func (s *Service) ClaimsBy(ctx context.Context, u store.User) ([]TaskClaim, erro
 }
 
 // VeilClaims quita el nombre donde no toca: con un bloqueo personal entre quien mira y quien la lleva no se dice quién es, y el
-// responsable que oculta su perfil no se nombra.
+// responsable que oculta su perfil no se nombra. Las cuentas y los bloqueos de toda la lista se leen de una vez.
 func (s *Service) VeilClaims(ctx context.Context, actor authz.Actor, viewer *store.User, list []TaskClaim) error {
-	for i := range list {
-		c := &list[i]
+	var ids []uuid.UUID
+	for _, c := range list {
 		if viewer != nil {
-			holder, err := s.q.GetUser(ctx, c.UserID)
-			if err != nil {
-				return err
-			}
-			blocked, err := s.Blocked(ctx, *viewer, holder)
-			if err != nil {
-				return err
-			}
-			if blocked {
-				c.Handle, c.Responsible = "", ""
-				continue
-			}
+			ids = append(ids, c.UserID)
 		}
 		if c.ResponsibleUser != nil {
-			resp, err := s.q.GetUser(ctx, *c.ResponsibleUser)
-			if err != nil {
-				return err
+			ids = append(ids, *c.ResponsibleUser)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	found, err := s.q.UsersByIDs(ctx, ids)
+	if err != nil {
+		return err
+	}
+	users := make(map[uuid.UUID]store.User, len(found))
+	for _, u := range found {
+		users[u.ID] = u
+	}
+	blocked := map[uuid.UUID]bool{} // por la raíz de quien la lleva
+	if viewer != nil {
+		var roots []uuid.UUID
+		for _, c := range list {
+			holder, ok := users[c.UserID]
+			if !ok {
+				return pgx.ErrNoRows
+			}
+			roots = append(roots, Root(holder))
+		}
+		others, err := s.q.BlockedAmong(ctx, store.BlockedAmongParams{Root: Root(*viewer), Others: roots})
+		if err != nil {
+			return err
+		}
+		for _, id := range others {
+			blocked[id] = true
+		}
+	}
+	for i := range list {
+		c := &list[i]
+		if viewer != nil && blocked[Root(users[c.UserID])] {
+			c.Handle, c.Responsible = "", ""
+			continue
+		}
+		if c.ResponsibleUser != nil {
+			resp, ok := users[*c.ResponsibleUser]
+			if !ok {
+				return pgx.ErrNoRows
 			}
 			if !s.CanSeeProfile(ctx, actor, resp) {
 				c.Responsible = ""

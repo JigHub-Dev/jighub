@@ -37,6 +37,15 @@ var (
 // transferredTitle es el título con el que queda el original: el suyo pasó al destino, que no todos pueden leer.
 const transferredTitle = "Issue transferido a otro proyecto"
 
+// ShownTitle es title como se pinta: el que queda en un original transferido, en el idioma de quien mira. Solo para pintar:
+// lo guardado se compara tal cual.
+func ShownTitle(ctx context.Context, title string) string {
+	if title == transferredTitle {
+		return textos.IssuesNTituloTransferido.T(ctx)
+	}
+	return title
+}
+
 // maxTransferHops es el tope de saltos al seguir una cadena de transferencias (A a B, B a C…).
 const maxTransferHops = 8
 
@@ -158,6 +167,12 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 		}}
 	}
 	to = conv.Project{ID: dst.ID, OrgID: dst.OrgID, OrgSlug: from.OrgSlug, Slug: dst.Slug}
+	own, err := s.q.ProjectByID(ctx, from.ID)
+	if err != nil {
+		return res, err
+	}
+	// Como en las discusiones: si el destino lo lee más gente, los textos que viajan no nombran el origen.
+	wider := audience(dst.Visibility) > audience(own.Visibility)
 	src, err := s.Load(ctx, from, number)
 	if err != nil {
 		return res, err
@@ -221,7 +236,7 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 		if c.DeletedAt.Valid || (c.Role != "description" && isHidden(hidden, c.ID)) {
 			continue
 		}
-		if carried[c.ID], err = carry(ctx, c.Body, from.Slug); err != nil {
+		if carried[c.ID], err = s.carryText(ctx, c.Body, from, wider); err != nil {
 			return res, err
 		}
 	}
@@ -253,9 +268,24 @@ func (s *Service) transfer(ctx context.Context, from conv.Project, number int, t
 		return res, nil
 	}
 
+	if err := s.keepBorrowed(ctx, from, carried); err != nil {
+		return res, err
+	}
+
 	var newRow store.Issue
 	var closed *store.Issue
 	err = s.inTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		ownNow, err := q.ProjectByID(ctx, from.ID)
+		if err != nil {
+			return err
+		}
+		dstNow, err := q.ProjectByID(ctx, to.ID)
+		if err != nil {
+			return err
+		}
+		if (audience(dstNow.Visibility) > audience(ownNow.Visibility)) != wider {
+			return ErrTransferChanged
+		}
 		var milestoneID *uuid.UUID
 		if src.MilestoneTitle != "" {
 			if m, err := q.GetMilestoneByTitle(ctx, store.GetMilestoneByTitleParams{ProjectID: to.ID, Lower: src.MilestoneTitle}); err == nil {
@@ -584,6 +614,51 @@ func carry(ctx context.Context, body, fromSlug string) (string, error) {
 		return "", err
 	}
 	return trimImported(out), nil
+}
+
+// keepBorrowed arregla en los textos que viajan lo que nombran y publicó uno que se queda (la cita de un comentario de un cambio
+// o de otro issue): con la ruta relativa se buscaría en el destino, donde no está. Pasa a nombrar la del origen, que se lee
+// con los permisos del origen. Solo si el origen es público: el destino no puede llegar a nombrar un proyecto que no se ve.
+func (s *Service) keepBorrowed(ctx context.Context, from conv.Project, carried map[uuid.UUID]string) error {
+	ids := make([]uuid.UUID, 0, len(carried))
+	named := false
+	for id, body := range carried {
+		ids = append(ids, id)
+		named = named || len(conv.ImageRefs(body)) > 0 || len(conv.FileRefs(body)) > 0
+	}
+	if !named {
+		return nil
+	}
+	if row, err := s.q.GetProjectByID(ctx, from.ID); err != nil || row.Visibility != "public" {
+		return err
+	}
+	rows, err := s.q.ExportIssueImages(ctx, store.ExportIssueImagesParams{ProjectID: from.ID, CommentIds: ids})
+	if err != nil {
+		return err
+	}
+	moves := map[uuid.UUID]bool{}
+	for _, r := range rows {
+		moves[r.ID] = true
+	}
+	origin := "](/" + from.OrgSlug + "/" + from.Slug + "/issues/"
+	for id, body := range carried {
+		var paths []string
+		for _, x := range conv.ImageRefs(body) {
+			if !moves[x] {
+				paths = append(paths, conv.IssueImagePath(x))
+			}
+		}
+		for _, x := range conv.FileRefs(body) {
+			if !moves[x] {
+				paths = append(paths, conv.IssueFilePath(x))
+			}
+		}
+		for _, p := range paths {
+			body = strings.ReplaceAll(body, "]("+p, origin+p)
+		}
+		carried[id] = body
+	}
+	return nil
 }
 
 // Redact quita de los eventos de una conversación lo que quien mira no puede leer: el proyecto (y el @N) de un land de otro

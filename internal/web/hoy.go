@@ -14,12 +14,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"jighub/internal/authz"
 	"jighub/internal/hoy"
 	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/parte"
 	"jighub/internal/porrevisar"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -39,11 +41,18 @@ func init() {
 }
 
 // todayAccess es lo que u puede ver ahora. inMail: solo lo que un correo puede nombrar, lo de proyectos.
-func (s *Server) todayAccess(ctx context.Context, u store.User, window time.Duration, inMail bool) hoy.Access {
-	projects, _ := s.visibleProjects(ctx, &u)
+// Con error no hay acceso: un resumen armado sin los proyectos diría que no espera nada.
+func (s *Server) todayAccess(ctx context.Context, u store.User, window time.Duration, inMail bool) (hoy.Access, error) {
+	projects, _, err := s.readableProjects(ctx, &u)
+	if err != nil {
+		return hoy.Access{}, err
+	}
 	narrowed := false
 	if inMail { // lo que la persona eligió y lo que su organización deja salir a esa dirección (notify/correo_de_dominio.go)
-		keep := s.mailKeeps(ctx, u.ID)
+		keep, err := s.mailKeeps(ctx, u.ID)
+		if err != nil {
+			return hoy.Access{}, err
+		}
 		narrowed = keep.narrowed
 		projects = slices.DeleteFunc(slices.Clone(projects), func(p store.Project) bool { return !keep.has(p) })
 	}
@@ -61,32 +70,43 @@ func (s *Server) todayAccess(ctx context.Context, u store.User, window time.Dura
 			}
 			return readers.Shows(ctx, me, kind, project, nil)
 		},
-	}
+	}, nil
 }
 
 // todayChoices son los proyectos de los que u es miembro, con los ya elegidos marcados.
-func (s *Server) todayChoices(ctx context.Context, u store.User, chosen []uuid.UUID) []vcuentas.ResumenChoice {
-	projects, _ := s.visibleProjects(ctx, &u)
+// Con error no hay lista: una incompleta, al guardarla, quitaría proyectos elegidos.
+func (s *Server) todayChoices(ctx context.Context, u store.User, chosen []uuid.UUID) ([]vcuentas.ResumenChoice, error) {
+	projects, _, err := s.readableProjects(ctx, &u)
+	if err != nil {
+		return nil, err
+	}
 	projects = s.mayBeMember(ctx, u, projects)
 	orgs := map[uuid.UUID]string{}
 	var out []vcuentas.ResumenChoice
 	for _, p := range projects {
 		on := slices.Contains(chosen, p.ID)
-		if len(out) >= dayChoicesLimit && !on || !s.isMember(ctx, p, &u) {
+		if len(out) >= dayChoicesLimit && !on {
+			continue
+		}
+		member, err := s.authz.Membership(ctx, actorOf(&u), authz.ProjectRes(p))
+		if err != nil {
+			return nil, err
+		}
+		if !member {
 			continue
 		}
 		slug, ok := orgs[p.OrgID]
 		if !ok {
 			org, err := s.q.GetOrg(ctx, p.OrgID)
 			if err != nil {
-				continue
+				return nil, err
 			}
 			slug, orgs[p.OrgID] = org.Slug, org.Slug
 		}
 		out = append(out, vcuentas.ResumenChoice{ID: p.ID.String(), Name: slug + "/" + p.Slug, On: on})
 	}
 	slices.SortFunc(out, func(a, b vcuentas.ResumenChoice) int { return strings.Compare(a.Name, b.Name) })
-	return out
+	return out, nil
 }
 
 // mayBeMember deja, con una sola consulta, los proyectos en los que u puede ser miembro (su organización, o un rol directo o de
@@ -111,11 +131,11 @@ func (s *Server) todayEmail(w http.ResponseWriter, r *http.Request, u store.User
 	ctx := r.Context()
 	every := r.PostFormValue("frecuencia")
 	if every != notify.EveryNever && !s.vivo.Mail {
-		s.finish(w, r, "/ajustes/avisos", errString("Este servidor no envía correo."), "")
+		s.finish(w, r, "/ajustes/avisos", errString(textos.ResumenCorreoSinCorreo.T(ctx)), "")
 		return
 	}
 	if every != notify.EveryNever && every != notify.EveryDay && every != notify.EveryWeek {
-		s.finish(w, r, "/ajustes/avisos", errString("Elige nunca, cada día o cada semana."), "")
+		s.finish(w, r, "/ajustes/avisos", errString(textos.ResumenCorreoElige.T(ctx)), "")
 		return
 	}
 	_, sched, err := notify.DaySettings(ctx, s.q, u.ID)
@@ -132,7 +152,11 @@ func (s *Server) todayEmail(w http.ResponseWriter, r *http.Request, u store.User
 		sched.Zone = cmp.Or(strings.TrimSpace(r.PostForm.Get("zona")), "UTC")
 	}
 	if r.PostForm.Has("con_proyectos") { // sin la marca, el formulario no traía la lista: se queda la que había
-		choices := s.todayChoices(ctx, u, sched.Projects)
+		choices, err := s.todayChoices(ctx, u, sched.Projects)
+		if err != nil {
+			s.finish(w, r, "/ajustes/avisos", err, "")
+			return
+		}
 		sched.Projects = nil
 		for _, c := range choices {
 			if id, err := uuid.Parse(c.ID); err == nil && slices.Contains(r.PostForm["proyecto"], c.ID) {
@@ -141,7 +165,7 @@ func (s *Server) todayEmail(w http.ResponseWriter, r *http.Request, u store.User
 		}
 		// Marcó alguno que ya no vale: sin ninguno serían todos, que es justo lo que no pidió.
 		if len(r.PostForm["proyecto"]) > 0 && len(sched.Projects) == 0 || len(sched.Projects) > notify.DayMaxProjects {
-			s.finish(w, r, "/ajustes/avisos", errString("Elige hasta "+strconv.Itoa(notify.DayMaxProjects)+" proyectos de los que seas miembro."), "")
+			s.finish(w, r, "/ajustes/avisos", errString(textos.ResumenCorreoDemasiados.T(ctx, notify.DayMaxProjects)), "")
 			return
 		}
 	}
@@ -155,12 +179,12 @@ func (s *Server) todayEmail(w http.ResponseWriter, r *http.Request, u store.User
 		return
 	}
 	_, err = notify.SetDayFrequency(ctx, s.q, u.ID, every)
-	msg := "Ya no te llegará el resumen por correo."
+	msg := textos.ResumenCorreoApagado.T(ctx)
 	switch every {
 	case notify.EveryDay:
-		msg = "Te llegará el resumen a tu correo de avisos, los días en que haya pasado algo."
+		msg = textos.ResumenCorreoCadaDia.T(ctx)
 	case notify.EveryWeek:
-		msg = "Te llegará el resumen a tu correo de avisos, las semanas en que haya pasado algo."
+		msg = textos.ResumenCorreoCadaSemana.T(ctx)
 	}
 	s.finish(w, r, "/ajustes/avisos", err, msg)
 }
@@ -268,7 +292,10 @@ func (s *Server) composeSummary(ctx context.Context, u store.User, ask summaryAs
 		window = 7 * hoy.Window
 	}
 	ctx = idioma.Con(ctx, u.Language) // el correo y el aviso van en el idioma de la persona
-	access := s.todayAccess(ctx, u, window, true)
+	access, err := s.todayAccess(ctx, u, window, true)
+	if err != nil {
+		return "", "", nil, false, err
+	}
 	sum, err := hoy.Load(ctx, s.q, u.ID, access, ask.Until)
 	if err != nil {
 		return "", "", nil, false, err
@@ -285,6 +312,7 @@ func (s *Server) composeSummary(ctx context.Context, u store.User, ask summaryAs
 	if err != nil {
 		return "", "", nil, false, err
 	}
+	rep.Needs = decidable(rep.Needs, sum) // «Te espera», como en Inicio
 	lines := make([]notify.DayLine, len(sum.Agents))
 	for i, a := range sum.Agents {
 		lines[i] = notify.DayLine{Agent: parte.Line(a.Name), Changes: a.Changes, Reverted: a.Reverted, Projects: a.Projects}

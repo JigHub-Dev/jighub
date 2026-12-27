@@ -1,5 +1,7 @@
 /* Inicio: listas de una línea sobre las cajas de siempre. */
 .inicio > * + *, #inicio-arriba > * + * { margin-top: var(--e5) }
+/* Lo que se contesta abajo: el aviso de lo que pasó acompaña al desplazamiento, también en la página del entorno. */
+#contenido:has(> .inicio, > .entornos) > .flash[data-resultado] { position: sticky; top: var(--e2); z-index: 30 }
 .inicio .pagina-cab, #inicio-arriba .pagina-cab { margin-bottom: 0 }
 .inicio-lista { list-style: none; margin: 0; padding: 0 }
 .inicio-fila, .inicio-cosa { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); padding: var(--e3) var(--e4) }

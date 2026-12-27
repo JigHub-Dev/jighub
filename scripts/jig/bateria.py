@@ -31,7 +31,7 @@ import time
 
 TROZO_S = 20  # lo que se procura que dure cada parte
 SIN_MEDIDA_S = 1.0  # lo que se supone de una prueba de un paquete sin ninguna medida
-PLAZO_PARTE = "15m"
+PLAZO_PARTE = os.environ.get("JIGHUB_PLAZO") or "15m"  # «30m» en una máquina cargada
 LINEAS_POR_FALLO = 150
 NOMBRE = re.compile(r"^(Test|Fuzz|Example)")
 INFORME = re.compile(r"--- (PASS|FAIL|SKIP): (\S+) \(([\d.]+)s\)")
@@ -271,7 +271,8 @@ class Motor:
         self.compila = int(os.environ.get("JIGHUB_PAQUETES") or self.compila)
         self.bin = os.path.join(corrida, "bin")
         self.partes = os.path.join(corrida, "partes")
-        self.tmp = "/tmp/jb%d" % os.getpid()  # corto: hay pruebas que abren sockets dentro
+        # Corto: hay pruebas que abren sockets dentro. JIGHUB_TMP, para una máquina cuyo /tmp vive en memoria (`/var/tmp`).
+        self.tmp = os.path.join(os.environ.get("JIGHUB_TMP") or "/tmp", "jb%d" % os.getpid())
         self.puerto = os.environ["JIGHUB_PG_PUERTO"]
         self.cerrojo = threading.Condition()
         self.cola, self.en_curso, self.numero, self.hechas, self.total_partes = [], 0, 0, 0, 0

@@ -7,7 +7,6 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -182,7 +181,7 @@ func (s *Server) replacePost(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return
 	}
 	req := escritura.Request{Base: plan.Tx, Motive: motive, Notes: vm.Notes, Changes: plan.Changes(),
-		Task: "Buscar y reemplazar desde la web", Origin: fmt.Sprintf("Buscar y reemplazar desde la web de jighub: %s, calculado sobre @%d.", vbase.Plural(plan.Matches, "coincidencia", "coincidencias"), plan.Tx)} // idioma: no
+		Task: textos.CodigoEditarTareaReemplazar.T(r.Context()), Origin: textos.CodigoEditarNotaReemplazar.T(r.Context(), textos.CodigoEditarCoincidencias.T(r.Context(), plan.Matches), plan.Tx)}
 	req.AllowSecrets, req.Replace = vm.Allowed, vm.Replace // una a una: una ruta que no se confirmó no entra
 	res, err := s.saveRequest(ctx, ref, u, req, lim, vm.Direct)
 	if err != nil {

@@ -161,9 +161,9 @@ func (s *session) setOrgListing(ctx context.Context, in orgListingInput) (string
 		return "", err
 	}
 	if in.Listed {
-		return "Sales en la página de " + org + ".", nil
+		return s.dice("Sales en la página de ") + org + ".", nil
 	}
-	return "Ya no sales en la página de " + org + ".", nil
+	return s.dice("Ya no sales en la página de ") + org + ".", nil
 }
 
 type orgProjectRow struct {

@@ -43,6 +43,7 @@ var services = map[string]serviceDef{
 
 // nameOverrides fija el nombre de un método cuando la regla no da uno bueno. La clave es el operationId.
 var nameOverrides = map[string]string{
+	"get_projects_org_project_trunks":                     "List", // una lista con su cupo, sin páginas
 	"get_projects_org_project_undos":                      "ListUndos",
 	"post_projects_org_project_undos":                     "CreateUndo",
 	"post_projects_org_project_help_offers":               "OfferHelp",
@@ -127,9 +128,11 @@ var nameOverrides = map[string]string{
 }
 
 // skipParams son parámetros de consulta que el SDK no expone en las opciones porque cambian la forma de la respuesta: `format=raw`
-// de un archivo devuelve bytes, no JSON; para eso está Code.FileRaw, escrito a mano. La clave es «operationId:parámetro».
+// de un archivo devuelve bytes, no JSON; para eso está Code.FileRaw, escrito a mano. `format=csv` de la medición tampoco es JSON.
+// La clave es «operationId:parámetro».
 var skipParams = map[string]bool{
 	"get_projects_org_project_file:format": true,
+	"get_instance_metering:format":         true,
 }
 
 var initialisms = map[string]string{
@@ -213,8 +216,11 @@ func serviceFor(tag string) serviceDef {
 func isParam(seg string) bool { return strings.HasPrefix(seg, "{") }
 
 func isPage(s *api.Schema) bool {
-	return s != nil && s.Kind == "object" && len(s.Fields) == 2 && s.Fields[0].Name == "data" && s.Fields[0].Schema.Kind == "array" && s.Fields[1].Name == "next_cursor"
+	return s != nil && s.Kind == "object" && (s.Page || len(s.Fields) == 2) && len(s.Fields) >= 2 && s.Fields[0].Name == "data" && s.Fields[0].Schema.Kind == "array" && s.Fields[1].Name == "next_cursor"
 }
+
+// hasExtras: una página que lleva más que data y next_cursor, y por eso tiene tipo propio en los SDK.
+func hasExtras(s *api.Schema) bool { return isPage(s) && len(s.Fields) > 2 }
 
 // methodName da el nombre del método de una operación dentro de su servicio. La regla (documentada en docs/API.md):
 //

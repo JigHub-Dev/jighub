@@ -56,7 +56,7 @@ func (s *session) retireBadge(ctx context.Context, in retireBadgeInput) (string,
 		if err := s.call(ctx, http.MethodDelete, base+"/badges/key", nil, nil); err != nil {
 			return "", err
 		}
-		return "Clave de insignias anulada. Crear otra es de una persona.", nil
+		return s.dice("Clave de insignias anulada. Crear otra es de una persona."), nil
 	}
 	if in.Badge != "cobertura" && in.Badge != "propuestas" && in.Badge != "verde" {
 		return "", errors.New("«badge» es cobertura, propuestas, verde o clave")
@@ -65,5 +65,5 @@ func (s *session) retireBadge(ctx context.Context, in retireBadgeInput) (string,
 	if err := s.call(ctx, http.MethodPut, base+"/badges/publication", body, nil); err != nil {
 		return "", err
 	}
-	return "Insignia retirada: ya no se sirve.", nil
+	return s.dice("Insignia retirada: ya no se sirve."), nil
 }

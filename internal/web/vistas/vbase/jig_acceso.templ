@@ -18,7 +18,7 @@ templ FromYourMachine(u *store.User, page, jigdProject string) {
 				<p class="mut">
 					<span class="mono">jig</span> { textos.EntregaEJigEsElPrograma.T(ctx) }
 				</p>
-				@StepList(onboarding.RemoteSteps(jigSite(ctx), jigRemote(ctx), page, jigdProject))
+				@StepList(onboarding.RemoteStepsIn(ctx, jigSite(ctx), jigRemote(ctx), page, jigdProject))
 			</section>
 		}
 	}

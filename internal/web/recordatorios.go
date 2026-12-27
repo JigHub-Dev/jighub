@@ -15,17 +15,14 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/recordatorios"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	for k, v := range map[string][2]string{
-		"recordatorio":         {"ok", "Te lo recordaremos en «Avisos»."},              // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recordatorio-quitado": {"ok", "Recordatorio quitado."},                        // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-		"recordatorio-no":      {"aviso", "Elige una fecha futura, de aquí a un año."}, // idioma: no (pendiente: flashTexts, ver textos.EnjambreParteFlash*)
-	} {
-		flashTexts[k] = v
-	}
+	flashAdd("recordatorio", "ok", textos.EnjambreParteFlashRecordatorio)
+	flashAdd("recordatorio-quitado", "ok", textos.EnjambreParteFlashRecordatorioQuitado)
+	flashAdd("recordatorio-no", "aviso", textos.EnjambreParteFlashRecordatorioFecha)
 }
 
 func (s *Server) registerReminders(p *http.ServeMux) {

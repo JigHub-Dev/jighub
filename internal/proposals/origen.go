@@ -13,6 +13,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/terminalid"
 	"jighub/internal/textos"
 	"jighub/internal/trunks"
 )
@@ -217,4 +218,45 @@ func (s *Service) Sources(ctx context.Context, u store.User, in SourceQuery) ([]
 		return nil, why
 	}
 	return out, nil
+}
+
+// Origin es el proyecto del que salió una propuesta, para quien puede leerlo.
+type Origin struct {
+	Project  string // organización/proyecto
+	Trunk    string // "" es `principal`
+	From, To uint64
+	// NextVersion es la orden de jh con la que quien la propuso sube otra versión desde él; vacía si no es suya, si ya no
+	// admite versiones o si ya no puede proponer desde él.
+	NextVersion string
+}
+
+// OriginOf es de dónde salió pr, una propuesta de p. Es nil si no salió de otro proyecto o si may no deja leerlo: desde fuera
+// no se distingue cuál. Sin u (nadie con sesión) no hay orden.
+func (s *Service) OriginOf(ctx context.Context, p store.Project, pr Proposal, u *store.User, may MayProject) *Origin {
+	if pr.Source == nil {
+		return nil
+	}
+	d, err := s.q.GetProjectByID(rls.Maintenance(ctx, "propuestas: el proyecto del que salió una, para decirlo a quien puede leerlo"), pr.Source.ProjectID) // idioma: no (motivo de RLS)
+	if err != nil {
+		slog.WarnContext(ctx, "propuestas: no se pudo leer de dónde salió una", "proyecto", p.Slug, "propuesta", pr.Number, "error", err)
+		return nil
+	}
+	there := rls.WithOrg(ctx, d.OrgID)
+	if !may(there, authz.ProjectRead, d) {
+		return nil
+	}
+	org, err := s.q.GetOrg(there, d.OrgID)
+	if err != nil {
+		slog.WarnContext(ctx, "propuestas: no se pudo leer de dónde salió una", "proyecto", p.Slug, "propuesta", pr.Number, "error", err)
+		return nil
+	}
+	o := &Origin{Project: org.Slug + "/" + d.Slug, Trunk: pr.Source.Trunk, From: pr.Source.From, To: pr.Source.To}
+	// A una parte de una repartida, otra versión desde el derivado le traería también lo de las otras partes.
+	if u == nil || revisable(pr) != nil || pr.SplitPart || !derivedFrom(d, p) || d.ArchivedAt.Valid || p.ArchivedAt.Valid ||
+		d.JigdDoubtMs != nil || p.JigdDoubtMs != nil || !s.ActsForAuthor(ctx, u.ID, pr) || s.TakesNew(ctx, p) != nil ||
+		s.maySource(ctx, p, *u, d) != nil {
+		return o
+	}
+	o.NextVersion = terminalid.NextVersion(o.Project, o.Trunk, pr.Number, pr.Rev, Exposes(p, d))
+	return o
 }

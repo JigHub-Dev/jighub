@@ -21,6 +21,7 @@ templ OrgNoticeSection(vm OrgNoticeVM) {
 			</form>
 		}
 		<form class="form" method="post" action={ templ.SafeURL(vm.Action) }>
+			<button type="submit" disabled hidden></button>
 			@ui.TextArea(ui.FieldProps{ID: "aviso-texto", Name: "texto", Label: textos.EnjambreAgentesAviso.T(ctx), Rows: 3, Required: true, Hint: textos.EnjambreAgentesAvisoOrgPista.T(ctx)})
 			@ui.TextInput(ui.FieldProps{ID: "aviso-dias", Name: "dias", Label: textos.EnjambreAgentesAvisoOrgDias.T(ctx), Type: "number", Optional: true, Hint: textos.EnjambreAgentesAvisoOrgDiasPista.T(ctx)})
 			<div class="form-acciones">

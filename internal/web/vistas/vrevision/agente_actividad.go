@@ -32,13 +32,23 @@ func cifraMiles(ctx context.Context, n int64) string {
 	return s
 }
 
+// activityCommentedOn traduce dónde se comentó (bitacora.commentedOn).
+var activityCommentedOn = map[string]idioma.Texto{
+	"en un cambio": textos.EnjambreAgentesEnUnCambio, "en un issue": textos.EnjambreAgentesEnUnIssue, "en una propuesta": textos.EnjambreAgentesEnUnaPropuesta,
+	"en una discusión": textos.EnjambreAgentesEnUnaDiscusion, "en la wiki": textos.EnjambreAgentesEnLaWiki,
+}
+
 // activityTitle es la línea principal de una acción.
 func activityTitle(ctx context.Context, e bitacora.Entry) string {
 	switch e.Kind {
 	case bitacora.Audit:
-		return vbase.AuditLabel(e.Title)
+		return vbase.AuditLabelIn(ctx, e.Title)
 	case bitacora.Comment:
-		return textos.RevisionAgentesActividadComento.T(ctx, e.Title)
+		where := e.Title // bitacora lo trae en español, que es lo que da la API
+		if t, ok := activityCommentedOn[where]; ok {
+			where = t.T(ctx)
+		}
+		return textos.RevisionAgentesActividadComento.T(ctx, where)
 	}
 	return e.Title
 }

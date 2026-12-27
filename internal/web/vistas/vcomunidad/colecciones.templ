@@ -51,7 +51,9 @@ templ CollectionsPageView(vm CollectionsVM) {
 					</div>
 				}
 			</header>
-			if len(vm.Rows) == 0 {
+			if vm.Unread {
+				@ui.Flash("aviso", textos.ErrAColeccionesSinLeer.T(ctx))
+			} else if len(vm.Rows) == 0 {
 				@ui.EmptyState(textos.ComunidadGenteColeccionesVacio.T(ctx), textos.ComunidadGenteColeccionesVacioAyuda.T(ctx), nil)
 			} else {
 				@collectionList(vm.Rows)
@@ -89,7 +91,9 @@ templ CollectionPageView(vm CollectionPageVM) {
 			if vm.CanEdit && vm.Hidden > 0 {
 				@ui.Flash("aviso", textos.ComunidadGenteColeccionOcultos.T(ctx, vm.Hidden))
 			}
-			if len(vm.Cards) == 0 {
+			if vm.Unread {
+				@ui.Flash("aviso", textos.ErrAColeccionSinLeer.T(ctx))
+			} else if len(vm.Cards) == 0 {
 				@ui.EmptyState(textos.ComunidadGenteColeccionVacia.T(ctx), textos.ComunidadGenteColeccionVaciaAyuda.T(ctx), nil)
 			} else {
 				@vbase.ProjectCards(vm.Cards, "")

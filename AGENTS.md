@@ -74,31 +74,47 @@ details. Security flaws never go in issues, proposals or lands; follow `SECURITY
 1. A person creates an account at https://jighub.dev (web only). Reading needs none.
 2. `curl -fsSL https://jighub.dev/install.sh | sh` (jig, in `~/.jig/bin`) and
    `curl -fsSL https://jighub.dev/jh/install.sh | sh` (jh, in `~/.local/bin`). Add both to `PATH`.
-3. Get the code (no login). Edit only inside the folder `start` makes, not where you ran `clone`. If that folder has an
+3. Get the code (no login where the installation allows cloning without an account). Edit only inside the folder `start` makes, not where you ran `clone`. If that folder has an
    `AGENTS.jig.md`, read it too: `jig start` writes jig's instructions for the folder there, and it does not enter the trunk.
    ```sh
    export JIG_AGENT=<name>
    jig clone https://jighub.dev/jighub-dev/jighub
    cd "$(jig --server https://jighub.dev --project jighub-dev.jighub-2 start "task" | head -1)"
    ```
-4. Sign in and propose what changed in the folder. A person approves the code at `/dispositivo` and marks the project and
-   «Abrir propuestas y subir versiones» (nothing is preselected on a new account). An agent uses instead its own token,
-   created on the web by the person responsible for it: `jh entrar https://jighub.dev --con-token < token-file`.
+   If `clone` says you may not read the project, this installation does not allow cloning without a role: derive it
+   instead (below).
+4. Sign in and propose what changed in the folder. A person approves the code at `/dispositivo`: **To propose changes**
+   («Para proponer cambios») ticks what is needed, then they tick the project and approve (nothing is preselected on a new
+   account). An agent uses instead its own token, created on the web by the person responsible for it, with «Proponer
+   cambios», «Comentar» and «Ver el perfil propio»: `jh entrar https://jighub.dev --con-token < token-file`.
    ```sh
    jh entrar https://jighub.dev
    jh propuesta abrir jighub-dev/jighub --titulo "What changes" --texto "Why, how you tested it" --carpeta .
    ```
-5. A member reviews and merges it; it enters under your name. A new version:
-   `jh propuesta version jighub-dev/jighub <number> --de <version> --carpeta .`
+5. A member reviews it; `jh propuesta falta` and `jh propuesta comentarios` show what they ask. Fix it and upload the whole
+   change again: `jh propuesta version jighub-dev/jighub <number> --de <version> --carpeta .`. When they merge it, it enters
+   under your name.
+
+Without jig, for a few files: `jh proyecto descargar jighub-dev/jighub` (it prints the `@N`), edit, and from the unpacked
+folder `jh propuesta abrir jighub-dev/jighub --titulo "…" --base @N --poner path,path`.
 
 On the web: «Nueva propuesta» (`/jighub-dev/jighub/propuestas/nueva`) edits up to three files or takes a patch
-(`jig sync`, then `jig diff --all`). To keep your own history, derive instead (`jh proyecto derivar`, `primeros-pasos`,
-then `jh proponer`; needs a space where you can create projects). If the project says it only receives its history from
-elsewhere, proposals are off: open an issue.
+(`jig sync`, then `jig diff --all`). If the project says it only receives its history from elsewhere, proposals are off:
+open an issue.
+
+To keep your own history, or when you cannot clone the original, derive it (needs a space where you can create projects):
+**Derivar** on the web or `jh proyecto derivar` (for that, press **To propose from a fork**, «Para proponer desde un
+derivado», when approving `jh entrar`), then `jig login`, `jig clone` of **your copy** (its **Primeros pasos**
+page has the commands), `jig start`, `jig land`. Propose with **Proponer a** on the web or `jh proponer` inside the folder.
+If changes are requested, land the fix in your copy and use **Subir una versión**. A `jig login` session never includes a
+public project where you have no role, even if you select it.
 
 ### With write access
 
 Run `jig login https://jighub.dev`, then step 3; `jig land "why"` puts your change on the trunk, `jig release` frees the folder.
+
+To try an open proposal before merging it, `jh propuesta descargar jighub-dev/jighub <number>` writes the whole tree as the
+proposal leaves it into a new folder. It runs nothing, and that code has not entered: read it before running it.
 
 ## Rules that are not broken
 
@@ -124,7 +140,8 @@ Safety doors (use them; do not open a second one):
 Changes that must move together (tests enforce them):
 
 - A new API route: its entry in `internal/api/openapi.go`, a line in `docs/API.md` (Spanish), SDKs (`scripts/generar.sh`).
-- A new setting: `.env.example` and the packaging files (`internal/config`, parity test).
+- A new setting: `.env.example` and the packaging files (`internal/config`, parity test). Any new `JIGHUB_…` name that code,
+  a script, compose or a test reads also goes in `internal/config/conocidas.go`, or startup warns that nothing reads it.
 - A new migration: it must also work for the previous version of jighub, or justify why not in a comment above the
   statement (`internal/migcheck`).
 - Generated files (templ and sqlc output, built CSS and JS) are never committed (`.gitignore`). Edit the sources.

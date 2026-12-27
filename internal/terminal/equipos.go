@@ -49,21 +49,25 @@ func (p *peticion) equipos() error {
 	if err != nil {
 		return err
 	}
-	vacio := "La organización no tiene equipos."
+	vacio := p.tr("La organización no tiene equipos.")
 	if v := strings.TrimPrefix(p.valores["de"], "@"); v != "" {
 		q.Set("member", v)
-		vacio = "No está en ningún equipo."
+		vacio = p.tr("No está en ningún equipo.")
 	}
 	if p.marcas["mios"] {
 		q.Set("member", "@me")
-		vacio = "No estás en ningún equipo."
+		vacio = p.tr("No estás en ningún equipo.")
 	}
 	return lista(p, ruta, q, vacio, func(x equipo) {
 		dentro := ""
 		if x.Parent != "" {
-			dentro = "  dentro de " + linea(x.Parent)
+			dentro = p.tr("  dentro de ") + linea(x.Parent)
 		}
-		p.di("%s/%s  %d miembros%s  %s", linea(p.args[0]), linea(x.Slug), x.Members, dentro, linea(x.Name))
+		cuantos := "%s/%s  %d miembros%s  %s"
+		if x.Members == 1 {
+			cuantos = "%s/%s  %d miembro%s  %s"
+		}
+		p.di(cuantos, linea(p.args[0]), linea(x.Slug), x.Members, dentro, linea(x.Name))
 	})
 }
 
@@ -87,7 +91,7 @@ func (p *peticion) equipoVer() error {
 		for _, m := range x.People {
 			papel := ""
 			if m.Maintainer {
-				papel = ", mantiene el equipo"
+				papel = p.tr(", mantiene el equipo")
 			}
 			p.di("  @%s (%s%s)", linea(m.Handle), linea(m.Kind), papel)
 		}
@@ -97,9 +101,9 @@ func (p *peticion) equipoVer() error {
 		for _, r := range x.Projects {
 			heredado := ""
 			if r.From != "" {
-				heredado = ", heredado de " + linea(r.From)
+				heredado = p.tr(", heredado de ") + linea(r.From)
 			}
-			p.di("  llega a %s/%s (%s%s)", linea(p.args[0]), linea(r.Project), enClaroRol(r.Role), heredado)
+			p.di("  llega a %s/%s (%s%s)", linea(p.args[0]), linea(r.Project), p.enClaroRol(r.Role), heredado)
 		}
 	})
 }

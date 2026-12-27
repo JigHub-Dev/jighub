@@ -2,14 +2,13 @@ jighub {{ .Release.Name }} instalado en el espacio de nombres {{ .Release.Namesp
 
 1. Espera a que el pod esté listo (jighub y jigd van en el mismo pod; PostgreSQL es externo):
      kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ .Release.Name }}
-   El estado fino está en {{ .Values.baseUrl }}/listo (200 cuando la base y jigd responden) y {{ .Values.baseUrl }}/salud (el proceso vive).
+   El estado fino está en {{ .Values.baseUrl }}/listo (200 cuando la base y jigd responden) y {{ .Values.baseUrl }}/salud (base, jigd y disco).
    Para mirarlo sin pasar por el ingress:
      kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }} 8080:80   y abre http://127.0.0.1:8080/listo
 
-2. Registra al dueño de la instalación (la primera cuenta, con una passkey) en:
-     {{ .Values.baseUrl }}/registro
+2. Registra al dueño de la instalación (la primera cuenta, con una passkey). La dirección, con el código de instalación que pide:
+     kubectl -n {{ .Release.Namespace }} exec {{ .Release.Name }}-0 -c jighub -- jighub admin codigo-registro
    La primera cuenta se admite siempre, sea cual sea signup. Después, con signup={{ .Values.signup }}: {{ if eq .Values.signup "open" }}cualquiera puede registrarse{{ else }}solo con invitación{{ end }}.
-   Hazlo pronto: mientras no haya cuenta, quien llegue primero a /registro se queda con la instalación.
 
 3. Comprueba la instalación: helm -n {{ .Release.Namespace }} test {{ .Release.Name }}
    (un pod con la imagen de jighub corre `jighub healthcheck` contra el servicio; mira «Probar» en deploy/helm/jighub/README.md).

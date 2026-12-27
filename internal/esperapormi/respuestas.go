@@ -99,8 +99,12 @@ func (s Service) answers(ctx context.Context, actor authz.Actor, p store.Project
 	case porrevisar.KindDeploy:
 		// El visto bueno se da en la web, por la API siempre contesta que no.
 		action := web + "/despliegues/" + it.Deployment + "/decidir"
+		approve := form(action, map[string]string{"que": "aprobar"})
+		if it.Retires { // además hay que mandar qué se retira (`retira`), y eso solo lo pone la página que lo enseña
+			approve.Needs = []string{"retira"}
+		}
 		out = append(out,
-			Answer{ID: "aprobar", Label: labelApprove, Form: form(action, map[string]string{"que": "aprobar"})},
+			Answer{ID: "aprobar", Label: labelApprove, Form: approve},
 			Answer{ID: "rechazar", Label: labelReject, Needs: []string{"note"}, Form: form(action, map[string]string{"que": "rechazar"}, "nota")})
 
 	case porrevisar.KindAsked, porrevisar.KindVeto, porrevisar.KindSince, porrevisar.KindFree, KindOutside:
@@ -121,6 +125,15 @@ func (s Service) answers(ctx context.Context, actor authz.Actor, p store.Project
 			add(comment, Answer{ID: "no_me_toca", Label: labelDecline, Method: "DELETE", Path: api + "/review-queue?proposal=" + n,
 				JH: "jh espera-por-mi quitarme " + proj + " " + n, Tool: "decline_review", Form: form(web+"/por-revisar/quitarme", map[string]string{"propuesta": n})})
 		}
+
+	case KindFix, KindClash, KindFailed:
+		// Si salió de un derivado que quien pregunta puede leer, la orden que sube otra versión. Lo demás, desde su página o con
+		// jig: aquí, contestar.
+		if cmd := s.nextVersion(ctx, actor, p, it.Number); cmd != "" {
+			out = append(out, Answer{ID: "subir_version", Label: labelNewRev, JH: cmd})
+		}
+		add(may(authz.ProjectComment), Answer{ID: "contestar", Label: labelAnswer, Method: "POST", Path: api + "/proposals/" + n + "/comments",
+			Needs: []string{"body"}, JH: "jh propuesta comentar " + proj + " " + n + " --texto T", Tool: "comment"})
 
 	case porrevisar.KindChange:
 		route, action := api+"/changes/"+tx+"/reviews", web+"/cambio/"+tx+"/revision"
@@ -213,8 +226,40 @@ func (s Service) answers(ctx context.Context, actor authz.Actor, p store.Project
 			Form: form(web+"/enjambre/recados", map[string]string{"agente": it.Author}, "texto")})
 
 	case porrevisar.KindIncident:
-		add(may(authz.ProjectLand), Answer{ID: "tomar", Label: labelClaim, Method: "POST", Path: api + "/incidents/" + n + "/claim",
-			JH: "jh incidente tomar " + proj + " " + n, Tool: "update_incident", Form: form(web+"/verificacion/incidente/"+n+"/tomar", nil)})
+		if !it.More().Mine { // ya tomado: no hay nada que volver a tomar
+			add(may(authz.ProjectLand), Answer{ID: "tomar", Label: labelClaim, Method: "POST", Path: api + "/incidents/" + n + "/claim",
+				JH: "jh incidente tomar " + proj + " " + n, Tool: "update_incident", Form: form(web+"/verificacion/incidente/"+n+"/tomar", nil)})
+		}
 	}
 	return append(out, Answer{ID: "abrir", Label: labelOpen, Link: t.Path})
+}
+
+// nextVersion es la orden de jh que sube otra versión de una propuesta propia desde su derivado; vacía si no salió de uno, no
+// se puede o no se pudo leer.
+func (s Service) nextVersion(ctx context.Context, actor authz.Actor, p store.Project, number int) string {
+	if s.Props == nil || s.Authz == nil {
+		return ""
+	}
+	pr, err := s.Props.Get(ctx, p, number)
+	if err != nil || pr.Source == nil {
+		return ""
+	}
+	u, err := s.Q.GetUser(ctx, actor.ID)
+	if err != nil {
+		return ""
+	}
+	o := s.Props.OriginOf(ctx, p, pr, &u, func(ctx context.Context, act authz.Action, d store.Project) bool {
+		if !s.Authz.Can(ctx, actor, act, authz.ProjectRes(d)) {
+			return false
+		}
+		if d.Visibility == authz.VisPublic {
+			return true
+		}
+		shut, err := s.Authz.SSOShutsToken(ctx, actor, d.OrgID)
+		return err == nil && !shut
+	})
+	if o == nil {
+		return ""
+	}
+	return o.NextVersion
 }

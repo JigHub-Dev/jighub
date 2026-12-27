@@ -80,7 +80,7 @@ func (p *peticion) pintarAuditoria(ruta string) error {
 			quien = "@" + e.Actor
 		}
 		if e.Result != "ok" {
-			resultado = enClaro(e.Result)
+			resultado = p.enClaro(e.Result)
 		}
 		if len(e.Detail) > 0 {
 			b, _ := json.Marshal(e.Detail)
@@ -108,5 +108,5 @@ func (p *peticion) bajarAuditoria(ruta string) error {
 		q.Set("format", "csv")
 	}
 	p.filtrosDeAuditoria(q)
-	return p.bajarCortable(ruta, q, "Son las más recientes: para el resto, repite con --hasta (y --desde) por tramos.")
+	return p.bajarCortable(ruta, q, p.tr("Son las más recientes: para el resto, repite con --hasta (y --desde) por tramos."))
 }

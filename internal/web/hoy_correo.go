@@ -7,13 +7,15 @@ package web
 import (
 	"cmp"
 	"context"
-	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/callado"
+	"jighub/internal/hoy"
 	"jighub/internal/notify"
 	"jighub/internal/parte"
 	"jighub/internal/store"
@@ -30,17 +32,20 @@ type mailKeep struct {
 	has      func(store.Project) bool
 }
 
-// mailKeeps son los que eligió (ninguno: todos) menos los que su organización no deja salir por correo. Si no se puede leer
-// la elección, ninguno.
-func (s *Server) mailKeeps(ctx context.Context, user uuid.UUID) mailKeep {
+// mailKeeps son los que eligió (ninguno: todos) menos los que silenció y los que su organización no deja salir por correo. Si
+// no se puede leer la elección o lo silenciado, error: el resumen no se arma y se reintenta.
+func (s *Server) mailKeeps(ctx context.Context, user uuid.UUID) (mailKeep, error) {
 	_, sched, err := notify.DaySettings(ctx, s.q, user)
 	if err != nil {
-		slog.WarnContext(ctx, "resumen del día: preferencias", "error", err)
-		return mailKeep{narrowed: true, has: func(store.Project) bool { return false }}
+		return mailKeep{}, err
 	}
-	return mailKeep{narrowed: len(sched.Projects) > 0 || notify.MailFenced(ctx), has: func(p store.Project) bool {
-		return (len(sched.Projects) == 0 || slices.Contains(sched.Projects, p.ID)) && !notify.HeldFromMail(ctx, p.OrgID, p.Visibility)
-	}}
+	muted, err := callado.Projects(ctx, s.q, user)
+	if err != nil {
+		return mailKeep{}, err
+	}
+	return mailKeep{narrowed: len(sched.Projects) > 0 || len(muted) > 0 || notify.MailFenced(ctx), has: func(p store.Project) bool {
+		return !muted[p.ID] && (len(sched.Projects) == 0 || slices.Contains(sched.Projects, p.ID)) && !notify.HeldFromMail(ctx, p.OrgID, p.Visibility)
+	}}, nil
 }
 
 // mailReport es el parte de los proyectos de los que u es miembro y que su correo puede nombrar, entre since y until.
@@ -49,8 +54,30 @@ func (s *Server) mailReport(ctx context.Context, u store.User, since, until time
 		since = oldest
 	}
 	sources := s.swarmReportSources()
-	sources.Keep = s.mailKeeps(ctx, u.ID).has
+	keep, err := s.mailKeeps(ctx, u.ID)
+	if err != nil {
+		return parte.Report{}, err
+	}
+	sources.Keep = keep.has
 	return sources.All(ctx, actorOf(&u), parte.Period{Since: since.UTC(), Until: until.UTC(), Basis: parte.BasisSince})
+}
+
+// decidable quita de lo que espera las aprobaciones que quien lee no puede decidir (por su rol o por ser parte). Con la cola de
+// revisión recortada no se sabe cuáles son y se dejan.
+func decidable(needs []parte.Pending, sum hoy.Summary) []parte.Pending {
+	if sum.ToReviewTotal > len(sum.ToReview) {
+		return needs
+	}
+	mine := map[string]bool{}
+	for _, r := range sum.ToReview {
+		if r.Approval != "" {
+			mine[r.Project+" "+r.Approval] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(needs), func(p parte.Pending) bool {
+		id := p.ID[strings.LastIndex(p.ID, ":")+1:] // en otro tronco va como «tronco:A1»
+		return p.Kind == vistazo.Approval && !mine[p.Project+" "+id]
+	})
 }
 
 // mailReportLines suma el parte a las cifras del correo (con full, también sus líneas) y dice qué proyectos nombra y si pasó

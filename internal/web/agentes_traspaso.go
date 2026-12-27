@@ -23,13 +23,13 @@ import (
 )
 
 func init() {
-	for k, v := range map[string]string{
-		audit.AgentTransferRequested: "Pidió a otra persona que responda por un agente", // idioma: no (etiqueta de auditoría, en vbase)
-		audit.AgentTransferCancelled: "Anuló la petición de traspaso de un agente",      // idioma: no (etiqueta de auditoría, en vbase)
-		audit.AgentTransferRejected:  "Rechazó responder por un agente",                 // idioma: no (etiqueta de auditoría, en vbase)
-		audit.AgentTransferred:       "Pasó a responder por un agente",                  // idioma: no (etiqueta de auditoría, en vbase)
+	for k, v := range map[string]idioma.Texto{
+		audit.AgentTransferRequested: textos.CuentasRegistroAudAgentTransferRequested,
+		audit.AgentTransferCancelled: textos.CuentasRegistroAudAgentTransferCancelled,
+		audit.AgentTransferRejected:  textos.CuentasRegistroAudAgentTransferRejected,
+		audit.AgentTransferred:       textos.CuentasRegistroAudAgentTransferred,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("POST /ajustes/agentes/{handle}/traspaso", s.acct(s.agentTransferAsk))
@@ -107,10 +107,10 @@ func (s *Server) agentTransferState(ctx context.Context, u store.User, vm *vbase
 	vm.TransferTo, vm.TransferUntil = p.ToHandle, p.ExpiresAt.Time
 }
 
-func (s *Server) incomingAgents(r *http.Request, u store.User) []store.ListAgentTransfersToRow {
+func (s *Server) incomingAgents(r *http.Request, u store.User) (rows []store.ListAgentTransfersToRow, unread bool) {
 	rows, err := s.q.ListAgentTransfersTo(r.Context(), u.ID)
 	if err != nil {
 		slog.Warn("cuentas: no se pudieron leer los traspasos de agentes", "error", err)
 	}
-	return rows
+	return rows, err != nil
 }

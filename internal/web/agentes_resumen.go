@@ -23,6 +23,9 @@ func (s *Server) summarizeAgents(r *http.Request, c accounts.Caller, rows []vbas
 	found, err := aparatos.New(s.pool, s.authz).Summaries(r.Context(), c.Actor, ids)
 	if err != nil { // la lista sale igual, sin el resumen
 		slog.WarnContext(r.Context(), "agentes: no se pudo resumir", "error", err)
+		for i := range rows { // preguntas y tokens por vencer quedan sin saberse
+			rows[i].DayUnread = rows[i].Href != ""
+		}
 		return
 	}
 	for i := range rows {

@@ -38,7 +38,7 @@ func (p *peticion) diRespaldos(x estadoDeRespaldos) {
 	case x.LastSuccess == "":
 		p.di("No consta ningún respaldo completo.")
 	default:
-		comprobado := "sin comprobar"
+		comprobado := p.tr("sin comprobar")
 		if x.Verified {
 			comprobado = "comprobado"
 		}
@@ -57,7 +57,7 @@ func (p *peticion) diRespaldos(x estadoDeRespaldos) {
 	for _, m := range []struct {
 		mal   bool
 		texto string
-	}{{x.Late, "ATRASADO"}, {x.Failed, "el último intento FALLÓ"}, {x.OffsiteFailed, "la copia fuera de la máquina FALLÓ"}, {x.RestoreFailed, "la restauración de prueba FALLÓ"}} {
+	}{{x.Late, "ATRASADO"}, {x.Failed, p.tr("el último intento FALLÓ")}, {x.OffsiteFailed, p.tr("la copia fuera de la máquina FALLÓ")}, {x.RestoreFailed, p.tr("la restauración de prueba FALLÓ")}} {
 		if m.mal {
 			p.di("%s", m.texto)
 		}

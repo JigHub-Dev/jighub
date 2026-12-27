@@ -388,9 +388,9 @@ func TestFragmentoDelArbolLateral(t *testing.T) {
 func TestAutoriaPreviaEnCadaBloque(t *testing.T) {
 	e := newNavEnv(t, true)
 	b := body(e.get(t, "/equipo/jig/archivo/src/a.go"))
-	// líneas 1 y 2 son de @1, que creó el archivo; la 3, de @2: se puede ver el archivo en @1 desde su línea
+	// líneas 1 y 2 son de @1, que creó el archivo; la 3, de @2: pregunta por lo que había antes de @2 en esa línea
 	mustContain(t, "autoría previa", b,
-		`class="bl-prev" href="/equipo/jig/archivo/@1/src/a.go#L3"`,
+		`href="/equipo/jig/historia-lineas/@3/src/a.go?l=3&amp;antes=2"`,
 		`class="bl-prev bl-prev-no" role="img" title="Este cambio creó el archivo`)
 	const previa = `title="Ver la autoría antes de este cambio` // la historia de las líneas comparte la clase bl-prev
 	if n := strings.Count(b, previa) + strings.Count(b, `class="bl-prev bl-prev-no"`); n != 2 {
@@ -409,14 +409,9 @@ func TestAutoriaPreviaEnCadaBloque(t *testing.T) {
 	mustContain(t, "creado en @3", b, `class="bl-prev bl-prev-no"`, "Este cambio creó el archivo")
 	navNoContiene(t, "creado en @3", b, previa)
 
-	// con renombres no se afirma que el cambio creó el archivo
-	b = body(e.get(t, "/equipo/jig/archivo/src/b.go"))
-	mustContain(t, "renombrado", b, `class="bl-prev bl-prev-no"`, "antes se llamaba distinto")
-	navNoContiene(t, "renombrado", b, "Este cambio creó el archivo")
-
-	// el archivo de pagos cambió en @3: su bloque de @3 enlaza a @2, donde la versión era la de @1
+	// el archivo de pagos cambió en @3: su bloque de @3 pregunta por lo de antes de @3
 	b = body(e.get(t, "/equipo/jig/archivo/pagos/cobro.go"))
-	mustContain(t, "pagos", b, `class="bl-prev" href="/equipo/jig/archivo/@2/pagos/cobro.go#L2"`)
+	mustContain(t, "pagos", b, `href="/equipo/jig/historia-lineas/@3/pagos/cobro.go?l=2&amp;antes=3"`)
 }
 
 func TestInsigniaDeZonaEnExploradorArchivoYComparar(t *testing.T) {

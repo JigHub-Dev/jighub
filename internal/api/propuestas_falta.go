@@ -48,5 +48,11 @@ func (a *API) propMissing(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failProp(w, err)
 		return
 	}
+	out = out.In(a.accountLanguage(r, c))
+	if !c.actor.IsAnonymous() {
+		if o := a.originOf(r, c, p, pr); o != nil {
+			out.NewVersionCommand = o.NextVersion
+		}
+	}
 	ok(w, out)
 }

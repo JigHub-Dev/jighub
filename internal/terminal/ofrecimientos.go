@@ -150,7 +150,7 @@ func (p *peticion) proyectoOfrecimientoContestar() error {
 }
 
 func (p *peticion) proyectoOfrecimientoAceptar() error {
-	return p.decidirOfrecimiento("aceptar", "Aceptado. No le da acceso: si lo necesita, invítalo desde los ajustes de acceso del proyecto.")
+	return p.decidirOfrecimiento("aceptar", p.tr("Aceptado. No le da acceso: si lo necesita, invítalo desde los ajustes de acceso del proyecto."))
 }
 
 func (p *peticion) proyectoOfrecimientoRechazar() error {

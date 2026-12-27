@@ -3,6 +3,7 @@ package vtrabajo
 import (
 	"context"
 	"strconv"
+	"strings"
 
 	"jighub/internal/textos"
 	"jighub/internal/web/ui"
@@ -24,12 +25,32 @@ func wikiCompareHref(base, slug string, from, to int32) string {
 func wikiVersionLabel(ctx context.Context, v wiki.Version) string {
 	out := v.At.UTC().Format("2006-01-02 15:04") + " UTC, " + v.By
 	if v.Note != "" {
-		out += ": " + v.Note
+		out += ": " + wikiNote(ctx, v.Note)
 	}
 	if v.Current {
 		out += textos.IssuesDWikiEsVigente.T(ctx)
 	}
 	return out
+}
+
+// wikiNote pone en el idioma de quien lee los motivos que escribe jighub (se guardan en español); los de las personas y los
+// agentes salen como están.
+func wikiNote(ctx context.Context, note string) string {
+	switch note {
+	case "Enlaces actualizados tras cambiar de nombre una página":
+		return textos.IssuesDWikiNotaEnlaces.T(ctx)
+	case "Sugerencia aceptada":
+		return textos.IssuesDWikiNotaSugerencia.T(ctx)
+	case "Traída de un archivo":
+		return textos.IssuesDWikiNotaArchivo.T(ctx)
+	}
+	if at, ok := strings.CutPrefix(note, "Vuelve a la versión del "); ok && strings.HasSuffix(at, " UTC") {
+		return textos.IssuesDWikiNotaVuelve.T(ctx, at)
+	}
+	if from, ok := strings.CutPrefix(note, "Importada de "); ok {
+		return textos.IssuesDWikiNotaImportada.T(ctx, from)
+	}
+	return note
 }
 
 // wikiComparable son las versiones de esta tanda que conservan su texto.
@@ -190,7 +211,7 @@ templ WikiPanel(vm WikiShowVM, path, title string) {
 						@ui.CuentaFirmada(vm.Doc.By, vm.Doc.ByKind == "agent", vm.Doc.ByID)
 						@ui.TimeEl(vm.Doc.UpdatedAt)
 						if vm.Doc.Note != "" {
-							<span>{ vm.Doc.Note }</span>
+							<span>{ wikiNote(ctx, vm.Doc.Note) }</span>
 						}
 					</p>
 				</div>
@@ -288,11 +309,16 @@ templ WikiEditView(vm WikiEditVM) {
 						<p>
 							{ textos.IssuesDWikiVigenteDe.T(ctx) }
 							@ui.CuentaFirmada(vm.Theirs.By, vm.Theirs.ByKind == "agent", vm.Theirs.ByID)
+							{ " " }
 							@ui.TimeEl(vm.Theirs.UpdatedAt)
 							{ " " }
 							{ textos.IssuesDWikiConTitulo.T(ctx, vm.Theirs.Title) }
 							<a href={ templ.SafeURL(WikiPageHref(vm.Base, vm.Theirs.Slug)) } target="_blank" rel="noopener">{ textos.IssuesDWikiLeerOtra.T(ctx) }</a>
 						</p>
+						if vm.Theirs.Note != "" {
+							<p class="mut">{ wikiNote(ctx, vm.Theirs.Note) }</p>
+						}
+						<p>{ textos.IssuesDWikiChoqueComo.T(ctx) }</p>
 						<p class="ed-cuenta"><span class="ed-mas">+{ strconv.Itoa(vm.Added) }</span> <span class="ed-menos">−{ strconv.Itoa(vm.Removed) }</span></p>
 					</div>
 					@vbase.DiffView(vm.Lines, textos.IssuesDWikiDeVigenteATuyo.T(ctx))
@@ -306,7 +332,8 @@ templ WikiEditView(vm WikiEditVM) {
 					</div>
 				</section>
 			}
-			<form class="form" method="post" action={ templ.SafeURL(vm.Action) } hx-boost="false" novalidate>
+			<form class="form" method="post" action={ templ.SafeURL(vm.Action) } hx-boost="false" novalidate data-conserva data-sin-tronco>
+				<button type="submit" disabled hidden></button>
 				if vm.Slug != "" {
 					<input type="hidden" name="pagina" value={ vm.PageID.String() }/>
 					<input type="hidden" name="base" value={ revStr(vm.Rev) }/>
@@ -317,7 +344,7 @@ templ WikiEditView(vm WikiEditVM) {
 				@ui.TextInput(ui.FieldProps{ID: "motivo", Label: textos.IssuesDWikiPorQue.T(ctx), Value: vm.Note})
 				if vm.Theirs != nil {
 					<label class="wiki-casilla">
-						<input type="checkbox" name="revisada" value={ revStr(vm.Theirs.Rev) }/>
+						<input type="checkbox" name="revisada" value={ revStr(vm.Theirs.Rev) } checked?={ vm.Reviewed == vm.Theirs.Rev }/>
 						<span>{ textos.IssuesDWikiRevise.T(ctx) }</span>
 					</label>
 				}
@@ -389,7 +416,7 @@ templ WikiHistoryView(vm WikiHistoryVM) {
 							<div>
 								<a href={ templ.SafeURL(WikiPageHref(vm.Base, vm.Doc.Slug) + "/version/" + revStr(v.Rev)) }>
 									if v.Note != "" {
-										{ v.Note }
+										{ wikiNote(ctx, v.Note) }
 									} else if v.Title != "" {
 										{ v.Title }
 									} else {
@@ -451,7 +478,7 @@ templ WikiVersionView(vm WikiVersionVM) {
 						@ui.CuentaFirmada(vm.Version.By, vm.Version.ByKind == "agent", vm.Version.ByID)
 						@ui.TimeEl(vm.Version.At)
 						if vm.Version.Note != "" {
-							<span>{ vm.Version.Note }</span>
+							<span>{ wikiNote(ctx, vm.Version.Note) }</span>
 						}
 					</p>
 				</div>
@@ -497,7 +524,7 @@ templ WikiCompareView(vm WikiCompareVM) {
 						@ui.CuentaFirmada(vm.To.By, vm.To.ByKind == "agent", vm.To.ByID)
 						@ui.TimeEl(vm.To.At)
 						if vm.To.Note != "" {
-							<span>{ vm.To.Note }</span>
+							<span>{ wikiNote(ctx, vm.To.Note) }</span>
 						}
 					</p>
 				</div>

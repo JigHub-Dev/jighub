@@ -62,6 +62,7 @@ templ DeviceApprovePage(vm DeviceApproveVM) {
 			}
 			@deviceWho(vm)
 			<form class="form maq-form" method="post" action={ templ.SafeURL(vbase.DevicePath + "/aprobar") } hx-boost="false" novalidate>
+				<button type="submit" disabled hidden></button>
 				<input type="hidden" name="user_code" value={ vm.Code }/>
 				if vm.Req.Runner {
 					@ui.TextInput(ui.FieldProps{ID: "nombre", Label: textos.CuentasConectarNombreRunner.T(ctx), Value: vm.Name, Required: true, Hint: textos.CuentasConectarParaReconocerlo.T(ctx)})
@@ -98,8 +99,11 @@ templ DeviceApprovePage(vm DeviceApproveVM) {
 						<div class="opciones-lista maq-proyectos">
 							for _, p := range vm.Projects {
 								<label class="opcion">
-									<input type="checkbox" name="proyecto" value={ p.ID.String() } checked?={ p.Checked }/>
+									<input type="checkbox" name="proyecto" value={ p.ID.String() } checked?={ p.Checked } disabled?={ p.NoRole }/>
 									<span class="mono">{ p.Label }</span>
+									if p.NoRole {
+										<small class="mut">{ textos.CuentasConectarSinRolDerivalo.T(ctx) }</small>
+									}
 								</label>
 							}
 						</div>
@@ -188,6 +192,11 @@ templ DeviceDonePage(vm DeviceDoneVM) {
 						if vm.Empty {
 							<p>{ textos.CuentasConectarCuandoCreesUno.T(ctx) } <span class="mono">jig login</span>. { textos.CuentasConectarSiTeInvitaron.T(ctx) }</p>
 							<p>{ textos.CuentasConectarCompruebaLaCuenta.T(ctx) }</p>
+							if !vbase.CodeClosed(ctx) {
+								<p>
+									@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.InicioCrearProyecto.T(ctx), Href: "/nuevo", Icon: "plus"})
+								</p>
+							}
 						}
 						if vm.ReadOnly {
 							<p><strong>{ textos.CuentasConectarSoloPuedeLeer.T(ctx) }</strong> { textos.CuentasConectarAprobadaSinEntrar.T(ctx) } <span class="mono">jig land</span> { textos.CuentasConectarFallaraEjecutaOtraVez.T(ctx) } <span class="mono">jig login</span> { textos.CuentasConectarDejaLaCasilla.T(ctx) }</p>
@@ -249,9 +258,15 @@ templ MachinesPage(vm MachinesVM) {
 										}
 										<small>{ textos.CuentasConectarPuede.T(ctx, m.Permissions) }</small>
 										<small>{ m.Reach }</small>
+										if m.Expired {
+											<small>{ textos.CuentasConectarYaNoActua.T(ctx) }</small>
+										}
 									</div>
 								</div>
 								<div class="fila-datos">
+									if m.Expired {
+										@ui.Pill("neutro", textos.CuentasConectarCaducada.T(ctx))
+									}
 									<span>
 										{ textos.CuentasConectarAprobada.T(ctx) + " " }
 										@ui.TimeEl(m.Created)

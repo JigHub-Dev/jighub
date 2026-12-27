@@ -73,6 +73,15 @@ func TestConversacionesYWikiSoloLoQueSeLee(t *testing.T) {
 	if want := []string{"cites_lines #1", "linked #1", "linked #2"}; err != nil || !slices.Equal(refs(got), want) {
 		t.Fatalf("anónimo: %v %v", refs(got), err)
 	}
+	// Preguntando por unas líneas, lo enlazado sale solo de los cambios que pasaron por ellas.
+	lines := c
+	lines.Objetivo.From, lines.Objetivo.To = 9, 9
+	for passed, want := range map[bool]int{false: 0, true: 2} {
+		got, _, err := s.linked(ctx, lines, []Fuente{{Clase: Cambio, Ref: "@1", Tramo: passed}})
+		if err != nil || len(got) != want {
+			t.Fatalf("enlazado con unas líneas (%v): %v %v", passed, refs(got), err)
+		}
+	}
 	c.Project.IssuesOff = true
 	if got, err = s.conversations().Buscar(ctx, c, found); err != nil || len(got) != 0 {
 		t.Fatalf("issues apagados: %v %v", refs(got), err)

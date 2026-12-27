@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"jighub/internal/store"
@@ -149,6 +150,9 @@ func TestAprobarSinProyectosPropios(t *testing.T) {
 		b := expect(t, e.cpost(t, "/dispositivo", url.Values{"user_code": {user}}), 200, "abierto")
 		if got := marcados(b); !slices.Equal(got, c.quiero) {
 			t.Errorf("%s: vienen marcados %v, quería %v", c.cliente, got, c.quiero)
+		}
+		if ofrece := !strings.Contains(b, "derívalo y marca tu copia"); ofrece != (c.cliente != "jig") {
+			t.Errorf("%s: el público sin rol se ofrece: %v", c.cliente, ofrece)
 		}
 		if marcado(b, "alcance", "todo") || marcado(b, "proyecto", ajeno.ID.String()) {
 			t.Errorf("%s: viene marcado el alcance o un proyecto ajeno", c.cliente)

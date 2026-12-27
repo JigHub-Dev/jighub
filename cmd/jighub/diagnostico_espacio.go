@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 // plazoEspacio acota cada medición del informe de soporte: con muchos archivos o proyectos se queda en parcial y lo dice.
@@ -24,7 +26,7 @@ const tablasVistas = 8
 // diagnosticoEspacio dice qué ocupa sitio: cada carpeta de primer nivel de la carpeta de datos, las tablas más grandes y lo que
 // jig guarda sumando todos los proyectos. Sin nombres de proyectos.
 func diagnosticoEspacio(ctx context.Context, w io.Writer, dir string, pool *pgxpool.Pool, jd *jigd.Client) {
-	fmt.Fprintln(w, "\n== Qué ocupa sitio")
+	fmt.Fprintln(w, "\n"+textos.DiagTituloEspacio.T(ctx))
 	carpetas(ctx, w, dir)
 	if pool != nil {
 		tablas(ctx, w, pool)
@@ -42,7 +44,7 @@ func carpetas(ctx context.Context, w io.Writer, dir string) {
 	defer cancel()
 	entradas, err := os.ReadDir(dir)
 	if err != nil {
-		fmt.Fprintf(w, "Carpeta de datos: no se pudo leer: %v\n", err)
+		fmt.Fprintln(w, textos.DiagEspCarpetaNoLee.T(ctx, idioma.Mensaje(ctx, err)))
 		return
 	}
 	var sueltos int64
@@ -60,7 +62,7 @@ func carpetas(ctx context.Context, w io.Writer, dir string) {
 				return ctx.Err()
 			}
 			if err != nil {
-				parcial = " (parcial: hay algo que no se deja leer)"
+				parcial = textos.DiagEspNoSeDeja.T(ctx)
 				return nil
 			}
 			if d.Type().IsRegular() {
@@ -70,11 +72,11 @@ func carpetas(ctx context.Context, w io.Writer, dir string) {
 			}
 			return nil
 		}); err != nil {
-			parcial = " (parcial: no dio tiempo)"
+			parcial = textos.DiagEspNoDioTiempo.T(ctx)
 		}
-		fmt.Fprintf(w, "Carpeta de datos, %s: %s%s\n", e.Name(), megas(total), parcial)
+		fmt.Fprintln(w, textos.DiagEspCarpeta.T(ctx, e.Name(), megas(total), parcial))
 	}
-	fmt.Fprintf(w, "Carpeta de datos, archivos sueltos: %s\n", megas(sueltos))
+	fmt.Fprintln(w, textos.DiagEspSueltos.T(ctx, megas(sueltos)))
 }
 
 func tablas(ctx context.Context, w io.Writer, pool *pgxpool.Pool) {
@@ -87,12 +89,12 @@ func tablas(ctx context.Context, w io.Writer, pool *pgxpool.Pool) {
 	var bytes int64
 	if err == nil {
 		_, err = pgx.ForEachRow(rows, []any{&nombre, &bytes}, func() error {
-			fmt.Fprintf(w, "Base de datos, tabla %s: %s\n", nombre, megas(bytes))
+			fmt.Fprintln(w, textos.DiagEspTabla.T(ctx, nombre, megas(bytes)))
 			return nil
 		})
 	}
 	if err != nil {
-		fmt.Fprintf(w, "Tablas de la base: no se pudo mirar: %v\n", err)
+		fmt.Fprintln(w, textos.DiagEspTablasNoMiro.T(ctx, idioma.Mensaje(ctx, err)))
 	}
 }
 
@@ -101,7 +103,7 @@ func enJig(ctx context.Context, w io.Writer, jd *jigd.Client) {
 	defer cancel()
 	nombres, err := jd.Projects(ctx)
 	if err != nil {
-		fmt.Fprintf(w, "Almacén de jig: no se pudo preguntar: %v\n", err)
+		fmt.Fprintln(w, textos.DiagEspJigNoPregunta.T(ctx, idioma.Mensaje(ctx, err)))
 		return
 	}
 	var ocupado, recuperable int64
@@ -118,6 +120,5 @@ func enJig(ctx context.Context, w io.Writer, jd *jigd.Client) {
 		ocupado += u.Bytes
 		recuperable += u.RecoverableBytes
 	}
-	fmt.Fprintf(w, "Almacén de jig: %s en %d de %d proyectos medidos, %s recuperables (jig los limpia solo con la máquina tranquila)\n",
-		megas(ocupado), medidos, len(nombres), megas(recuperable))
+	fmt.Fprintln(w, textos.DiagEspJig.T(ctx, megas(ocupado), textos.DiagDe.T(ctx, medidos, len(nombres)), megas(recuperable)))
 }

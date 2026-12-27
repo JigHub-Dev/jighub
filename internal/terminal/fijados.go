@@ -41,7 +41,7 @@ func (p *peticion) pintarFijado(d fijadoJSON) {
 		p.di("No hay ningún comentario fijado.")
 		return
 	}
-	p.di("%s", partes(linea(d.Pin.CommentID), linea(d.Pin.Author), "fijado por "+linea(d.Pin.PinnedBy)))
+	p.di("%s", partes(linea(d.Pin.CommentID), linea(d.Pin.Author), p.tr("fijado por ")+linea(d.Pin.PinnedBy)))
 	for _, l := range strings.Split(d.Pin.Body, "\n") {
 		p.di("    %s", limpiar(l))
 	}

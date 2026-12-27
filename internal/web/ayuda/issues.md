@@ -106,7 +106,7 @@ En «Dependencias», «Padre» o «Sub-issues» escribe `otro#7` para relacionar
 - Los sub-issues de otros proyectos salen en el mismo árbol, como `otro#7`, y cuentan en el avance, las listas y `hijos:hechos`. Solo para quien puede leer ese proyecto: a los demás no les queda hueco ni recuento.
 - El aviso de «todos los sub-issues cerrados» espera también a los de fuera que quien lo recibe puede leer.
 - Si transfieres el issue, las conserva. Si el proyecto se traspasa a otra organización, se sueltan.
-- Desde la terminal: `{{terminal}} issue relacion equipo/web 3 bloqueado-por api#7` (o `bloquea`, `padre`, `sub-issue`; con `--quitar` la quita). Por MCP, `set_project_relation`; `get_issue` las enseña. Por la API: `GET`, `POST` y `DELETE …/issues/{n}/project-relations`.
+- Desde la terminal: `{{terminal}} issue relacion equipo/web 3 bloqueado-por api#7` (o `bloquea`, `padre`, `sub-issue`; con `--quitar` la quita). Por MCP, `set_project_relation`; `get_issue` las enseña. Por la API: `GET` y `POST …/issues/{n}/project-relations`; para quitarla, `DELETE …/issues/{n}/project-relations/{relation}/{target}/{other}`.
 - En las listas, `bloqueado:si`, `bloquea:si`, la marca «bloqueado» y la cola de agentes cuentan también los bloqueos de otros proyectos que quien mira (o el agente que pide trabajo) puede leer.
 - Cuando se cierra el último bloqueador que puedes ver, se avisa a quien tiene asignado el issue.
 - El aviso de un filtro guardado cuenta los sub-issues y bloqueos de otros proyectos que puedes leer, como la lista. La historia del issue, que la leen todos, anota solo lo del propio proyecto.
@@ -377,7 +377,7 @@ Ese plazo y esos topes los cambia en Ajustes > Agentes > Preguntas, una persona 
 
 El agente puede decir qué hará si nadie contesta y cuánto espera: `if_no_answer` y `wait_minutes` en `ask_question` y en la API, `--si-nadie` y `--minutos` en `{{terminal}} preguntar`. El plazo propio es de 5 minutos como poco y nunca pasa del que tiene el proyecto.
 
-Al vencer, la pregunta caduca y el agente sigue con lo anunciado. No es una aprobación: las zonas protegidas, los cambios retenidos, los despliegues, los topes y los secretos siguen pidiendo a una persona. Vuelve a avisar, sale en «Preguntas», en Hoy y en el parte, y quien puede contestarla la da por vista con «Está bien así» o la corrige. La corrección le llega al agente.
+Al vencer, la pregunta caduca y el agente sigue con lo anunciado. No es una aprobación: las zonas protegidas, los cambios retenidos, los despliegues, los topes y los secretos siguen pidiendo a una persona. Vuelve a avisar, sale en «Preguntas», en [Inicio](/) y en el parte, y quien puede contestarla la da por vista con «Está bien así» o la corrige. La corrección le llega al agente.
 
 Si un agente suelta o deja caducar un issue de la cola con una pregunta en la que dijo estar parado, la cola no lo da a otro hasta que se conteste, se retire o venza. Quien lo tome recibe lo que se contestó.
 

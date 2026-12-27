@@ -34,7 +34,7 @@ func (p *peticion) organizacionComunidad() error {
 			for _, m := range x.Missing {
 				donde := ""
 				if m.Shared {
-					donde = " (añadirlo al proyecto «perfil» lo arregla en todos)"
+					donde = p.tr(" (añadirlo al proyecto «perfil» lo arregla en todos)")
 				}
 				p.di("  %s: %d%s", linea(m.Label), m.Projects, donde)
 			}

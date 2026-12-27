@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +32,11 @@ type fakeGitHub struct {
 	hook    func(path string) // se llama con cada petición, para cambiar algo a mitad
 
 	labels, milestones, tags, releases, pulls, issues []map[string]any
+	commits                                           []map[string]any // /commits; nil: 404
+	branches                                          []map[string]any // /branches; con ellas, la principal es «main»
+	open                                              []map[string]any // los pull requests abiertos
+	api                                               map[string]any   // respuestas sueltas por ruta del repositorio
+	repoLists                                         bool             // sirve las listas de comentarios de todo el repositorio
 	comments, reviews, lineComments                   map[int][]map[string]any
 
 	visibility string           // la del repositorio; vacío no la dice (cuenta como privado)
@@ -127,15 +134,31 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 	case !strings.HasPrefix(r.URL.Path, base):
 		w.WriteHeader(http.StatusNotFound)
 	case rest == "":
-		_ = json.NewEncoder(w).Encode(map[string]any{"full_name": "acme/app", "html_url": "https://github.com/acme/app", "private": false, "visibility": f.visibility})
+		repo := map[string]any{"full_name": "acme/app", "html_url": "https://github.com/acme/app", "private": false, "visibility": f.visibility}
+		if f.branches != nil {
+			repo["default_branch"] = "main"
+		}
+		_ = json.NewEncoder(w).Encode(repo)
+	case rest == "/branches" && f.branches != nil:
+		f.page(w, r, f.branches)
 	case rest == "/labels":
 		f.page(w, r, f.labels)
 	case rest == "/milestones":
 		f.page(w, r, f.milestones)
+	case rest == "/commits" && f.commits != nil:
+		f.page(w, r, f.commits)
+	case rest == "/issues/comments" && f.repoLists:
+		f.page(w, r, repoList(f.comments, "issue_url", "issues"))
+	case rest == "/pulls/comments" && f.repoLists:
+		f.page(w, r, repoList(f.lineComments, "pull_request_url", "pulls"))
 	case rest == "/tags":
 		f.page(w, r, f.tags)
 	case rest == "/releases":
 		f.page(w, r, f.releases)
+	case f.api[rest] != nil:
+		_ = json.NewEncoder(w).Encode(f.api[rest])
+	case rest == "/pulls" && r.URL.Query().Get("state") == "open":
+		f.page(w, r, f.open)
 	case rest == "/pulls":
 		f.page(w, r, f.pulls)
 	case rest == "/issues":
@@ -156,6 +179,19 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// repoList junta los comentarios de todos los hilos, diciendo de cuál es cada uno, como las listas del repositorio.
+func repoList(threads map[int][]map[string]any, key, kind string) []map[string]any {
+	var out []map[string]any
+	for _, n := range slices.Sorted(maps.Keys(threads)) {
+		for _, c := range threads[n] {
+			x := maps.Clone(c)
+			x[key] = fmt.Sprintf("https://api.github.com/repos/acme/app/%s/%d", kind, n)
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // numberIn saca N de «/issues/N/comments» o «/pulls/N/reviews».
@@ -252,7 +288,7 @@ func (f *fakeGitHub) seed() {
 	}
 	due := "2024-06-30T00:00:00Z"
 	f.milestones = []map[string]any{
-		{"title": "v0.9", "description": "Beta", "state": "closed", "due_on": nil},
+		{"title": "v0.9", "description": "Beta", "state": "closed", "due_on": nil, "created_at": "2023-02-03T04:05:06Z", "closed_at": "2023-05-06T07:08:09Z"},
 		{"title": "v1.0", "description": "Primera estable", "state": "open", "due_on": due},
 	}
 	f.tags = []map[string]any{
@@ -306,10 +342,11 @@ type fakeMirror struct {
 	ranges [][2]uint64
 	ops    []string
 	args   []map[string]any
+	scan   string // el campo `scan` de project_info: las reglas [scan] del proyecto
 }
 
 func (m *fakeMirror) ProjectInfo(_ context.Context, project string) (jigd.Info, error) {
-	return jigd.Info{Project: project, Tip: m.tip}, nil
+	return jigd.Info{Project: project, Tip: m.tip, Scan: []byte(m.scan)}, nil
 }
 
 func (m *fakeMirror) GitCommits(_ context.Context, _ string, from, to uint64) ([]jigd.GitCommit, error) {

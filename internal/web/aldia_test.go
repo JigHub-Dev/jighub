@@ -55,7 +55,7 @@ func TestTraerLoNuevoEntraComoUnSoloCambio(t *testing.T) {
 
 func TestTraerConChoqueNoEntraNada(t *testing.T) {
 	e := behind(t, "w\n")
-	page := expect(t, e.get(t, "/acme/jig-bea/traer"), 200, "Choca en 1 archivo", "a.go", "jig cat @3")
+	page := expect(t, e.get(t, "/acme/jig-bea/traer"), 200, "Choca en 1 archivo", "a.go", "…/archivo/@3/RUTA")
 	if strings.Contains(page, "raer hasta @3") {
 		t.Error("con un choque no hay botón")
 	}

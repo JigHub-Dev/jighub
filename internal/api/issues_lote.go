@@ -92,6 +92,12 @@ func (a *API) issueBulkFailure(n int, err error) issueBulkFailure {
 	return issueBulkFailure{Number: n, Code: out.Error.Code, Message: out.Error.Message}
 }
 
+// spokenFailure es el fallo de un issue en el idioma de quien llama.
+func spokenFailure(w http.ResponseWriter, f issueBulkFailure) issueBulkFailure {
+	f.Message = said(w, f.Message)
+	return f
+}
+
 // issueBulkValue comprueba la acción y deja `value` como lo entiende issues.Bulk, antes de cambiar nada. false: ya contestó.
 func (a *API) issueBulkValue(ctx context.Context, w http.ResponseWriter, cp conv.Project, action, value string) (string, bool) {
 	invalid := func(msg string, allowed ...string) (string, bool) {
@@ -218,6 +224,9 @@ func (a *API) issueBulk(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		var err error
 		dest, err = a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: value})
+		if sinLeer(w, r, err) {
+			return
+		}
 		if err != nil || !a.can(ctx, c, authz.ProjectRead, dest) {
 			fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto en la organización o no tienes acceso.")
 			return
@@ -272,7 +281,7 @@ func (a *API) issueBulk(w http.ResponseWriter, r *http.Request, c caller) {
 	var exist []int
 	for _, n := range nums {
 		if _, err := a.iss.Issues.Load(ctx, cp, n); err != nil {
-			out.Failed = append(out.Failed, a.issueBulkFailure(n, err))
+			out.Failed = append(out.Failed, spokenFailure(w, a.issueBulkFailure(n, err)))
 			continue
 		}
 		exist = append(exist, n)
@@ -308,7 +317,7 @@ func (a *API) issueBulk(w http.ResponseWriter, r *http.Request, c caller) {
 	out.Skipped = append(append(out.Skipped, unchanged...), res.Skipped...)
 	slices.Sort(out.Skipped)
 	for n := range res.Failed {
-		out.Failed = append(out.Failed, a.issueBulkFailure(n, res.Errs[n]))
+		out.Failed = append(out.Failed, spokenFailure(w, a.issueBulkFailure(n, res.Errs[n])))
 	}
 	slices.SortFunc(out.Failed, func(x, y issueBulkFailure) int { return x.Number - y.Number })
 	ok(w, out)

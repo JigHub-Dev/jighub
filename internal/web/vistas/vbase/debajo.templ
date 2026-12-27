@@ -64,7 +64,7 @@ templ underResult(vm UnderVM, x debajo.Under) {
 						<div class="prop-cuerpo">
 							<p class="prop-titulo">
 								<a class="mono" href={ templ.SafeURL(vm.Proj.TxHref(c.Tx)) }>{ At(c.Tx) }</a>
-								<span>{ c.Motive }</span>
+								<span>{ textos.MotivoGuardado(ctx, c.Motive) }</span>
 							</p>
 							<p class="prop-meta">
 								<span>{ c.Agent }</span>

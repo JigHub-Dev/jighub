@@ -251,8 +251,8 @@ func TestSetBlameConservaElTroncoEnLaAutoriaAnterior(t *testing.T) {
 			t.Errorf("línea %d: Head=%v Count=%d, quería %v %d", i+1, bl.Head, bl.Count, heads[i], counts[i])
 		}
 	}
-	// el bloque de @3 (línea 3) enlaza a la versión anterior del archivo en el mismo tronco
-	if got := vm.Blame[2].Prior; got != "/e/p/archivo/v1@2/a.go#L3" {
+	// el bloque de @3 (línea 3) pregunta por lo de antes de @3 en el mismo tronco
+	if got := vm.Blame[2].Prior; got != "/e/p/historia-lineas/v1@3/a.go?l=3&antes=3" {
 		t.Errorf("autoría anterior = %q", got)
 	}
 	// @1 creó el archivo: no hay anterior que ver

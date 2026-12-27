@@ -155,7 +155,7 @@ func (p *peticion) ganchoInstalar() error {
 	if rec.Org == "" || rec.Rama == "" {
 		return primero
 	}
-	aMano := "Para hacerlo a mano, añade esta línea a tu pre-push:\n  " + lineaDelGancho(ses.Servidor)
+	aMano := p.tr("Para hacerlo a mano, añade esta línea a tu pre-push:\n  ") + lineaDelGancho(ses.Servidor)
 	if s.ajeno != "" {
 		return fallo(salidaChoque, "Este repositorio usa core.hooksPath ("+linea(s.ajeno)+"): sus ganchos no se tocan.\n"+aMano)
 	}

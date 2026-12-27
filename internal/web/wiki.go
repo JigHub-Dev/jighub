@@ -394,7 +394,23 @@ func (s *Server) wikiPreview(w http.ResponseWriter, r *http.Request, ref vbase.P
 		s.wikiFail(w, r, err)
 		return
 	}
+	// Ver la vista previa a mitad de un choque no puede quitar lo que cambiaría ni la casilla para guardarlo.
+	if vm.Slug != "" && s.wikiChanged(ctx, ref, who, vm) {
+		s.wikiConflict(w, r, ref, u, who, vm, wiki.ErrStale)
+		return
+	}
 	s.wikiEditPage(w, r, ref, u, http.StatusOK, vm)
+}
+
+// wikiChanged dice si la página que se edita ya no es la que se tenía delante: otra versión, otro nombre o ninguna. Si no se
+// puede leer, no: guardar lo vuelve a comprobar.
+func (s *Server) wikiChanged(ctx context.Context, ref vbase.ProjectRef, who wiki.Who, vm vtrabajo.WikiEditVM) bool {
+	slug, err := s.wiki.SlugOfID(ctx, ref.Project, who, vm.PageID)
+	if err != nil {
+		return errors.Is(err, wiki.ErrNotFound)
+	}
+	doc, _, err := s.wiki.Get(ctx, ref.Project, who, slug)
+	return err == nil && (slug != vm.Slug || doc.Rev != vm.Rev || doc.Title != vm.TitleBase)
 }
 
 // wikiRefused devuelve el formulario con lo escrito y el porqué.
@@ -467,6 +483,7 @@ func (s *Server) wikiSave(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		return
 	}
 	if r.PostFormValue("accion") == "vista" {
+		vm.Reviewed = formRev(r, "revisada")
 		s.wikiPreview(w, r, ref, u, vm)
 		return
 	}
@@ -524,7 +541,7 @@ func (s *Server) wikiConflict(w http.ResponseWriter, r *http.Request, ref vbase.
 		vm.Title = doc.Title
 	}
 	vm.TitleBase = doc.Title
-	vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, doc.Body, vbase.ToLF(vm.Body))
+	vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, wiki.DiffText(doc.Body), wiki.DiffText(vbase.ToLF(vm.Body)))
 	s.wikiEditPage(w, r, ref, u, http.StatusConflict, vm)
 }
 
@@ -636,7 +653,7 @@ func (s *Server) wikiCompare(w http.ResponseWriter, r *http.Request, ref vbase.P
 	doc := c.Page
 	vm := vtrabajo.WikiCompareVM{Base: wikiBase(ref), Doc: doc, From: c.From, To: c.To, Missing: err != nil}
 	if !vm.Missing {
-		vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, c.From.Body, c.To.Body)
+		vm.Lines, vm.Added, vm.Removed, _ = diffOf(ctx, wiki.DiffText(c.From.Body), wiki.DiffText(c.To.Body))
 	}
 	vm.Page = s.wikiPage(w, r, ref, u, textos.IssuesDWikiCompararDe.T(ctx, doc.Title), vbase.Crumb{Label: doc.Title, Href: vm.Base + "/" + doc.Slug},
 		vbase.Crumb{Label: textos.IssuesDWikiHistoria.T(ctx), Href: vm.Base + "/" + doc.Slug + "/historia"}, vbase.Crumb{Label: textos.IssuesDWikiComparar.T(ctx)})
@@ -826,5 +843,5 @@ func (s *Server) wikiImageDelete(w http.ResponseWriter, r *http.Request, ref vba
 		s.wikiFail(w, r, err)
 		return
 	}
-	s.finish(w, r, wikiBase(ref)+"/-/imagenes", nil, "Imagen borrada.")
+	s.finish(w, r, wikiBase(ref)+"/-/imagenes", nil, textos.IssuesDWikiImagenBorrada.T(r.Context()))
 }

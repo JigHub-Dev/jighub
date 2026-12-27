@@ -23,13 +23,13 @@ func (p *peticion) observados() error {
 	if err != nil {
 		return err
 	}
-	vacio := "No observas ningún proyecto."
+	vacio := p.tr("No observas ningún proyecto.")
 	if v, ok := p.valores["nivel"]; ok {
 		if v != "todo" && v != "excepciones" && v != "silencio" {
 			return uso("--nivel es todo, excepciones o silencio.")
 		}
 		q.Set("level", v)
-		vacio = "No observas ningún proyecto con el nivel " + v + "."
+		vacio = p.tr("No observas ningún proyecto con el nivel ") + v + "."
 	}
 	return lista(p, "/api/v1/user/subscriptions/projects", q, vacio, func(x struct {
 		Project string `json:"project"`
@@ -44,11 +44,11 @@ func (p *peticion) suscripciones() error {
 	if err != nil {
 		return err
 	}
-	vacio := "No estás suscrito a nada."
+	vacio := p.tr("No estás suscrito a nada.")
 	for opcion, campo := range map[string]string{"proyecto": "project", "estado": "state", "razon": "reason"} {
 		if v := p.valores[opcion]; v != "" {
 			q.Set(campo, v)
-			vacio = "Ninguna suscripción cumple eso."
+			vacio = p.tr("Ninguna suscripción cumple eso.")
 		}
 	}
 	return lista(p, "/api/v1/user/subscriptions", q, vacio, func(x struct {
@@ -65,11 +65,11 @@ func (p *peticion) suscripciones() error {
 		case "proposal":
 			tipo = "propuesta"
 		case "discussion":
-			tipo = "discusión"
+			tipo = p.tr("discusión")
 		}
-		estado := enClaro(x.State)
+		estado := p.enClaro(x.State)
 		if x.Kind != "issue" {
-			estado = enClaraF(x.State)
+			estado = p.enClaraF(x.State)
 		}
 		p.di("%s", partes(linea(x.Project), tipo+" "+linea(x.Number), estado, razonDeSuscripcion(x.Reason), fecha(x.UpdatedAt), linea(x.Title)))
 	})

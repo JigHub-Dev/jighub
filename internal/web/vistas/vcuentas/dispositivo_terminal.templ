@@ -31,6 +31,7 @@ templ DeviceTerminalPage(vm DeviceApproveVM) {
 			@deviceWho(vm)
 			<form class="form maq-form" method="post" action={ templ.SafeURL(vbase.DevicePath + "/aprobar") } hx-boost="false" novalidate>
 				<input type="hidden" name="user_code" value={ vm.Code }/>
+				@deviceShortcuts(vm)
 				<fieldset class="opciones">
 					<legend>{ textos.CuentasConectarEnQueProyectos.T(ctx) }</legend>
 					<label class="opcion">
@@ -265,4 +266,37 @@ templ DeviceTerminalPage(vm DeviceApproveVM) {
 			</form>
 		</div>
 	}
+}
+
+// deviceShortcuts marca de un gesto lo que hace falta para proponer. Va primero: sus botones son lo que se pulsa con Intro.
+templ deviceShortcuts(vm DeviceApproveVM) {
+	<fieldset class="opciones maq-atajos" id="atajos">
+		<legend>{ textos.CuentasConectarAtajoTitulo.T(ctx) }</legend>
+		<p class="mut">{ textos.CuentasConectarAtajoAyuda.T(ctx) }</p>
+		@ui.Field(ui.FieldProps{ID: "proyecto_nombre", Label: textos.CuentasConectarAtajoProyecto.T(ctx), Optional: true}) {
+			<input class="entrada" id="proyecto_nombre" name="proyecto_nombre" type="text" list="maq-nombres" value={ vm.Wanted } placeholder={ textos.CuentasConectarAtajoEjemplo.T(ctx) } autocomplete="off" autocapitalize="off" spellcheck="false"/>
+		}
+		<datalist id="maq-nombres">
+			for _, p := range vm.Projects {
+				<option value={ p.Label }></option>
+			}
+		</datalist>
+		if vm.Unknown {
+			@ui.Flash("peligro", textos.CuentasConectarAtajoNoEsta.T(ctx, vm.Wanted))
+		}
+		<div class="form-acciones">
+			@deviceShortcut(ShortcutPropose, textos.CuentasConectarAtajoProponer.T(ctx))
+			@deviceShortcut(ShortcutFork, textos.CuentasConectarAtajoDerivar.T(ctx))
+		</div>
+		switch vm.Shortcut {
+			case ShortcutPropose:
+				@ui.Flash("info", textos.CuentasConectarAtajoMarcado.T(ctx))
+			case ShortcutFork:
+				@ui.Flash("info", textos.CuentasConectarAtajoMarcadoDeri.T(ctx))
+		}
+	</fieldset>
+}
+
+templ deviceShortcut(value, label string) {
+	@ui.Button(ui.ButtonProps{Variant: "secundario", Label: label, Type: "submit", Attrs: templ.Attributes{"name": "marcar", "value": value, "formaction": vbase.DevicePath + "#atajos", "formnovalidate": true}})
 }

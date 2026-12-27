@@ -62,7 +62,7 @@ type Review struct {
 	Files   []string // los archivos comparados
 	Changes []Bump   // primero lo que trae fallos, lo más grave delante
 	Unread  []string // archivos que no se pudieron leer, o solo en parte
-	NoBase  []string // ecosistemas que cambian y no tienen base de fallos: no se revisan
+	NoBase  []string // ecosistemas que cambian sin una base de fallos vigente: no cuentan como revisados
 	Omitted int      // archivos o cambios fuera de los topes
 }
 
@@ -168,10 +168,11 @@ func (s *Service) faults(ctx context.Context, res *Review) error {
 	}
 	refs := map[string][]osv.Ref{}
 	for _, b := range res.Changes {
-		if _, ok := synced[b.Ecosystem]; !ok {
-			if !slices.Contains(res.NoBase, b.Ecosystem) {
-				res.NoBase = append(res.NoBase, b.Ecosystem)
-			}
+		at, ok := synced[b.Ecosystem]
+		if (!ok || !osv.Current(at)) && !slices.Contains(res.NoBase, b.Ecosystem) {
+			res.NoBase = append(res.NoBase, b.Ecosystem)
+		}
+		if !ok {
 			continue
 		}
 		for _, v := range slices.Concat(b.From, b.To) {
@@ -182,7 +183,7 @@ func (s *Service) faults(ctx context.Context, res *Review) error {
 	if s.Want != nil { // lo que falta se pide; lo de una propuesta que ningún proyecto usa aún se renueva al mirarlo
 		want := slices.Clone(res.NoBase)
 		for _, b := range res.Changes {
-			if at, ok := synced[b.Ecosystem]; ok && time.Since(at) > 24*time.Hour {
+			if at, ok := synced[b.Ecosystem]; ok && osv.Current(at) && time.Since(at) > 24*time.Hour {
 				want = append(want, b.Ecosystem)
 			}
 		}

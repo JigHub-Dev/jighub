@@ -65,6 +65,7 @@ templ crossList(vm CrossCompareVM, id, side string, changes []trunks.LineChange,
 						<span>
 							@vbase.Autolinked(c.Motive, vm.MotiveRefs)
 						</span>
+						@vbase.ProcedenciaDe(vm.Base, vm.De[c.Trunk+vbase.Txs(c.Tx)])
 						<span class="mut">
 							{ ui.NombreVisible(c.Agent) }
 							if c.SameAs != "" {

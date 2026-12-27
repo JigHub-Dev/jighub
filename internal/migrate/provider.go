@@ -1,5 +1,5 @@
 // Package migrate trae a un proyecto de jighub lo que un repositorio de otro sistema (hoy GitHub) tiene además del código:
-// etiquetas, hitos, issues, versiones y pull requests cerrados, con un asistente de una sola pantalla que lo orquesta como un trabajo
+// etiquetas, hitos, issues, versiones y pull requests, con un asistente de una sola pantalla que lo orquesta como un trabajo
 // reanudable de la cola (docs/MIGRACION.md).
 //
 // Este archivo es la interfaz que cada origen implementa. Un origen nuevo (GitLab…) solo escribe un Provider y lo registra con
@@ -51,11 +51,13 @@ func PieceTitleIn(ctx context.Context, piece string) string {
 	case PieceReleases:
 		return textos.EntregaFPiezaVersiones.T(ctx)
 	case PiecePulls:
-		return textos.EntregaFPiezaPulls.T(ctx)
+		return textos.EntregaFPiezaPullsTodos.T(ctx)
 	case PieceWiki:
 		return "Wiki"
 	case PieceDiscussions:
 		return textos.EntregaFPiezaDiscusiones.T(ctx)
+	case PieceCode:
+		return textos.ComunCodigo.T(ctx)
 	}
 	return piece
 }
@@ -95,6 +97,8 @@ type Milestone struct {
 	Description string
 	Due         *time.Time
 	Closed      bool
+	CreatedAt   time.Time  // cero si el origen no la da
+	ClosedAt    *time.Time // ídem
 }
 
 // Release es una versión de origen con el commit al que apunta su tag.
@@ -123,6 +127,8 @@ type ReleaseFile struct {
 	NoSize   bool   // el origen no dice cuánto mide (GitLab)
 	External bool   // es un enlace a otro sitio: no hay archivo que traer
 	Why      string // por qué el origen ya sabe que no se puede traer; vacío si se puede
+	Digest   string // la suma que declara el origen («sha256:…»), si la da
+	Web      string // dirección de descarga fuera de la API (GitHub): sin token no gasta el cupo
 }
 
 // FileFetcher lo cumple un Provider que sabe descargar los adjuntos de las versiones. FetchFile entrega el contenido a save,
@@ -136,21 +142,26 @@ type FileFetcher interface {
 type PullRequest struct {
 	Number int
 	// Ref es cómo lo llama el origen en un texto («!12» en GitLab); vacío es «#» y el número.
-	Ref       string
-	Title     string
-	Body      string
-	Author    string
+	Ref    string
+	Title  string
+	Body   string
+	Author string
+	// AuthorKey es con lo que se compara a quien migra cuando el nombre no identifica (Bitbucket); "*": no se sabe quién es.
+	AuthorKey string
 	URL       string
 	Merged    bool
 	MergeSHA  string // commit de fusión, de la fusión «squash» o del último de una fusión «rebase»; vacío si no se unió
 	HeadRef   string
 	BaseRef   string
-	Labels    []Label
-	Milestone string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	ClosedAt  time.Time
-	MergedAt  time.Time
+	// De los abiertos: el commit de la rama a la que apunta (en Gitea, el común con la suya), el de la suya y si es un borrador.
+	BaseSHA, HeadSHA string
+	Draft            bool
+	Labels           []Label
+	Milestone        string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	ClosedAt         time.Time
+	MergedAt         time.Time
 }
 
 // Display es la referencia del pull request como se ve en un texto: «#12» en GitHub, «!12» en GitLab.
@@ -172,6 +183,24 @@ type Comment struct {
 	Line      int
 	Verdict   string // solo en review: approved | changes_requested | commented
 	CreatedAt time.Time
+	// Solo en line, para anclarlo al diff del cambio: el trozo de diff que comentaba (formato unificado, acaba en la línea
+	// comentada), su lado («LEFT» es el de antes), los números de línea de ese trozo y a qué comentario contesta.
+	Side      string
+	Hunk      string
+	HunkLine  int
+	HunkStart int
+	ReplyTo   int64
+}
+
+// TagLister lo cumple un Provider que da todas las etiquetas de git, tengan versión o no: nombre → commit.
+type TagLister interface {
+	Tags(ctx context.Context) (map[string]string, error)
+}
+
+// HistoryReader lo cumple un Provider que sabe leer la historia de git desde tip: cada commit con sus padres. Sirve para
+// saber con qué @N llegó lo de una rama fusionada.
+type HistoryReader interface {
+	History(ctx context.Context, tip string, fn func(sha string, parents []string)) error
 }
 
 // Comment.Kind posibles.
@@ -298,8 +327,11 @@ func PieceTitleFor(provider, piece string) string {
 
 // PieceTitleForIn es PieceTitleFor en el idioma de ctx.
 func PieceTitleForIn(ctx context.Context, provider, piece string) string {
-	if piece == PiecePulls && provider == "gitlab" {
-		return textos.EntregaFPiezaMerges.T(ctx)
+	if piece == PiecePulls {
+		switch provider {
+		case "gitlab":
+			return textos.EntregaFPiezaMergesTodos.T(ctx)
+		}
 	}
 	return PieceTitleIn(ctx, piece)
 }

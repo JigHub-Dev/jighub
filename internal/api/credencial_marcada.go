@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -31,6 +32,11 @@ func (a *API) ownToken(r *http.Request, c caller) bool {
 	if _, internal := r.Context().Value(internalKey{}).(internalCaller); internal || c.token.Audience != tokens.AudienceAPI || c.token.App == uuid.Nil {
 		return false
 	}
-	app, err := a.d.Q.GetOAuthApp(r.Context(), c.token.App)
+	return a.isTerminalApp(r.Context(), c.token.App)
+}
+
+// isTerminalApp dice si la aplicación es el programa de terminal.
+func (a *API) isTerminalApp(ctx context.Context, id uuid.UUID) bool {
+	app, err := a.d.Q.GetOAuthApp(ctx, id)
 	return err == nil && app.ClientID == terminalid.ClientID
 }

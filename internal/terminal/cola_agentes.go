@@ -197,12 +197,12 @@ func (p *peticion) colaTope() error {
 
 // filaCola enseña un issue de la cola; `donde` es su proyecto cuando la lista cruza varios.
 func (p *peticion) filaCola(donde string, x colaFila) {
-	estado := "libre"
+	estado := p.tr("libre")
 	switch {
 	case x.Agent != "":
-		estado = "lo tiene " + linea(x.Agent) + " hasta " + x.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")
+		estado = p.tr("lo tiene ") + linea(x.Agent) + p.tr(" hasta ") + x.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")
 	case x.Waiting != "":
-		estado = "en espera: " + linea(x.Waiting)
+		estado = p.tr("en espera: ") + p.motivoDeCola(x.Waiting)
 	}
 	p.di("%s#%d  %s  [%s] %s", donde, x.Number, linea(x.Title), linea(x.Priority), estado)
 	if len(x.Needs) > 0 {
@@ -213,7 +213,7 @@ func (p *peticion) filaCola(donde string, x colaFila) {
 		para = append(para, "talla "+x.Size)
 	}
 	if x.Level != "" {
-		para = append(para, "nivel "+x.Level+" o más")
+		para = append(para, "nivel "+x.Level+p.tr(" o más"))
 	}
 	if len(x.Folders) > 0 {
 		para = append(para, "carpetas "+strings.Join(x.Folders, ", "))
@@ -222,16 +222,16 @@ func (p *peticion) filaCola(donde string, x colaFila) {
 		p.di("  Para: %s", linea(strings.Join(para, " · ")))
 	}
 	for _, why := range x.Reasons {
-		p.di("  Reparto: %s", linea(why))
+		p.di("  Reparto: %s", p.motivoDeCola(why))
 	}
 	if len(x.NoAccess) > 0 {
 		p.di("  Asignado sin acceso al proyecto (no frena la cola): %s", linea(strings.Join(x.NoAccess, ", ")))
 	}
 	if x.Agent == "" && x.ReleaseReason != "" {
-		p.di("  Volvió a la cola: %s", linea(x.ReleaseReason))
+		p.di("  Volvió a la cola: %s", p.motivoDeCola(x.ReleaseReason))
 	}
 	if w := x.Saved; w != nil {
-		for _, v := range [][2]string{{"Lleva hecho", w.Done}, {"Falta", w.Remaining}, {"Va en", w.Where}} {
+		for _, v := range [][2]string{{"Lleva hecho", w.Done}, {"Falta", w.Remaining}, {p.tr("Va en"), w.Where}} {
 			if v[1] != "" {
 				p.di("  %s: %s", v[0], linea(v[1]))
 			}
@@ -250,7 +250,7 @@ func (p *peticion) filaCola(donde string, x colaFila) {
 		}
 		despues := ""
 		if x.Deferred && x.Waiting == "" {
-			despues = " (sale después de lo que no choca)"
+			despues = p.tr(" (sale después de lo que no choca)")
 		}
 		p.di("  En sus carpetas: %s%s", linea(strings.Join(quien, "; ")), despues)
 	}
@@ -534,9 +534,25 @@ func (p *peticion) colaTodas() error {
 	})
 }
 
+// nombreDeTrabajo es --agente o, con el token de una persona, JIG_AGENT: lo mismo que escribirlo. Con el de un agente no se
+// manda: el servidor ya sabe quién es y negaría otro nombre.
+func (p *peticion) nombreDeTrabajo() string {
+	if a := p.valores["agente"]; a != "" {
+		return a
+	}
+	a := p.e.Var(variableAgente)
+	if a == "" {
+		return ""
+	}
+	if s, err := p.sesionVigente(""); err != nil || strings.HasPrefix(s.Token, "jh_agt_") {
+		return ""
+	}
+	return a
+}
+
 // tomar pide el siguiente a una de las dos rutas y enseña el encargo.
 func (p *peticion) tomar(ruta string) error {
-	cuerpo := map[string]any{"agent": p.valores["agente"]}
+	cuerpo := map[string]any{"agent": p.nombreDeTrabajo()}
 	if v, ok := p.valores["sabe"]; ok {
 		cuerpo["can"] = separados(v)
 	}
@@ -627,7 +643,7 @@ func (p *peticion) tomar(ruta string) error {
 		}
 		donde := ""
 		if x.Project != "" {
-			donde = " de " + linea(x.Org) + "/" + linea(x.Project)
+			donde = p.tr(" de ") + linea(x.Org) + "/" + linea(x.Project)
 		}
 		p.di("Tomaste #%d%s como %s (llevas %d de %d). Es tuyo hasta %s.\n", x.Number, donde, linea(x.Agent), x.Holding, x.Limit,
 			x.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"))
@@ -643,6 +659,38 @@ func (p *peticion) tomar(ruta string) error {
 		}
 		p.cuerpo(x.Brief)
 	})
+}
+
+// motivoDeCola es por qué volvió o no salió. Los que escribe jighub llegan en español y se dicen en inglés; lo de una persona o un
+// agente no casa con ninguna forma y sale como está.
+func (p *peticion) motivoDeCola(s string) string {
+	if p.ingles {
+		s = errorEnIngles(s)
+	}
+	return linea(s)
+}
+
+// notaDeWiki es el motivo de una versión de la wiki. Los que escribe jighub llegan en español y se dicen en inglés; lo de una
+// persona o un agente sale como está.
+func (p *peticion) notaDeWiki(s string) string {
+	if !p.ingles {
+		return linea(s)
+	}
+	switch s {
+	case "Enlaces actualizados tras cambiar de nombre una página":
+		return "Links updated after a page was renamed"
+	case "Sugerencia aceptada":
+		return "Suggestion accepted"
+	case "Traída de un archivo":
+		return "Brought in from a file"
+	}
+	if at, ok := strings.CutPrefix(s, "Vuelve a la versión del "); ok && strings.HasSuffix(at, " UTC") {
+		return linea("Back to the version of " + at)
+	}
+	if from, ok := strings.CutPrefix(s, "Importada de "); ok {
+		return linea("Imported from " + from)
+	}
+	return linea(s)
 }
 
 // pasosSinJig son las órdenes para hacer el encargo con solo jh: el texto del encargo habla de jig.
@@ -662,7 +710,7 @@ func (p *peticion) colaRenovar() error {
 	if err != nil {
 		return err
 	}
-	cuerpo := map[string]any{"agent": p.valores["agente"]}
+	cuerpo := map[string]any{"agent": p.nombreDeTrabajo()}
 	for marca, campo := range map[string]string{"hecho": "done", "falta": "remaining", "donde": "where", "avance": "doing"} {
 		if v := p.valores[marca]; v != "" {
 			cuerpo[campo] = v
@@ -738,10 +786,10 @@ func (p *peticion) colaSoltar() error {
 		return uso("Faltan --motivo y --intentado.")
 	}
 	cuerpo := map[string]any{"agent": p.valores["agente"], "reason": p.valores["motivo"], "tried": p.valores["intentado"]}
-	dicho := "Soltado: vuelve a la cola."
+	dicho := p.tr("Soltado: vuelve a la cola.")
 	if p.valores["falta"] != "" || p.valores["donde"] != "" {
 		cuerpo["remaining"], cuerpo["where"] = p.valores["falta"], p.valores["donde"]
-		dicho = "Relevo dejado: vuelve a la cola y quien lo tome recibe tu nota."
+		dicho = p.tr("Relevo dejado: vuelve a la cola y quien lo tome recibe tu nota.")
 	}
 	if v, ok := p.valores["tokens"]; ok {
 		n, err := colaCifra(v, "--tokens")
@@ -778,11 +826,11 @@ func (p *peticion) colaIntentos() error {
 	pintar := func(x intento) {
 		quien := linea(x.Agent)
 		if x.By != "" && x.By != x.Agent {
-			quien += " (escrito por " + linea(x.By) + ")"
+			quien += p.tr(" (escrito por ") + linea(x.By) + ")"
 		}
-		como, hizo, motivo := enClaro(x.Outcome), "Intentó", "Por qué no salió"
+		como, hizo, motivo := p.enClaro(p.tr(x.Outcome)), p.tr("Intentó"), p.tr("Por qué no salió")
 		if x.Relay {
-			como, hizo, motivo = "relevo", "Hizo", "Por qué lo dejó"
+			como, hizo, motivo = p.tr("relevo"), p.tr("Hizo"), p.tr("Por qué lo dejó")
 		}
 		p.di("Intento %d, de %s: %s, %s", x.Attempt, quien, como, x.EndedAt.UTC().Format("2006-01-02 15:04 UTC"))
 		if x.Tried != "" {
@@ -795,7 +843,7 @@ func (p *peticion) colaIntentos() error {
 			p.di("  Iba en: %s", linea(x.Where))
 		}
 		if x.Why != "" {
-			p.di("  %s: %s", motivo, linea(x.Why))
+			p.di("  %s: %s", motivo, p.motivoDeCola(x.Why))
 		}
 		if x.Erased {
 			p.di("  Una persona borró lo que dejó escrito.")
@@ -834,7 +882,7 @@ func (p *peticion) colaIntentos() error {
 		for _, x := range h.Reverted {
 			p.di("@%d de %s, revertido en @%d", x.Tx, linea(x.Agent), x.RevertTx)
 			if x.Motive != "" {
-				p.di("  Motivo del cambio: %s", linea(x.Motive))
+				p.di("  Motivo del cambio: %s", p.motivoCorto(x.Motive))
 			}
 			if x.Why != "" {
 				p.di("  Por qué se revirtió: %s", linea(x.Why))

@@ -18,11 +18,6 @@ import (
 // Accounts es el servicio de cuentas; la cola retira con él los accesos vencidos.
 func (s *Server) Accounts() *accounts.Service { return s.accounts }
 
-// accessDay es accessDayIn en español, para quien todavía no pasa el contexto.
-func accessDay(t pgtype.Timestamptz) (text, value string) {
-	return accessDayIn(idioma.Con(context.Background(), string(idioma.ES)), t)
-}
-
 // accessDayIn es cuándo caduca un acceso tal como lo lee una persona, con la hora, y el último día que cuenta, como lo pide el
 // campo de fecha; vacíos sin fecha.
 func accessDayIn(ctx context.Context, t pgtype.Timestamptz) (text, value string) {

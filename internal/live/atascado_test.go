@@ -223,7 +223,7 @@ func TestStuckWaiterNotifiesOnceAndBatchCoversTheQueue(t *testing.T) {
 	e2 := newColaEnv(t)
 	e2.c.set(nil, espera("robot", "jig-02", notify.StuckAfter-time.Minute))
 	e2.step(t, e2.watcher())
-	if n, _ := e2.q.CountOpenNotifications(e2.ctx, e2.admin.ID); n != 0 {
+	if n := dbtest.Avisos(t, e2.q, e2.admin.ID); n != 0 {
 		t.Fatalf("9 minutos de espera no avisan: %d", n)
 	}
 	// Ahora el lote en curso también se atasca: avisa él (nombrando a quien espera) y la espera se mantiene abierta sin duplicarse.
@@ -246,7 +246,7 @@ func TestWatcherWithoutQueueOpIsQuiet(t *testing.T) {
 	e := newColaEnv(t)
 	e.c.absent = true
 	e.step(t, e.watcher())
-	if n, _ := e.q.CountOpenNotifications(e.ctx, e.admin.ID); n != 0 {
+	if n := dbtest.Avisos(t, e.q, e.admin.ID); n != 0 {
 		t.Fatalf("sin cola no hay aviso: %d", n)
 	}
 }

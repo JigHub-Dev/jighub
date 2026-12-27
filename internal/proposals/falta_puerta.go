@@ -108,7 +108,7 @@ func (s *Service) needTrunkCopy(ctx context.Context, p store.Project, pr Proposa
 	default:
 		return
 	}
-	add(needOf("trunk_copy", NeedBlocked, says(textos.RevisionUnionCopiaNoEsRevisada), errSaid(err), lit("@"+pr.Author.Handle), says(textos.RevisionUnionSubeVersion)))
+	add(needOf("trunk_copy", NeedBlocked, says(textos.RevisionUnionCopiaNoEsRevisada), errSaid(err), authorResolves(pr), says(textos.RevisionUnionSubeVersion)))
 }
 
 // maxZonePaths acota las rutas que se preguntan a jig, una a una.

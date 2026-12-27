@@ -49,7 +49,7 @@ func (a *API) orgImagePut(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !a.avatar.Upload {
-		fail(w, http.StatusForbidden, "forbidden", "Subir imágenes está desactivado en esta instalación.")
+		fail(w, http.StatusForbidden, "forbidden", "Subir imágenes está desactivado en esta instalación: lo activa quien la administra, con JIGHUB_FOTO_SUBIDA.")
 		return
 	}
 	if !subidas.OnlyType(r, "application/json") {

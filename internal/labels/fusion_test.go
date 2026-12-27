@@ -151,6 +151,11 @@ VALUES ($1, 'labeled', 'assign', $2, 'robot', now() - interval '1 day', now()) R
 	if err != nil || len(got["1"]) != 1 || len(got["2"]) != 1 || got["1"][0].ID != into.ID || !got["1"][0].Is("fallo") {
 		t.Fatalf("usos: %+v %v", got, err)
 	}
+	// Para varios proyectos a la vez se lee lo mismo, nombres viejos incluidos.
+	across, err := ls.ForSubjectsAcross(ctx, "issue", map[uuid.UUID][]string{p.ID: {"1", "2"}, uuid.New(): {"1"}})
+	if err != nil || !reflect.DeepEqual(across[p.ID], got) {
+		t.Fatalf("a la vez: %+v %v", across, err)
+	}
 	var followed uuid.UUID
 	if err := pool.QueryRow(ctx, `SELECT label_id FROM discussion_follows WHERE project_id = $1 AND user_id = $2`, p.ID, ana.ID).Scan(&followed); err != nil || followed != into.ID {
 		t.Fatalf("seguimiento: %v %v", followed, err)

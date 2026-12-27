@@ -70,7 +70,7 @@ const conmuta = (c) => {
 
 const alClic = (e) => {
   const t = e.target
-  const cr = t.closest && t.closest('[data-copiar-ruta]')
+  const cr = t.closest?.('[data-copiar-ruta]')
   if (cr) return copiaRuta(cr)
   const c = t.closest && CONMUTADORES.find((c) => t.closest('[' + c.boton + ']'))
   if (c) conmuta(c)

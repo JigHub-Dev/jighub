@@ -84,7 +84,7 @@ func (p *peticion) issuePlan() error {
 		for _, t := range r.Tasks {
 			cola := ""
 			if t.Queued {
-				cola = " (en la cola)"
+				cola = p.tr(" (en la cola)")
 			}
 			p.di("  %s → #%d%s", linea(t.ID), t.Number, cola)
 		}
@@ -172,7 +172,7 @@ func (p *peticion) issueRepartir() error {
 		for _, t := range r.Tasks {
 			cola := ""
 			if t.Queued {
-				cola = " (en la cola)"
+				cola = p.tr(" (en la cola)")
 			}
 			p.di("  %s → #%d%s", linea(t.ID), t.Number, cola)
 		}
@@ -204,15 +204,15 @@ func (p *peticion) issueAvance() error {
 				for i, b := range t.BlockedBy {
 					espera[i] = "#" + strconv.Itoa(b)
 				}
-				mas += ", espera a " + strings.Join(espera, " ")
+				mas += p.tr(", espera a ") + strings.Join(espera, " ")
 			}
 			if t.Tries > 0 {
-				mas += ", intentos sin éxito: " + strconv.Itoa(t.Tries)
+				mas += p.tr(", intentos sin éxito: ") + strconv.Itoa(t.Tries)
 			}
 			if t.ClosedByTx > 0 {
-				mas += ", con @" + strconv.FormatUint(t.ClosedByTx, 10)
+				mas += p.tr(", con @") + strconv.FormatUint(t.ClosedByTx, 10)
 			}
-			p.di("  #%d %s%s: %s", t.Number, estadosDeTarea[t.State], mas, linea(t.Title))
+			p.di("  #%d %s%s: %s", t.Number, p.tr(estadosDeTarea[t.State]), mas, linea(t.Title))
 			if w := t.Saved; w != nil {
 				if w.Done != "" {
 					p.di("    Lleva hecho: %s", linea(w.Done))

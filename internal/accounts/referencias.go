@@ -16,6 +16,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/campoerr"
+	"jighub/internal/idioma"
 	"jighub/internal/md"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -34,7 +35,7 @@ func checkedAutolink(prefix, tmpl string) (string, string, error) {
 	prefix, tmpl = strings.TrimSpace(prefix), strings.TrimSpace(tmpl)
 	if err := md.CheckAutolink(prefix, tmpl); err != nil {
 		d, _ := campoerr.De(err) // md dice si es el prefijo o la dirección
-		return "", "", atField(invalid("%s", err.Error()), d)
+		return "", "", atField(errVisto(KindInvalid, func(ctx context.Context) string { return idioma.Mensaje(ctx, err) }), d)
 	}
 	return prefix, tmpl, nil
 }

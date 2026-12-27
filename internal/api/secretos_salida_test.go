@@ -49,6 +49,13 @@ func TestElAvisoDeUnComentarioNoLlevaElSecreto(t *testing.T) {
 	if got := req("/api/v1/user/notifications"); strings.Contains(got, secreto) || !strings.Contains(got, "clave tapada") {
 		t.Errorf("avisos: %q", got)
 	}
+	// Los eventos esperan unos segundos antes de entregar un aviso.
+	if _, err := f.pool.Exec(context.Background(), "UPDATE notifications SET updated_at = now() - interval '1 minute'"); err != nil {
+		t.Fatal(err)
+	}
+	if got := req("/api/v1/user/events"); strings.Contains(got, secreto) || !strings.Contains(got, "clave tapada") {
+		t.Errorf("eventos: %q", got)
+	}
 }
 
 // El informe de un agente enseña sus cambios a él y a quien responde por él aunque no sean miembros del proyecto: a ellos el

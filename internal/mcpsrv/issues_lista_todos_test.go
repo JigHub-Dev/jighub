@@ -16,13 +16,14 @@ func init() {
 func TestIssuesEntreProyectosPorMCP(t *testing.T) {
 	var seen []string
 	s, ctx := conversationAPI(map[string]string{
-		"GET /api/v1/issues": `{"data":[{"org":"zzorg","project":"zzweb","number":4,"title":"zzfallo","state":"open","due_on":"2026-12-01","overdue":true}]}`,
+		"GET /api/v1/issues": `{"data":[{"org":"zzorg","project":"zzweb","number":4,"title":"zzfallo","state":"open","due_on":"2026-12-01","overdue":true,
+			"assignees":[{"name":"zzbot","kind":"agent"}]}]}`,
 	}, &seen)
 	out, err := s.listIssues(ctx, listIssuesInput{Project: "acme"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []string{"zzorg/zzweb", "#4 zzfallo", "vence 2026-12-01 (vencido)"} {
+	for _, w := range []string{"zzorg/zzweb", "#4 zzfallo", "responsable: ", "vence 2026-12-01 (vencido)"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("falta %q en:\n%s", w, out)
 		}

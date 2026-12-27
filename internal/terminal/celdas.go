@@ -88,7 +88,7 @@ func (p *peticion) comentarCelda(ruta string) error {
 	}
 	in := map[string]any{"body": texto, "path": archivo, "side": lado, "cell": n}
 	return hecho(p, http.MethodPost, ruta+"/comments", nil, in, func(c publicado) {
-		p.di("%s", c.dicho(""))
+		p.di("%s", c.diciendo("", p.tr))
 		if c.URL != "" {
 			p.di("%s", linea(c.URL))
 		}

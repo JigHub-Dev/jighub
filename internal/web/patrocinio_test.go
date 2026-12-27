@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/store"
 )
 
@@ -81,12 +82,12 @@ func TestPatrocinioSimuladoDeUnaPersona(t *testing.T) {
 	}
 	as(robot)
 	expect(t, e.cpost(t, "/u/ana/patrocinar", url.Values{"nivel": {tiers[0].ID.String()}, "periodicidad": {"mensual"}, "privacidad": {"publico"}}), 303)
-	if n, _ := e.q.CountLiveSponsorships(ctx, prof.ID); n != 0 {
+	if n := dbtest.PatrociniosVivos(t, e.pool(t), prof.ID); n != 0 {
 		t.Fatal("un agente no patrocina")
 	}
 	e.cookie = anaCookie
 	expect(t, e.cpost(t, "/u/ana/patrocinar", url.Values{"nivel": {tiers[0].ID.String()}, "periodicidad": {"mensual"}, "privacidad": {"publico"}}), 303)
-	if n, _ := e.q.CountLiveSponsorships(ctx, prof.ID); n != 0 {
+	if n := dbtest.PatrociniosVivos(t, e.pool(t), prof.ID); n != 0 {
 		t.Fatal("nadie se patrocina a sí mismo")
 	}
 	expect(t, e.get(t, "/u/ana/patrocinar"), 200, "Es tu propia página", "Gestionar esta página")
@@ -124,7 +125,7 @@ func TestPatrocinioSimuladoDeUnaPersona(t *testing.T) {
 	if w := e.cpost(t, "/ajustes/patrocinio/"+live.ID.String()+"/cancelar", url.Values{}); w.Code != 303 {
 		t.Fatalf("cancelar: %d", w.Code)
 	}
-	if n, _ := e.q.CountLiveSponsorships(ctx, prof.ID); n != 1 {
+	if n := dbtest.PatrociniosVivos(t, e.pool(t), prof.ID); n != 1 {
 		t.Fatalf("queda solo el de Cleo: %d", n)
 	}
 	if b := body(anon.get(t, "/u/ana")); strings.Contains(b, "Beto") {
@@ -135,7 +136,7 @@ func TestPatrocinioSimuladoDeUnaPersona(t *testing.T) {
 	other, _ := e.q.GetLiveSponsorship(ctx, store.GetLiveSponsorshipParams{SponsorID: cleo.ID, ProfileID: prof.ID})
 	as(beto)
 	e.cpost(t, "/ajustes/patrocinio/"+other.ID.String()+"/cancelar", url.Values{})
-	if n, _ := e.q.CountLiveSponsorships(ctx, prof.ID); n != 1 {
+	if n := dbtest.PatrociniosVivos(t, e.pool(t), prof.ID); n != 1 {
 		t.Fatal("nadie cancela el compromiso de otra persona")
 	}
 	if w := e.cpost(t, "/ajustes/patrocinio/"+uuid.NewString()+"/cancelar", url.Values{}); w.Code != 303 && w.Code != 404 {

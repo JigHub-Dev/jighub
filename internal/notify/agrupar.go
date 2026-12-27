@@ -45,7 +45,7 @@ func Informational(kind, urgency string) bool {
 func AtHome(kind string) bool {
 	switch kind {
 	case "pregunta", "aprobacion", "propuesta", "review", "review_request", "despliegue", "tarea-espera", "presupuesto", "tope-agente", "cola-agentes",
-		"reporte", "apelacion", "incidente", "reversion", "acceso", "purge_confirm":
+		"reporte", "apelacion", "incidente", "reversion", "acceso", "purge_confirm", "follow_version":
 		return true
 	}
 	return false
@@ -144,7 +144,7 @@ func groupOf(ctx context.Context, base string, k groupKey, m []entry) entry {
 	}
 	// Primero quien está parado esperando la respuesta.
 	stopped := func(e entry) int {
-		if k.kind == string(KindQuestion) && strings.Contains(e.title, " pregunta (está parado)") { // idioma: no
+		if k.kind == string(KindQuestion) && (strings.Contains(e.title, " pregunta (está parado)") || strings.Contains(e.title, " asks (it is stopped)")) { // idioma: no
 			return 0
 		}
 		return 1

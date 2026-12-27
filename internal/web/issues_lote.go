@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"strings"
 
+	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/idioma"
 	"jighub/internal/issues"
+	"jighub/internal/labels"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -56,17 +58,22 @@ func (s *Server) issueBulkMove(w http.ResponseWriter, r *http.Request, ref vbase
 	default:
 		s.setFlash(w, "lote-mover-parte")
 	}
-	http.Redirect(w, r, bulkBack(back, bulkReport{Marked: left}), http.StatusSeeOther)
+	rep := bulkReport{}
+	if len(left) > 0 || len(res.Skipped) > 0 {
+		rep = bulkReportOf("mover", "", res)
+	}
+	http.Redirect(w, r, bulkBack(back, rep), http.StatusSeeOther)
 }
 
 // bulkMaxMove es cuántos se mueven de una vez: cada uno es una transferencia entera.
 const bulkMaxMove = 100
 
-// Resultado del lote «Padre…» y «Bloqueado por…» de la lista de issues (docs/ISSUES.md, «Lote de relaciones»).
+// Resultado de un lote de la lista de issues: «Padre…» y «Bloqueado por…» lo enseñan siempre; las demás acciones, cuando a alguno no
+// se le aplicó.
 //
-// Cada issue marcado pasa por las reglas de siempre (sin ciclos, 8 niveles, mismo proyecto, project.land). El resultado no se guarda
-// en ninguna parte: viaja en la dirección de vuelta a la lista, solo con números y códigos de motivo de la tabla de abajo (nunca texto
-// libre), y la lista lo pinta. Los rechazados vuelven marcados para corregir el destino y repetir sin volver a seleccionar.
+// Cada issue marcado pasa por las reglas de siempre. El resultado no se guarda en ninguna parte: viaja en la dirección de vuelta a la
+// lista, solo con números y códigos de acción y de motivo de las tablas de abajo (nunca texto libre), y la lista lo pinta. Los
+// rechazados vuelven marcados para repetir sin volver a seleccionar.
 
 func init() {
 	avisoDeIssues("lote-movidos", "ok", textos.IssuesNAvisoLoteMovidos)
@@ -95,7 +102,42 @@ var bulkReasons = map[string]idioma.Texto{
 	"no-existe":   textos.IssuesNMotivoNoExiste,
 	"numero":      textos.IssuesNMotivoNumero,
 	"otro":        textos.IssuesNMotivoOtro,
+
+	"tope":             textos.IssuesNMotivoTope,
+	"persona":          textos.IssuesEAsignado,
+	"hito":             textos.IssuesEHito,
+	"etiqueta":         textos.IssuesEEtqNoExiste,
+	"tipo":             textos.IssuesETipoNoExiste,
+	"convertido":       textos.IssuesEConvertido,
+	"cola-llena":       textos.IssuesEColaLlena,
+	"cola-persona":     textos.IssuesEColaPersona,
+	"cola-cambio":      textos.IssuesEColaCambio,
+	"cola-agotado":     textos.IssuesEColaAgotado,
+	"proyecto-destino": textos.IssuesETransferProyecto,
+	"cambiado":         textos.IssuesETransferCambio,
 }
+
+// bulkActions son las acciones de la barra, por el valor con que las manda el formulario.
+var bulkActions = map[string]idioma.Texto{
+	"cerrar":            textos.IssuesNCerrarResuelto,
+	"cerrar-no-se-hara": textos.IssuesNCerrarNoSeHara,
+	"reabrir":           textos.IssuesNReabrir,
+	"etiquetar":         textos.IssuesNPonerEtiqueta,
+	"desetiquetar":      textos.IssuesNQuitarEtiqueta,
+	"asignar":           textos.IssuesNAsignarA,
+	"desasignar":        textos.IssuesNQuitarA,
+	"hito":              textos.IssuesNPonerHito,
+	"tipo":              textos.IssuesNPonerTipo,
+	"columna":           textos.IssuesNMoverColumna,
+	"padre":             textos.IssuesNPadreLote,
+	"bloqueado-por":     textos.IssuesNBloqueadoPorLote,
+	"mover":             textos.IssuesNMoverOtro,
+	"cola":              textos.IssuesNPonerCola,
+	"sacar-cola":        textos.IssuesNSacarCola,
+}
+
+// bulkRelation dice si la acción lleva como valor otro issue.
+func bulkRelation(do string) bool { return do == "padre" || do == "bloqueado-por" }
 
 // bulkQueueFlash es el aviso de poner en la cola de agentes o sacar de ella varios a la vez.
 func bulkQueueFlash(do string, res issues.BulkResult) string {
@@ -127,7 +169,32 @@ func bulkQueueFlash(do string, res issues.BulkResult) string {
 }
 
 func bulkReasonCode(err error) string {
+	var limit *accounts.Error
 	switch {
+	case errors.As(err, &limit) && limit.Kind == accounts.KindRate:
+		return "tope"
+	case errors.Is(err, issues.ErrAssignee):
+		return "persona"
+	case errors.Is(err, issues.ErrMilestone):
+		return "hito"
+	case errors.Is(err, labels.ErrNotFound):
+		return "etiqueta"
+	case errors.Is(err, issues.ErrType):
+		return "tipo"
+	case errors.Is(err, issues.ErrConverted):
+		return "convertido"
+	case errors.Is(err, issues.ErrQueueFull):
+		return "cola-llena"
+	case errors.Is(err, issues.ErrQueuePerson):
+		return "cola-persona"
+	case errors.Is(err, issues.ErrQueueChanged):
+		return "cola-cambio"
+	case errors.Is(err, issues.ErrQueueExhausted):
+		return "cola-agotado"
+	case errors.Is(err, issues.ErrTransferProject):
+		return "proyecto-destino"
+	case errors.Is(err, issues.ErrTransferChanged):
+		return "cambiado"
 	case errors.Is(err, issues.ErrSelfRelation):
 		return "mismo"
 	case errors.Is(err, issues.ErrParentCycle):
@@ -148,20 +215,19 @@ func bulkReasonCode(err error) string {
 
 // bulkReport es el resultado tal como viaja de vuelta a la lista.
 type bulkReport struct {
-	Action   string // padre | bloqueado-por
-	Target   int
+	Action   string // clave de bulkActions
+	Target   int    // el otro issue, en padre y bloqueado-por
 	Applied  []int
 	Same     []int          // ya estaban así
 	Rejected map[int]string // número -> código de motivo
 	Marked   []int          // los que vuelven marcados
 }
 
-func bulkReportOf(a issues.BulkAction, res issues.BulkResult) bulkReport {
-	r := bulkReport{Action: "padre", Applied: res.Done, Same: res.Skipped, Rejected: map[int]string{}}
-	if a.Do == "blocked_by" {
-		r.Action = "bloqueado-por"
+func bulkReportOf(do, value string, res issues.BulkResult) bulkReport {
+	r := bulkReport{Action: do, Applied: res.Done, Same: res.Skipped, Rejected: map[int]string{}}
+	if bulkRelation(do) {
+		r.Target, _ = issueRef(value)
 	}
-	r.Target, _ = issueRef(a.Value)
 	for n := range res.Failed {
 		r.Rejected[n] = bulkReasonCode(res.Errs[n])
 		r.Marked = append(r.Marked, n)
@@ -175,6 +241,8 @@ func (r bulkReport) flash() string {
 	switch {
 	case len(r.Rejected) == 0 && len(r.Applied) > 0:
 		return "lote-ok"
+	case len(r.Rejected) == 0 && r.Action == "columna":
+		return "lote-cola-igual" // «están cerrados o ya estaban así»
 	case len(r.Rejected) == 0:
 		return "lote-rel-igual"
 	case len(r.Applied) == 0:
@@ -203,7 +271,9 @@ func bulkBack(back string, r bulkReport) string {
 	}
 	if r.Action != "" {
 		q.Set("lote", r.Action)
-		q.Set("valor", strconv.Itoa(r.Target))
+		if r.Target > 0 {
+			q.Set("valor", strconv.Itoa(r.Target))
+		}
 	}
 	if len(r.Applied) > 0 {
 		q.Set("ok", joinInts(r.Applied))
@@ -244,20 +314,20 @@ func parseBulkReport(ctx context.Context, q url.Values) (*vbase.BulkReportVM, ma
 	for _, n := range parseNumList(q.Get("marcados")) {
 		marked[n] = true
 	}
-	var label string
-	switch q.Get("lote") {
-	case "padre":
-		label = textos.IssuesNPadreLote.T(ctx)
-	case "bloqueado-por":
-		label = textos.IssuesNBloqueadoPorLote.T(ctx)
-	default:
+	do := q.Get("lote")
+	name, known := bulkActions[do]
+	if !known {
 		return nil, marked
 	}
-	target, err := strconv.Atoi(q.Get("valor"))
-	if err != nil || target <= 0 {
-		return nil, marked
+	rep := &vbase.BulkReportVM{Action: strings.TrimSuffix(name.T(ctx), "…"), Applied: parseNumList(q.Get("ok")), Same: parseNumList(q.Get("igual")),
+		Relation: bulkRelation(do), ClosedToo: do == "columna" || do == "cola"}
+	if rep.Relation {
+		target, err := strconv.Atoi(q.Get("valor"))
+		if err != nil || target <= 0 {
+			return nil, marked
+		}
+		rep.Action += " #" + strconv.Itoa(target)
 	}
-	rep := &vbase.BulkReportVM{Action: label + " #" + strconv.Itoa(target), Applied: parseNumList(q.Get("ok")), Same: parseNumList(q.Get("igual"))}
 	for _, f := range strings.Split(q.Get("no"), ",") {
 		numText, code, found := strings.Cut(f, ":")
 		n, err := strconv.Atoi(numText)

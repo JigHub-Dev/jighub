@@ -28,8 +28,13 @@ type Change struct {
 	Reason    string // el motivo escrito (marcador o cierre)
 }
 
+type quietKey struct{}
+
+// Quiet es ctx para poner marcadores de algo que ya existía en otro sitio (una importación): no se anuncian a nadie.
+func Quiet(ctx context.Context) context.Context { return context.WithValue(ctx, quietKey{}, true) }
+
 func (s *Service) changed(ctx context.Context, p store.Project, who Actor, c Change) {
-	if s.OnChange != nil {
+	if s.OnChange != nil && ctx.Value(quietKey{}) == nil {
 		s.OnChange(ctx, p, who.Name, c)
 	}
 }

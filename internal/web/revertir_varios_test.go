@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -55,6 +56,9 @@ func TestRevertirVarios(t *testing.T) {
 	// Los dos: @4 entra limpio y con él @2. Nada se escribe al mirar.
 	b = expect(t, e.get(t, variosURL+"?tx=2&tx=4"), http.StatusOK, "entra limpio", "Revertir 2 cambios")
 	seen := variosSeen(t, b)
+	if !strings.Contains(b, envioApagado) {
+		t.Error("Intro en el motivo no debe revertir varios")
+	}
 	expect(t, e.postForm(t, variosURL, revertManyForm("@2 @4", "", seen)), http.StatusUnprocessableEntity, "Escribe por qué se revierte")
 	if n := len(toy.revertsSent()); n != 0 {
 		t.Fatalf("todavía no se debía pedir nada a jig: %d", n)

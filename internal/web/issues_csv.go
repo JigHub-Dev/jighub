@@ -32,7 +32,7 @@ func issueListQuery(r *http.Request, u *store.User) (q, lq issues.Query) {
 	if u != nil && q.UsesMe() {
 		lq = q.Resolve(u.Handle) // `yo` es quien mira: un filtro compartido «asignado:yo» sirve a cada persona
 	}
-	return q, lq
+	return q, lq.WithFactoryNames()
 }
 
 var issueCSVHeader = []string{"numero", "titulo", "estado", "clase", "tipo", "columna", "fijado", "conversacion_bloqueada",

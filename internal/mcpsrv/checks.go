@@ -156,10 +156,10 @@ func (s *session) reportCheck(ctx context.Context, in reportCheckInput) (string,
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("Reportado en @%d: %s · %s", in.Change, t.inline(c.Name, 80), enClaraF(c.State))
+	t.line(s.dice("Reportado en @%d: %s · %s"), in.Change, t.inline(c.Name, 80), enClaraF(c.State))
 	if c.WebURL != "" {
 		t.line("%s", t.inline(c.WebURL, 300))
 	}
-	t.line("list_checks (change=%d) enseña todos los de ese cambio.", in.Change)
+	t.line(s.dice("list_checks (change=%d) enseña todos los de ese cambio."), in.Change)
 	return t.finish(), nil
 }

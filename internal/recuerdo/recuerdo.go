@@ -1,5 +1,5 @@
-// Package recuerdo envuelve las consultas de sesión y permisos para que cada petición las haga una sola vez (db.Once dice
-// cuándo vale lo recordado).
+// Package recuerdo envuelve las consultas de sesión, permisos y cabecera para que cada petición las haga una sola vez
+// (db.Once dice cuándo vale lo recordado).
 package recuerdo
 
 import (
@@ -106,8 +106,16 @@ func (r Queries) GetProjectByID(ctx context.Context, id uuid.UUID) (store.Projec
 	return db.Once(ctx, "GetProjectByID", id, func() (store.Project, error) { return r.Queries.GetProjectByID(ctx, id) })
 }
 
+func (r Queries) IsClosePending(ctx context.Context, jigdProject string) (bool, error) {
+	return db.Once(ctx, "IsClosePending", jigdProject, func() (bool, error) { return r.Queries.IsClosePending(ctx, jigdProject) })
+}
+
 func (r Queries) GetUser(ctx context.Context, id uuid.UUID) (store.User, error) {
 	return db.Once(ctx, "GetUser", id, func() (store.User, error) { return r.Queries.GetUser(ctx, id) })
+}
+
+func (r Queries) GetUserByHandle(ctx context.Context, handle string) (store.User, error) {
+	return db.Once(ctx, "GetUserByHandle", handle, func() (store.User, error) { return r.Queries.GetUserByHandle(ctx, handle) })
 }
 
 func (r Queries) ListTokenDayRules(ctx context.Context, arg store.ListTokenDayRulesParams) ([]store.ListTokenDayRulesRow, error) {
@@ -116,4 +124,44 @@ func (r Queries) ListTokenDayRules(ctx context.Context, arg store.ListTokenDayRu
 
 func (r Queries) ListProjectsVisibleTo(ctx context.Context, userID uuid.UUID) ([]store.Project, error) {
 	return db.OnceList(ctx, "ListProjectsVisibleTo", userID, func() ([]store.Project, error) { return r.Queries.ListProjectsVisibleTo(ctx, userID) })
+}
+
+func (r Queries) CountIssues(ctx context.Context, projectID uuid.UUID) ([]store.CountIssuesRow, error) {
+	return db.OnceList(ctx, "CountIssues", projectID, func() ([]store.CountIssuesRow, error) { return r.Queries.CountIssues(ctx, projectID) })
+}
+
+// El tablero pregunta una vez por columna con el mismo texto.
+func (r Queries) IssuesMatchingText(ctx context.Context, arg store.IssuesMatchingTextParams) ([]uuid.UUID, error) {
+	return db.OnceList(ctx, "IssuesMatchingText", arg, func() ([]uuid.UUID, error) { return r.Queries.IssuesMatchingText(ctx, arg) })
+}
+
+func (r Queries) CountProposals(ctx context.Context, projectID uuid.UUID) ([]store.CountProposalsRow, error) {
+	return db.OnceList(ctx, "CountProposals", projectID, func() ([]store.CountProposalsRow, error) { return r.Queries.CountProposals(ctx, projectID) })
+}
+
+func (r Queries) CountOpenModerationOfProject(ctx context.Context, projectID *uuid.UUID) (int64, error) {
+	return db.Once(ctx, "CountOpenModerationOfProject", projectID, func() (int64, error) { return r.Queries.CountOpenModerationOfProject(ctx, projectID) })
+}
+
+func (r Queries) IsBlockedInProject(ctx context.Context, arg store.IsBlockedInProjectParams) (bool, error) {
+	return db.Once(ctx, "IsBlockedInProject", arg, func() (bool, error) { return r.Queries.IsBlockedInProject(ctx, arg) })
+}
+
+func (r Queries) ListPendingLoginAlerts(ctx context.Context, arg store.ListPendingLoginAlertsParams) ([]store.ListPendingLoginAlertsRow, error) {
+	return db.OnceList(ctx, "ListPendingLoginAlerts", arg, func() ([]store.ListPendingLoginAlertsRow, error) { return r.Queries.ListPendingLoginAlerts(ctx, arg) })
+}
+
+// ListAgentsOfUser: en Inicio la piden los primeros pasos y «lo que espera».
+func (r Queries) ListAgentsOfUser(ctx context.Context, responsible *uuid.UUID) ([]store.User, error) {
+	return db.OnceList(ctx, "ListAgentsOfUser", responsible, func() ([]store.User, error) { return r.Queries.ListAgentsOfUser(ctx, responsible) })
+}
+
+func (r Queries) ReportSeen(ctx context.Context, userID uuid.UUID) ([]byte, error) {
+	return db.OnceList(ctx, "ReportSeen", userID, func() ([]byte, error) { return r.Queries.ReportSeen(ctx, userID) })
+}
+
+func (r Queries) GetOrgAnnouncementForMember(ctx context.Context, arg store.GetOrgAnnouncementForMemberParams) (store.GetOrgAnnouncementForMemberRow, error) {
+	return db.Once(ctx, "GetOrgAnnouncementForMember", arg, func() (store.GetOrgAnnouncementForMemberRow, error) {
+		return r.Queries.GetOrgAnnouncementForMember(ctx, arg)
+	})
 }

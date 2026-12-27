@@ -98,96 +98,123 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 		byID[p.ID] = p
 	}
 
-	// Quién responde por un agente: siempre se muestra.
-	if vm.IsAgent {
-		vm.Responsible = s.responsibleOf(ctx, who)
-	}
-	if up != nil {
-		actor := authz.ActorOf(*up)
+	if up != nil { // lo que deciden las lecturas de abajo; lo demás de la relación con quien mira va con ellas
 		if vm.IsAgent {
-			vm.CanManage = s.authz.Can(ctx, actor, authz.AgentManage, authz.AgentRes(who))
-			vm.OrgBound = vm.CanManage && s.orgBound(ctx, who)
+			vm.CanManage = s.authz.Can(ctx, authz.ActorOf(*up), authz.AgentManage, authz.AgentRes(who))
 		} else {
 			vm.CanManage = vm.Self
 		}
 		vm.CanFollow = !vm.Self && community.Root(*up) != community.Root(who)
 		vm.CanBlock = vm.CanFollow
-		vm.Follows, _ = s.q.IsFollowingUser(ctx, store.IsFollowingUserParams{FollowerID: up.ID, FolloweeUserID: &who.ID})
-		if !vm.Self {
-			vm.FollowsMe, _ = s.q.IsFollowingUser(ctx, store.IsFollowingUserParams{FollowerID: who.ID, FolloweeUserID: &up.ID})
-		}
-		if vm.CanBlock {
-			bl, _ := s.q.ListUserBlocks(ctx, community.Root(*up))
-			for _, b := range bl {
-				if b.ID == community.Root(who) {
-					vm.BlockedByMe = true
-				}
-			}
-		}
-		if vm.Self || up.IsInstanceAdmin {
-			vm.ShowRep = true
-			if rep, err := s.com.Reputation(ctx, community.Root(who)); err == nil {
-				vm.Rep = rep
-				vm.Quotas = community.QuotasFor(rep.Level)
-			}
-		}
+		vm.ShowRep = vm.Self || up.IsInstanceAdmin
 	}
-	s.loadProfileExtras(ctx, &vm, who, projects)
-	if n, err := s.q.CountFollowersOfUser(ctx, &who.ID); err == nil {
-		vm.Followers = int(n)
-	}
-	if n, err := s.q.CountFollowingOfUser(ctx, who.ID); err == nil {
-		vm.Following = int(n)
-	}
-
-	vm.PhotoHash = s.photosNow(ctx)[strings.ToLower(who.Handle)].Hash
-	// Diseño propio: en el resumen, salvo que quien mira pida el normal (y eso se recuerda).
-	vm.HasDesign = s.designShown(ctx, who)
-	designed := vm.HasDesign && s.wantsDesign(w, r)
+	vm.PhotoHash = s.photosNow(ctx)[strings.ToLower(who.Handle)].Hash // fuera del lote: consulta con un candado puesto
 	vm.Joined = desdeEn(ctx, who.CreatedAt.Time)
-	switch {
-	case vm.Self:
+	if vm.Self {
 		vm.EditHref = "/ajustes/perfil"
-	case vm.IsAgent && vm.CanManage:
-		vm.EditHref = s.agentHref(ctx, who)
 	}
-	s.profileIdentity(ctx, &vm, up, who, fam, ids)
+	switch vm.Tab {
+	case "proyectos", "destacados", "seguidores", "siguiendo":
+	default:
+		vm.Tab = "resumen"
+	}
 	if vm.Tab == "destacados" {
 		if vm.StarText = strings.TrimSpace(r.URL.Query().Get("q")); len([]rune(vm.StarText)) > 80 {
 			vm.StarText = string([]rune(vm.StarText)[:80])
 		}
 	}
 	page, _ := strconv.Atoi(r.URL.Query().Get("pagina"))
-	s.profileStars(ctx, &vm, who, ids, page)
-	vm.ProjectCards = s.cardsInOrder(ctx, s.profileProjects(ctx, who, handles, projects, ids))
-	if vm.Self && s.com != nil { // los temas que sigue no se publican
-		vm.Topics, _ = s.com.FollowedTopics(ctx, who.ID)
+	var stats *community.PersonStats // las del resumen, que las insignias no vuelven a contar
+	logros := func(ctx context.Context) error {
+		vm.Logros = s.logrosOf(ctx, who, fam, handles, projects, ids, stats)
+		return nil
 	}
+	// Lecturas independientes, juntas (db.Juntas). Cada una escribe en sus campos de vm.
+	reads := []func(context.Context) error{
+		func(ctx context.Context) error { s.loadProfileExtras(ctx, &vm, who, projects); return nil },
+		func(ctx context.Context) error {
+			if n, err := s.q.CountFollowersOfUser(ctx, &who.ID); err == nil {
+				vm.Followers = int(n)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if n, err := s.q.CountFollowingOfUser(ctx, who.ID); err == nil {
+				vm.Following = int(n)
+			}
+			return nil
+		},
+		// Diseño propio: en el resumen, salvo que quien mira pida el normal (y eso se recuerda).
+		func(ctx context.Context) error { vm.HasDesign = s.designShown(ctx, who); return nil },
+		func(ctx context.Context) error {
+			s.profileIdentity(ctx, &vm, up, who, fam, ids)
+			vm.Agents = s.withStatus(ctx, vm.Agents)
+			return nil
+		},
+		func(ctx context.Context) error { s.profileStars(ctx, &vm, who, ids, page); return nil },
+		func(ctx context.Context) error {
+			vm.ProjectCards = s.cardsInOrder(ctx, s.profileProjects(ctx, who, handles, projects, ids))
+			return nil
+		},
+	}
+	switch vm.Tab {
+	case "resumen":
+		reads = append(reads, func(ctx context.Context) error {
+			s.profileSummary(ctx, &vm, who, fam, handles, ids, byID)
+			stats = &vm.Stats
+			return logros(ctx)
+		})
+	case "seguidores", "siguiendo":
+		reads = append(reads, logros, func(ctx context.Context) error {
+			s.profilePeople(ctx, &vm, who)
+			if vm.AgentFilter.On {
+				vm.People = dropAgents(vm.People)
+			}
+			_ = db.Juntas(ctx,
+				func(ctx context.Context) error { s.adelantarResponsables(ctx, up, vm.People); return nil },
+				func(ctx context.Context) error { vm.People = s.withStatus(ctx, vm.People); return nil })
+			return nil
+		})
+	default:
+		reads = append(reads, logros)
+	}
+	// Quién responde por un agente: siempre se muestra.
+	if vm.IsAgent {
+		reads = append(reads, func(ctx context.Context) error { vm.Responsible = s.responsibleOf(ctx, who); return nil })
+		if vm.CanManage {
+			reads = append(reads,
+				func(ctx context.Context) error { vm.OrgBound = s.orgBound(ctx, who); return nil },
+				func(ctx context.Context) error {
+					if !vm.Self {
+						vm.EditHref = s.agentHref(ctx, who)
+					}
+					return nil
+				})
+		}
+	}
+	if vm.Tab == "resumen" {
+		reads = append(reads, func(ctx context.Context) error { vm.Intro = s.accountIntro(ctx, up, who); return nil })
+	}
+	if vm.Self && s.com != nil { // los temas que sigue no se publican
+		reads = append(reads, func(ctx context.Context) error { vm.Topics, _ = s.com.FollowedTopics(ctx, who.ID); return nil })
+	}
+	if up != nil {
+		reads = append(reads, s.profileRelation(&vm, *up, who)...)
+		if db.Remembering(ctx) && paginaEntera(r) { // lo que la cabecera preguntará al pintar
+			reads = append(reads, s.lecturasDeCabecera(r, *up)...)
+		}
+	}
+	_ = db.Juntas(ctx, reads...)
+	designed := vm.HasDesign && s.wantsDesign(w, r)
 	if up == nil && r.URL.RawQuery != "" { // las pestañas y los filtros son vistas del mismo perfil
 		s.linkCanonical(w, "/u/"+who.Handle)
 	}
-	var stats *community.PersonStats // las del resumen, que las insignias no vuelven a contar
-	switch vm.Tab {
-	case "proyectos", "destacados":
-	case "seguidores", "siguiendo":
-		s.profilePeople(ctx, &vm, who)
-	default:
-		vm.Tab = "resumen"
-		vm.Intro = s.accountIntro(ctx, up, who)
-		s.profileSummary(ctx, &vm, who, fam, handles, ids, byID)
-		stats = &vm.Stats
-		if vm.Self {
-			vm.CanUploadPhoto = s.cfg.PhotoUpload
-			vm.Todo = profileTodo(ctx, &vm)
-		}
+	if vm.Tab == "resumen" && vm.Self {
+		vm.CanUploadPhoto = s.cfg.PhotoUpload
+		vm.Todo = profileTodo(ctx, &vm)
 	}
-	vm.Logros = s.logrosOf(ctx, who, fam, projects, ids, stats)
 	// «Cuenta desde» repite «Se unió en», que ya está arriba.
 	vm.Logros = slices.DeleteFunc(vm.Logros, func(l vbase.LogroVM) bool { return l.Key == "cuenta-desde" })
-	if vm.AgentFilter.On && (vm.Tab == "seguidores" || vm.Tab == "siguiendo") {
-		vm.People = dropAgents(vm.People)
-	}
-	vm.People, vm.Agents = s.withStatus(ctx, vm.People), s.withStatus(ctx, vm.Agents)
 	if vm.Tab == "resumen" {
 		desc := strings.TrimSpace(who.Bio)
 		if desc == "" {
@@ -205,12 +232,74 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, vcomunidad.PublicProfilePage(vm))
 }
 
+// profileRelation son las lecturas de lo que quien mira tiene con la cuenta (seguir, bloquear) y la reputación que puede
+// ver. Cada una escribe en sus campos de vm.
+func (s *Server) profileRelation(vm *vbase.PublicProfileVM, up, who store.User) []func(context.Context) error {
+	reads := []func(context.Context) error{func(ctx context.Context) error {
+		follows, err := s.q.IsFollowingUser(ctx, store.IsFollowingUserParams{FollowerID: up.ID, FolloweeUserID: &who.ID})
+		if err != nil && vm.CanFollow {
+			slog.WarnContext(ctx, "perfil: no se pudo saber si sigue la cuenta", "error", err)
+			vm.CanFollow, vm.FollowUnread = false, true
+		}
+		vm.Follows = follows
+		return nil
+	}}
+	if !vm.Self {
+		reads = append(reads, func(ctx context.Context) error {
+			vm.FollowsMe, _ = s.q.IsFollowingUser(ctx, store.IsFollowingUserParams{FollowerID: who.ID, FolloweeUserID: &up.ID})
+			return nil
+		})
+	}
+	if vm.CanBlock {
+		reads = append(reads, func(ctx context.Context) error {
+			bl, err := s.q.ListUserBlocks(ctx, community.Root(up))
+			if err != nil {
+				slog.WarnContext(ctx, "perfil: no se pudo saber si bloqueó la cuenta", "error", err)
+				vm.BlockUnread = true
+			}
+			for _, b := range bl {
+				if b.ID == community.Root(who) {
+					vm.BlockedByMe = true
+				}
+			}
+			return nil
+		})
+	}
+	if vm.ShowRep {
+		reads = append(reads, func(ctx context.Context) error {
+			if rep, err := s.com.Reputation(ctx, community.Root(who)); err == nil {
+				vm.Rep = rep
+				vm.Quotas = community.QuotasFor(rep.Level)
+			}
+			return nil
+		})
+	}
+	return reads
+}
+
+// adelantarResponsables lee juntos los «agente de @…» de una lista de personas, que la plantilla pide uno a uno al pintar.
+func (s *Server) adelantarResponsables(ctx context.Context, viewer *store.User, refs []vbase.PersonRef) {
+	if !db.Remembering(ctx) {
+		return
+	}
+	var reads []func(context.Context) error
+	for _, p := range refs {
+		if p.Kind == "agent" {
+			reads = append(reads, func(ctx context.Context) error { s.responsableDe(ctx, viewer, p.Handle, nil); return nil })
+		}
+	}
+	_ = db.Juntas(ctx, reads...)
+}
+
 // profileIdentity llena lo de la columna de identidad, que sale en todas las pestañas.
 func (s *Server) profileIdentity(ctx context.Context, vm *vbase.PublicProfileVM, up *store.User, who store.User, fam []store.User, ids []uuid.UUID) {
-	vm.Sponsor = s.sponsorBoxFor(ctx, who)
+	sponsor := func(ctx context.Context) error { vm.Sponsor = s.sponsorBoxFor(ctx, who); return nil }
 	if vm.IsAgent {
-		vm.Models, _ = s.com.Models(ctx, who.Handle, ids)
 		vm.Declared = who.DeclaredModel
+		_ = db.Juntas(ctx, sponsor, func(ctx context.Context) error {
+			vm.Models, _ = s.com.Models(ctx, who.Handle, ids)
+			return nil
+		})
 		return
 	}
 	for _, a := range fam[1:] {
@@ -223,43 +312,64 @@ func (s *Server) profileIdentity(ctx context.Context, vm *vbase.PublicProfileVM,
 		}
 	}
 	// Solo las que la persona activó (o creó): que otro la sume no la pone en su perfil.
-	if ms, err := s.q.ListOrgsOnProfile(ctx, who.ID); err == nil {
-		for _, m := range ms {
-			if vm.Self || s.orgShown(ctx, store.Organization{ID: m.ID}, up) {
+	_ = db.Juntas(ctx, sponsor, func(ctx context.Context) error {
+		ms, err := s.q.ListOrgsOnProfile(ctx, who.ID)
+		if err != nil {
+			return nil
+		}
+		shown := make([]bool, len(ms))
+		reads := make([]func(context.Context) error, len(ms))
+		for i, m := range ms {
+			reads[i] = func(ctx context.Context) error {
+				shown[i] = vm.Self || s.orgShown(ctx, store.Organization{ID: m.ID}, up)
+				return nil
+			}
+		}
+		_ = db.Juntas(ctx, reads...)
+		for i, m := range ms {
+			if shown[i] {
 				vm.Orgs = append(vm.Orgs, vbase.PersonRef{Handle: m.Slug, DisplayName: m.Name, Kind: "org", Href: "/" + m.Slug})
 			}
 		}
-	}
+		return nil
+	})
 }
 
 func (s *Server) profileSummary(ctx context.Context, vm *vbase.PublicProfileVM, who store.User, fam []store.User, handles []string, ids []uuid.UUID, byID map[uuid.UUID]store.Project) {
-	vm.Stats, _ = s.com.Stats(ctx, handles, ids)
-	vm.GreenPct, vm.HasGreen = vm.Stats.GreenPct()
-	vm.ProjectsN = vm.Stats.Projects
 	users := make([]uuid.UUID, len(fam))
 	for i, u := range fam {
 		users[i] = u.ID
 	}
-	vm.Merged, _ = s.com.MergedProposals(ctx, users, ids)
-	orgs := map[uuid.UUID]store.Organization{}
-	orgOf := func(id uuid.UUID) store.Organization {
-		o, ok := orgs[id]
-		if !ok {
-			o, _ = s.q.GetOrg(ctx, id)
-			orgs[id] = o
-		}
-		return o
-	}
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error {
+			vm.Stats, _ = s.com.Stats(ctx, handles, ids)
+			vm.GreenPct, vm.HasGreen = vm.Stats.GreenPct()
+			vm.ProjectsN = vm.Stats.Projects
+			return nil
+		},
+		func(ctx context.Context) error { vm.Merged, _ = s.com.MergedProposals(ctx, users, ids); return nil },
+		func(ctx context.Context) error { vm.Work = s.profileRecent(ctx, handles, ids, byID); return nil },
+		func(ctx context.Context) error { vm.Cal = s.profileCalendar(ctx, fam, handles, ids); return nil })
+}
+
+// profileRecent es la actividad reciente del resumen.
+func (s *Server) profileRecent(ctx context.Context, handles []string, ids []uuid.UUID, byID map[uuid.UUID]store.Project) []vbase.WorkVM {
 	work, _ := s.com.Recent(ctx, handles, ids, 60, 10)
 	s.titleWork(ctx, work)
-	for _, wk := range work {
-		p := byID[wk.ProjectID]
-		o := orgOf(p.OrgID)
+	orgs := make([]store.Organization, len(work))
+	reads := make([]func(context.Context) error, len(work))
+	for i, wk := range work {
+		reads[i] = func(ctx context.Context) error { orgs[i], _ = s.q.GetOrg(ctx, byID[wk.ProjectID].OrgID); return nil }
+	}
+	_ = db.Juntas(ctx, reads...)
+	var out []vbase.WorkVM
+	for i, wk := range work {
+		p, o := byID[wk.ProjectID], orgs[i]
 		base := "/" + o.Slug + "/" + p.Slug
-		vm.Work = append(vm.Work, vbase.WorkVM{Project: ui.FullName(o.Slug, p.Slug), Href: base, Task: wk.Task, Motive: wk.Motive, Lands: wk.Lands, Kept: wk.Kept, Reverted: wk.Reverted,
+		out = append(out, vbase.WorkVM{Project: ui.FullName(o.Slug, p.Slug), Href: base, Task: wk.Task, Motive: wk.Motive, Lands: wk.Lands, Kept: wk.Kept, Reverted: wk.Reverted,
 			At: wk.Last, Agents: wk.Agents, TxHref: workHref(base, wk.Task, wk.LastTx)})
 	}
-	vm.Cal = s.profileCalendar(ctx, fam, handles, ids)
+	return out
 }
 
 // propTask es la tarea de un land de la rama de una propuesta (internal/proposals/troncos.go).
@@ -276,11 +386,14 @@ func workHref(base, task string, tx int64) string {
 // starPageSize son los destacados por página del perfil.
 const starPageSize = 30
 
-// profileStars pone en el perfil los destacados que quien mira puede ver: StarsCount los cuenta todos y Starred trae la
-// página pedida de los que casan con StarText.
+// profileStars pone en el perfil los destacados que quien mira puede ver: StarsCount los cuenta todos y, en su pestaña,
+// Starred trae la página pedida de los que casan con StarText.
 func (s *Server) profileStars(ctx context.Context, vm *vbase.PublicProfileVM, who store.User, visible []uuid.UUID, page int) {
 	ids, _ := s.q.ListStarredAmong(ctx, store.ListStarredAmongParams{UserID: who.ID, Projects: visible})
 	vm.StarsCount = len(ids)
+	if vm.Tab != "destacados" { // las demás pestañas solo enseñan la cifra
+		return
+	}
 	found, err := s.com.SearchAmong(ctx, ids, vm.StarText)
 	if err != nil {
 		slog.WarnContext(ctx, "no se pudo buscar entre los destacados", "cuenta", who.Handle, "error", err)
@@ -493,29 +606,25 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	// El espacio personal es de una persona: su página es el perfil.
-	if owner, err := s.q.GetPersonalSpaceOwner(rls.Maintenance(ctx, "página de un espacio personal: de quién es"), org.ID); err == nil { // idioma: no
-		if who, err := s.q.GetUser(ctx, owner); err == nil && s.canSeeProfile(ctx, up, who) {
-			http.Redirect(w, r, "/u/"+who.Handle, http.StatusFound)
-			return
-		}
-	}
 	vm := vbase.OrgProfileVM{Org: org, LoggedIn: logged, AgentFilter: agentFilterOf(r)}
 	// Las lecturas van juntas (db.Juntas): las de una misma función son seguidas y marcan cuántas idas hace la página.
 	var shownAll, shownMine, announce bool
-	var pub []store.Project
+	var owner uuid.UUID
+	var notPersonal, allErr error
+	var all []store.Project
 	read := []func(context.Context) error{
-		func(ctx context.Context) error { shownAll = s.orgShown(ctx, org, nil); return nil },
 		func(ctx context.Context) error {
-			pub, _ = s.q.ListPublicProjectsOfOrg(ctx, org.ID)
-			// Ni en la cuenta que se comparte ni en las listas: lo retirado, lo que está en duda y lo cerrado al restaurar.
-			pub = slices.DeleteFunc(pub, authz.Hidden)
+			owner, notPersonal = s.q.GetPersonalSpaceOwner(rls.Maintenance(ctx, "página de un espacio personal: de quién es"), org.ID) // idioma: no
 			return nil
 		},
+		func(ctx context.Context) error { shownAll = s.orgShown(ctx, org, nil); return nil },
+		func(ctx context.Context) error { all, allErr = s.q.ListProjects(ctx, org.ID); return nil },
 		func(ctx context.Context) error { announce = s.announceFeeds(ctx); return nil },
 	}
 	if up != nil {
 		read = append(read,
+			// Lo que la organización impone a esta cuenta, ya leído: la cabecera y la página lo preguntan a la vez.
+			func(ctx context.Context) error { s.authz.Adelantar(ctx, actorOf(up), org.ID); return nil },
 			func(ctx context.Context) error {
 				_, err := s.q.GetOrgMemberRole(ctx, store.GetOrgMemberRoleParams{OrgID: org.ID, UserID: up.ID})
 				vm.IsMember = err == nil
@@ -524,6 +633,20 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 			func(ctx context.Context) error { shownMine = s.orgShown(ctx, org, up); return nil })
 	}
 	_ = db.Juntas(ctx, read...)
+	// El espacio personal es de una persona: su página es el perfil.
+	if notPersonal == nil {
+		if who, err := s.q.GetUser(ctx, owner); err == nil && s.canSeeProfile(ctx, up, who) {
+			http.Redirect(w, r, "/u/"+who.Handle, http.StatusFound)
+			return
+		}
+	}
+	pubUnread := allErr != nil
+	if pubUnread {
+		slog.WarnContext(ctx, "no se pudieron contar los proyectos de la organización", "org", org.Slug, "error", allErr)
+	}
+	// Los públicos salen de la misma lista. Ni en la cuenta que se comparte ni en las listas: lo retirado, lo que está en duda y
+	// lo cerrado al restaurar.
+	pub := slices.DeleteFunc(slices.Clone(all), func(p store.Project) bool { return p.Visibility != authz.VisPublic || authz.Hidden(p) })
 	if up == nil {
 		shownMine = shownAll
 	}
@@ -546,16 +669,27 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 	ref := orgListRef(org)
 	var projects []store.Project
 	var canEdit, canCreate, hasDesign bool
-	_ = db.Juntas(ctx,
+	read = []func(context.Context) error{
 		func(ctx context.Context) error {
-			projects, _ = s.visibleProjectsOfOrg(ctx, up, org.ID)
+			err := allErr
+			if err == nil {
+				projects, err = s.visibleAmong(ctx, up, all)
+			}
+			if err != nil {
+				slog.WarnContext(ctx, "no se pudieron leer los proyectos de la organización", "org", org.Slug, "error", err)
+				vm.ProjectsUnread = true
+			}
 			ids := make([]uuid.UUID, len(projects))
 			for i, p := range projects {
 				ids[i] = p.ID
 			}
 			return db.Juntas(ctx,
 				func(ctx context.Context) error {
-					cards, _ := s.com.CardsOf(ctx, ids)
+					cards, err := s.com.CardsOf(ctx, ids)
+					if err != nil {
+						slog.WarnContext(ctx, "no se pudieron leer las tarjetas de la organización", "org", org.Slug, "error", err)
+						vm.ProjectsUnread = true
+					}
 					vm.Projects = cardVMsIn(ctx, cards)
 					return db.Juntas(ctx,
 						func(ctx context.Context) error { s.markHelpWanted(ctx, up, cards, vm.Projects); return nil },
@@ -572,15 +706,27 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		},
 		func(ctx context.Context) error {
 			canEdit = up != nil && s.authz.Can(ctx, authz.ActorOf(*up), authz.OrgSettings, authz.OrgRes(org.ID))
-			vm.Intro = s.orgIntro(ctx, up, org, canEdit)
 			return nil
 		},
+		func(ctx context.Context) error { vm.Intro = s.orgIntro(ctx, up, org); return nil },
 		func(ctx context.Context) error { vm.ForMembers = s.orgMemberIntro(ctx, up, org); return nil },
 		func(ctx context.Context) error { vm.Listing = s.orgListing(ctx, up, org); return nil },
-		func(ctx context.Context) error { vm.Links, _ = s.com.OrgLinks(ctx, org.ID); return nil },
-		func(ctx context.Context) error { vm.Contact, _ = s.com.OrgContact(ctx, org.ID); return nil },
 		func(ctx context.Context) error {
-			vm.Verified, _ = s.com.OrgVerifiedDomain(ctx, org.ID, org.Website)
+			var err error
+			vm.Links, err = s.com.OrgLinks(ctx, org.ID)
+			orgInfoFailed(ctx, &vm, "enlaces", err)
+			return nil
+		},
+		func(ctx context.Context) error {
+			var err error
+			vm.Contact, err = s.com.OrgContact(ctx, org.ID)
+			orgInfoFailed(ctx, &vm, "contacto", err)
+			return nil
+		},
+		func(ctx context.Context) error {
+			var err error
+			vm.Verified, err = s.com.OrgVerifiedDomain(ctx, org.ID, org.Website)
+			orgInfoFailed(ctx, &vm, "dominio verificado", err)
 			return nil
 		},
 		func(ctx context.Context) error { vm.Image = s.orgImageURL(ctx, org); return nil },
@@ -597,23 +743,34 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 		},
 		func(ctx context.Context) error { vm.Sponsor = s.sponsorBoxForOrg(ctx, org); return nil },
 		func(ctx context.Context) error {
-			if n, err := s.q.CountFollowersOfOrg(ctx, &org.ID); err == nil {
-				vm.Followers = int(n)
+			n, err := s.q.CountFollowersOfOrg(ctx, &org.ID)
+			if err != nil {
+				slog.WarnContext(ctx, "no se pudieron contar los seguidores de la organización", "org", org.Slug, "error", err)
+				vm.FollowersUnread = true // sin número, no un cero
 			}
+			vm.Followers = int(n)
 			return nil
 		},
 		func(ctx context.Context) error {
 			if up == nil {
 				return nil
 			}
-			vm.Follows, _ = s.q.IsFollowingOrg(ctx, store.IsFollowingOrgParams{FollowerID: up.ID, FolloweeOrgID: &org.ID})
+			var err error
+			if vm.Follows, err = s.q.IsFollowingOrg(ctx, store.IsFollowingOrgParams{FollowerID: up.ID, FolloweeOrgID: &org.ID}); err != nil {
+				slog.WarnContext(ctx, "no se pudo saber si sigue la organización", "org", org.Slug, "error", err)
+				vm.FollowUnread = true
+			}
 			if vm.Follows {
 				vm.Announcements, _ = s.com.OrgAnnouncements(ctx, up.ID, org.ID)
 			}
 			return nil
 		},
 		func(ctx context.Context) error {
-			vm.Members = s.orgPeople(ctx, org)
+			var err error
+			if vm.Members, err = s.orgPeople(ctx, org); err != nil {
+				slog.WarnContext(ctx, "no se pudieron leer los miembros de la organización", "org", org.Slug, "error", err)
+				vm.MembersUnread = true
+			}
 			vm.HasAgents = vbase.HasAgent(vm.Members)
 			if vm.AgentFilter.On {
 				vm.Members = dropAgents(vm.Members)
@@ -629,9 +786,16 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 			hasDesign = s.orgHasDesign(ctx, org) && s.orgDesignSeen(ctx, org, up)
 			return nil
 		},
-	)
+	}
+	// La cabecera va en la misma tanda: al pintar, conCabecera ya la encuentra leída. Delante: así lo que ella y la página
+	// preguntan igual queda recordado antes de que la página lo pida.
+	if seen != nil && db.Remembering(ctx) && ctx.Value(ctxFragment{}) == nil {
+		read = append(s.lecturasDeCabecera(r, *seen), read...)
+	}
+	_ = db.Juntas(ctx, read...)
 	vm.AllDiscussions = orgAllDiscussionsHref(org, projects)
 	if canEdit {
+		vm.Intro.EditHref = "/orgs/" + org.Slug + "/presentacion"
 		vm.ListsHref = ref.base
 		vm.SponsorManage = "/orgs/" + org.Slug + "/patrocinio"
 		vm.DesignHref = "/orgs/" + org.Slug + "/diseno"
@@ -639,7 +803,7 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 	if canCreate {
 		vm.NewProjectHref = "/nuevo?org=" + org.Slug
 	}
-	if !org.Private {
+	if !org.Private && !pubUnread { // sin la cuenta, la descripción diría «sin proyectos»
 		desc := strings.TrimSpace(org.Description)
 		switch {
 		case desc != "":
@@ -671,12 +835,25 @@ func (s *Server) orgProfile(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, vcomunidad.OrgProfilePage(vm))
 }
 
+// orgInfoFailed anota que un dato de la cabecera de la organización no se pudo leer.
+func orgInfoFailed(ctx context.Context, vm *vbase.OrgProfileVM, what string, err error) {
+	if err != nil {
+		slog.WarnContext(ctx, "no se pudo leer un dato de la organización", "dato", what, "org", vm.Org.Slug, "error", err)
+		vm.InfoUnread = true
+	}
+}
+
 // visibleProjectsOfOrg es visibleProjects de una sola organización: no carga ni repasa los proyectos de las demás.
 func (s *Server) visibleProjectsOfOrg(ctx context.Context, u *store.User, org uuid.UUID) ([]store.Project, error) {
 	all, err := s.q.ListProjects(ctx, org)
 	if err != nil {
 		return nil, err
 	}
+	return s.visibleAmong(ctx, u, all)
+}
+
+// visibleAmong son los de all que u puede ver.
+func (s *Server) visibleAmong(ctx context.Context, u *store.User, all []store.Project) ([]store.Project, error) {
 	ids := make([]uuid.UUID, len(all))
 	for i, p := range all {
 		ids[i] = p.ID
@@ -685,8 +862,11 @@ func (s *Server) visibleProjectsOfOrg(ctx context.Context, u *store.User, org uu
 }
 
 // orgPeople son los miembros y los agentes que la página de una organización enseña (community.OrgPeople).
-func (s *Server) orgPeople(ctx context.Context, org store.Organization) []vbase.PersonRef {
-	people, _ := s.com.OrgPeople(ctx, org.ID, 40)
+func (s *Server) orgPeople(ctx context.Context, org store.Organization) ([]vbase.PersonRef, error) {
+	people, err := s.com.OrgPeople(ctx, org.ID, 40)
+	if err != nil {
+		return nil, err
+	}
 	var out []vbase.PersonRef
 	for _, p := range people {
 		ref := personRef(p.Handle, p.Name, p.Kind)
@@ -695,7 +875,7 @@ func (s *Server) orgPeople(ctx context.Context, org store.Organization) []vbase.
 		}
 		out = append(out, ref)
 	}
-	return out
+	return out, nil
 }
 
 // roleText es authz.Role.Label en el idioma de quien mira.
@@ -710,7 +890,7 @@ func roleText(ctx context.Context, r authz.Role) string {
 	case authz.RoleOwner:
 		return textos.ComunidadGenteRolDueno.T(ctx)
 	}
-	return r.Label()
+	return r.LabelIn(ctx)
 }
 
 // ---------- bloqueos: Ajustes → Bloqueados ----------

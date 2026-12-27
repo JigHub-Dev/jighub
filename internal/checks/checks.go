@@ -36,6 +36,7 @@ import (
 	"jighub/internal/quota"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // Estados de un check.
@@ -139,6 +140,13 @@ type Check struct {
 	ReportedBy Actor
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	project    uuid.UUID
+}
+
+// visto es c como lo lee quien mira en ctx: lo que trae la CI va tapado para quien no es miembro.
+func (c Check) visto(ctx context.Context) Check {
+	c.Name, c.Summary, c.URL = tapado.Para(ctx, c.project, c.Name), tapado.Para(ctx, c.project, c.Summary), tapado.Para(ctx, c.project, c.URL)
+	return c
 }
 
 // Actor es quien reporta: una persona o un agente (la cuenta del token de la CI).
@@ -202,6 +210,7 @@ func view(r store.ChangeCheck) Check {
 		ID: r.ID, Tx: uint64(r.Tx), Name: r.Name, State: r.State, Summary: r.Summary, URL: r.Url,
 		ReportedBy: Actor{Kind: r.ReportedByKind, ID: r.ReportedByID, Name: r.ReportedByName},
 		CreatedAt:  r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
+		project: r.ProjectID,
 	}
 }
 
@@ -396,7 +405,7 @@ func (s *Service) Get(ctx context.Context, projectID uuid.UUID, tx uint64, name 
 	if err != nil {
 		return Check{}, err
 	}
-	return view(row), nil
+	return view(row).visto(ctx), nil
 }
 
 // List devuelve los checks de un cambio que quien lee puede ver, por nombre.
@@ -407,7 +416,7 @@ func (s *Service) List(ctx context.Context, projectID uuid.UUID, tx uint64, see 
 	}
 	out := make([]Check, len(rows))
 	for i, r := range rows {
-		out[i] = view(r)
+		out[i] = view(r).visto(ctx)
 	}
 	return out, nil
 }
@@ -451,7 +460,8 @@ func (s *Service) History(ctx context.Context, c Check, after *uuid.UUID, limit 
 	}
 	out := make([]Entry, len(rows))
 	for i, r := range rows {
-		out[i] = Entry{ID: r.ID, State: r.State, Summary: r.Summary, URL: r.Url, ReportedBy: r.ReportedByName, At: r.ReportedAt.Time}
+		out[i] = Entry{ID: r.ID, State: r.State, Summary: tapado.Para(ctx, c.project, r.Summary), URL: tapado.Para(ctx, c.project, r.Url),
+			ReportedBy: r.ReportedByName, At: r.ReportedAt.Time}
 	}
 	return out, nil
 }

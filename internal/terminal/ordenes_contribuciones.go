@@ -85,7 +85,7 @@ func (p *peticion) organizacionContribuciones() error {
 			if a.Kind == "agent" {
 				quien += " (agente)"
 				if a.Responsible != "" {
-					quien = "@" + a.Account + " (agente de @" + a.Responsible + ")"
+					quien = "@" + a.Account + p.tr(" (agente de @") + a.Responsible + ")"
 				}
 			}
 			p.di("%s: %s", linea(quien), a.Totals)

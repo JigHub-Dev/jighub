@@ -25,5 +25,5 @@ func (s *session) leaveOrg(ctx context.Context, in orgLeaveInput) (string, error
 	if err := s.call(ctx, http.MethodDelete, base+"/membership", nil, nil); err != nil {
 		return "", err
 	}
-	return "Saliste de " + in.Org + ".", nil
+	return s.dice("Saliste de ") + in.Org + ".", nil
 }

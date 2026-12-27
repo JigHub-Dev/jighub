@@ -95,14 +95,14 @@ func (p *peticion) organizacionTrabajo() error {
 				if w.Number > 0 {
 					que += "#" + n10(uint64(w.Number)) + " " + linea(w.Title)
 				} else {
-					que += " en " + linea(w.Folder) + ": " + linea(w.Task)
+					que += p.tr(" en ") + linea(w.Folder) + ": " + linea(w.Task)
 				}
 				if w.Since != nil {
 					que += " (desde " + w.Since.UTC().Format("2006-01-02 15:04 UTC") + ")"
 				}
 				switch {
 				case w.NoSignal:
-					que += " SIN SEÑAL"
+					que += p.tr(" SIN SEÑAL")
 				case w.Stalled:
 					que += " PARADO"
 				}
@@ -120,7 +120,7 @@ func (p *peticion) organizacionTrabajo() error {
 			p.di("%s#%d  [%s] %s: %s", linea(v.Project), v.Number, linea(v.Priority), linea(v.Title), linea(v.Reason))
 		}
 		if len(x.Incomplete) > 0 {
-			p.avisa("Sin leer: " + linea(strings.Join(x.Incomplete, ", ")))
+			p.avisa(p.tr("Sin leer: ") + linea(strings.Join(x.Incomplete, ", ")))
 		}
 	})
 }

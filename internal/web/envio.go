@@ -35,7 +35,7 @@ var (
 
 // warnedOK son avisos que no son «ok» pero cuentan algo que sí se hizo: la página se vuelve a pintar como siempre.
 var warnedOK = map[string]bool{
-	"prop-pendiente": true, "issue-sin-acceso": true, "issue-cerrado-con-hijos": true, "lote-parcial": true,
+	"prop-pendiente": true, "issue-sin-acceso": true, "issue-cerrado-con-hijos": true,
 	"lote-rel-parcial": true, "lote-rel-nada": true, "lote-rel-igual": true,
 }
 
@@ -49,6 +49,24 @@ func conservado(r *http.Request) bool {
 func entered(w http.ResponseWriter, value string) {
 	w.Header().Add("Set-Cookie", (&http.Cookie{Name: "jighub_entro", Value: value, Path: "/", MaxAge: 60, SameSite: http.SameSiteLaxMode}).String())
 	w.Header().Add("Set-Cookie", (&http.Cookie{Name: keptCookie, Path: "/", MaxAge: -1}).String())
+}
+
+// vuelveConMotivo dice si a este envío un fallo se le cuenta en la página de la que salió: un formulario con copia
+// (conservado) o la respuesta de una fila de Inicio (desdeInicio).
+func vuelveConMotivo(r *http.Request) bool {
+	_, inicio := desdeInicio(r)
+	return inicio || conservado(r)
+}
+
+// failKept es s.fail para vuelveConMotivo: en vez de una página de error vuelve a `to` con el motivo (quien venía de Inicio
+// acaba en Inicio, ver vueltaWriter), y allí la copia que hubiera se repone.
+func (s *Server) failKept(w http.ResponseWriter, r *http.Request, to string, status int, title, detail string) {
+	if !vuelveConMotivo(r) {
+		s.fail(w, r, status, title, detail)
+		return
+	}
+	s.avisoSet(w, "peligro", strings.TrimSuffix(title, ".")+". "+detail)
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // sessionCheck contesta si la sesión sigue antes de que el navegador salga de una página con algo escrito.
@@ -71,6 +89,16 @@ func init() {
 
 func htmxWrite(r *http.Request) bool {
 	return r.Header.Get("HX-Request") != "" && r.Method != http.MethodGet && r.Method != http.MethodHead
+}
+
+// seMuestra pasa a 422 el 400 y el 409 de una página que htmx va a descartar: un formulario que vuelve pintado con su
+// motivo se enseña así. Las páginas de error llevan el motivo en la cabecera y conservan su código, igual que los trozos.
+func seMuestra(h http.Header, r *http.Request, status int) int {
+	if (status == http.StatusBadRequest || status == http.StatusConflict) && (htmxWrite(r) || clickedInside(r)) &&
+		r.Context().Value(ctxFragment{}) == nil && h.Get(noticeHeader) == "" {
+		return http.StatusUnprocessableEntity
+	}
+	return status
 }
 
 // setNotice deja el motivo para una petición de htmx; a las demás no les añade nada.

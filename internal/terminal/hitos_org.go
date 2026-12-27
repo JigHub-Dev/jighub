@@ -80,7 +80,7 @@ func (p *peticion) hitosDeOrganizacion() error {
 func (p *peticion) pintaHitoDeOrg(h hitoDeOrg) {
 	extra := ""
 	if h.DueOn != nil {
-		extra += ", para el " + linea(*h.DueOn)
+		extra += p.tr(", para el ") + linea(*h.DueOn)
 	}
 	switch {
 	case h.State == "closed":
@@ -149,10 +149,10 @@ func (p *peticion) hitoDeOrganizacion(accion string) error {
 		} `json:"failed"`
 		DryRun bool `json:"dry_run"`
 	}) {
-		hecho, fallo := "Hecho en", "No se pudo en"
+		hecho, fallo := p.tr("Hecho en"), p.tr("No se pudo en")
 		if r.DryRun {
 			p.di("Simulacro: no se cambió nada.")
-			hecho, fallo = "Cambiaría en", "Fallaría en"
+			hecho, fallo = p.tr("Cambiaría en"), p.tr("Fallaría en")
 		}
 		for _, x := range r.Done {
 			if x.URL != "" {

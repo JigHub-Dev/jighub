@@ -3,10 +3,13 @@ package web
 // Lo que espera respuesta en los proyectos de una organización que quien mira mantiene (community.MergeAwaiting).
 
 import (
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
 
 	"jighub/internal/community"
 	"jighub/internal/secciones"
@@ -30,9 +33,23 @@ func (s *Server) orgAwaitingPage(w http.ResponseWriter, r *http.Request, u store
 	if !ok {
 		viewer = actorOf(&u)
 	}
-	visible, _ := s.visibleProjects(ctx, &u)
+	visible, _, err := s.readableProjects(ctx, &u)
+	if err != nil {
+		slog.ErrorContext(ctx, "esperan respuesta: no se pudieron leer los proyectos", "organizacion", org.ID, "error", err)
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAgentesEsperaSinLeer.T(ctx), textos.EnjambreAgentesEsperaRecarga.T(ctx))
+		return
+	}
 	visible = slices.DeleteFunc(visible, func(p store.Project) bool { return p.OrgID != org.ID || p.ArchivedAt.Valid || p.JigdDoubtMs != nil })
 	slices.SortFunc(visible, func(a, b store.Project) int { return strings.Compare(a.Slug, b.Slug) })
+	ids := make([]uuid.UUID, len(visible))
+	for i, p := range visible {
+		ids[i] = p.ID
+	}
+	empty, err := s.com.AwaitingEmptyAmong(ctx, org.ID, ids)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, textos.EnjambreAgentesEsperaSinLeer.T(ctx), textos.EnjambreAgentesEsperaRecarga.T(ctx))
+		return
+	}
 	var all []community.ProjectAwaiting
 	looked, more := 0, false
 	for _, p := range visible {
@@ -44,7 +61,7 @@ func (s *Server) orgAwaitingPage(w http.ResponseWriter, r *http.Request, u store
 			break
 		}
 		looked++
-		may := community.AwaitingMay{Account: &u, Person: true} // canModerate ya dejó fuera a los agentes
+		may := community.AwaitingMay{Account: &u, Person: true, Empty: empty[p.ID]} // canModerate ya dejó fuera a los agentes
 		if !secciones.Off(p, secciones.Wiki) {
 			maintains, err := s.wiki.Maintains(ctx, p, wikiWho(&u))
 			if err != nil {

@@ -2,6 +2,9 @@
 //
 //	jighub                 sirve la web (migra la base al arrancar)
 //	jighub admin crear-dueno <usuario> [nombre]   crea al dueño sin abrir /registro y emite su enlace de entrada
+//	jighub admin codigo-registro   la dirección, con su código, donde se crea la primera cuenta
+//	jighub admin empezar-de-cero --confirmar   deja arrancar con la base vacía sobre una carpeta de datos que ya tuvo cuentas
+//	jighub admin clave-perdida --confirmar   la clave de cifrado se perdió para siempre: seguir con la que está puesta
 //	jighub admin reparar-dueno [usuario]   mete en la organización a quien administra la instalación y no figura en ella
 //	jighub admin enlace [usuario]   emite un enlace de recuperación de un solo uso (sin usuario, para el dueño)
 //	jighub admin dos-pasos-quitar <usuario>   quita la verificación en dos pasos de una cuenta que perdió el teléfono y los códigos
@@ -35,6 +38,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/anfitrion"
+	"jighub/internal/arranque"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/candado"
@@ -118,8 +122,22 @@ func avisarPocaMemoria(limite int64) {
 		"limite_mb", limite>>20, "minimo_mb", memoriaMinima>>20)
 }
 
+// avisarDesconocidas avisa de las variables JIGHUB_ que nada lee: con el nombre mal escrito se usaría el valor por omisión
+// sin decir nada. No impide arrancar y no escribe valores.
+func avisarDesconocidas(entorno []string) {
+	for _, d := range config.Desconocidas(entorno) {
+		datos := []any{"variable", d.Nombre}
+		if d.Parecida != "" {
+			datos = append(datos, "querías", d.Parecida)
+		}
+		slog.Warn("hay una variable de entorno que nada lee: corrige su nombre o quítala", datos...)
+	}
+}
+
 func serve() error {
 	cfg, err := config.FromEnv()
+	slog.SetDefault(obs.NewLogger(obs.LogFormat(), os.Stderr))
+	avisarDesconocidas(os.Environ()) // antes del error: el nombre mal escrito puede ser su causa
 	if err != nil {
 		return err
 	}
@@ -129,7 +147,6 @@ func serve() error {
 	if err := secretbox.DeclararAnterior(cfg.SecretKey, cfg.SecretKeyAnterior); err != nil {
 		return err
 	}
-	slog.SetDefault(obs.NewLogger(obs.LogFormat(), os.Stderr))
 	avisarPocaMemoria(tope.Limit())
 	codesearch.SetRegexOff(!cfg.Regex)
 	codesearch.SetSecond(cfg.CodeSearch)
@@ -147,6 +164,10 @@ func serve() error {
 		if err := rls.VerifyRole(ctx, pool); err != nil {
 			return err
 		}
+	}
+	// Antes de escribir nada: la base y la clave tienen que ser las de esta instalación (internal/arranque).
+	if err := arranque.Comprobar(rls.Maintenance(ctx, "comprobaciones al arrancar"), pool, ajustesDeArranque(cfg, false)); err != nil {
+		return err
 	}
 	if err := db.Migrate(ctx, pool, pasosDeMigracion(cfg)...); err != nil {
 		return err
@@ -195,7 +216,8 @@ func serve() error {
 	codesearch.SetVisitors(time.Duration(cfg.SearchVisitorSeconds)*time.Second, time.Duration(cfg.SearchVisitorWaitSeconds)*time.Second,
 		cfg.SearchVisitorQueue)
 	if err := tope.SetSpool(cfg.SpoolDir, authz.DiskFull); err != nil {
-		return fmt.Errorf("carpeta de recepción %s: %w", cfg.SpoolDir, err)
+		return fmt.Errorf("no se puede usar la carpeta de recepción %s (JIGHUB_SPOOL_DIR; sin ella, «recepcion» dentro de JIGHUB_DATA_DIR): "+ // idioma: no
+			"da permiso de escritura al usuario con el que corre jighub o pon otra carpeta. Detalle: %w", cfg.SpoolDir, err) // idioma: no
 	}
 	if cfg.HeavyMemory > 0 && cfg.HeavyMemory < tope.MinTotal { // con menos, unir una propuesta grande diría siempre que no cabe
 		slog.Warn("JIGHUB_HEAVY_MEMORY_MB es menos de lo que pide la operación más grande; se usa el mínimo", "pedido_mb", cfg.HeavyMemory>>20, "usado_mb", tope.MinTotal>>20)
@@ -308,6 +330,7 @@ func serve() error {
 		return err
 	}
 	defer cerrarPool(queuePool)
+	srv.SetQueuePool(queuePool)
 	rc, err := jobs.New(pool, q, jd, jobs.WithQueuePool(queuePool), jobs.WithMailer(mailer), jobs.WithWebhooks(srv.Webhooks()), jobs.WithOnboarding(imports),
 		jobs.WithMigrations(migrations), jobs.WithSecurityNotices(hub), jobs.WithQueueSweep(srv), jobs.WithAccessExpiry(srv.Accounts()), jobs.WithLimitExpiry(srv), jobs.WithSpace(srv.Space()), jobs.WithPurge(srv.Conversation()), jobs.WithCopies(srv), jobs.WithAutoMerge(srv), jobs.WithAffectedNotices(srv), jobs.WithRestacks(srv), jobs.WithBackports(srv), jobs.WithReviewReminders(srv), jobs.WithSecrets(srv.Secrets()),
 		jobs.WithAutomations(srv.Automations()),
@@ -382,12 +405,26 @@ func serve() error {
 	httpSrv := web.HTTPServer(cfg.Addr, anfitrion.Guardia(cfg.BaseURL, cfg.SitesDomain, srv.Handler())) // plazos y topes en internal/web/seguridad.go
 	errc := make(chan error, 1)
 	go func() { errc <- httpSrv.ListenAndServe() }()
+	if vigia.Buscador != nil {
+		go avisarBuscador(ctx, vigia.Buscador, 15*time.Second)
+	}
+	if n, err := q.CountUsers(ctx); err != nil {
+		slog.Warn("no se pudo mirar si hay cuentas", "error", err)
+	} else if n > 0 {
+		if err := arranque.Marcar(cfg.DataDir); err != nil {
+			slog.Warn("no se pudo apuntar en la carpeta de datos que la instalación ya tiene cuentas", "error", err)
+		}
+	} else if !auth.IPAddress(cfg.BaseURL) {
+		// El código va en su propio campo: el registro tapa los «?codigo=» de las direcciones.
+		slog.Warn("todavía no hay ninguna cuenta: la primera se crea en /registro con este código de instalación",
+			"código", arranque.CodigoRegistro(master), "dirección", cfg.BaseURL+"/registro")
+	}
 	slog.Info("jighub escuchando", "dirección", cfg.Addr, "modo", cfg.Mode, "url", cfg.BaseURL, "versión", version)
 
 	select {
 	case err := <-errc:
 		if !errors.Is(err, http.ErrServerClosed) {
-			return err
+			return noEscucha(cfg.Addr, err)
 		}
 	case <-ctx.Done():
 		drenar(stop, srv, httpSrv, queueDone, cfg.DrainTimeout, vivoDone)
@@ -413,9 +450,9 @@ func admin(args []string) error {
 	if len(args) > 0 && args[0] == "integridad" {
 		return adminIntegridad(args[1:], os.Stdout)
 	}
-	if len(args) == 0 || !slices.Contains([]string{"crear-dueno", "reparar-dueno", "enlace", "rotar-claves", "dos-pasos-quitar", "redes-quitar", "cerrar-sesiones", "colas", "mantenimiento", "aviso", "registro", "cuentas", "inactivas", "aviso-entrada", "limites", "alertas", "uso", "importaciones", "migraciones-pendientes", "migrar", "purgados-rehacer", "rotar-secreto", "claves", "retencion", "topes", "cuotas", "medicion", "lecturas", "proyecto"}, args[0]) ||
+	if len(args) == 0 || !slices.Contains([]string{"crear-dueno", "reparar-dueno", "enlace", "rotar-claves", "dos-pasos-quitar", "redes-quitar", "cerrar-sesiones", "colas", "mantenimiento", "aviso", "registro", "cuentas", "inactivas", "aviso-entrada", "limites", "alertas", "uso", "importaciones", "migraciones-pendientes", "migrar", "purgados-rehacer", "rotar-secreto", "claves", "retencion", "topes", "cuotas", "medicion", "lecturas", "proyecto", "codigo-registro", "empezar-de-cero", "clave-perdida", "comprobar-arranque"}, args[0]) ||
 		(args[0] == "crear-dueno" && len(args) < 2) {
-		return errors.New("uso: jighub admin crear-dueno <usuario> [nombre] | reparar-dueno [usuario] | enlace [usuario] | rotar-claves [--ya] | dos-pasos-quitar <usuario> | redes-quitar <organización> | cerrar-sesiones <usuario>|--todas [--con-tokens] | colas [reintentar] | mantenimiento [activar|quitar] | aviso [poner|quitar] | aviso-entrada [poner <texto>|- | quitar] | registro [cerrar|invitacion|como-config|dominios …|bloqueados …] | cuentas | limites [poner <límite> <n> | quitar <límite>] | alertas [poner <comprobación> … | quitar <comprobación>] | uso [--dias <n>] [--json | --csv organizaciones|cuentas] | inactivas [--dias <n> | automatico <días|apagado>] | importaciones [olvidar <id>] | migraciones-pendientes | migrar | purgados-rehacer | rotar-secreto [--probar] | proyecto motor <org/proyecto> <nombre-nuevo-en-jig> [--confirmar] | claves [renovar <nombre>] | retencion [<registro> <número>] | topes [visibilidad|privado|dias-token <valor>] | cuotas [<organización> [fijar|quitar|plan …]] | lecturas encender|apagar | medicion [--mes AAAA-MM] [--json | --csv] | comprobar [--correo destino] | diagnostico | integridad [--sumas]")
+		return errors.New("uso: jighub admin crear-dueno <usuario> [nombre] | codigo-registro | empezar-de-cero --confirmar | clave-perdida --confirmar | reparar-dueno [usuario] | enlace [usuario] | rotar-claves [--ya] | dos-pasos-quitar <usuario> | redes-quitar <organización> | cerrar-sesiones <usuario>|--todas [--con-tokens] | colas [reintentar] | mantenimiento [activar|quitar] | aviso [poner|quitar] | aviso-entrada [poner <texto>|- | quitar] | registro [cerrar|invitacion|como-config|dominios …|bloqueados …] | cuentas | limites [poner <límite> <n> | quitar <límite>] | alertas [poner <comprobación> … | quitar <comprobación>] | uso [--dias <n>] [--json | --csv organizaciones|cuentas] | inactivas [--dias <n> | automatico <días|apagado>] | importaciones [olvidar <id>] | migraciones-pendientes | migrar | purgados-rehacer | rotar-secreto [--probar] | proyecto motor <org/proyecto> <nombre-nuevo-en-jig> [--confirmar] | claves [renovar <nombre>] | retencion [<registro> <número>] | topes [visibilidad|privado|dias-token <valor>] | cuotas [<organización> [fijar|quitar|plan …]] | lecturas encender|apagar | medicion [--mes AAAA-MM] [--json | --csv] | comprobar [--correo destino] | comprobar-arranque | diagnostico | integridad [--sumas]")
 	}
 	cfg, err := config.FromEnv()
 	if err != nil {
@@ -431,6 +468,23 @@ func admin(args []string) error {
 	}
 	defer pool.Close()
 	ctx = rls.Maintenance(ctx, "órdenes de administración en la terminal")
+	if args[0] == "comprobar-arranque" {
+		return adminComprobarArranque(ctx, cfg, pool, os.Stdout)
+	}
+	if escribeEnLaBase(args) {
+		if err := arranque.Comprobar(ctx, pool, ajustesDeArranque(cfg, true)); err != nil {
+			return err
+		}
+	}
+	if args[0] == "codigo-registro" {
+		return adminCodigoRegistro(ctx, cfg, pool, os.Stdout)
+	}
+	if args[0] == "empezar-de-cero" {
+		return adminEmpezarDeCero(ctx, cfg, pool, args[1:], os.Stdout)
+	}
+	if args[0] == "clave-perdida" {
+		return adminClavePerdida(ctx, cfg, pool, args[1:], os.Stdout)
+	}
 	if args[0] == "migraciones-pendientes" {
 		p, err := db.MigracionesPendientes(ctx, pool)
 		if err != nil {
@@ -540,6 +594,9 @@ func admin(args []string) error {
 		if _, err := a.CreateOwner(ctx, args[1], strings.Join(args[2:], " "), org); err != nil {
 			return err
 		}
+		if errMarca := arranque.Marcar(cfg.DataDir); errMarca != nil {
+			fmt.Fprintln(os.Stderr, "aviso: no se pudo apuntar en la carpeta de datos que la instalación ya tiene cuentas:", errMarca)
+		}
 		link, err = a.RecoveryLink(ctx, cfg.BaseURL)
 	} else if len(args) > 1 {
 		who = "esa persona"
@@ -628,7 +685,7 @@ func healthcheck() error {
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return fmt.Errorf("JIGHUB_ADDR: %w", err)
+		return noEscucha(addr, err)
 	}
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
@@ -636,13 +693,28 @@ func healthcheck() error {
 	c := http.Client{Timeout: 4 * time.Second}
 	resp, err := c.Get("http://" + net.JoinHostPort(host, port) + "/salud")
 	if err != nil {
-		return err
+		return fmt.Errorf("jighub no contesta en el puerto %s (JIGHUB_ADDR): mira que «serve» siga en marcha y su registro. Detalle: %w", port, err) // idioma: no
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("/salud respondió %d", resp.StatusCode)
+		return fmt.Errorf("/salud respondió %d: mira el registro de jighub o ejecuta «jighub admin comprobar»", resp.StatusCode) // idioma: no
 	}
 	return nil
+}
+
+// noEscucha dice por qué no se puede usar JIGHUB_ADDR y qué hacer.
+func noEscucha(addr string, err error) error {
+	pista := "se espera host:puerto, como 127.0.0.1:8080" // idioma: no
+	var dns *net.DNSError
+	switch {
+	case errors.Is(err, syscall.EADDRINUSE):
+		pista = "ese puerto ya está ocupado (quizá otro jighub sigue en marcha): páralo o pon otro puerto" // idioma: no
+	case errors.Is(err, syscall.EACCES):
+		pista = "sin permiso para ese puerto (los menores de 1024 lo exigen): usa uno mayor y pon el proxy delante" // idioma: no
+	case errors.Is(err, syscall.EADDRNOTAVAIL), errors.As(err, &dns):
+		pista = "esa dirección no es de este equipo: usa 127.0.0.1, 0.0.0.0 o una IP suya" // idioma: no
+	}
+	return fmt.Errorf("no se puede escuchar en JIGHUB_ADDR=%q: %s. Detalle: %w", addr, pista, err) // idioma: no
 }
 
 // taskClock activa el reloj de las tareas en runners cuando el servidor las tiene (hace falta jigd).

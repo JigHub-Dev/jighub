@@ -1,6 +1,7 @@
 package vcuentas
 
 import (
+	"net/url"
 	"strings"
 
 	"jighub/internal/textos"
@@ -18,7 +19,7 @@ templ OrgTokenAccessView(vm OrgTokenAccessVM) {
 					<p>{ textos.CuentasEmpresaTokensSinExigir.T(ctx, vm.Org.Name) }</p>
 				} else {
 					<p>
-						{ textos.CuentasEmpresaTokensExigidaDesde.T(ctx) }
+						{ textos.CuentasEmpresaTokensExigidaDesde.T(ctx) + " " }
 						@ui.TimeEl(vm.ApprovalSince)
 						.
 					</p>
@@ -62,6 +63,17 @@ templ OrgTokenAccessView(vm OrgTokenAccessVM) {
 			if vm.Truncated {
 				@ui.Flash("aviso", textos.CuentasEmpresaTokensMasAccesos.T(ctx))
 			}
+			if vm.Account != "" {
+				<p class="mut">{ textos.CuentasCortarOrgNavegador.T(ctx, vm.Account) } <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/auditoria?actor=" + url.QueryEscape(vm.Account)) }>{ textos.CuentasCortarOrgQueHizo.T(ctx, vm.Account) }</a>.</p>
+				if len(vm.List) > 1 {
+					@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/accesos/tokens/quitar-todo"}) {
+						<input type="hidden" name="cuenta" value={ vm.Account }/>
+						<div class="form-acciones">
+							@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasCortarOrgTodo.T(ctx, vm.Account), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasCortarOrgSeguro.T(ctx, vm.Account, vm.Org.Name)}})
+						</div>
+					}
+				}
+			}
 			if len(vm.List) == 0 {
 				@ui.EmptyState(textos.CuentasEmpresaTokensNinguno.T(ctx), textos.CuentasEmpresaTokensNingunoNota.T(ctx), nil)
 			} else {
@@ -84,20 +96,20 @@ templ OrgTokenAccessView(vm OrgTokenAccessVM) {
 							</div>
 							<div class="fila-datos">
 								<span>
-									{ textos.CuentasEmpresaTokensDado.T(ctx) }
+									{ textos.CuentasEmpresaTokensDado.T(ctx) + " " }
 									@ui.TimeEl(a.CreatedAt)
 								</span>
 								<span>
 									if a.LastUsedAt == nil {
 										{ textos.CuentasEmpresaTokensSinUsar.T(ctx) }
 									} else {
-										{ textos.CuentasEmpresaTokensUltimoUso.T(ctx) }
+										{ textos.CuentasEmpresaTokensUltimoUso.T(ctx) + " " }
 										@ui.TimeEl(*a.LastUsedAt)
 									}
 								</span>
 								if a.ExpiresAt != nil {
 									<span>
-										{ textos.CuentasEmpresaTokensVence.T(ctx) }
+										{ textos.CuentasEmpresaTokensVence.T(ctx) + " " }
 										@ui.TimeEl(*a.ExpiresAt)
 									</span>
 								}

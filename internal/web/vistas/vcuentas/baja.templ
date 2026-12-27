@@ -63,7 +63,7 @@ templ closingOffNotice(contact string) {
 	} else {
 		<p>{ textos.CuentasDatosBajaEscribenos.T(ctx) } { textos.CuentasDatosContacto.T(ctx, contact) }</p>
 	}
-	<p>{ textos.CuentasDatosMientrasPuedes.T(ctx) } <a href="/ayuda/llevarse-todo">{ textos.CuentasDatosLlevarteTodo.T(ctx) }</a> { textos.CuentasDatosSalirDeProyectos.T(ctx) }</p>
+	<p>{ textos.CuentasDatosMientrasPuedes.T(ctx) } <a href="/ayuda/llevarse-todo">{ textos.CuentasDatosLlevarteTodo.T(ctx) }</a> { textos.CuentasDatosYSalirDe.T(ctx) } <a href="/orgs">{ textos.CuentasDatosTusOrganizaciones.T(ctx) }</a> { textos.CuentasDatosYDe.T(ctx) } <a href="/proyectos">{ textos.CuentasDatosTusProyectos.T(ctx) }</a>.</p>
 }
 
 templ closingEffects(p accounts.ClosingPlan) {

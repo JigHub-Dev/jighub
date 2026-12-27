@@ -59,12 +59,13 @@ templ myInvites(rows []vbase.NamedInvite) {
 	}
 }
 
-// sentInvites son las que mandó quien administra; base es la ruta a la que cuelga «retirar».
-templ sentInvites(rows []vbase.NamedInvite, base string) {
+// sentInvites son las que mandó quien administra; base es la ruta a la que cuelga «retirar», add la que invita (para repetir las
+// caducadas, con los mismos permisos y topes) y hint dice dónde se aceptan.
+templ sentInvites(rows []vbase.NamedInvite, base, add, hint string) {
 	if len(rows) > 0 {
 		<section class="seccion" aria-labelledby="inv-pend-t">
 			<h2 id="inv-pend-t">{ textos.CuentasEmpresaInvitaSinContestar.T(ctx) }</h2>
-			<p class="mut">{ textos.CuentasEmpresaInvitaSinAcceso.T(ctx) }</p>
+			<p class="mut">{ textos.CuentasEmpresaInvitaSinAcceso.T(ctx) } { hint }</p>
 			<ul class="filas" role="list">
 				for _, i := range rows {
 					<li class="fila">
@@ -72,7 +73,9 @@ templ sentInvites(rows []vbase.NamedInvite, base string) {
 							@ui.AvatarCuenta(i.Handle, i.Agent)
 							<div>
 								<b class="mono">{ "@" + i.Handle }</b>
-								if i.Expires.IsZero() {
+								if i.Expired {
+									<small>{ textos.CuentasInvitarCaduco.T(ctx, idioma.Dia(ctx, i.Expires.Local())) }</small>
+								} else if i.Expires.IsZero() {
 									<small>{ textos.CuentasEmpresaInvitaPidioDir.T(ctx) }</small>
 								} else {
 									<small>
@@ -86,9 +89,18 @@ templ sentInvites(rows []vbase.NamedInvite, base string) {
 						</div>
 						<div class="fila-acciones">
 							@vbase.RolePill(i.Role)
-							<form method="post" action={ templ.SafeURL(base + "/" + i.ID.String() + "/retirar") }>
-								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasEmpresaInvitaRetirar.T(ctx), Small: true, Type: "submit"})
-							</form>
+							if i.Expired {
+								<form method="post" action={ templ.SafeURL(add) }>
+									<input type="hidden" name="usuario" value={ i.Handle }/>
+									<input type="hidden" name="rol" value={ string(i.Role) }/>
+									<input type="hidden" name="caduca" value={ i.AccessValue }/>
+									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasInvitarOtraVez.T(ctx), Small: true, Type: "submit"})
+								</form>
+							} else {
+								<form method="post" action={ templ.SafeURL(base + "/" + i.ID.String() + "/retirar") }>
+									@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasEmpresaInvitaRetirar.T(ctx), Small: true, Type: "submit"})
+								</form>
+							}
 						</div>
 					</li>
 				}

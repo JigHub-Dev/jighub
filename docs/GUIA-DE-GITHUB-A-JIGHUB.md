@@ -152,6 +152,7 @@ Si el origen es GitHub, usa [Migrar desde GitHub](/migrar/github) (también enla
 2. Los issues, con sus comentarios, etiquetas e hito.
 3. Las versiones (releases), ligadas al `@N` de su etiqueta.
 4. Los pull requests cerrados. Uno unido cuelga del `@N` donde entró su código, con su descripción y su conversación; uno cerrado sin unir (o cuyo commit no se encuentra en el tronco) queda como issue cerrado con la etiqueta «pull request».
+5. Pull requests abiertos (y merge requests abiertos de GitLab), de todos los orígenes: entran como propuestas, con su descripción, sus comentarios y el enlace al original. Las firma quien las escribió allí, sin cuenta aquí: nada se une ni se ejecuta solo, sus reseñas entran como comentarios (no como aprobación) y no se avisa a nadie. Si eres su autor en el origen, o se migró sin token (o con un token de proyecto, de grupo o de acceso, que no es de una persona), tu aprobación no cuenta como la de otra persona. La que no se puede traer (apunta a otra rama, su punto de partida no está en el tronco, cambia demasiado, trae enlaces o submódulos, o la detiene el freno de claves del proyecto) queda como issue abierto y dice por qué.
 
 Hace falta una dirección `organizacion/repositorio` y, para repositorios privados o para no toparse con el límite de la API, un token de GitHub con permiso de lectura (se guarda cifrado y se borra al terminar). Si se interrumpe, se reanuda desde donde quedó; repetirla no duplica nada.
 
@@ -173,8 +174,8 @@ Si al token le falta un permiso, la migración se para y lo dice; añádelo y pu
 
 ### Qué no se trae
 
-- **Pull requests abiertos** (y merge requests abiertos): solo llegan los cerrados. Únelos o ciérralos antes, o vuelve a proponerlos aquí.
-- **Otras ramas y las etiquetas sin versión.** Sube la rama principal; las versiones sí marcan su `@N`.
+- **Otras ramas.** Sube la principal. Las etiquetas de git quedan como marcadores en su `@N` (`jh subir` y `jh migrar … github`), y las que no tengan un `@N` con justo su contenido se nombran al terminar.
+- **Enlaces simbólicos que salen del proyecto.** jig no los guarda: `jh subir` los nombra antes de subir y, si la subida se rechaza por ellos, dice cómo quitarlos de la historia.
 - **El contenido de Git LFS y de los submódulos.** `jh subir` dice cómo traer cada uno.
 - **Lo que configura el repositorio:** flujos de Actions (los archivos llegan, pero no se ejecutan), secretos y variables, protección de ramas, webhooks, claves de despliegue y aplicaciones.
 - **Personas:** miembros, equipos y permisos. Invítalas antes de migrar: un responsable de issue solo se asigna si aquí hay una cuenta con el mismo nombre de usuario y acceso al proyecto; si no, queda anotado en el texto.

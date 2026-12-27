@@ -18,7 +18,8 @@ const NUNCA_NOMBRE = /secret|token|clave|password|csrf|passkey|codigo/i
 // Lo oculto que dice sobre qué versión se escribió: se repone con el texto para que guardar no pise lo que entró después.
 const VERSION = /^(base|hash|huella|ruta_orig|eol)$/
 
-export const guardable = (c) => !!c.name && !NUNCA_TIPO.has(c.type) && !NUNCA_NOMBRE.test(c.name)
+// En un desplegable no se escribe nada secreto aunque su nombre lo parezca (al repartir, el nombre es la ruta del archivo).
+export const guardable = (c) => !!c.name && !NUNCA_TIPO.has(c.type) && (c.type === 'select-one' || !NUNCA_NOMBRE.test(c.name))
 const marcable = (c) => c.type === 'checkbox' || c.type === 'radio'
 
 export const toma = (form) => [...form.elements].filter(guardable).map((c) => [c.name, c.value, !!c.checked])
@@ -90,11 +91,14 @@ function arranca() {
     p.className = 'prop-alerta'
     p.setAttribute('role', 'status')
     const s = document.createElement('span')
+    const movido = de.antes && de.antes !== de.ahora
     s.textContent =
       tx('We restored what you wrote and hadn’t saved.', 'Recuperamos lo que escribiste y no se había guardado.') +
-      (de.antes && de.antes !== de.ahora
-        ? tx(` The trunk has moved since then (from @${de.antes} to @${de.ahora}): if the file changed, you’ll see the conflict when you save and nothing gets overwritten.`, ` El tronco avanzó desde entonces (de @${de.antes} a @${de.ahora}): si el archivo cambió, al guardar verás el conflicto y no se pisa nada.`)
-        : '')
+      (!movido
+        ? ''
+        : f.hasAttribute('data-sin-tronco') // en el wiki «base» es la revisión de la página
+          ? tx(' The page has changed since you started: nothing gets overwritten without showing you the difference.', ' La página cambió desde que empezaste: nada se pisa sin enseñarte la diferencia.')
+          : tx(` The trunk has moved since then (from @${de.antes} to @${de.ahora}): if the file changed, you’ll see the conflict when you save and nothing gets overwritten.`, ` El tronco avanzó desde entonces (de @${de.antes} a @${de.ahora}): si el archivo cambió, al guardar verás el conflicto y no se pisa nada.`))
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'btn'
@@ -116,7 +120,8 @@ function arranca() {
     let entro = ''
     try {
       enviado = sessionStorage.getItem(ENVIADO)
-      sessionStorage.removeItem(ENVIADO)
+      // En «confirmar quién eres» el envío sigue pendiente: la copia se borra cuando entre de verdad.
+      if (!document.querySelector('.conf-seguir, form[action="/ajustes/confirmar"] [name="accion"]')) sessionStorage.removeItem(ENVIADO)
     } catch {}
     entro = document.cookie.match(/(?:^|; )jighub_entro=(si|no)/)?.[1] || ''
     if (entro) document.cookie = 'jighub_entro=; path=/; max-age=0'

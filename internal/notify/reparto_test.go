@@ -105,3 +105,27 @@ func TestUnReparoUnaSolaFila(t *testing.T) {
 		t.Fatalf("solo el reparo que no estaba en la conversación abre fila: %+v", got)
 	}
 }
+
+// Sin nombre de jig vinculado, como cualquier cuenta recién hecha.
+func TestElReparoPropioNoAvisa(t *testing.T) {
+	ctx, q, p, _, hub, c := conCola(t)
+	dora, err := q.CreateUser(ctx, store.CreateUserParams{Handle: "dora", DisplayName: "Dora"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.AddOrgMember(ctx, store.AddOrgMemberParams{OrgID: p.OrgID, UserID: dora.ID, Role: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, by := range []string{"dora", "otra"} {
+		if _, err := hub.Publish(ctx, notify.Event{Project: p, Kind: notify.KindConcern, Tx: 3, Actor: "bot", Subject: "@" + by, Title: "Reparo de " + by, Key: "r:" + by,
+			Data: map[string]any{"by": by}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := hub.RunFanout(ctx, c.jobs[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := filas(t, ctx, q, dora); len(got) != 1 || got[0].Title != "Reparo de otra" {
+		t.Fatalf("su propio reparo no le avisa; el de otra persona sí: %+v", got)
+	}
+}

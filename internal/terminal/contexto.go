@@ -102,10 +102,10 @@ func (p *peticion) contexto() error {
 		for _, f := range x.Files {
 			p.di("\n%s  (%s)", linea(f.Path), linea(strings.Join(f.Why, "; ")))
 			if c := f.LastChange; c != nil {
-				p.di("  último: @%s %s: %s", n10(c.Tx), linea(c.Junto(c.Agent)), linea(c.Motive))
+				p.di("  último: @%s %s: %s", n10(c.Tx), linea(c.Junto(c.Agent)), p.motivoCorto(c.Motive))
 			}
 			for _, c := range f.History {
-				p.di("  antes: @%s %s: %s", n10(c.Tx), linea(c.Junto(c.Agent)), linea(c.Motive))
+				p.di("  antes: @%s %s: %s", n10(c.Tx), linea(c.Junto(c.Agent)), p.motivoCorto(c.Motive))
 			}
 			if len(f.Owners) > 0 {
 				p.di("  responsables: %s", linea(strings.Join(f.Owners, " ")))
@@ -144,9 +144,9 @@ func (p *peticion) contexto() error {
 			p.di("guía: %s", linea(f))
 		}
 		for _, b := range x.InProgress {
-			que := "lo tiene sin entrar"
+			que := p.tr("lo tiene sin entrar")
 			if b.Intent {
-				que = "avisó que lo va a tocar"
+				que = p.tr("avisó que lo va a tocar")
 			}
 			p.di("OJO: %s %s: %s  %s", linea(b.Agent), que, linea(b.Path), linea(b.Task))
 		}

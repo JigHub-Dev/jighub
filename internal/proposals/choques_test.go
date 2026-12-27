@@ -79,6 +79,23 @@ func TestDirectMergeConflictIsExplained(t *testing.T) {
 	}
 }
 
+// Cuando jig explica el choque, se dice lo suyo y no lo que parece por las huellas; la orden para una carpeta no se enseña.
+func TestAClashSaysWhatJigExplains(t *testing.T) {
+	e := newTrunkEnv(t)
+	pr := e.propose("Guía", proposals.FileInput{Path: "docs/a.md", Content: []byte("a\n")})
+	for want, extra := range map[string]string{
+		"a.md: tú lo renombraste a b.md y @12 a c.md.":  `"rule":"file","note":"a.md: tú lo renombraste a b.md y @12 a c.md.\njig resolve b.md --theirs se queda con c.md; --mine con b.md"`,
+		"la propuesta y principal crearon este archivo": `"rule":"file","note":null`,
+	} {
+		e.tj.graftErr = &jigd.Error{Code: "Conflict", Message: "choca", Details: json.RawMessage(`{"reason":"merge","tip":9,"conflicts":[{"path":"b.md","base_hash":null,"mine_hash":"h1","theirs_hash":"h2","txs":[12],` + extra + `}]}`)}
+		_, err := e.svc.Merge(e.ctx, e.p, "/equipo/app", e.carmen, pr.Number, revOf(e.ctx, e.svc, e.p, pr.Number))
+		var need *proposals.ErrNeedsUpdate
+		if !errors.As(err, &need) || len(need.Clashes) != 1 || !strings.HasPrefix(need.Clashes[0].Why, want) || strings.Contains(need.Clashes[0].Why, "jig resolve") {
+			t.Errorf("%s: %v %+v", want, err, need)
+		}
+	}
+}
+
 // Lo demás que jig puede contestar al unir llega explicado, no como un error interno.
 func TestMergeExplainsGraftErrors(t *testing.T) {
 	e := newTrunkEnv(t)

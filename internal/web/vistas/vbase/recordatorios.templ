@@ -10,6 +10,7 @@ import (
 templ ReminderBox(v *ReminderVM) {
 	if v != nil {
 		<form method="post" action={ templ.SafeURL(v.Base + "/recordatorio") } id="recordatorio">
+			<button type="submit" disabled hidden></button>
 			<input type="hidden" name="volver" value={ v.Base }/>
 			if v.At.IsZero() {
 				<details>

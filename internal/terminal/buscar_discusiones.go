@@ -38,7 +38,7 @@ func (p *peticion) buscarDiscusiones() error {
 	case p.marcas["respondidas"]:
 		q.Set("answered", "true")
 	}
-	return p.listaHalladas(q, "Ninguna discusión cumple eso en tus proyectos.")
+	return p.listaHalladas(q, p.tr("Ninguna discusión cumple eso en tus proyectos."))
 }
 
 // listaHalladas pinta las discusiones que devuelve la búsqueda entre proyectos.
@@ -55,9 +55,9 @@ func (p *peticion) listaHalladas(q url.Values, vacio string) error {
 		case *d.Answered:
 			respuesta = "respondida"
 		default:
-			respuesta = "sin responder"
+			respuesta = p.tr("sin responder")
 		}
-		p.di("%s", partes(linea(d.Org)+"/"+linea(d.Project)+"#"+strconv.Itoa(d.Number), linea(d.Category), enClaraF(d.State), respuesta, linea(d.Title), arroba(d.Author.Handle)))
+		p.di("%s", partes(linea(d.Org)+"/"+linea(d.Project)+"#"+strconv.Itoa(d.Number), linea(d.Category), p.enClaraF(d.State), respuesta, linea(d.Title), arroba(d.Author.Handle)))
 		if d.Snippet != "" {
 			p.di("    %s", linea(d.Snippet))
 		}

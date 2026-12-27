@@ -26,10 +26,10 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels[audit.ConversationVersionPurge] = textos.OrgBAuditElimVersion.En(idioma.ES)
-	vbase.AuditLabels[audit.ConversationPurge] = textos.OrgBAuditElimBorrado.En(idioma.ES)
-	vbase.AuditLabels[audit.ConversationPurgeRequest] = textos.OrgBAuditPidioElim.En(idioma.ES)
-	vbase.AuditLabels[audit.ConversationPurgeCancel] = textos.OrgBAuditDescartoElim.En(idioma.ES)
+	vbase.AuditText(audit.ConversationVersionPurge, textos.OrgBAuditElimVersion)
+	vbase.AuditText(audit.ConversationPurge, textos.OrgBAuditElimBorrado)
+	vbase.AuditText(audit.ConversationPurgeRequest, textos.OrgBAuditPidioElim)
+	vbase.AuditText(audit.ConversationPurgeCancel, textos.OrgBAuditDescartoElim)
 }
 
 func (s *Server) registerBorrado(p *http.ServeMux) {

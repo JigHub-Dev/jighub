@@ -105,6 +105,7 @@ func (p *peticion) proyectoVer() error {
 		Unverified int     `json:"unverified"`
 		Verifying  bool    `json:"verifying"`
 		Agents     int     `json:"agents_working"`
+		NoGreenYet string  `json:"no_green_yet"`
 	}
 	var verificacion struct {
 		Incident *struct {
@@ -114,9 +115,9 @@ func (p *peticion) proyectoVer() error {
 			Agent    string   `json:"responsible_agent"`
 		} `json:"incident"`
 	}
-	hayTronco := traer("trunk", "el estado del tronco", "/trunk", nil, &tronco)
+	hayTronco := traer("trunk", p.tr("el estado del tronco"), "/trunk", nil, &tronco)
 	if hayTronco && tronco.Incident {
-		traer("verification", "el detalle del incidente", "/verification", nil, &verificacion)
+		traer("verification", p.tr("el detalle del incidente"), "/verification", nil, &verificacion)
 	}
 	var entrada struct {
 		CanLand bool `json:"can_land"`
@@ -135,20 +136,20 @@ func (p *peticion) proyectoVer() error {
 			Active   bool      `json:"active"`
 		} `json:"freezes"`
 	}
-	hayEntrada := traer("land_status", "si puedes entrar cambios", "/land-status", nil, &entrada)
+	hayEntrada := traer("land_status", p.tr("si puedes entrar cambios"), "/land-status", nil, &entrada)
 	var reglas struct {
 		Effective struct {
 			RequireReview bool `json:"require_review"`
 			MaxTokenDays  *int `json:"max_token_days"`
 		} `json:"effective"`
 	}
-	hayReglas := traer("rules", "las reglas", "/rules", nil, &reglas)
+	hayReglas := traer("rules", p.tr("las reglas"), "/rules", nil, &reglas)
 	var revision struct {
 		Required bool `json:"review_required"`
 		Dismiss  bool `json:"review_dismiss_on_push"`
 		Min      int  `json:"review_min"`
 	}
-	hayRevision := ajustes && traer("review_settings", "los ajustes de revisión", "/proposals/settings", nil, &revision)
+	hayRevision := ajustes && traer("review_settings", p.tr("los ajustes de revisión"), "/proposals/settings", nil, &revision)
 	var contribuir struct {
 		ProposalsWho          string `json:"proposals_who"`
 		RequiresAcceptedIssue bool   `json:"requires_accepted_issue"`
@@ -156,18 +157,18 @@ func (p *peticion) proyectoVer() error {
 			Key string `json:"key"`
 		} `json:"files"`
 	}
-	hayContribuir := traer("contributing", "cómo contribuir", "/contributing", nil, &contribuir)
+	hayContribuir := traer("contributing", p.tr("cómo contribuir"), "/contributing", nil, &contribuir)
 	var marcadores struct {
 		Patterns []string `json:"patterns"`
 	}
-	traer("protected_markers", "los marcadores protegidos", "/protected-markers", nil, &marcadores)
+	traer("protected_markers", p.tr("los marcadores protegidos"), "/protected-markers", nil, &marcadores)
 	var arbol struct {
 		Entries []struct {
 			Path string `json:"path"`
 			Kind string `json:"kind"`
 		} `json:"entries"`
 	}
-	hayArbol := traer("tree", "los archivos de la raíz", "/tree", nil, &arbol)
+	hayArbol := traer("tree", p.tr("los archivos de la raíz"), "/tree", nil, &arbol)
 
 	var cuentas []string
 	contar := func(clave, nombre, ruta, estado, uno, varios string) {
@@ -186,10 +187,10 @@ func (p *peticion) proyectoVer() error {
 	if !conIssues {
 		cuentas = append(cuentas, "issues apagados")
 	} else {
-		contar("issues", "los issues", "/issues", "", "issue", "issues")
+		contar("issues", p.tr("los issues"), "/issues", "", "issue", "issues")
 	}
-	contar("proposals", "las propuestas", "/proposals", "", "propuesta", "propuestas")
-	contar("questions", "las preguntas", "/questions", "waiting", "pregunta sin responder", "preguntas sin responder")
+	contar("proposals", p.tr("las propuestas"), "/proposals", "", p.tr("propuesta"), p.tr("propuestas"))
+	contar("questions", p.tr("las preguntas"), "/questions", "waiting", p.tr("pregunta sin responder"), p.tr("preguntas sin responder"))
 
 	if p.json() {
 		leido["unread"] = sinDatos
@@ -204,11 +205,11 @@ func (p *peticion) proyectoVer() error {
 	}
 
 	nombre := linea(p.args[0])
-	rol := "sin rol en el proyecto"
+	rol := p.tr("sin rol en el proyecto")
 	if x.Role != "" {
-		rol = "tu rol: " + rolDicho(x.Role)
+		rol = p.tr("tu rol: ") + p.tr(rolDicho(x.Role))
 	}
-	p.di("%s", partes(linea(x.Org)+"/"+linea(x.Slug), enClaroVisibilidad(x.Visibility), rol, linea(x.Name)))
+	p.di("%s", partes(linea(x.Org)+"/"+linea(x.Slug), p.enClaroVisibilidad(x.Visibility), rol, linea(x.Name)))
 	if x.Description != "" {
 		p.di("%s", linea(x.Description))
 	}
@@ -220,13 +221,16 @@ func (p *peticion) proyectoVer() error {
 	}
 	p.di("Lo que no puedes aquí y qué te falta: «%s que-puedo %s».", terminalid.Nombre, nombre)
 	if s := x.Sections; s != nil {
-		p.di("Secciones: issues %s, wiki %s, discusiones %s", siNo(s.Issues), siNo(s.Wiki), siNo(s.Discussions))
+		p.di("Secciones: issues %s, wiki %s, discusiones %s", p.tr(siNo(s.Issues)), p.tr(siNo(s.Wiki)), p.tr(siNo(s.Discussions)))
 	}
 	if hayTronco {
 		p.di("\nTronco @%d, %s. Último verde: %s. Sin verificar: %d. Agentes trabajando: %d.",
-			tronco.Tip, estadoEs(tronco.Status), cambioO(tronco.Green), tronco.Unverified, tronco.Agents)
+			tronco.Tip, p.tr(estadoEs(tronco.Status)), p.tr(cambioO(tronco.Green)), tronco.Unverified, tronco.Agents)
 		if tronco.Verifying {
 			p.di("Hay una corrida en marcha.")
+		}
+		if tronco.NoGreenYet != "" {
+			p.di("%s", linea(tronco.NoGreenYet))
 		}
 		if i := verificacion.Incident; tronco.Incident && i != nil {
 			p.di("Incidente #%d abierto. Sospechosos: %s", i.ID, cambios10(i.Suspects))
@@ -254,9 +258,9 @@ func (p *peticion) proyectoVer() error {
 			p.di("Como pronto, a partir del %s.", fecha(*entrada.Until))
 		}
 		for _, f := range entrada.Freezes {
-			que, cuando := "todo el proyecto", "desde el "+fecha(f.StartsAt)
+			que, cuando := "todo el proyecto", p.tr("desde el ")+fecha(f.StartsAt)
 			if f.Trunk != "" {
-				que = "el tronco " + linea(f.Trunk)
+				que = p.tr("el tronco ") + linea(f.Trunk)
 			}
 			if f.Active {
 				cuando = "rige ahora"
@@ -277,17 +281,20 @@ func (p *peticion) proyectoVer() error {
 		}
 	}
 	if hayRevision {
-		pide := "Unir no pide visto bueno."
+		pide := p.tr("Unir no pide visto bueno.")
 		if revision.Required {
-			pide = "Vistos buenos para unir: " + n10(uint64(max(revision.Min, 1))) + "."
+			pide = p.tr("Vistos buenos para unir: ") + n10(uint64(max(revision.Min, 1))) + "."
 		}
 		if revision.Dismiss {
-			pide += " El visto bueno cae al entrar una versión nueva."
+			pide += p.tr(" El visto bueno cae al entrar una versión nueva.")
 		}
-		p.di("  %s", pide)
+		// Con la revisión exigida por las reglas y sin vistos buenos aparte, «no pide visto bueno» sonaba a lo contrario.
+		if revision.Required || revision.Dismiss || !hayReglas || !reglas.Effective.RequireReview {
+			p.di("  %s", pide)
+		}
 	}
 	if hayContribuir {
-		quien := contribQuien[contribuir.ProposalsWho]
+		quien := p.tr(contribQuien[contribuir.ProposalsWho])
 		if quien == "" {
 			quien = linea(contribuir.ProposalsWho)
 		}

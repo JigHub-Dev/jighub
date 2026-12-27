@@ -41,7 +41,7 @@ func init() {
 			"ping", "projects", "log", "show", "diff", "cat", "tree", "blame", "why", "search", "events", "board", "queue",
 			"runs", "tests", "folders", "concerns", "verify_status", "approvals", "approval", "approval_policy", "zone_for",
 			"git_mirror", "git_index", "git_bundle", "markers", "trunks", "derivatives", "project_info", "stats", "cuts",
-			"notices", "usage", "freezes", "push_state", "trunk_blobs", "code_search",
+			"notices", "usage", "freezes", "push_state", "trunk_blobs", "code_search", "tree_files",
 			// Solo se pide por el socket local: por red jigd la niega y jighub pregunta de otra forma (RunnerDenied).
 			"runner_revoked",
 		}},

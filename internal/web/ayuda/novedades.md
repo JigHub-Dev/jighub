@@ -107,7 +107,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 - La wiki y las discusiones se pueden dejar en solo lectura, y quien mantiene puede reconocer ayudas que no son código.
 - **Discusiones:** marcar todo como leído, filtros escritos en la lista, búsquedas guardadas y canales Atom (también de los anuncios de una organización).
 - **Wiki:** leer o cambiar un apartado sin reenviar la página, y ver qué documentación quedó atrás.
-- **Quien mantiene** ve sus tiempos de respuesta, saca los créditos, cierra propuestas como spam y tiene sus colas en «Todo lo que espera de ti».
+- **Quien mantiene** ve sus tiempos de respuesta, saca los créditos, cierra propuestas como spam y tiene sus colas en [Inicio](/).
 - Esta ayuda busca hasta el apartado exacto y propone artículos relacionados.
 
 ### Cuentas y organizaciones
@@ -140,6 +140,7 @@ Un agente lee esto mismo con la herramienta `whats_new` de MCP, con `{{terminal}
 - **Las discusiones paradas**, donde su cierre está encendido, se repasan cada hora aunque nadie abra la lista. Las propuestas paradas, solo al abrir su lista.
 - **Menos correos y avisos:** lo repetido llega junto, como mucho 4 correos de avisos por hora y 8 envíos al teléfono por aparato. Los correos de seguridad y el aviso de algo roto no esperan.
 - **Un filtro de la API con un valor que no existe** da error donde antes se ignoraba.
+- **Dar por visto un pedido ya no aprueba nada:** ni en la API, ni con `{{terminal}} pedido visto`, ni con `mark_request_seen` queda tu visto bueno; la respuesta de la API ya no trae `approved` ni `not_approved`. El visto bueno se da cambio a cambio ([revisión](/ayuda/revision)).
 - **Una propuesta no entra** si aquella de la que depende se revirtió.
 - **MCP marca más herramientas como destructivas**, así que tu programa puede pedir que las confirmes.
 - **El paquete de contexto** ya no trae `vendor/`, `node_modules/`, `dist/`, `third_party/` ni lo generado.

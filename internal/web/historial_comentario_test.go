@@ -20,7 +20,7 @@ func TestHistorialDeComentarioVuelveASuSitio(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
 	idRe := regexp.MustCompile(`/comentarios/([0-9a-f-]{36})/historial`)
-	comID := regexp.MustCompile(`id="c-([0-9a-f-]{36})"`)
+	comID := regexp.MustCompile(`<article [^>]*id="c-([0-9a-f-]{36})"`)
 
 	if w := e.post(t, "/equipo/jig/issues", url.Values{"titulo": {"Subasta lenta"}}, nil); w.Code != http.StatusSeeOther {
 		t.Fatalf("crear issue: %d", w.Code)

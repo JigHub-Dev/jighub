@@ -24,8 +24,9 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/seguridad/scim/bajas", s.acct(s.scimMarks))
 		g.HandleFunc("POST /orgs/{org}/seguridad/scim/bajas", s.acct(s.scimMarkLift))
 	})
-	vbase.AuditLabels[audit.ScimMarkLifted] = textos.CuentasEmpresaScimBajaAudit.En(idioma.ES)
-	vbase.AuditLabels[audit.ScimMarkNotice] = textos.CuentasEmpresaScimBajaAuditAviso.En(idioma.ES)
+	vbase.AuditText(audit.ScimMarkLifted, textos.CuentasEmpresaScimBajaAudit)
+	vbase.AuditText(audit.ScimMarkNotice, textos.CuentasEmpresaScimBajaAuditAviso)
+	auditKindTexts["scim_baja"] = textos.CuentasEmpresaScimBajaTipo
 	auditKinds["scim_baja"] = textos.CuentasEmpresaScimBajaTipo.En(idioma.ES)
 }
 

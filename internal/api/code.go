@@ -2,12 +2,15 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +18,6 @@ import (
 
 	"jighub/internal/autoria"
 	"jighub/internal/blame"
-	"jighub/internal/histlineas"
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
 	"jighub/internal/store"
@@ -239,6 +241,18 @@ func (a *API) linkFile(w http.ResponseWriter, r *http.Request, p store.Project, 
 	ok(w, fileJSON{Path: info.Path, Tx: info.Tx, Kind: info.Kind, Size: info.Size, Hash: info.Hash, Target: info.Target, Encoding: "utf-8"})
 }
 
+// failFolder contesta, si en tx la ruta es una carpeta, que lo es y con qué se lista.
+func (a *API) failFolder(w http.ResponseWriter, r *http.Request, p store.Project, tx uint64, path string) bool {
+	if path == "" {
+		return false
+	}
+	if t, err := a.t.JD.TreePage(r.Context(), p.JigdProject, tx, path, 1, ""); err != nil || t.Path != path {
+		return false
+	}
+	fail(w, http.StatusUnprocessableEntity, "unsupported", "«"+path+"» es una carpeta, no un archivo. Lista lo que hay: GET …/tree?path="+path+" (en MCP, list_files con path; en jh, «jh archivos <org/proyecto> --ruta "+path+"»).")
+	return true
+}
+
 // failNotFile es failLostPath para quien pidió un archivo: si la ruta es una carpeta, lo dice y con qué se lista.
 func (a *API) failNotFile(w http.ResponseWriter, r *http.Request, p store.Project, tx uint64, path string, err error) {
 	var other *jigd.NotAFile
@@ -246,11 +260,9 @@ func (a *API) failNotFile(w http.ResponseWriter, r *http.Request, p store.Projec
 		fail(w, http.StatusUnprocessableEntity, "unsupported", "«"+path+"» es un enlace simbólico a «"+other.Info.Target+"»: pide la ruta a la que apunta.")
 		return
 	}
-	if jigd.IsUnsupportedFile(err) || errors.As(err, &other) {
-		if _, listed := a.t.JD.TreePage(r.Context(), p.JigdProject, tx, path, 1, ""); listed == nil {
-			fail(w, http.StatusUnprocessableEntity, "unsupported", "«"+path+"» es una carpeta, no un archivo. Lista lo que hay: GET …/tree?path="+path+" (en MCP, list_files con path; en jh, «jh archivos <org/proyecto> --ruta "+path+"»).")
-			return
-		}
+	// Al leer una carpeta jigd contesta «no está»: hay que mirar antes de contar que se movió o se borró.
+	if (jigd.IsNotFound(err) || jigd.IsUnsupportedFile(err) || errors.As(err, &other)) && a.failFolder(w, r, p, tx, path) {
+		return
 	}
 	a.failLostPath(w, r, p, tx, path, err)
 }
@@ -281,12 +293,17 @@ type blameRangeJSON struct {
 	Task      string     `json:"task,omitempty"`
 	Motive    string     `json:"motive,omitempty"`
 	CreatedAt *time.Time `json:"created_at,omitempty"`
+	// GitAuthor: en lo subido desde git, el autor de la confirmación (lo dice git); agent es entonces quien subió.
+	GitAuthor string `json:"git_author,omitempty"`
 	// Skipped: el cambio de solo formato que se saltó para llegar a tx (skip_formatting).
 	Skipped *uint64 `json:"skipped,omitempty"`
-	// MovedIn: el cambio que trajo estas líneas tal cual de moved_from; tx es quien las escribió (follow_moves).
-	MovedIn    *uint64 `json:"moved_in,omitempty"`
-	MovedFrom  string  `json:"moved_from,omitempty"`
-	signedJSON         // en lo unido desde una propuesta (firma.go)
+	// MovedIn: el cambio que trajo estas líneas tal cual de moved_from; tx es quien las escribió.
+	MovedIn   *uint64 `json:"moved_in,omitempty"`
+	MovedFrom string  `json:"moved_from,omitempty"`
+	// RestoredIn: la reversión que devolvió estas líneas al deshacer reverted_change; tx es quien las había escrito.
+	RestoredIn     *uint64 `json:"restored_in,omitempty"`
+	RevertedChange *uint64 `json:"reverted_change,omitempty"`
+	signedJSON             // en lo unido desde una propuesta (firma.go)
 }
 
 type blameJSON struct {
@@ -299,6 +316,8 @@ type blameJSON struct {
 	SkippedChanges []uint64 `json:"skipped_changes,omitempty"`
 	// Authors: las líneas que tiene cada agente, hasta 10, primero quien más.
 	Authors []autoria.LineShare `json:"authors,omitempty"`
+	// Partial: no se terminó de seguir lo movido y lo revertido; algunas líneas pueden salir a nombre de quien las movió o revirtió.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // blame da la autoría línea a línea: cada tramo dice qué cambio lo escribió, quién (agente, modelo, persona) y por qué (motivo).
@@ -326,47 +345,73 @@ func (a *API) blame(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusBadRequest, "invalid_request", "skip_formatting solo vale en principal: su lista nombra cambios de ese tronco.")
 		return
 	}
-	moves := r.URL.Query().Get("follow_moves") == "true"
 	memory := int64(readMemory)
 	if skip {
 		memory = blame.SkipMemory
 	}
-	if moves {
-		memory = max(memory, histlineas.MoveMemory)
-	}
 	if r, good = a.heavy(w, r, memory); !good {
 		return
 	}
-	res, err := a.t.JD.Blame(r.Context(), p.JigdProject, path, tx)
+	res, at, err := a.t.JD.BlameVersion(r.Context(), p.JigdProject, path, tx) // res.Tx: el último que cambió el archivo, como en la web
 	if err != nil {
 		a.failNotFile(w, r, p, tx, path, err)
 		return
 	}
-	out := blameJSON{Path: res.Path, Tx: res.Tx, Lines: res.Lines, Truncated: res.Truncated, Ranges: make([]blameRangeJSON, 0, len(res.Ranges))}
+	out := blameJSON{Path: res.Path, Tx: at, Lines: res.Lines, Truncated: res.Truncated, Ranges: make([]blameRangeJSON, 0, len(res.Ranges))}
 	for _, rg := range res.Ranges {
 		out.Ranges = append(out.Ranges, blameRange(rg))
 	}
 	if skip && !a.skipFormatting(w, r, p, res, &out) {
 		return
 	}
-	if moves && !a.followMovedLines(w, r, p, res, &out) {
-		return
-	}
+	a.followLines(r.Context(), p, res, &out) // autoria_movidas.go
 	signRows(r.Context(), a, p.ID, out.Ranges, func(g *blameRangeJSON) shown {
 		if g.Tx == nil {
 			return shown{}
 		}
 		return shown{*g.Tx, &g.Agent, &g.Motive, &g.signedJSON}
 	})
+	if jigd.TrunkOf(r.Context()) == "" { // el índice, y con él el autor de git, es el de principal
+		if err := a.gitAuthors(r.Context(), p, out.Ranges); err != nil {
+			slog.WarnContext(r.Context(), "api: autoría sin el autor de git", "proyecto", p.Slug, "error", err)
+		}
+	}
 	byAgent := map[string]int{}
 	for _, rg := range out.Ranges {
 		byAgent[rg.Agent] += rg.To - rg.From + 1
 	}
 	out.Authors = autoria.LineShares(byAgent)
-	if fixed && !skip { // la lista se lee de la punta: con ella la respuesta puede cambiar
+	if fixed && !skip && !out.Partial { // la lista se lee de la punta: con ella la respuesta puede cambiar
 		immutable(w, p)
 	}
 	ok(w, out)
+}
+
+// gitAuthors pone en cada tramo el autor de git del cambio que lo escribió, si vino de git. Sin correo.
+func (a *API) gitAuthors(ctx context.Context, p store.Project, ranges []blameRangeJSON) error {
+	var txs []int64
+	for _, g := range ranges {
+		if g.Tx != nil && !slices.Contains(txs, int64(*g.Tx)) {
+			txs = append(txs, int64(*g.Tx))
+		}
+	}
+	if len(txs) == 0 {
+		return nil
+	}
+	recs, err := a.d.Q.GetTrunkRecords(ctx, store.GetTrunkRecordsParams{ProjectID: p.ID, Txs: txs})
+	if err != nil {
+		return err
+	}
+	names := map[uint64]string{}
+	for _, rec := range recs {
+		names[uint64(rec.Tx)] = mensaje.SinCorreos(rec.GitAuthor)
+	}
+	for i := range ranges {
+		if ranges[i].Tx != nil {
+			ranges[i].GitAuthor = names[*ranges[i].Tx]
+		}
+	}
+	return nil
 }
 
 func blameRange(rg jigd.BlameRange) blameRangeJSON {

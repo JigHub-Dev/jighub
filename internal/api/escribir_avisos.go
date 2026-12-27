@@ -19,7 +19,7 @@ import (
 // writeNoticesWait es lo más que la respuesta de una escritura espera por las notas y los avisos.
 const writeNoticesWait = 2 * time.Second
 
-// writeNotices añade a out las notas y los avisos de las rutas de files. Lo que no se pueda leer se queda fuera.
+// writeNotices añade a out las notas y los avisos de las rutas de files. Lo que no se pueda leer lo dice en warnings.
 func (a *API) writeNotices(ctx context.Context, c caller, cp conv.Project, p store.Project, files commitFiles, out *commitOut) {
 	ctx, cancel := context.WithTimeout(ctx, writeNoticesWait)
 	defer cancel()
@@ -30,10 +30,14 @@ func (a *API) writeNotices(ctx context.Context, c caller, cp conv.Project, p sto
 	for i, f := range files {
 		paths[i] = f.Path
 	}
-	out.TrunkRed, _ = a.trunkRed(ctx, c, p, paths)
+	var unknown bool
+	if out.TrunkRed, unknown = a.trunkRed(ctx, c, p, paths); unknown {
+		out.Warnings = append(out.Warnings, "No se pudo saber si el tronco está en rojo: míralo antes de seguir.")
+	}
 	var err error
 	if out.Notes, out.MoreNotes, err = a.pathNotes(ctx, cp, paths...); err != nil {
 		slog.WarnContext(ctx, "escritura: no se pudieron leer las notas", "proyecto", p.ID, "error", err)
+		out.Warnings = append(out.Warnings, "No se pudieron leer las notas que otros dejaron sobre estas rutas.")
 	}
 	if a.t.SearchDB == nil {
 		return
@@ -41,6 +45,7 @@ func (a *API) writeNotices(ctx context.Context, c caller, cp conv.Project, p sto
 	intents, err := autoria.IntentsOn(ctx, a.t.SearchDB, p.ID, time.Now(), paths...)
 	if err != nil {
 		slog.WarnContext(ctx, "escritura: no se pudieron leer los avisos", "proyecto", p.ID, "error", err)
+		out.Warnings = append(out.Warnings, "No se pudo leer si alguien más avisó que está tocando estas rutas.")
 		return
 	}
 	for _, i := range intents {

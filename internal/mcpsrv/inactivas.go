@@ -40,9 +40,9 @@ func (s *session) discussionInactivity(ctx context.Context, in discussionInactiv
 	}
 	t := newText(ctx, textInput{})
 	if !d.Enabled {
-		t.line("Apagado: las discusiones sin actividad no se cierran solas.")
+		t.line("%s", s.dice("Apagado: las discusiones sin actividad no se cierran solas."))
 	} else {
-		t.line("Aviso a los %d días sin actividad; se cierra como desactualizada %d días después si nadie escribe.", d.Days, d.CloseDays)
+		t.line(s.dice("Aviso a los %d días sin actividad; se cierra como desactualizada %d días después si nadie escribe."), d.Days, d.CloseDays)
 	}
 	return t.finish(), nil
 }

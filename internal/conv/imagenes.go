@@ -27,8 +27,8 @@ const (
 	MaxImagesPerHour = 60
 )
 
-// issueSubject es el tipo de sujeto de los issues, los únicos en los que se suben imágenes; landSubject, el de un cambio, y
-// discussionSubject, el de una discusión (en estos dos solo hay lo que copia una migración o llega con un traslado).
+// issueSubject es el tipo de sujeto de los issues y landSubject, el de un cambio: en los dos se publica lo que se sube.
+// discussionSubject es el de una discusión, donde solo hay lo que copia una migración o llega con un traslado.
 const (
 	issueSubject      = "issue"
 	landSubject       = "land"
@@ -100,7 +100,7 @@ func RewriteImageRefs(body string, to func(uuid.UUID) (uuid.UUID, bool)) (out st
 // attachImages publica, en la transacción que guarda c, las subidas de actor que body nombra. Las de otra persona o de otro
 // proyecto se quedan como estaban: quien lea el comentario no las ve.
 func attachImages(ctx context.Context, q *store.Queries, sub Subject, c store.ConvComment, actor Actor, body string) error {
-	if sub.Kind != issueSubject {
+	if sub.Kind != issueSubject && sub.Kind != landSubject {
 		return nil
 	}
 	ids := imageRefs(body)
@@ -156,7 +156,7 @@ func (s *Service) asset(ctx context.Context, project, id uuid.UUID, v Viewer) (n
 	if err != nil {
 		return none, err
 	}
-	// Los de un cambio y los de una discusión son los que copia una migración (internal/migrate); cada uno se va con su sección.
+	// Cada uno se va con su sección.
 	if c.ProjectID != project || c.PurgedAt.Valid {
 		return none, ErrNotFound
 	}

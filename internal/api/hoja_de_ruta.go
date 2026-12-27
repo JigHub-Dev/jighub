@@ -38,6 +38,9 @@ func (a *API) projectRoadmap(w http.ResponseWriter, r *http.Request, c caller) {
 func (a *API) orgRoadmap(w http.ResponseWriter, r *http.Request, c caller) {
 	ctx := r.Context()
 	org, err := a.d.Q.GetOrgBySlug(ctx, r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return

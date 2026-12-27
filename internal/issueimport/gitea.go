@@ -391,6 +391,8 @@ type gtMilestone struct {
 	Description string     `json:"description"`
 	State       string     `json:"state"` // open | closed
 	DueOn       *time.Time `json:"due_on"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ClosedAt    *time.Time `json:"closed_at"`
 }
 
 type gtIssue struct {
@@ -432,7 +434,7 @@ func (g *Gitea) neutral(i gtIssue) Issue {
 		out.Labels = append(out.Labels, issues.ImportLabel{Name: l.Name, Color: glColor(l.Color), Description: l.Description})
 	}
 	if m := i.Milestone; m != nil && m.Title != "" {
-		out.Milestone = &issues.ImportMilestone{Title: m.Title, Description: m.Description, Due: m.DueOn, Closed: m.State == "closed"}
+		out.Milestone = &issues.ImportMilestone{Title: m.Title, Description: m.Description, Due: m.DueOn, Closed: m.State == "closed", CreatedAt: m.CreatedAt, ClosedAt: m.ClosedAt}
 	}
 	for _, a := range assignees {
 		out.Assignees = append(out.Assignees, a.Login)
@@ -624,6 +626,7 @@ func (g *Gitea) Comments(ctx context.Context, i Issue) ([]Comment, error) {
 type GiteaRepo struct {
 	FullName        string    `json:"full_name"`
 	Description     string    `json:"description"`
+	DefaultBranch   string    `json:"default_branch"`
 	Website         string    `json:"website"`
 	Topics          []string  `json:"topics"`
 	Private         *bool     `json:"private"`

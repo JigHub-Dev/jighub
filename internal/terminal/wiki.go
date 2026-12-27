@@ -99,13 +99,13 @@ func (p *peticion) paginas() error {
 	if err != nil {
 		return err
 	}
-	ruta, vacio := base+"/pages", "La wiki no tiene páginas."
+	ruta, vacio := base+"/pages", p.tr("La wiki no tiene páginas.")
 	if v := p.valores["carpeta"]; v != "" {
 		q.Set("folder", v)
-		vacio = "No hay páginas en esa carpeta."
+		vacio = p.tr("No hay páginas en esa carpeta.")
 	}
 	if v := p.valores["buscar"]; v != "" {
-		ruta, vacio = base+"/search", "Ninguna página coincide."
+		ruta, vacio = base+"/search", p.tr("Ninguna página coincide.")
 		q.Set("q", v)
 	}
 	return lista(p, ruta, q, vacio, func(w paginaWiki) {
@@ -311,8 +311,8 @@ func (p *peticion) paginaEditar() error {
 func (p *peticion) conflictoPagina(err error) error {
 	f, ok := err.(*falla)
 	if ok && f.estado == http.StatusConflict && strings.Contains(string(f.json), `"version_changed"`) {
-		f.msg += "\nQué cambió: pagina comparar " + linea(p.args[0]) + " " + linea(p.args[1]) + " --de " + linea(p.valores["version"]) +
-			". Después léela («pagina ver») y repite con la --version de ahora."
+		f.msg += p.tr("\nQué cambió: pagina comparar ") + linea(p.args[0]) + " " + linea(p.args[1]) + " --de " + linea(p.valores["version"]) +
+			p.tr(". Después léela («pagina ver») y repite con la --version de ahora.")
 	}
 	return err
 }
@@ -378,9 +378,9 @@ func (p *peticion) paginaHistoria() error {
 	return lista(p, ruta+"/history", q, "Sin versiones.", func(v version) {
 		perdido := ""
 		if !v.Kept {
-			perdido = "(texto no conservado)"
+			perdido = p.tr("(texto no conservado)")
 		}
-		p.di("%s", partes("versión "+strconv.Itoa(v.Rev), fecha(v.At), arroba(v.By), linea(v.Note), perdido))
+		p.di("%s", partes("versión "+strconv.Itoa(v.Rev), fecha(v.At), arroba(v.By), p.notaDeWiki(v.Note), perdido))
 	})
 }
 

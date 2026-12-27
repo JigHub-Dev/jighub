@@ -1,12 +1,14 @@
 package conv
 
 import (
+	"context"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Un texto como cita y el cuerpo de un issue que parte de él (docs/CONVERSACION.md, «Citar y abrir un issue»): lo usan la
@@ -43,15 +45,15 @@ func CitedMarkdown(body string) string {
 	return b.String()
 }
 
-// IssueQuote es el cuerpo de un issue que parte de c: la cita y de dónde salió. base es «/organización/proyecto»; falso si
-// de ese tipo de conversación no se puede.
-func (s *Service) IssueQuote(c store.ConvComment, base string) (string, bool) {
+// IssueQuote es el cuerpo de un issue que parte de c: la cita y de dónde salió, en el idioma de quien lo abre. base es
+// «/organización/proyecto»; falso si de ese tipo de conversación no se puede.
+func (s *Service) IssueQuote(ctx context.Context, c store.ConvComment, base string) (string, bool) {
 	k, ok := s.KindOf(c.SubjectKind)
 	if !ok {
 		return "", false
 	}
 	// La numeración de las discusiones es aparte: «#3» ahí enlazaría el issue 3.
-	where := "una discusión"
+	where := textos.IssuesDConvCitaDiscusion.T(ctx)
 	switch c.SubjectKind {
 	case "land":
 		where = "@" + c.SubjectKey
@@ -62,23 +64,23 @@ func (s *Service) IssueQuote(c store.ConvComment, base string) (string, bool) {
 	var origin string
 	if c.Role == "description" {
 		href += "#descripcion"
-		origin = "Sale de la descripción de " + where
+		origin = textos.IssuesDConvCitaDescripcion.T(ctx, where)
 	} else {
 		href += "#c-" + c.ID.String()
 		who := c.AuthorName
 		if citedHandle.MatchString(who) {
 			who = "@" + who
 		}
-		origin = "Sale de un comentario de " + who + " en " + where
+		origin = textos.IssuesDConvCitaComentario.T(ctx, who, where)
 	}
-	return CitedMarkdown(c.Body) + "\n" + origin + " ([ver el original](" + href + ")).\n" + anchorLink(c, base), true
+	return CitedMarkdown(c.Body) + "\n" + origin + " ([" + textos.IssuesDConvCitaOriginal.T(ctx) + "](" + href + ")).\n" + anchorLink(ctx, c, base), true
 }
 
 var linkText = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "<", `\<`, "*", `\*`, "_", `\_`, "`", "\\`")
 
 // anchorLink es el enlace permanente a las líneas que comentaba un comentario del diff de un cambio, para que el issue lleve
 // el código (y salga bajo el archivo). Vacío si el comentario no es de líneas del archivo tal como quedó en ese @N.
-func anchorLink(c store.ConvComment, base string) string {
+func anchorLink(ctx context.Context, c store.ConvComment, base string) string {
 	if c.SubjectKind != "land" || c.AnchorPath == nil || c.AnchorTx == nil || c.AnchorLine == nil || c.AnchorSide == nil ||
 		*c.AnchorSide != "new" || *c.AnchorTx <= 0 || *c.AnchorLine <= 0 {
 		return ""
@@ -92,11 +94,11 @@ func anchorLink(c store.ConvComment, base string) string {
 	if c.AnchorStart != nil && *c.AnchorStart > 0 {
 		from = min(int(*c.AnchorStart), to)
 	}
-	frag, label := "#L"+strconv.Itoa(from), "línea "+strconv.Itoa(from)
-	if to > from {
-		frag, label = frag+"-L"+strconv.Itoa(to), "líneas "+strconv.Itoa(from)+"-"+strconv.Itoa(to)
-	}
 	at := "@" + strconv.FormatInt(*c.AnchorTx, 10)
+	frag, label := "#L"+strconv.Itoa(from), textos.IssuesDConvCitaLinea.T(ctx, from, at)
+	if to > from {
+		frag, label = frag+"-L"+strconv.Itoa(to), textos.IssuesDConvCitaLineas.T(ctx, from, to, at)
+	}
 	dest := strings.NewReplacer("(", "%28", ")", "%29").Replace((&url.URL{Path: path}).EscapedPath())
-	return "\nCódigo: [" + linkText.Replace(path) + ", " + label + " en " + at + "](" + base + "/archivo/" + at + "/" + dest + frag + ")\n"
+	return "\n" + textos.IssuesDConvCitaCodigo.T(ctx) + ": [" + linkText.Replace(path) + ", " + label + "](" + base + "/archivo/" + at + "/" + dest + frag + ")\n"
 }

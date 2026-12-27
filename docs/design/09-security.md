@@ -160,6 +160,8 @@ Cloud mode refuses to start with a database role that could skip it, or without 
 - Secrets that jighub must read back (for example webhook keys) are encrypted with AES-256-GCM
   (`internal/secretbox`) under a master key: `JIGHUB_SECRET_KEY`, or `secret.key` in the data folder.
 - `jighub admin rotar-secreto` moves everything to a new master key.
+- The server does not start with a key that opens nothing of what the database holds, and the first account of an
+  installation needs a setup code derived from the key and shown in the server log (`internal/arranque`).
 - Outgoing webhooks are signed with HMAC-SHA256 over a timestamp and the body.
 - Secret checking is off by default and each project turns it on. With it off jighub does not scan what enters,
   and without a `[scan]` section in `jig.toml` it neither blocks nor asks to confirm files or keys when writing or

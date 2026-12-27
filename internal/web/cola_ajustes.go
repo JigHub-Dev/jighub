@@ -25,7 +25,7 @@ func init() {
 		p.HandleFunc("GET "+b, s.project(s.queueLimitsPage))
 		p.HandleFunc("POST "+b, s.project(s.writer(authz.ProjectSettings, s.queueLimitsSave)))
 	})
-	vbase.AuditLabels[audit.QueueSettings] = "Cambió el plazo y los topes de la cola de agentes" // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditText(audit.QueueSettings, textos.RevisionCompararAudAjustesCola)
 }
 
 func queueLimitFields(ctx context.Context, l issues.QueueLimits) []vrevision.QueueLimitField {

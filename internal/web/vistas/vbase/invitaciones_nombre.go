@@ -15,6 +15,9 @@ type NamedInvite struct {
 	Expires time.Time
 	// AccessUntil es el día en que caducará el acceso al proyecto, ya escrito; vacío si no caduca.
 	AccessUntil string
+	// Expired: caducó sin contestar. AccessValue es AccessUntil como lo pide el formulario, para volver a invitar.
+	Expired     bool
+	AccessValue string
 	// Solo para quien la contesta.
 	OrgSlug, OrgName, Project, By string
 }

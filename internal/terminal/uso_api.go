@@ -53,7 +53,7 @@ func (p *peticion) pintarUso(x usoAPIJSON) {
 	for _, s := range x.Data {
 		tipo := "token"
 		if s.Kind == "app" {
-			tipo = "aplicación"
+			tipo = p.tr("aplicación")
 		}
 		fin := ""
 		if s.Ended {

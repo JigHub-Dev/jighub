@@ -5,12 +5,9 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
-
-	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/antes"
 	"jighub/internal/authz"
@@ -93,10 +90,12 @@ func (a *API) pathOwners(w http.ResponseWriter, r *http.Request, c caller) {
 			break
 		}
 		out.Pattern, out.Line = rule.Pattern, rule.Line
-		if out.Owners, err = a.ownersToday(ctx, org, rule.Owners); err != nil {
+		owners, err := a.ownersToday(ctx, org, rule.Owners)
+		if err != nil {
 			a.failProp(w, err)
 			return
 		}
+		out.Owners = owners[0]
 	}
 	if jigd.TrunkOf(ctx) == "" {
 		out.Zones, out.ZonesUnknown = a.zonesOf(ctx, p, rel)
@@ -104,35 +103,45 @@ func (a *API) pathOwners(w http.ResponseWriter, r *http.Request, c caller) {
 	ok(w, out)
 }
 
-// ownersToday pone a cada responsable su nombre de hoy, sin repetir.
-func (a *API) ownersToday(ctx context.Context, org store.Organization, names []string) ([]pathOwnerJSON, error) {
+// ownersToday pone a cada responsable su nombre de hoy, sin repetir; una lista de salida por cada lista de nombres. Las
+// cuentas y los nombres de la organización se leen una vez para todas.
+func (a *API) ownersToday(ctx context.Context, org store.Organization, lists ...[]string) ([][]pathOwnerJSON, error) {
 	oldSlugs, err := antes.OrgSlugs(ctx, a.d.Q, org.ID, org.Slug)
 	if err != nil {
 		return nil, err
 	}
-	out := []pathOwnerJSON{}
-	for _, name := range names {
-		o := pathOwnerJSON{User: name}
-		if slug, team, cut := strings.Cut(name, "/"); cut {
-			o.Team = true
-			if slices.Contains(oldSlugs, strings.ToLower(slug)) {
-				o.User = org.Slug + "/" + team
+	var handles []string
+	for _, names := range lists {
+		for _, name := range names {
+			if h := strings.ToLower(name); !strings.Contains(h, "/") && !slices.Contains(handles, h) {
+				handles = append(handles, h)
 			}
-		} else {
-			u, err := antes.User(ctx, a.d.Q, name)
-			switch {
-			case errors.Is(err, pgx.ErrNoRows):
-			case err != nil:
-				return nil, err
-			default:
-				o.User = u.Handle
-			}
-		}
-		if !slices.ContainsFunc(out, func(x pathOwnerJSON) bool { return strings.EqualFold(x.User, o.User) }) {
-			out = append(out, o)
 		}
 	}
-	return out, nil
+	users, err := antes.Users(ctx, a.d.Q, handles)
+	if err != nil {
+		return nil, err
+	}
+	all := make([][]pathOwnerJSON, len(lists))
+	for i, names := range lists {
+		out := []pathOwnerJSON{}
+		for _, name := range names {
+			o := pathOwnerJSON{User: name}
+			if slug, team, cut := strings.Cut(name, "/"); cut {
+				o.Team = true
+				if slices.Contains(oldSlugs, strings.ToLower(slug)) {
+					o.User = org.Slug + "/" + team
+				}
+			} else if u, found := users[strings.ToLower(name)]; found {
+				o.User = u.Handle
+			}
+			if !slices.ContainsFunc(out, func(x pathOwnerJSON) bool { return strings.EqualFold(x.User, o.User) }) {
+				out = append(out, o)
+			}
+		}
+		all[i] = out
+	}
+	return all, nil
 }
 
 // zonesOf son las zonas protegidas de principal que cubren la ruta; unknown si no se pudo saber.

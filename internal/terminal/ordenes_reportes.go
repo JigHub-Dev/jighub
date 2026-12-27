@@ -43,7 +43,7 @@ type reporteJSON struct {
 }
 
 func (p *peticion) reporteLinea(r reporteJSON) {
-	p.di("%s", partes(enClaro(r.State), linea(r.Title), linea(r.Reporter), "id "+linea(r.ID)))
+	p.di("%s", partes(p.enClaro(r.State), linea(r.Title), linea(r.Reporter), "id "+linea(r.ID)))
 }
 
 func (p *peticion) rutaReportes() (string, error) {

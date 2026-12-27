@@ -11,9 +11,18 @@ pub trait Contents: Source + Sync {
         *out = self.read(hash)?;
         Ok(())
     }
+
+    /// Says that these contents are about to be read, so that they can be on their way.
+    fn prefetch(&self, hashes: &mut dyn Iterator<Item = &Hash>) {
+        let _ = hashes;
+    }
 }
 
 impl<P: HasStore> Contents for StoreSource<P> {
+    fn prefetch(&self, hashes: &mut dyn Iterator<Item = &Hash>) {
+        StoreSource::prefetch(self, hashes);
+    }
+
     fn read_reusing(&self, hash: &Hash, out: &mut Vec<u8>, scratch: &mut Scratch) -> Result<()> {
         let bytes = scratch.base_cache;
         let reader = scratch

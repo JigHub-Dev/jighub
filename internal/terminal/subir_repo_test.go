@@ -84,6 +84,9 @@ func subirCon(t *testing.T, topes string, args ...string) (code int, out, errs s
 		Jig: func(_ context.Context, _ string, a ...string) ([]byte, error) {
 			jig = append(jig, strings.Join(a, " "))
 			if slices.Contains(a, "upload") {
+				if strings.Contains(topes, `"deja_fuera"`) {
+					return []byte(`{"ok":true,"result":{"commits":2,"tx":3,"excluded_count":1,"excluded":[{"path":"datos grandes.bin","why":"demasiado grande","size":9}]}}`), nil
+				}
 				return []byte(`{"ok":true,"result":{"commits":2,"tx":3}}`), nil
 			}
 			return []byte(`{"ok":true,"result":[]}`), nil
@@ -231,7 +234,39 @@ func TestLineasDeLoQueQuedoFuera(t *testing.T) {
 }
 
 func TestEnlaceEnLaHistoria(t *testing.T) {
-	if got := enlaceEnLaHistoria("/repo", "fuera"); !strings.Contains(got, "filter-repo") || !strings.Contains(got, "fuera") {
+	if got := enlaceEnLaHistoria("/repo", "fuera", nil); !strings.Contains(got, "filter-repo") || !strings.Contains(got, "fuera") {
 		t.Errorf("sin la orden para quitarlo: %q", got)
+	}
+	// Con la lista entera, una sola orden los quita todos.
+	aviso := avisoDeEnlaces(repoLocal{raiz: "/repo"}, []enlaceQueSale{{ruta: "a", destino: "/x"}, {ruta: "b", destino: "/y"}})
+	got := enlaceEnLaHistoria("/repo", "a", []string{"otro", aviso})
+	if !strings.Contains(got, "\n  git -C /repo filter-repo --force --invert-paths --path a --path b\n") || strings.Count(got, "filter-repo --force") != 1 {
+		t.Errorf("orden: %q", got)
+	}
+}
+
+// El «no» de jig a una carpeta guardada con ceros a la izquierda sale con la forma de arreglarlo sin tocar la copia.
+func TestRecetaParaCarpetasConCeros(t *testing.T) {
+	if !esModoConCeros("la confirmación b435f64510a0 no entró: client-libraries: modo Git 040000 no soportado") || esModoConCeros("x: modo Git 100664 no soportado") {
+		t.Fatal("reconoce mal el error de jig")
+	}
+	dicho := recetaSinCeros(repoLocal{raiz: "/r/redis", rama: "unstable"}, proyectoSubido{Org: "ana", Slug: "redis"})
+	for _, quiero := range []string{"git init --bare -b unstable /r/redis-arreglado.git", "fast-export --all", "jh subir /r/redis-arreglado.git --rama unstable --dueno ana --nombre redis"} {
+		if !strings.Contains(dicho, quiero) {
+			t.Errorf("falta %q en %s", quiero, dicho)
+		}
+	}
+}
+
+// Lo que la subida deja fuera se manda también al servidor, para la pantalla de la migración; que no lo quiera no es un fallo.
+func TestSubirMandaLoQueQuedoFuera(t *testing.T) {
+	repo := repoDeEjemplo(t)
+	const topes = `{"jig_remote":"https://jig.example.com","personal_org":"ana","max_upload_bytes":1048576,"max_file_bytes":1024,"leaves_out":true,"deja_fuera":true}`
+	for _, args := range [][]string{{"subir", repo}, {"subir", repo, "--json"}} {
+		code, out, errs, pedidos, _ := subirCon(t, topes, args...)
+		want := `POST /api/v1/projects/ana/Tienda/upload-excluded {"excluded":[{"path":"datos grandes.bin","why":"demasiado grande"}],"excluded_count":1}`
+		if code != salidaBien || !slices.Contains(pedidos, want) || !strings.Contains(out, "datos grandes.bin") {
+			t.Errorf("%v: %d %s %s %v", args, code, out, errs, pedidos)
+		}
 	}
 }

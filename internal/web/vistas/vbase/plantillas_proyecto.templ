@@ -14,6 +14,9 @@ templ FromTemplatePage(vm FromTemplateVM) {
 					<p>{ textos.CuentasDatosSeCopian.T(ctx) }</p>
 				</div>
 			</header>
+			if vm.Notice != "" {
+				@ui.Flash("aviso", vm.Notice)
+			}
 			if vm.Error != "" {
 				@ui.Flash("peligro", vm.Error)
 			}

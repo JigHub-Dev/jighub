@@ -39,7 +39,7 @@ func (p *peticion) sesiones() error {
 				cuenta = x.Account
 				p.di("@%s", linea(cuenta))
 			}
-			uso := "sin usar"
+			uso := p.tr("sin usar")
 			if x.LastUsedAt != nil {
 				uso = "usado " + fecha(*x.LastUsedAt)
 			}
@@ -52,13 +52,17 @@ func (p *peticion) sesiones() error {
 			}
 			vence, actual, aprobada := "", "", ""
 			if x.ExpiresAt != nil {
-				vence = "vence " + fecha(*x.ExpiresAt)
+				if x.ExpiresAt.After(time.Now()) {
+					vence = "vence " + fecha(*x.ExpiresAt)
+				} else {
+					vence = "caducada, ya no puede actuar"
+				}
 			}
 			if x.Current {
 				actual = "esta"
 			}
 			if x.ApprovedBy != "" {
-				aprobada = "aprobada por @" + x.ApprovedBy
+				aprobada = p.tr("aprobada por @") + x.ApprovedBy
 			}
 			p.di("  %s", partes(linea(x.Kind), linea(x.ID), linea(x.Name), linea(x.System), uso, linea(desde), vence, linea(aprobada), actual))
 		}

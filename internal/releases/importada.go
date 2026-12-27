@@ -5,6 +5,8 @@ package releases
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -36,6 +38,7 @@ func (s *Service) PublishImported(ctx context.Context, p store.Project, cp conv.
 	if o.CreatedAt.After(now) || o.PublishedAt.After(now) {
 		return Release{}, bad(campoerr.Dato{Field: "published_at", Expected: "una fecha pasada"}, "Las fechas de una versión que ya existía son pasadas.") // idioma: no (solo lo llama la API)
 	}
+	ctx = trunks.Quiet(ctx) // el marcador tampoco es nuevo
 	defer s.lockTag(p.ID, tag)()
 	rel, err := s.Get(ctx, p.ID, tag)
 	if err != nil {
@@ -85,4 +88,38 @@ func (s *Service) settleOrigin(ctx context.Context, p store.Project, rel Release
 		}
 	}
 	return s.Get(ctx, p.ID, rel.Tag)
+}
+
+// ImportTags pone como marcadores fijos, sin anunciarlos, las etiquetas de git que no tienen versión (nombre ya admisible → @N).
+// Devuelve cuántas puso, cuántas ya estaban en ese @N y por qué no entraron las demás.
+func (s *Service) ImportTags(ctx context.Context, p store.Project, who trunks.Actor, tags map[string]uint64) (put, had int, refused map[string]error, err error) {
+	if s.trunks == nil {
+		return 0, 0, nil, ErrNoTrunks
+	}
+	marks, err := s.trunks.Markers(ctx, p, trunks.PrincipalState{})
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	at := map[string]uint64{}
+	for _, m := range marks {
+		at[strings.ToLower(m.Name)] = m.Tx
+	}
+	refused = map[string]error{}
+	for _, name := range slices.Sorted(maps.Keys(tags)) {
+		tx := tags[name]
+		if have, ok := at[strings.ToLower(name)]; ok && have == tx {
+			had++
+			continue
+		}
+		err := s.trunks.CreateMarker(trunks.Quiet(ctx), p, who, name, "fixed", tx, "Etiqueta de git importada") // idioma: no (se guarda con el marcador)
+		switch {
+		case err == nil:
+			put++
+		case trunks.IsUserError(err):
+			refused[name] = err
+		default:
+			return put, had, refused, err
+		}
+	}
+	return put, had, refused, nil
 }

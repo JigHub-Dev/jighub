@@ -293,21 +293,28 @@ func (s *Server) propList(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	if u != nil {
 		q.Me = u.Handle
 	}
-	vm := vbase.PropListVM{Page: pg, Base: ref.Base() + "/propuestas", Q: q, QText: q.String(), LoggedIn: u != nil}
+	vm := vbase.PropListVM{Page: pg, Base: ref.Base() + "/propuestas", Q: q, QText: q.StringIn(ctx), LoggedIn: u != nil}
 	vm.CanPropose = s.can(ctx, u, authz.ProjectPropose, ref) && !vbase.ReceiveOnly(ctx)
 	vm.CanLand = s.can(ctx, u, authz.ProjectLand, ref)
 	s.props.SweepStale(ctx, ref.Project) // avisa y cierra las que llevan tiempo quietas, antes de listar
 	if vm.CanSet = s.can(ctx, u, authz.ProjectSettings, ref); vm.CanSet {
-		vm.Stale, _ = s.props.StaleSettings(ctx, ref.Project)
-		vm.Review, _ = s.props.ProjectReviewSettings(ctx, ref.Project)
-		if eff, err := s.props.ReviewSettings(ctx, ref.Project); err == nil && eff != vm.Review {
+		var bad [7]error
+		vm.Stale, bad[0] = s.props.StaleSettings(ctx, ref.Project)
+		vm.Review, bad[1] = s.props.ProjectReviewSettings(ctx, ref.Project)
+		var eff proposals.ReviewSettings
+		if eff, bad[2] = s.props.ReviewSettings(ctx, ref.Project); bad[2] == nil && eff != vm.Review {
 			vm.OrgReview = &eff
 		}
-		vm.LabelRules, _ = s.props.LabelRules(ctx, ref.Project)
-		vm.ReminderDays, _ = s.props.ReviewReminderDays(ctx, ref.Project)
-		vm.RequireResolved, _ = s.props.ProjectRequiresResolved(ctx, ref.Project)
-		if eff, err := s.props.RequiresResolved(ctx, ref.Project); err == nil {
-			vm.OrgResolved = eff && !vm.RequireResolved
+		vm.LabelRules, bad[3] = s.props.LabelRules(ctx, ref.Project)
+		vm.ReminderDays, bad[4] = s.props.ReviewReminderDays(ctx, ref.Project)
+		vm.RequireResolved, bad[5] = s.props.ProjectRequiresResolved(ctx, ref.Project)
+		var resolved bool
+		if resolved, bad[6] = s.props.RequiresResolved(ctx, ref.Project); bad[6] == nil {
+			vm.OrgResolved = resolved && !vm.RequireResolved
+		}
+		if err := errors.Join(bad[:]...); err != nil { // con un valor por defecto, guardar pisaría la regla puesta
+			s.logErr(r, err)
+			vm.SettingsUnread = true
 		}
 	}
 	if vm.CanPropose && u != nil && s.com.Gate(ctx, ref.Project, *u, community.ActPropose) != nil { // interruptor y límites (moderacion_avanzada.go)
@@ -457,6 +464,7 @@ func (s *Server) propForm(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 		pf.Trunks = s.forkTrunks(ctx, f.JigdProject)
 		vm.Forks = append(vm.Forks, pf)
 	}
+	vm.CanDerive = len(vm.Forks) == 0 && !vbase.CodeClosed(ctx) && vbase.Derivable(ref.Project) && s.canDerive(ctx, *u, ref)
 }
 
 func (s *Server) propNew(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -492,10 +500,50 @@ func (s *Server) propNew(w http.ResponseWriter, r *http.Request, ref vbase.Proje
 		for _, f := range vm.Forks {
 			if f.Name == d {
 				vm.Mode, vm.Fork = "derivado", f.ID // el rango lo pone derivedSource: depende del tronco que se elija
+				vm.Already = s.openFromFork(ctx, ref, u, f.ID)
+				if vm.Title == "" && vm.Already == 0 {
+					vm.Title = s.forkTitle(ctx, f.ID)
+				}
 			}
 		}
 	}
 	s.render(w, r, http.StatusOK, vrevision.PropFormView(vm))
+}
+
+// openFromFork es el número de la propuesta que u ya tiene abierta desde ese derivado, o 0.
+func (s *Server) openFromFork(ctx context.Context, ref vbase.ProjectRef, u *store.User, fork string) int {
+	open, err := s.props.List(ctx, ref.Project, proposals.ListFilter{State: proposals.StateOpen, Author: u.Handle, Limit: 100})
+	if err != nil {
+		slog.WarnContext(ctx, "propuesta nueva: las que ya hay del derivado", "error", err)
+		return 0
+	}
+	for _, pr := range open {
+		if pr.Source != nil && pr.Source.ProjectID.String() == fork {
+			return pr.Number
+		}
+	}
+	return 0
+}
+
+// forkTitle es el título que se propone desde un derivado: la primera línea del motivo de su último cambio propio, o nada.
+func (s *Server) forkTitle(ctx context.Context, fork string) string {
+	id, err := uuid.Parse(fork)
+	if err != nil {
+		return ""
+	}
+	p, _, err := s.com.ProjectAcross(ctx, id)
+	if err != nil || p == nil || p.OriginTx == nil {
+		return ""
+	}
+	lr, err := s.jd.Log(ctx, p.JigdProject, 0, 0, 1)
+	if err != nil || len(lr.Records) == 0 || int64(lr.Records[0].Tx) <= *p.OriginTx {
+		return ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(lr.Records[0].Motive), "\n")
+	if r := []rune(line); len(r) > proposals.MaxTitle {
+		line = string(r[:proposals.MaxTitle])
+	}
+	return strings.TrimSpace(line)
 }
 
 // inputFromForm lee lo que subió la persona. Devuelve el título, la descripción y la entrada para el servicio.
@@ -587,11 +635,16 @@ func (s *Server) formFail(w http.ResponseWriter, r *http.Request, vm vbase.PropF
 	}
 	if proposals.IsUserError(err) || errors.Is(err, errForm) {
 		vm.Alert = proposals.Mensaje(r.Context(), err)
+		var clash *proposals.ClashError
+		if vm.Update != nil && errors.As(err, &clash) { // quien corrige una propuesta también puede hacerlo en este formulario
+			vm.Alert += " " + textos.RevisionPropuestasChoqueAqui.T(r.Context())
+		}
 		s.render(w, r, limitStatus(w, r, err, http.StatusUnprocessableEntity), vrevision.PropFormView(vm))
 		return
 	}
 	if errors.Is(err, md.ErrUnavailable) { // el formulario vuelve con lo escrito
 		vm.Alert = proposals.Mensaje(r.Context(), err)
+		setNotice(w, r, vm.Alert)
 		s.render(w, r, http.StatusServiceUnavailable, vrevision.PropFormView(vm))
 		return
 	}
@@ -599,6 +652,7 @@ func (s *Server) formFail(w http.ResponseWriter, r *http.Request, vm vbase.PropF
 	if errors.As(err, &busy) { // sin sitio en memoria: también vuelve con lo escrito
 		busy.SetHeader(w.Header())
 		vm.Alert = busy.UserMessage()
+		setNotice(w, r, vm.Alert)
 		s.render(w, r, busy.Status(), vrevision.PropFormView(vm))
 		return
 	}
@@ -928,6 +982,11 @@ func (s *Server) propPage(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 				vm.Falta = proposals.ToMerge{} // a medias no se enseña
 			}
 			vm.Falta = vm.Falta.In(ctx)
+			if u != nil && pr.Source != nil && s.props.ActsForAuthor(ctx, u.ID, pr) { // la orden es solo de quien la propuso
+				if o := s.props.OriginOf(ctx, ref.Project, pr, u, func(ctx context.Context, _ authz.Action, d store.Project) bool { return s.canViewThere(ctx, d, u) }); o != nil {
+					vm.Falta.NewVersionCommand = o.NextVersion
+				}
+			}
 		}
 		// El porqué entero va una sola vez, junto a «Unir»; en la comprobación, lo corto.
 		for i, c := range vm.Checks {
@@ -1181,7 +1240,7 @@ func (s *Server) propCommentsJSON(w http.ResponseWriter, r *http.Request, ref vb
 	}
 	s.conRelacionesJSON(ctx, ref, u, propSubject(s, ctx, ref, n), out.Threads)
 	for _, e := range conv.Emojis {
-		out.Emojis = append(out.Emojis, jsonReaction{Key: e.Key, Glyph: e.Glyph, Label: e.Label})
+		out.Emojis = append(out.Emojis, jsonReaction{Key: e.Key, Glyph: e.Glyph, Label: e.Name(r.Context())})
 	}
 	s.writeJSON(w, http.StatusOK, out)
 }
@@ -1766,7 +1825,8 @@ func (s *Server) propEditForm(w http.ResponseWriter, r *http.Request, ref vbase.
 		s.jigdFail(w, r, err)
 		return
 	default:
-		var seen, unseen []string // los que chocan, según salgan o no en las casillas
+		var seen []proposals.FileContent // los que hay que mirar, según salgan o no en las casillas
+		var unseen []string
 		slot, hidden := 0, 0
 		for _, f := range full {
 			clash := slices.Contains(stale, f.Path)
@@ -1778,7 +1838,7 @@ func (s *Server) propEditForm(w http.ResponseWriter, r *http.Request, ref vbase.
 				continue
 			}
 			if clash {
-				seen = append(seen, f.Path)
+				seen = append(seen, f)
 			}
 			eol, _ := eolOf(f.Content)
 			vm.Files[slot] = vbase.PropFileSlot{Path: f.Path, Content: string(f.Content), Delete: f.Delete, EOL: eol}
@@ -1799,11 +1859,39 @@ func (s *Server) propEditForm(w http.ResponseWriter, r *http.Request, ref vbase.
 	s.render(w, r, http.StatusOK, vrevision.PropFormView(vm))
 }
 
-// avisoChoque dice qué chocó y abre «Editar archivos»: el aviso habla de lo que hay abajo, y con «Desde un derivado» marcado
-// no se ve.
-func avisoChoque(ctx context.Context, vm *vbase.PropFormVM, seen []string) string {
+// avisoChoque dice qué pasó con cada archivo y abre «Editar archivos»: el aviso habla de lo que hay abajo, y con «Desde un
+// derivado» marcado no se ve.
+func avisoChoque(ctx context.Context, vm *vbase.PropFormVM, seen []proposals.FileContent) string {
 	vm.Mode = "archivo"
-	return textos.RevisionPropuestasTroncoCambioAbajo.T(ctx, strings.Join(seen, ", "))
+	var marked, moved, gone, plain []string
+	for _, f := range seen {
+		if f.MovedFrom != "" {
+			moved = append(moved, f.MovedFrom+" → "+f.Path)
+		}
+		switch {
+		case f.Marked:
+			marked = append(marked, f.Path)
+		case f.Gone:
+			gone = append(gone, f.Path)
+		case f.MovedFrom == "":
+			plain = append(plain, f.Path)
+		}
+	}
+	var notes []string
+	for _, n := range []struct {
+		paths []string
+		text  idioma.Con1[string]
+	}{
+		{moved, textos.RevisionPropuestasTroncoRenombro},
+		{marked, textos.RevisionPropuestasTroncoMarcas},
+		{gone, textos.RevisionPropuestasTroncoQuito},
+		{plain, textos.RevisionPropuestasTroncoCambioAbajo},
+	} {
+		if len(n.paths) > 0 {
+			notes = append(notes, n.text.T(ctx, strings.Join(n.paths, ", ")))
+		}
+	}
+	return strings.Join(notes, " ")
 }
 
 func (s *Server) propUpdate(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u store.User) {

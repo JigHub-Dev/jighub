@@ -17,7 +17,7 @@ import (
 
 // sondas son las rutas que se piden por una dirección interna: las de salud (por IP o por el nombre del servicio), las
 // métricas (Prometheus, con su token) y las claves públicas, que jigd pide dentro de la red. Ninguna usa sesión.
-var sondas = map[string]bool{"/salud": true, "/listo": true, "/metrics": true, "/.well-known/jwks.json": true}
+var sondas = map[string]bool{"/salud": true, "/salud/vivo": true, "/listo": true, "/metrics": true, "/.well-known/jwks.json": true}
 
 // Publico dice si host (la cabecera Host) es el de la dirección pública, con su puerto. El puerto propio del esquema puede
 // ir o no; otro distinto tiene que coincidir.

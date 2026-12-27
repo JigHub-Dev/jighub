@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use common::{Project, ask};
 use find_engine::{Engine, Limits, Query, Target};
-use regex::RegexBuilder;
+use find_source::is_text;
+use regex::bytes::RegexBuilder;
 
 /// xorshift.
 struct Rng(u64);
@@ -27,6 +28,8 @@ impl Rng {
 const WORDS: &[&str] = &[
     "alpha", "Beta", "gamma_ray", "delta", "x", "(", ")", "{", "}", ".", "  ", "año", "ÑU", "_", "42", "fn ", "=",
     "ABC_123", "-7", "2026-12-26", "10.0.3.255",
+    // Letters and digits beyond ASCII against the boundaries: they decide where a match may be.
+    "é", "٢٠٢٦-١٢-٢٦",
 ];
 
 /// Expressions the index only knows by the shape of what they match.
@@ -40,19 +43,44 @@ const SHAPES: &[&str] = &[
     r"\d+-\d+$",
 ];
 
-fn content(rng: &mut Rng) -> String {
-    let mut out = String::new();
+/// As jighub writes them.
+const TRANSLATED: &[&str] = &[
+    r"(?-u:\b)(?i:año)(?-u:\b)",
+    r"(?-u:\b)(?i:alpha|beta)",
+    r"(?m:^)[0-9]+(?m:$)",
+    r"(?i:ABC)_123(?m:$)",
+    r"a*",
+    r"x*(?m:$)",
+];
+
+/// Mostly text with any line ending; now and then what is never searched.
+fn content(rng: &mut Rng) -> Vec<u8> {
+    let mut out = Vec::new();
     for _ in 0..rng.below(30) {
         for _ in 0..rng.below(8) {
-            out.push_str(rng.of(WORDS));
+            out.extend_from_slice(rng.of(WORDS).as_bytes());
         }
-        out.push('\n');
+        out.extend_from_slice(rng.of(&["\n", "\n", "\n", "\r\n", "\r"]).as_bytes());
+    }
+    let word = b"alpha Beta 42\n";
+    match rng.below(30) {
+        0 => out.extend_from_slice(b"alpha a\xf1o\n"),
+        1 => out.extend_from_slice(b"alpha \0\n"),
+        2 => out.extend_from_slice("alpha ".repeat(4000).as_bytes()),
+        3 => out.extend_from_slice(&word.repeat((1 << 20) / word.len() + 1)),
+        _ => {}
     }
     out
 }
 
+/// The lines of a text as they are shown.
+fn lines(content: &[u8]) -> Vec<String> {
+    let text = std::str::from_utf8(content).unwrap().replace("\r\n", "\n").replace('\r', "\n");
+    text.lines().map(String::from).collect()
+}
+
 /// Path to content and the last change that touched it.
-type Tree = BTreeMap<String, (String, u32)>;
+type Tree = BTreeMap<String, (Vec<u8>, u32)>;
 
 #[test]
 fn like_reading_everything() {
@@ -62,14 +90,14 @@ fn like_reading_everything() {
     let mut tree = Tree::new();
     let mut index = None;
     for tx in 1..=30u32 {
-        let mut edits: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let mut edits: BTreeMap<String, Option<Vec<u8>>> = BTreeMap::new();
         for _ in 0..1 + rng.below(4) {
             let path = format!("{}/f{}", rng.of(&["a", "a-b", "b", "b/c"]), rng.below(8));
             let new = (rng.below(5) > 0).then(|| content(&mut rng));
             edits.insert(path, new);
         }
         // Something always changes, so that no change is empty.
-        edits.insert("zz".into(), Some(format!("change {tx}\n")));
+        edits.insert("zz".into(), Some(format!("change {tx}\n").into_bytes()));
         for (path, new) in &edits {
             match new {
                 Some(c) if tree.get(path).is_some_and(|old| old.0 == *c) => {}
@@ -78,7 +106,7 @@ fn like_reading_everything() {
             }
         }
         let edits: Vec<(&str, Option<Vec<u8>>)> =
-            edits.iter().map(|(p, c)| (p.as_str(), c.clone().map(String::into_bytes))).collect();
+            edits.iter().map(|(p, c)| (p.as_str(), c.clone())).collect();
         project.land(&edits);
         trees.push(tree.clone());
         if tx == 20 {
@@ -91,12 +119,15 @@ fn like_reading_everything() {
     for round in 0..600 {
         let at = if round % 2 == 0 { 30 } else { 1 + rng.below(30) as u32 };
         let tree = &trees[at as usize - 1];
-        let lines: Vec<&str> = tree.values().flat_map(|f| f.0.lines()).filter(|l| !l.is_empty()).collect();
-        let line: Vec<char> = rng.of(&lines).chars().collect();
+        let all: Vec<String> = tree.values().filter(|f| is_text(&f.0)).flat_map(|f| lines(&f.0)).collect();
+        let all: Vec<&str> = all.iter().map(String::as_str).filter(|l| !l.is_empty()).collect();
+        let line: Vec<char> = rng.of(&all).chars().collect();
         let from = rng.below(line.len());
         let mut piece: String = line[from..].iter().take(1 + rng.below(12)).collect();
         let regex = round % 3 == 0;
-        if regex {
+        if round % 15 == 0 {
+            piece = rng.of(TRANSLATED).to_string();
+        } else if regex {
             piece = regex::escape(&piece);
             match rng.below(7) {
                 5 | 6 => piece = rng.of(SHAPES).to_string(),
@@ -107,7 +138,17 @@ fn like_reading_everything() {
                 _ => piece = format!("{piece}.{{0,3}}{}", regex::escape(rng.of(WORDS))),
             }
         }
+        let some = |rng: &mut Rng| if rng.below(8) == 0 { vec![rng.of(WORDS).to_uppercase()] } else { Vec::new() };
+        let all_of = some(&mut rng);
+        let none_of = some(&mut rng);
+        let paths: Vec<String> = match rng.below(8) {
+            0 => tree.keys().filter(|_| rng.below(2) == 0).cloned().chain(["no/such".into()]).collect(),
+            _ => Vec::new(),
+        };
         let query = Query {
+            all: all_of.clone(),
+            none: none_of.clone(),
+            paths: paths.clone(),
             pattern: piece.clone(),
             regex,
             case: rng.below(2) == 0,
@@ -122,18 +163,26 @@ fn like_reading_everything() {
         let check = RegexBuilder::new(&pattern).case_insensitive(!query.case).build().unwrap();
 
         let mut want = Vec::new();
-        let mut paths: Vec<&String> = tree.keys().collect();
-        paths.sort_by(|a, b| a.split('/').cmp(b.split('/')));
-        for path in paths {
-            let (content, tx) = &tree[path];
-            for (i, line) in content.lines().enumerate() {
-                if check.is_match(line) {
-                    let spans: Vec<(u32, u32)> = check
-                        .find_iter(line)
-                        .filter(|m| !m.is_empty())
-                        .map(|m| (m.start() as u32, m.end() as u32))
-                        .collect();
-                    want.push((path.clone(), *tx, i as u32 + 1, line.to_string(), spans));
+        // The map is already in the order of the bytes of the paths.
+        for (path, (content, tx)) in tree {
+            if !is_text(content) || (!paths.is_empty() && !paths.contains(path)) {
+                continue;
+            }
+            let lines = lines(content);
+            let folded = lines.join("\n").to_lowercase();
+            let has = |t: &String| folded.contains(&t.to_lowercase());
+            if !all_of.iter().all(has) || none_of.iter().any(has) {
+                continue;
+            }
+            for (i, line) in lines.iter().enumerate() {
+                let spans: Vec<(u32, u32)> = check
+                    .find_iter(line.as_bytes())
+                    .filter(|m| !m.is_empty())
+                    .map(|m| (m.start() as u32, m.end() as u32))
+                    .collect();
+                if !spans.is_empty() {
+                    let count = spans.len() as u32;
+                    want.push((path.clone(), Some(*tx), i as u32 + 1, line.to_string(), spans, count));
                 }
             }
         }
@@ -155,7 +204,7 @@ fn like_reading_everything() {
             let answer = ask(&engine, &query, &limits, hides).unwrap();
             for f in answer.files {
                 assert!(!f.more);
-                got.extend(f.lines.into_iter().map(|l| (f.path.clone(), f.tx, l.n, l.text, l.spans)));
+                got.extend(f.lines.into_iter().map(|l| (f.path.clone(), f.tx, l.n, l.text, l.spans, l.matches)));
             }
             match answer.next {
                 Some(next) => query.after = Some(next),
@@ -261,5 +310,5 @@ fn stop_is_seen() {
     };
     let scope = find_engine::Scope { hides: None };
     let answer = engine.search(&query, &Limits::default(), &scope, &|| true).unwrap();
-    assert_eq!((answer.cut, answer.files.len(), answer.next), (Some(find_engine::Cut::Time), 0, None));
+    assert_eq!((answer.cut, answer.files.len(), answer.next), (Some(find_engine::Cut::Time), 0, Some(String::new())));
 }

@@ -82,7 +82,11 @@ func (s *Server) orgAllDiscussions(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(query.Get("pagina"))
 	page = min(max(page, 1), codesearch.MaxTicketDepth/orgAllDiscPage)
 
-	projects, _ := s.visibleProjectsOfOrg(ctx, up, org.ID)
+	projects, err := s.visibleProjectsOfOrg(ctx, up, org.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, textos.ErroresHDiscusiones.T(ctx), err.Error())
+		return
+	}
 	byID := map[uuid.UUID]store.Project{}
 	var ids []uuid.UUID
 	for _, p := range projects {

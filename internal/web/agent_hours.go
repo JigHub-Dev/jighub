@@ -24,7 +24,7 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels[audit.AgentHoursSet] = "Cambió el horario de un agente" // idioma: no (etiqueta de auditoría, en vbase)
+	vbase.AuditText(audit.AgentHoursSet, textos.CuentasRegistroAudAgentHoursSet)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("GET "+base+"/horario", s.acct(s.agentHoursView))

@@ -87,3 +87,38 @@ func TestIssuesBulkRelationsWeb(t *testing.T) {
 		t.Fatal("los motivos salen de una tabla fija")
 	}
 }
+
+// Un lote que no entra entero dice cuáles no y por qué, y deja marcados los rechazados con la misma acción elegida.
+func TestIssuesBulkSaysWhichAndWhy(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	base := "/equipo/jig/issues"
+	for _, title := range []string{"Uno", "Dos", "Tres", "Cuatro"} {
+		if w := e.post(t, base, url.Values{"titulo": {title}}, nil); w.Code != http.StatusSeeOther {
+			t.Fatalf("crear %s: %d", title, w.Code)
+		}
+	}
+	lote := func(v url.Values, flash string, want ...string) string {
+		w := e.post(t, base+"/lote", v, nil)
+		loc, cookie := w.Header().Get("Location"), strings.Join(w.Header().Values("Set-Cookie"), ";")
+		if w.Code != http.StatusSeeOther || !strings.Contains(cookie, "jighub_flash="+flash) {
+			t.Fatalf("lote %v: %d %s", v, w.Code, cookie)
+		}
+		b := body(e.get(t, loc))
+		for _, s := range want {
+			if !strings.Contains(b, s) {
+				t.Fatalf("lote %v: falta %q en %s", v, s, loc)
+			}
+		}
+		return b
+	}
+	lote(url.Values{"n": {"1"}, "accion": {"cerrar"}}, "lote-ok")
+	lote(url.Values{"n": {"1", "2"}, "accion": {"cerrar"}}, "lote-ok", "Cerrar como resuelto: 1 issue aplicado, 1 ya estaba así")
+	lote(url.Values{"n": {"1"}, "accion": {"columna"}, "valor-columna": {"doing"}}, "lote-cola-igual", "están cerrados o ya estaban así")
+	b := lote(url.Values{"n": {"3", "4"}, "accion": {"asignar"}, "valor-asignado": {"nadie-de-nada"}}, "lote-rel-nada",
+		"no encontré a esa persona", `value="3" aria-label="Marcar #3" checked`, `value="4" aria-label="Marcar #4" checked`, "Pulsa Aplicar para volver a probar")
+	if !strings.Contains(b, `<option value="asignar" selected`) {
+		t.Fatal("la acción que no entró vuelve elegida")
+	}
+	lote(url.Values{"n": {"3"}, "accion": {"tipo"}, "valor-tipo": {"no-hay-tal"}}, "lote-rel-nada", "Poner tipo: 1 rechazado", "ese tipo de issue no existe")
+}

@@ -176,7 +176,7 @@ func TestBoardBelowTheThresholdDoesNotNotify(t *testing.T) {
 	if err := w.Step(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := q.CountOpenNotifications(ctx, owner.ID); n != 0 {
+	if n := dbtest.Avisos(t, q, owner.ID); n != 0 {
 		t.Fatalf("menos de 2 h sin foto no avisa: %d", n)
 	}
 }

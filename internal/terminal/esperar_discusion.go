@@ -43,7 +43,7 @@ func (p *peticion) esperarDiscusion() error {
 			antes = x.Comments
 		}
 		porComentario := p.marcas["comentario"] || x.Answered == nil
-		v := vistazo{datos: datos, falta: "una respuesta aceptada", pinta: func() {
+		v := vistazo{datos: datos, falta: p.tr("una respuesta aceptada"), pinta: func() {
 			p.di("#%d %s", x.Number, linea(x.Title))
 			p.di("%s", linea(x.URL))
 			if x.Answer != "" {
@@ -51,7 +51,7 @@ func (p *peticion) esperarDiscusion() error {
 			}
 		}}
 		if porComentario {
-			v.falta = "un comentario nuevo"
+			v.falta = p.tr("un comentario nuevo")
 		}
 		switch {
 		case x.Answered != nil && *x.Answered:

@@ -72,6 +72,7 @@ templ ReplaceOrgView(vm ReplaceOrgVM) {
 			</form>
 			if vm.Previewed {
 				<form class="ed-form" method="post" action={ templ.SafeURL(vm.Action) }>
+					<button type="submit" disabled hidden></button>
 					<input type="hidden" name="buscar" value={ vm.Form.Find }/>
 					<input type="hidden" name="modo" value={ vm.Form.Mode }/>
 					<input type="hidden" name="nuevo" value={ vm.Form.With }/>

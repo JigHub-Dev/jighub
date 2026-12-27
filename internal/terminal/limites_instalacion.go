@@ -29,14 +29,14 @@ type limitesInstalacion struct {
 func (p *peticion) diLimitesInstalacion(x limitesInstalacion) {
 	por := func(n int) string {
 		if n == 0 {
-			return "sin tope"
+			return p.tr("sin tope")
 		}
-		return strconv.Itoa(n) + " por minuto"
+		return strconv.Itoa(n) + p.tr(" por minuto")
 	}
 	for _, l := range x.Limits {
 		changed := ""
 		if l.Override != nil {
-			changed = " (puesto por la administración; configurado: " + por(l.Configured) + ")"
+			changed = p.tr(" (puesto por la administración; configurado: ") + por(l.Configured) + ")"
 		}
 		p.di("%s: %s%s", linea(l.Key), por(l.PerMinute), changed)
 	}

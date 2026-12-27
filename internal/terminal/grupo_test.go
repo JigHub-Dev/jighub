@@ -48,6 +48,7 @@ func TestUnaOrdenMalLlamadaEnsenaSuUsoYSuAyuda(t *testing.T) {
 		{[]string{"avisos", "cuanto"}, "avisos", "¿Querías «" + terminalid.Nombre + " avisos cuantos»?"},
 		{[]string{"avisos", "--no-leido"}, "avisos", "¿Querías «--no-leidos»?"},
 		{[]string{"avisos", "--clave-secreta-puesta-donde-no-va"}, "avisos", "no tiene."},
+		{[]string{"propuesta", "abrir", "--quitar", "a.go"}, "propuesta abrir", "no tiene la opción --quitar. ¿Querías «--borrar»?"},
 		{[]string{"avisos", "--tipo"}, "avisos", "Falta el valor de --tipo."},
 		{[]string{"avisos", "--hechos=si"}, "avisos", "--hechos no lleva valor."},
 		{[]string{"propuesta", "vre"}, "propuesta ver", "¿Querías «" + terminalid.Nombre + " propuesta ver»?"},

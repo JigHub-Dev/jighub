@@ -43,7 +43,7 @@ func (p *peticion) propuestaSugeridos() error {
 			p.di("Ninguna ruta de la propuesta tiene responsable.")
 		default:
 			for _, o := range x.Suggested {
-				p.di("%s", partes(linea(o.User), enClaro(o.Status), linea(strings.Join(o.Paths, ", "))))
+				p.di("%s", partes(linea(o.User), p.enClaro(o.Status), linea(strings.Join(o.Paths, ", "))))
 			}
 			if x.Unowned > 0 {
 				p.di("Rutas sin responsable: %d.", x.Unowned)

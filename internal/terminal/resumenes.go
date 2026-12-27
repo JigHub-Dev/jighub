@@ -97,7 +97,7 @@ func (p *peticion) resumenVer() error {
 		}
 		de := ""
 		if x.Responsible != "" {
-			de = ", de " + x.Responsible
+			de = p.tr(", de ") + x.Responsible
 		}
 		p.di("Hecho por el agente %s%s. Llega hasta %s; hay %d comentarios nuevos desde entonces.", linea(x.Agent), linea(de), linea(x.UpTo), x.New)
 		if x.Withdrawn {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/arranque"
 	"jighub/internal/audit"
 	"jighub/internal/auth"
 	"jighub/internal/idioma"
@@ -22,6 +23,7 @@ import (
 type beginRequest struct {
 	Handle      string `json:"handle"`
 	DisplayName string `json:"display_name"`
+	Codigo      string `json:"codigo"` // solo para la primera cuenta (internal/arranque)
 }
 
 func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
@@ -33,7 +35,8 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
-	s.rememberFrom(w, r) // la usa /proyectos al terminar la entrada (volver.go)
+	_, gated := r.Cookie(vbase.FreshReturnCookie) // antes de rememberFrom, que la gasta
+	s.rememberFrom(w, r)                          // la usa /proyectos al terminar la entrada (volver.go)
 	if open, _ := s.auth.SetupOpen(r.Context()); open {
 		http.Redirect(w, r, "/registro", http.StatusSeeOther)
 		return
@@ -42,6 +45,7 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 	pg.NoticeKind, pg.Notice = s.avisoTake(w, r)
 	pg.Signup = s.signupPolicy(r.Context())
 	pg.NoPasskeys = !s.auth.Passkeys()
+	pg.Gated = gated == nil && pg.Notice == ""
 	s.render(w, r, http.StatusOK, vtrabajo.LoginPage(pg))
 }
 
@@ -58,6 +62,9 @@ func (s *Server) setupForm(w http.ResponseWriter, r *http.Request) {
 	pg := vbase.AuthPage{Title: textos.CuentasEntrarCrearDueno.T(r.Context()), Origin: s.origin}
 	pg.NoticeKind, pg.Notice = s.avisoTake(w, r)
 	pg.NoPasskeys = !s.auth.Passkeys()
+	if c := r.URL.Query().Get("codigo"); len(c) <= 64 {
+		pg.Codigo = c
+	}
 	s.render(w, r, http.StatusOK, vtrabajo.SetupPage(pg))
 }
 
@@ -99,6 +106,16 @@ func (s *Server) setupBegin(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": textos.CuentasEntrarPeticionIlegible.T(r.Context())})
 		return
 	}
+	// La primera cuenta manda sobre toda la instalación: solo la crea quien puede leer el registro del servidor.
+	open, err := s.auth.SetupOpen(r.Context())
+	if err != nil {
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(r.Context(), textos.CuentasEntrarPasskeySinEmpezar.T(r.Context()), err)})
+		return
+	}
+	if open && s.auth.Passkeys() && !arranque.CodigoVale(s.codigoRegistro, req.Codigo) {
+		s.writeJSON(w, http.StatusForbidden, map[string]string{"error": textos.RegistroCodigoNoVale.T(r.Context())})
+		return
+	}
 	id, creation, err := s.auth.BeginRegistration(r.Context(), req.Handle, req.DisplayName)
 	if err != nil {
 		code := http.StatusBadRequest
@@ -133,6 +150,9 @@ func (s *Server) setupFinish(w http.ResponseWriter, r *http.Request) {
 	if err := s.q.AddOrgMember(r.Context(), store.AddOrgMemberParams{OrgID: s.org.ID, UserID: user.ID, Role: "owner"}); err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": ownFault(r.Context(), textos.CuentasEntrarSinOrganizacion.T(r.Context()), err)})
 		return
+	}
+	if err := arranque.Marcar(s.cfg.DataDir); err != nil {
+		slog.WarnContext(r.Context(), "no se pudo apuntar en la carpeta de datos que la instalación ya tiene cuentas", "error", err)
 	}
 	s.audit.Log(r.Context(), audit.Event{ActorID: user.ID, ActorKind: user.Kind, Action: audit.SignUp, ResourceKind: "user", ResourceID: user.Handle, IP: clientIP(r),
 		Detail: map[string]any{"proveedor": "passkey", "primero": true}})
@@ -235,7 +255,7 @@ func (s *Server) recoverLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.audit.Log(r.Context(), audit.Event{Action: audit.LoginFailed, ResourceKind: "auth", ResourceID: "recuperacion", Result: audit.Denied, IP: clientIP(r)})
-		s.fail(w, r, http.StatusUnauthorized, textos.CuentasEntrarEnlaceNoSirve.T(r.Context()), textos.CuentasEntrarEnlaceQuince.T(r.Context()))
+		s.recoveryLinkGone(w, r, textos.CuentasEntrarEnlaceQuince.T(r.Context()))
 		return
 	}
 	s.startSession(w, token)

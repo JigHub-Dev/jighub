@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/db"
 	"jighub/internal/hechos"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vbase"
@@ -19,7 +21,7 @@ import (
 const maxFacts = 20
 
 func (s *Server) projectFacts(ctx context.Context, p store.Project) []vbase.FactVM {
-	rows, err := s.pool.Query(ctx, `SELECT title, data, created_at FROM events WHERE project_id = $1 AND kind = ANY($2) AND (kind NOT LIKE 'wiki.%' OR jighub_asunto_abierto(project_id, 'wiki')) ORDER BY id DESC LIMIT $3`,
+	rows, err := db.Joined{Pool: s.pool}.Query(ctx, `SELECT title, data, created_at FROM events WHERE project_id = $1 AND kind = ANY($2) AND (kind NOT LIKE 'wiki.%' OR jighub_asunto_abierto(project_id, 'wiki')) ORDER BY id DESC LIMIT $3`,
 		p.ID, hechos.Kinds, maxFacts)
 	if err != nil {
 		slog.WarnContext(ctx, "enjambre: no se pudo leer lo hecho con el proyecto", "error", err)
@@ -41,15 +43,36 @@ func (s *Server) projectFacts(ctx context.Context, p store.Project) []vbase.Fact
 	}
 	rows.Close() // antes de buscar las cuentas: no se piden dos conexiones a la vez
 
-	seen := map[string]store.User{}
-	out := make([]vbase.FactVM, 0, len(read))
-	for _, x := range read {
-		var data struct {
-			Actor       uuid.UUID `json:"actor_id"`
-			Responsible uuid.UUID `json:"responsible_id"`
+	type accounts struct {
+		Actor       uuid.UUID `json:"actor_id"`
+		Responsible uuid.UUID `json:"responsible_id"`
+	}
+	data := make([]accounts, len(read))
+	var ids []uuid.UUID
+	for i, x := range read {
+		_ = json.Unmarshal(x.Data, &data[i])
+		for _, id := range []uuid.UUID{data[i].Actor, data[i].Responsible} {
+			if id != uuid.Nil && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
 		}
-		_ = json.Unmarshal(x.Data, &data)
-		out = append(out, s.factVM(ctx, seen, x.Title, data.Actor, data.Responsible, x.At))
+	}
+	users := make([]store.User, len(ids))
+	reads := make([]func(context.Context) error, len(ids))
+	for i, id := range ids {
+		reads[i] = func(ctx context.Context) error {
+			users[i], _ = s.q.GetUser(ctx, id) // la que no se lea sale sin nombre
+			return nil
+		}
+	}
+	_ = db.Juntas(ctx, reads...)
+	seen := map[string]store.User{}
+	for i, id := range ids {
+		seen[id.String()] = users[i]
+	}
+	out := make([]vbase.FactVM, 0, len(read))
+	for i, x := range read {
+		out = append(out, s.factVM(ctx, seen, x.Title, data[i].Actor, data[i].Responsible, x.At))
 	}
 	return out
 }

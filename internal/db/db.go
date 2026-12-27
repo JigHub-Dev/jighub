@@ -57,7 +57,7 @@ func ConnectCloud(ctx context.Context, url string, opts ...Option) (*pgxpool.Poo
 func connect(ctx context.Context, url string, cloud bool, opts []Option) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, fmt.Errorf("base de datos: %w", err) // idioma: no
+		return nil, direccionMala(err)
 	}
 	tunePool(cfg, url, os.Getenv("JIGHUB_DB_MAX_CONNS"))
 	for _, o := range opts {
@@ -76,7 +76,7 @@ func connect(ctx context.Context, url string, cloud bool, opts []Option) (*pgxpo
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("la base de datos no responde (¿está corriendo PostgreSQL y existe la base?): %w", err) // idioma: no
+		return nil, noResponde(err)
 	}
 	return pool, nil
 }

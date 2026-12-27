@@ -92,6 +92,7 @@ templ containConfirm(vm ContainVM) {
 			<p class="caja-nota">{ textos.OrgBNadaQueHacer.T(ctx) }</p>
 		} else {
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Action) }>
+				<button type="submit" disabled hidden></button>
 				<label class="campo-fila">
 					<span>{ textos.OrgBMotivoOpcional.T(ctx) }</span>
 					<input type="text" name="motivo" maxlength="200" value={ vm.Reason }/>
@@ -130,7 +131,7 @@ templ containLandedList(vm ContainVM) {
 						<p class="sub-hecho">
 							<span class="mut">{ x.Project }</span>
 							<a href={ templ.SafeURL(x.Href) }>{ "@" + strconv.FormatUint(x.Tx, 10) }</a>
-							{ x.Motive }
+							{ textos.MotivoGuardado(ctx, x.Motive) }
 						</p>
 						if x.RevertedBy != 0 {
 							<p class="sub-hecho mut">{ textos.OrgBYaRevertidoEn.T(ctx) } <a href={ templ.SafeURL(x.RevertedHref) }>{ "@" + strconv.FormatUint(x.RevertedBy, 10) }</a></p>

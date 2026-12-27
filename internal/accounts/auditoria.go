@@ -98,12 +98,8 @@ func (f AuditFilter) searchParams(org *store.Organization, before int64, limit i
 // la de toda la instalación (incluidos los eventos sin organización).
 func (s *Service) authorizeAudit(ctx context.Context, c Caller, org *store.Organization) error {
 	if org == nil {
-		// Administrar la instalación no es un permiso de token: con uno (API, MCP, jh) se pregunta por la persona, y solo si
-		// lleva marcado leer la auditoría y no está recortado.
-		if t := c.Actor.Token; t != nil && c.Actor.IsHuman() && t.Permissions[authz.OrgAudit] && !t.ListsProjects() {
-			c.Actor.Token = nil // c es una copia: la exportación se anota con el token
-		}
-		return s.must(ctx, c, authz.InstanceRead, authz.Resource{Kind: authz.KindInstance}, nil, "audit", "instance")
+		// Con un token (API, MCP, jh), solo si lleva marcado leer la auditoría.
+		return s.must(ctx, personBehind(c, authz.OrgAudit), authz.InstanceRead, authz.Resource{Kind: authz.KindInstance}, nil, "audit", "instance")
 	}
 	// Un token acotado a unos proyectos no lee la auditoría de toda la organización.
 	if c.Actor.Token.ProjectBounded(org.ID) {

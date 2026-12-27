@@ -30,7 +30,7 @@ func (f *fixture) send(method, path, token, body string) (int, map[string]any, [
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	w := httptest.NewRecorder()
-	f.h.ServeHTTP(w, req)
+	f.serve(w, req)
 	var obj map[string]any
 	var arr []any
 	_ = json.Unmarshal(w.Body.Bytes(), &obj)

@@ -37,6 +37,8 @@ func TestLeerCodigoDesdeLaTerminal(t *testing.T) {
 			_, _ = w.Write([]byte{0, 1, 2})
 		case strings.HasSuffix(r.URL.Path, "/file"):
 			_, _ = io.WriteString(w, "{\"tx\":9,\"kind\":\"file\",\"encoding\":\"utf-8\",\"content\":\"uno\\n\\u001b[2Jdos\\n\"}")
+		case strings.HasSuffix(r.URL.Path, "/blame") && r.URL.Query().Get("path") == "de-git.go":
+			_, _ = io.WriteString(w, `{"ranges":[{"from":1,"to":2,"tx":3,"agent":"quien-subio","git_author":"Ana Pérez","motive":"Portada"}]}`)
 		case strings.HasSuffix(r.URL.Path, "/blame"):
 			_, _ = io.WriteString(w, `{"ranges":[{"from":1,"to":4,"tx":7,"agent":"robot","human":"ana","motive":"Portada"}]}`)
 		default:
@@ -61,6 +63,7 @@ func TestLeerCodigoDesdeLaTerminal(t *testing.T) {
 		{[]string{"buscar-archivos", "o/p", "main", "--cambio", "@9", "--limite", "1"}, "GET /api/v1/projects/o/p/files?limit=1&q=main&ref=9", "cmd/main.go\nCumplen 3"},
 		{[]string{"archivo", "ver", "o/p", "a.go"}, "GET /api/v1/projects/o/p/file?path=a.go", "uno\n"},
 		{[]string{"autoria", "o/p", "a.go", "--sin-formato"}, "GET /api/v1/projects/o/p/blame?path=a.go&skip_formatting=true", "1-4  @7  robot  ana  Portada"},
+		{[]string{"autoria", "o/p", "de-git.go"}, "GET /api/v1/projects/o/p/blame?path=de-git.go", "1-2  @3  autor en git: Ana Pérez  Portada"},
 		{[]string{"comparar", "o/p", "@3", "@9"}, "GET /api/v1/projects/o/p/compare?from=3&stat=true&to=9", "b.go (antes a.go)"},
 		{[]string{"comparar", "o/p", "v1@12", "v2@3"}, "GET /api/v1/projects/o/p/compare?from=12&from_trunk=v1&stat=true&to=3&to_trunk=v2", "b.go (antes a.go)"},
 	} {

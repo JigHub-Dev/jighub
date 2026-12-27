@@ -1,8 +1,10 @@
 package fuentes
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 
 	"jighub/internal/histlineas"
 	"jighub/internal/jigd"
@@ -50,12 +52,18 @@ func (s *Service) resolve(ctx context.Context, p Peticion) (Consulta, error) {
 			if err != nil {
 				return Consulta{}, err
 			}
-		} else if c.Objetivo.From, c.Objetivo.To, err = lineRange(p.From, p.To, histlineas.CountLines(data)); err != nil {
-			return Consulta{}, err
+		} else {
+			if c.Objetivo.From, c.Objetivo.To, err = lineRange(p.From, p.To, histlineas.CountLines(data)); err != nil {
+				return Consulta{}, err
+			}
+			// Sin símbolos se responde igual, solo sin lo que nombra a la función.
+			if syms, err := s.fileSymbols(ctx, p.Project, trunk, p.Path, info.Tx, data); err == nil {
+				c.Dentro = enclosing(symbols.LangOf(p.Path), data, syms, c.Objetivo.From, c.Objetivo.To)
+			}
 		}
 	}
 	// Sin autoría (binario, muy grande) se busca solo por el nombre de ahora.
-	if br, err := s.JD.Blame(ctx, project, p.Path, info.Tx); err == nil {
+	if br, _, err := s.JD.BlameVersion(ctx, project, p.Path, info.Tx); err == nil {
 		c.Former = br.RenamedFrom
 	}
 	return c, nil
@@ -81,6 +89,34 @@ func (s *Service) fileSymbols(ctx context.Context, p store.Project, trunk, path 
 		return nil, nil
 	}
 	return symbols.Extract(symbols.LangOf(path), data), nil
+}
+
+const (
+	maxEnclosing = 3  // nombres que salen
+	maxLooked    = 40 // definiciones que se miran, de la más cercana hacia arriba
+)
+
+// enclosing son los nombres de las definiciones que tocan From..To, la más cercana primero.
+func enclosing(lang string, data []byte, syms []symbols.Symbol, from, to int) []string {
+	var before []symbols.Symbol
+	for _, sy := range syms {
+		if sy.Line <= to {
+			before = append(before, sy)
+		}
+	}
+	slices.SortStableFunc(before, func(a, b symbols.Symbol) int { return cmp.Compare(b.Line, a.Line) })
+	before = before[:min(len(before), maxLooked)]
+	end := symbols.Extender(lang, data)
+	var out []string
+	for _, sy := range before {
+		if len(out) == maxEnclosing {
+			break
+		}
+		if (sy.Line >= from || end(sy.Line) >= from) && !slices.Contains(out, sy.Name) {
+			out = append(out, sy.Name)
+		}
+	}
+	return out
 }
 
 // symbolLines son las líneas del primer símbolo que se llame name («fillBlame» o «Server.fillBlame»).

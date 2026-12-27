@@ -54,8 +54,9 @@ test("los demás POST no llevan clave ni se repiten", async () => {
   assert.equal(f.sent[0]!["Idempotency-Key"], undefined);
 });
 
-test("un segundo corte llega a quien llama", async () => {
-  const f = fake(new TypeError("uno"), new TypeError("dos"));
-  await assert.rejects(f.client.request("POST", issues, { body: {} }), /dos/);
-  assert.equal(f.sent.length, 2);
+test("si no vuelve, una creación se rinde a los 30 s diciendo que no se sabe", async () => {
+  const f = fake(...Array.from({ length: 7 }, () => new TypeError("fetch failed")));
+  await assert.rejects(f.client.request("POST", issues, { body: {} }), /no se sabe si la escritura se aplicó/);
+  assert.deepEqual(f.waits, [1000, 2000, 4000, 8000, 8000, 7000]);
+  assert.equal(new Set(f.sent.map((headers) => headers["Idempotency-Key"])).size, 1);
 });

@@ -120,6 +120,108 @@ fn sin_permiso_de_lectura_es_como_si_el_proyecto_no_existiera() {
 }
 
 #[test]
+fn un_derivado_halla_lo_suyo_y_su_permiso_no_alcanza_al_original() {
+    let casa = Casa::nueva("");
+    let server = casa.abrir();
+    let indices = Arc::new(Indices::nuevo(casa.home.path()));
+    let red = casa.servir_con(&server, Some(indices.clone()));
+    crear(&server, "orig");
+    escribir(&server, "orig", "comun.txt", "aguja heredada\n");
+    local(
+        &server,
+        "project_copy",
+        json!({"project": "orig", "as": "deriv", "share_store": "link", "agent": "a"}),
+    );
+    escribir(&server, "orig", "despues.txt", "aguja posterior\n");
+    escribir(&server, "deriv", "mio.txt", "aguja propia\n");
+    for proyecto in ["orig", "deriv"] {
+        let reempaquetar = json!({"project": proyecto, "grace_s": 0, "repack": true});
+        local(&server, "gc", reempaquetar);
+        indexar(&server, &indices, proyecto);
+    }
+    let lee = casa.token("lee", "project:deriv:read");
+    let pedir = |args: Value| post(red, "code_search", args, Some(&lee));
+    let halla = || {
+        let r = pedir(json!({"project": "deriv", "query": "aguja"}));
+        assert_eq!(r.estado, 200, "{}", r.cuerpo);
+        let r: Value = serde_json::from_str(&r.cuerpo).unwrap();
+        assert_eq!(rutas(&r["result"]), ["comun.txt", "mio.txt"]);
+    };
+    halla();
+    let ajeno = pedir(json!({"project": "orig", "query": "aguja"}));
+    assert_eq!(ajeno.estado, 403, "{}", ajeno.cuerpo);
+    // Sin el original, lo heredado sigue en el derivado.
+    local(
+        &server,
+        "project_delete",
+        json!({"project": "orig", "confirm": "orig"}),
+    );
+    indices.repasar(&[server.project("deriv").unwrap()]);
+    quieto(&indices);
+    halla();
+    server.shutdown();
+}
+
+/// Quita el permiso de escritura a todos los archivos y los saca de la memoria del sistema, para que se lean del disco.
+fn congelar(carpeta: &std::path::Path) {
+    for entrada in std::fs::read_dir(carpeta).unwrap() {
+        let ruta = entrada.unwrap().path();
+        if ruta.is_dir() {
+            congelar(&ruta);
+        } else if ruta.is_file() {
+            let lectura = std::os::unix::fs::PermissionsExt::from_mode(0o400);
+            std::fs::set_permissions(&ruta, lectura).unwrap();
+            // Solo Linux sabe soltarlos; donde no, se leen de memoria.
+            let _ = std::process::Command::new("dd")
+                .arg(format!("if={}", ruta.display()))
+                .args(["iflag=nocache", "count=0", "status=none"])
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+}
+
+#[test]
+fn los_archivos_sin_permiso_de_escritura_se_leen_igual_tambien_desde_el_disco() {
+    let (casa, server, indices) = montar();
+    crear(&server, "p");
+    for i in 0..30 {
+        let texto = format!("aguja {i}\n{}", "relleno\n".repeat(200 * i));
+        escribir(&server, "p", &format!("{i:02}.txt"), &texto);
+    }
+    // Unos empaquetados y otros sueltos.
+    let reempaquetar = json!({"project": "p", "grace_s": 0, "repack": true});
+    local(&server, "gc", reempaquetar);
+    for i in 30..40 {
+        escribir(&server, "p", &format!("{i:02}.txt"), &format!("aguja {i}\n"));
+    }
+    indexar(&server, &indices, "p");
+    let hallado = |r: Value| -> Vec<(String, Value)> {
+        assert_eq!(r["cut"], Value::Null, "{r}");
+        let archivos = r["files"].as_array().unwrap().clone().into_iter();
+        archivos
+            .map(|a| (a["path"].as_str().unwrap().to_string(), a["lines"].clone()))
+            .collect()
+    };
+    let antes = hallado(buscar(&server, &indices, "p", "aguja"));
+    assert_eq!(antes.len(), 40);
+    drop(indices);
+
+    let carpeta = casa.home.path().join(CARPETA);
+    congelar(&casa.home.path().join("projects").join("p"));
+    congelar(&carpeta);
+    let indices = Indices::nuevo(casa.home.path());
+    indexar(&server, &indices, "p");
+    assert_eq!(hallado(buscar(&server, &indices, "p", "aguja")), antes);
+    drop(indices);
+    // Y sin índice.
+    std::fs::remove_dir_all(&carpeta).unwrap();
+    congelar(&casa.home.path().join("projects").join("p"));
+    let indices = Indices::nuevo(casa.home.path());
+    assert_eq!(hallado(buscar(&server, &indices, "p", "aguja")), antes);
+}
+
+#[test]
 fn uno_recreado_con_el_mismo_nombre_no_usa_el_indice_del_anterior() {
     let (casa, server, indices) = montar();
     let carpeta = casa.home.path().join(CARPETA).join("p");
@@ -206,9 +308,11 @@ fn un_indice_danado_se_rehace() {
         }
     }
     assert!(danados > 0);
-    assert_eq!(buscar(&server, &indices, "p", "aguja")["state"], "building");
+    let sin = buscar(&server, &indices, "p", "aguja");
+    assert_eq!((rutas(&sin), &sin["indexed"]), (vec!["v.txt"], &json!(false)));
     quieto(&indices);
-    assert_eq!(rutas(&buscar(&server, &indices, "p", "aguja")), ["v.txt"]);
+    let con = buscar(&server, &indices, "p", "aguja");
+    assert_eq!((rutas(&con), &con["indexed"]), (vec!["v.txt"], &json!(true)));
 }
 
 #[test]
@@ -221,31 +325,72 @@ fn sin_donde_escribir_el_indice_los_cambios_entran_igual() {
     hasta("el fallo", || indices.estado().fallidas > 0);
     escribir(&server, "p", "v.txt", "aguja\n");
     indices.cambio(&server.project("p").unwrap());
-    assert_eq!(buscar(&server, &indices, "p", "aguja")["state"], "building");
+    let sin = buscar(&server, &indices, "p", "aguja");
+    assert_eq!((rutas(&sin), &sin["indexed"]), (vec!["v.txt"], &json!(false)));
 
     std::fs::remove_file(&carpeta).unwrap();
     hasta("el reintento", || {
-        buscar(&server, &indices, "p", "aguja")["state"] == "ready"
+        buscar(&server, &indices, "p", "aguja")["indexed"] == true
     });
 }
 
 #[test]
-fn lo_que_falta_por_indexar_se_lee_a_mano_hasta_200_cambios() {
+fn con_mas_de_200_cambios_sin_indexar_dice_que_va_sin_indice() {
     let (_casa, server, indices) = montar();
     crear(&server, "p");
     indexar(&server, &indices, "p");
     escribir(&server, "p", "nuevo.txt", "aguja\n");
     let visto = buscar(&server, &indices, "p", "aguja");
-    assert_eq!(visto["state"], "ready");
+    assert_eq!(visto["indexed"], true);
     assert_eq!(rutas(&visto), ["nuevo.txt"]);
 
     quieto(&indices);
     for i in 0..201 {
         escribir(&server, "p", "n.txt", &format!("{i}\n"));
     }
-    assert_eq!(buscar(&server, &indices, "p", "aguja")["state"], "building");
+    let atrasado = buscar(&server, &indices, "p", "aguja");
+    assert_eq!((rutas(&atrasado), &atrasado["indexed"]), (vec!["nuevo.txt"], &json!(false)));
     quieto(&indices);
-    assert_eq!(buscar(&server, &indices, "p", "aguja")["state"], "ready");
+    assert_eq!(buscar(&server, &indices, "p", "aguja")["indexed"], true);
+}
+
+#[test]
+fn otro_tronco_se_contesta_con_sus_archivos() {
+    let (_casa, server, indices) = montar();
+    crear(&server, "p");
+    escribir(&server, "p", "a.txt", "aguja vieja\n");
+    local(&server, "trunk_create", json!({"project": "p", "name": "otro", "purpose": "probar"}));
+    local(
+        &server,
+        "land",
+        json!({"project": "p", "trunk": "otro", "agent": "a", "motive": "cambio",
+               "files": [{"path": "b.txt", "content": "aguja del tronco\n"}]}),
+    );
+    // Sin el índice de principal y, después, con él.
+    let sin = buscar(&server, &indices, "p~otro", "aguja");
+    assert_eq!((rutas(&sin), &sin["indexed"]), (vec!["a.txt", "b.txt"], &json!(false)));
+    indexar(&server, &indices, "p");
+    let con = buscar(&server, &indices, "p~otro", "aguja");
+    assert_eq!((rutas(&con), &con["indexed"]), (vec!["a.txt", "b.txt"], &json!(true)));
+    assert_eq!(rutas(&buscar(&server, &indices, "p", "aguja")), ["a.txt"]);
+}
+
+#[test]
+fn rutas_contiene_y_cuantas_coincidencias() {
+    let (_casa, server, indices) = montar();
+    crear(&server, "p");
+    escribir(&server, "p", "a.txt", "aguja aguja\n");
+    escribir(&server, "p", "b.txt", "aguja\npajar\n");
+    indexar(&server, &indices, "p");
+    let con = |args: Value| pedir(&server, &indices, "p", args).unwrap();
+    let r = con(json!({"query": "aguja", "paths": ["a.txt", "no-esta"]}));
+    assert_eq!(rutas(&r), ["a.txt"]);
+    assert_eq!(r["files"][0]["lines"][0]["matches"], 2);
+    assert_eq!(rutas(&con(json!({"query": "aguja", "all": ["PAJAR"]}))), ["b.txt"]);
+    assert_eq!(rutas(&con(json!({"query": "aguja", "none": ["Pajar"]}))), ["a.txt"]);
+    // Una expresión puede ser más larga que un texto.
+    let larga = format!("aguja{}", "|zz".repeat(300));
+    assert_eq!(rutas(&con(json!({"query": larga, "regex": true}))), ["a.txt", "b.txt"]);
 }
 
 #[test]
@@ -258,6 +403,9 @@ fn lo_pedido_se_comprueba_y_el_error_no_lo_repite() {
         json!({"query": "zorro".repeat(101)}),
         json!({"query": "zorro", "max_files": 201}),
         json!({"query": "zorro(", "regex": true}),
+        json!({"query": "zorro", "paths": vec!["a"; 5001]}),
+        json!({"query": "zorro", "all": [""]}),
+        json!({"query": "zorro", "none": vec!["a"; 11]}),
     ] {
         let e = pedir(&server, &indices, "p", args.clone()).unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidArgument, "{args}");

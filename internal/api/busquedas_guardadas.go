@@ -117,7 +117,9 @@ func (a *API) savedSearchList(w http.ResponseWriter, r *http.Request, c caller) 
 	out := savedSearchListJSON{Searches: make([]savedSearchJSON, 0, len(list))}
 	crowded := a.crowdedSearches(r, c)
 	for _, x := range list {
-		out.Searches = append(out.Searches, savedSearchView(x).crowded(crowded[x.ID]))
+		v := savedSearchView(x).crowded(crowded[x.ID])
+		v.Warning = said(w, v.Warning)
+		out.Searches = append(out.Searches, v)
 	}
 	ok(w, out)
 }
@@ -139,6 +141,7 @@ func (a *API) savedSearchCreate(w http.ResponseWriter, r *http.Request, c caller
 		searchwatch.New(a.com.Pool, a.d.Q, a.t.JD).FirstPass(r.Context(), c.actor.ID, x.ID)
 	}
 	view := savedSearchView(x).crowded(a.crowdedSearches(r, c)[x.ID])
+	view.Warning = said(w, view.Warning)
 	view.URL = strings.TrimRight(a.d.BaseURL, "/") + "/ajustes/busquedas"
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(view)

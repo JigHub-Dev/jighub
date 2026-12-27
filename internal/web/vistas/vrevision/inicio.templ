@@ -2,6 +2,7 @@ package vrevision
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"jighub/internal/textos"
@@ -17,25 +18,17 @@ templ InicioView(vm InicioVM) {
 			@vcomunidad.WelcomeNoticeView(vm.Welcome)
 			@InicioArribaView(vm.Arriba)
 			<div hidden aria-hidden="true" data-island="vivo-sse" data-pausa-oculta data-vivo-sse="/avisos/eventos" hx-get={ inicioTrozo(vm.Arriba.Todas) } hx-trigger="every 30s, vivo" hx-target="#inicio-arriba" hx-swap="morph:outerHTML"></div>
+			if vm.SinLeer {
+				<p class="aviso-bloque" role="alert">{ textos.ErroresHInicio.T(ctx) }</p>
+			}
 			if len(vm.Uniones) > 0 {
 				@inboxWaitingList(vm.Uniones)
 			}
 			if len(vm.Abiertas) > 0 {
-				<section class="caja" aria-labelledby="inicio-abiertas">
-					<header class="caja-cab"><h2 id="inicio-abiertas">{ textos.InicioAbiertas.T(ctx) }</h2></header>
-					<ul class="inicio-lista">
-						for _, p := range vm.Abiertas {
-							<li class="inicio-cosa">
-								<a data-fila class="inicio-titulo" href={ templ.SafeURL(p.Href) }>{ p.Titulo }</a>
-								<span class="inicio-meta">
-									<span class="mono">{ p.Donde }</span>
-									@ui.Avatar(p.Autor)
-									@ui.TimeEl(p.Desde)
-								</span>
-							</li>
-						}
-					</ul>
-				</section>
+				@inicioPropuestas("inicio-abiertas", textos.InicioAbiertas.T(ctx), vm.Abiertas)
+			}
+			if len(vm.Unidas) > 0 {
+				@inicioPropuestas("inicio-unidas", textos.InicioUnidas.T(ctx), vm.Unidas)
 			}
 			if len(vm.Pedidos) > 0 {
 				<section class="caja" aria-labelledby="inicio-hecho">
@@ -57,8 +50,12 @@ templ InicioView(vm InicioVM) {
 						</details>
 					}
 				</section>
-			} else {
-				@ui.EmptyState(textos.InicioNadaTodavia.T(ctx), textos.InicioNadaAyuda.T(ctx), inicioConectar())
+			} else if len(vm.Unidas) == 0 && !vm.SinLeer {
+				if vm.SinProyectos && !vbase.CodeClosed(ctx) {
+					@ui.EmptyState(textos.InicioSinProyectos.T(ctx), textos.InicioSinProyAyuda.T(ctx), inicioConectar(true))
+				} else {
+					@ui.EmptyState(textos.InicioNadaTodavia.T(ctx), textos.InicioNadaAyuda.T(ctx), inicioConectar(false))
+				}
 			}
 			<p class="inicio-pie">
 				<a href="/issues">{ textos.InicioMisIssues.T(ctx) }</a>
@@ -66,6 +63,24 @@ templ InicioView(vm InicioVM) {
 			</p>
 		</div>
 	}
+}
+
+templ inicioPropuestas(id, title string, list []InicioAbierta) {
+	<section class="caja" aria-labelledby={ id }>
+		<header class="caja-cab"><h2 id={ id }>{ title }</h2></header>
+		<ul class="inicio-lista">
+			for _, p := range list {
+				<li class="inicio-cosa">
+					<a data-fila class="inicio-titulo" href={ templ.SafeURL(p.Href) }>{ p.Titulo }</a>
+					<span class="inicio-meta">
+						<span class="mono">{ p.Donde }</span>
+						@ui.Avatar(p.Autor)
+						@ui.TimeEl(p.Desde)
+					</span>
+				</li>
+			}
+		</ul>
+	</section>
 }
 
 // InicioArribaView se vuelve a pedir sola cuando algo cambia; vivo.js no la toca si hay algo abierto o a medio escribir.
@@ -81,6 +96,8 @@ templ InicioArribaView(a InicioArriba) {
 					{ textos.InicioYaDeshechos.T(ctx, a.Deshechos) }
 				} else if len(a.Mal) > 0 {
 					{ textos.InicioAlgoFallo.T(ctx) }
+				} else if a.Incompleto {
+					{ textos.ErroresHInicioTitular.T(ctx) }
 				} else {
 					{ textos.InicioVaBien.T(ctx) }
 				}
@@ -181,18 +198,33 @@ templ inicioCosa(c InicioCosa, n int, volver string) {
 					<span>{ c.SiNo }</span>
 				}
 			</p>
+			if c.Recado != "" {
+				<p class="inicio-meta">
+					<span>
+						{ c.Recado + " " }
+						@ui.TimeEl(c.RecadoEn)
+					</span>
+				</p>
+			}
 		</div>
 		<div class="inicio-cosa-acc">
 			for j, r := range c.Respuestas {
 				if r.Plegada {
 					<details class="inicio-otra">
 						<summary class="btn btn-secundario btn-pequeno">{ r.Abrir }</summary>
-						@inicioForm(r, "resp-"+strconv.Itoa(n)+"-"+strconv.Itoa(j))
+						@inicioForm(r, "resp-"+strconv.Itoa(n)+"-"+strconv.Itoa(j), volver)
 					</details>
 				} else if r.Action != "" {
-					@inicioForm(r, "resp-"+strconv.Itoa(n)+"-"+strconv.Itoa(j))
+					@inicioForm(r, "resp-"+strconv.Itoa(n)+"-"+strconv.Itoa(j), volver)
 				} else {
-					<a class="btn btn-secundario btn-pequeno" href={ templ.SafeURL(r.Href) }><span>{ r.Label }</span></a>
+					// Sin boost, el navegador baja a la fila y la marca (:target); htmx no admite el «:» de un tronco.
+					<a
+						class="btn btn-secundario btn-pequeno"
+						href={ templ.SafeURL(r.Href) }
+						if strings.Contains(r.Href, "#") {
+							hx-boost="false"
+						}
+					><span>{ r.Label }</span></a>
 				}
 			}
 			<details class="menu-mas menu-posponer" data-posponer>
@@ -213,13 +245,27 @@ templ inicioCosa(c InicioCosa, n int, volver string) {
 }
 
 // inicioForm es el formulario de una respuesta; con Escribir lleva su caja.
-templ inicioForm(r InicioRespuesta, id string) {
-	<form method="post" action={ templ.SafeURL(r.Action) }>
+templ inicioForm(r InicioRespuesta, id, volver string) {
+	<form method="post" action={ templ.SafeURL(inicioAccion(r, volver)) }>
 		for _, kv := range r.Campos {
 			<input type="hidden" name={ kv[0] } value={ kv[1] }/>
 		}
+		if r.Vuelve {
+			<input type="hidden" name="volver" value={ volver }/>
+		}
 		if r.Escribir != "" {
-			<input class="entrada" id={ id } name={ r.Escribir } aria-label={ r.Caja } placeholder={ r.Caja } required autocomplete="off"/>
+			<input
+				class="entrada"
+				id={ id }
+				name={ r.Escribir }
+				aria-label={ r.Caja }
+				placeholder={ r.Caja }
+				required
+				autocomplete="off"
+				if r.Max > 0 {
+					maxlength={ strconv.Itoa(r.Max) }
+				}
+			/>
 		}
 		<button type="submit" class="btn btn-secundario btn-pequeno"><span>{ r.Label }</span></button>
 	</form>
@@ -261,7 +307,16 @@ templ inicioPedido(p InicioPedido) {
 	</details>
 }
 
-// inicioConectar son las dos órdenes para conectar la herramienta con la que ya se trabaja.
-templ inicioConectar() {
-	<p class="inicio-ordenes"><code class="mono">jig login https://jighub.dev</code><code class="mono">claude mcp add jighub -- jh mcp</code></p>
+// inicioConectar es la salida del Inicio vacío: sin proyectos, cómo tener uno; siempre, cómo conectar un agente.
+templ inicioConectar(crear bool) {
+	<div class="inicio-ordenes">
+		if crear {
+			if vbase.CanBringGit(ctx) {
+				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.InicioCrearProyecto.T(ctx), Href: "/nuevo", Icon: "plus"})
+			} else {
+				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.IssuesNNuevoProyecto.T(ctx), Href: "/nuevo", Icon: "plus"})
+			}
+		}
+		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasDatosConectarAgente.T(ctx), Href: "/ajustes/conectar", Icon: "link"})
+	</div>
 }

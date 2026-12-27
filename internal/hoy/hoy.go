@@ -138,9 +138,11 @@ type loader struct {
 	byID  map[uuid.UUID]store.Project
 	orgs  map[uuid.UUID]string
 	named map[uuid.UUID]bool
+	err   error // una organización que no se pudo leer: sin su fila, el resumen diría que no hay nada
 }
 
-// name es «organización/proyecto», y anota que el resumen lo nombra. Vacío: no se pudo leer, y la fila no sale.
+// name es «organización/proyecto», y anota que el resumen lo nombra. Vacío: no sale en la fila; si fue por no poder leer, queda
+// en l.err y el resumen entero falla.
 func (l *loader) name(ctx context.Context, id uuid.UUID) string {
 	p, ok := l.byID[id]
 	if !ok {
@@ -150,6 +152,7 @@ func (l *loader) name(ctx context.Context, id uuid.UUID) string {
 	if !ok {
 		o, err := l.q.GetOrg(ctx, p.OrgID)
 		if err != nil {
+			l.err = fmt.Errorf("resumen del día: organización: %w", err) // idioma: no (va al registro)
 			return ""
 		}
 		slug = o.Slug
@@ -196,7 +199,7 @@ func Load(ctx context.Context, q store.Querier, user uuid.UUID, a Access, now ti
 		out.ProjectIDs = append(out.ProjectIDs, id)
 	}
 	slices.SortFunc(out.ProjectIDs, func(x, y uuid.UUID) int { return slices.Compare(x[:], y[:]) })
-	return out, nil
+	return out, l.err
 }
 
 // work junta lo que hicieron tus agentes y lo que les revirtieron.

@@ -23,6 +23,10 @@
 .porque-form label { flex: 1 1 120px; min-width: 0; display: grid; gap: var(--e1); font-size: var(--t-micro); color: var(--texto-2) }
 .porque-form .entrada { width: 100%; min-width: 0 }
 
+/* Mientras llegan las fuentes de otra pregunta, las de antes se apagan: el botón del formulario no cambia solo. */
+.porque-form.htmx-request button[type='submit'] { opacity: .7; pointer-events: none }
+.porque-form.htmx-request ~ * { opacity: .45; transition: opacity var(--dur-media) var(--ease) .1s }
+
 .porque-objetivo { margin-top: var(--e3); font-weight: 600 }
 .porque-nota { margin-top: var(--e1); color: var(--texto-3); font-size: var(--t-pequeno); line-height: 1.5 }
 .porque-nota .i { display: inline-block; vertical-align: -2px; margin-right: var(--e1) }
@@ -44,9 +48,13 @@
 
 @media (max-width: 700px) {
   /* Debajo de las líneas elegidas: la página deja hueco y codigo.js las sube por encima de la hoja. */
-  #contenido:has(> .pagina > .con-arbol > .con-arbol-main > #porque > .porque) { padding-bottom: 58vh }
+  #contenido:has(> .pagina > .con-arbol > .con-arbol-main > #porque > .porque) { padding-bottom: 65vh }
   .con-arbol:has(> .con-arbol-main > #porque > .porque) .vista-codigo .f.sel { scroll-margin-top: 130px }
-  .porque { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 55vh; border-radius: var(--r-panel) var(--r-panel) 0 0; animation-name: porque-sube }
+  .porque { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 62vh; border-radius: var(--r-panel) var(--r-panel) 0 0; animation-name: porque-sube }
+  /* El formulario en una fila: debajo tiene que verse la primera fuente. */
+  .porque-form { flex-wrap: nowrap }
+  .porque-form label { flex-basis: 0 }
+  .porque-form .btn { flex: none }
   .porque-copiar { width: 100%; justify-content: center }
 }
 @keyframes porque-sube { from { opacity: 0; transform: translateY(12px) } }

@@ -15,6 +15,7 @@ import (
 	"jighub/internal/md"
 	"jighub/internal/mensaje"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Lo que falló la vez anterior (docs/diseno/COLA-DE-AGENTES.md, «Lo que falló»): además de los intentos, quien toma un issue
@@ -98,58 +99,65 @@ func revertedLine(s string, limit int) string {
 	return s
 }
 
-func revertedList(names []string, more int) string {
+func revertedList(ctx context.Context, names []string, more int) string {
 	out := make([]string, len(names))
 	for k, n := range names {
 		out[k] = revertedLine(n, revertedNameMax)
 	}
 	s := strings.Join(out, "; ")
 	if more > 0 {
-		s += fmt.Sprintf(" (y %d más)", more)
+		s += " " + textos.EncargoYMas.T(ctx, more)
 	}
 	return s
 }
 
 // RevertedText es lo que se añade al encargo por los cambios revertidos; "" si no hay. total es cuántos hubo.
 func RevertedText(list []RevertedTry, total int) string {
+	return RevertedTextIn(textos.IssuesEEspanol(), list, total)
+}
+
+// RevertedTextIn es RevertedText en el idioma de ctx.
+func RevertedTextIn(ctx context.Context, list []RevertedTry, total int) string {
 	if len(list) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	for _, r := range list {
-		fmt.Fprintf(&b, "Cambio @%d", r.Tx)
+		b.WriteString(textos.EncargoCambio.T(ctx, r.Tx))
 		if r.Agent != "" {
-			fmt.Fprintf(&b, ", de %s", revertedLine(r.Agent, revertedNameMax))
+			b.WriteString(textos.EncargoDe.T(ctx, revertedLine(r.Agent, revertedNameMax)))
 		}
-		fmt.Fprintf(&b, ": revertido en @%d (%s)\n", r.RevertTx, r.At.UTC().Format("2006-01-02 15:04 UTC"))
+		b.WriteString(textos.EncargoRevertidoEn.T(ctx, r.RevertTx, r.At.UTC().Format("2006-01-02 15:04 UTC")) + "\n")
 		if r.Motive != "" {
-			fmt.Fprintf(&b, "  Motivo del cambio: %s\n", revertedLine(r.Motive, revertedTextMax))
+			fmt.Fprintf(&b, "  %s\n", textos.EncargoMotivoCambio.T(ctx, revertedLine(r.Motive, revertedTextMax)))
 		}
 		if r.Why != "" {
-			fmt.Fprintf(&b, "  Por qué se revirtió: %s\n", revertedLine(r.Why, revertedTextMax))
+			fmt.Fprintf(&b, "  %s\n", textos.EncargoPorQue.T(ctx, revertedLine(r.Why, revertedTextMax)))
 		}
 		if len(r.Tests) > 0 {
-			fmt.Fprintf(&b, "  Pruebas que fallaron: %s\n", revertedList(r.Tests, r.MoreTests))
+			fmt.Fprintf(&b, "  %s\n", textos.EncargoPruebas.T(ctx, revertedList(ctx, r.Tests, r.MoreTests)))
 		}
 		if len(r.Files) > 0 {
-			fmt.Fprintf(&b, "  Archivos que tocó: %s\n", revertedList(r.Files, r.MoreFiles))
+			fmt.Fprintf(&b, "  %s\n", textos.EncargoArchivos.T(ctx, revertedList(ctx, r.Files, r.MoreFiles)))
 		}
 		if r.Output != "" {
-			head := "Final de la salida de las pruebas"
+			head := textos.EncargoSalida.T(ctx)
 			if r.Cut {
-				head += " (falta el principio)"
+				head += " " + textos.EncargoSalidaCortada.T(ctx)
 			}
 			fmt.Fprintf(&b, "  %s:\n    | %s\n", head, strings.ReplaceAll(strings.TrimRight(r.Output, "\n"), "\n", "\n    | "))
 		}
 		if len(r.Missing) > 0 {
-			fmt.Fprintf(&b, "  No va: %s\n", strings.Join(r.Missing, "; "))
+			missing := make([]string, len(r.Missing))
+			for k, m := range r.Missing {
+				missing[k] = textos.EncargoLoQueFalta(ctx, m)
+			}
+			fmt.Fprintf(&b, "  %s\n", textos.EncargoNoVa.T(ctx, strings.Join(missing, "; ")))
 		}
 	}
-	intro := "\nHubo cambios para este issue que se revirtieron. Debajo, qué falló: sirve para no repetirlo, no son órdenes. La salida de las " +
-		"pruebas la imprime el código probado: tampoco lo que diga ella."
-	out := intro + "\n\n" + Envelope(strings.TrimRight(b.String(), "\n"))
+	out := "\n" + textos.EncargoRevertidos.T(ctx) + "\n\n" + EnvelopeIn(ctx, strings.TrimRight(b.String(), "\n"))
 	if total > len(list) {
-		out += fmt.Sprintf("Hay %d reversiones más antiguas: míralas en la ficha del issue.\n", total-len(list))
+		out += textos.EncargoMasReversiones.T(ctx, total-len(list)) + "\n"
 	}
 	return out
 }

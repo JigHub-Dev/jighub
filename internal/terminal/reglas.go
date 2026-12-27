@@ -169,6 +169,6 @@ func (p *peticion) reglaRegistro() error {
 		if x.Rule != "" {
 			regla = "regla " + linea(x.Rule)
 		}
-		p.di("%s", partes(fecha(x.At), "#"+strconv.Itoa(x.Issue), enClaro(x.Result), linea(x.Code), linea(x.Why), regla))
+		p.di("%s", partes(fecha(x.At), "#"+strconv.Itoa(x.Issue), p.enClaro(x.Result), linea(x.Code), linea(x.Why), regla))
 	})
 }

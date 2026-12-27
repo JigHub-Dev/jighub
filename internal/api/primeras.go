@@ -20,6 +20,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/primeras"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
@@ -191,7 +192,7 @@ func (a *API) heldList(w http.ResponseWriter, r *http.Request, c caller) {
 	q := a.heldQueue()
 	base := a.base(org, p)
 	for _, h := range items {
-		j := heldItemJSON{ID: h.ID.String(), Author: assigneeJSON{Handle: h.Author, Kind: h.AuthorKind}, Kind: h.Kind, Where: q.Where(h),
+		j := heldItemJSON{ID: h.ID.String(), Author: assigneeJSON{Handle: h.Author, Kind: h.AuthorKind}, Kind: h.Kind, Where: q.Where(idioma.Con(r.Context(), string(idioma.ES)), h),
 			Title: h.Title, Body: h.Body, State: h.State, Note: h.Note, CreatedAt: h.CreatedAt, DecidedBy: h.DecidedBy}
 		if path := q.Path(h); path != "" {
 			j.URL = base + path

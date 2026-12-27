@@ -145,7 +145,7 @@ func (s *Service) Published(ctx context.Context, read Reader, p store.Project) (
 		return nil, false, nil
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT path, tx, size FROM path_current
-		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR name_lower LIKE ANY($3::text[]))
+		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR (`+lockfile.PorPatron+` AND name_lower LIKE ANY($3::text[])))
 			AND path !~ $4
 		ORDER BY length(path), path LIMIT 500`,
 		p.ID, []string{"go.mod", "package.json", "composer.json", "cargo.toml", "pyproject.toml", "pom.xml"},

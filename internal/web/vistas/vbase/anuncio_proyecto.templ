@@ -21,6 +21,7 @@ templ ProjectNoticeSection(vm PresentationVM) {
 			</form>
 		}
 		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/presentacion/aviso") }>
+			<button type="submit" disabled hidden></button>
 			@ui.TextArea(ui.FieldProps{ID: "anuncio-texto", Name: "texto", Label: textos.ComunidadPortalAnuncioTitulo.T(ctx), Rows: 2, Required: true, Hint: textos.ComunidadPortalAnuncioAyuda.T(ctx)})
 			@ui.TextInput(ui.FieldProps{ID: "anuncio-dias", Name: "dias", Label: textos.ComunidadPortalAnuncioDias.T(ctx), Type: "number", Optional: true, Hint: textos.ComunidadPortalAnuncioDiasAyuda.T(ctx)})
 			<div class="form-acciones">

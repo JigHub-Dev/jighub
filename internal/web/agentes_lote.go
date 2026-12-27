@@ -112,14 +112,18 @@ func (s *Server) agentBatchVM(w http.ResponseWriter, r *http.Request, u store.Us
 			s.fail(w, r, http.StatusInternalServerError, textos.RevisionAgentesNoLeimosTusOrgs.T(ctx), err.Error())
 			return vm, false
 		}
-		for _, o := range orgs {
-			if s.authz.Can(ctx, c.Actor, authz.OrgAgentCreate, authz.OrgRes(o.ID)) {
+		for _, o := range orgs { // el espacio propio ya es «Yo»
+			if s.authz.Can(ctx, c.Actor, authz.OrgAgentCreate, authz.OrgRes(o.ID)) && !s.isOwnSpace(ctx, u, o.ID) {
 				vm.Orgs = append(vm.Orgs, store.Organization{ID: o.ID, Slug: o.Slug, Name: o.Name})
 			}
 		}
 	}
-	vm.Perms = permOpts(map[string]bool{string(authz.ProjectRead): true, string(authz.ProjectPropose): true}, false)
-	vm.Projects, _ = s.projectOpts(r, u)
+	vm.Perms = permOpts(ctx, map[string]bool{string(authz.ProjectRead): true, string(authz.ProjectPropose): true}, false)
+	projects, ok := s.projectChoices(w, r, u)
+	if !ok {
+		return vm, false
+	}
+	vm.Projects = projects
 	vm.Page = s.pageFor(w, r, u, textos.RevisionAgentesLoteTitulo.T(ctx), "ajustes", vbase.Crumb{Label: textos.ComunAgentes.T(ctx), Href: vm.List}, vbase.Crumb{Label: textos.RevisionAgentesLoteCrumb.T(ctx)})
 	return vm, true
 }
@@ -166,6 +170,9 @@ func batchProblem(ctx context.Context, err error) string {
 
 // giveProject da a un agente un rol en un proyecto, como Ajustes → Acceso del proyecto.
 func (s *Server) giveProject(ctx context.Context, c accounts.Caller, by store.User, p store.Project, agent store.User, role authz.Role) (string, error) {
+	if p.ArchivedAt.Valid { // de solo lectura, también para los accesos, como en esa pantalla
+		return "", &accounts.Error{Kind: accounts.KindForbidden, Msg: textos.CuentasAltaSoloLectura.T(ctx)}
+	}
 	if err := s.accounts.SetProjectUserRoleUntil(ctx, c, p, agent.Handle, role, nil); err != nil {
 		return "", err
 	}

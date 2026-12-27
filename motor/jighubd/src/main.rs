@@ -4,7 +4,10 @@
 //! Acepta los argumentos de `jigd` para poder ocupar su sitio (`--work`, `--read-timeout-ms`, `--max-connections`,
 //! `--replan-limit`, `--activity-max-bytes`, `--idle-exit`), salvo `--dash`: el tablero es de la persona.
 //! `--version` imprime `jig @N`. `JIG_DIE_WITH_PID=<pid>` (pruebas): sale cuando ese proceso deja de existir.
+//! `--check [proyecto…]` no sirve: comprueba lo guardado y sale (`check.rs`).
 //! La red está apagada mientras `jigd.toml` no tenga `[net]`, y el buscador sin `JIGHUBD_CODE_SEARCH=true`.
+
+mod check;
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::MetadataExt;
@@ -18,6 +21,7 @@ use jighubd::{Ajustes, Buscador, JIG_N, MARCA, Server, abrir, servir_red};
 
 enum Orden {
     Version,
+    Comprobar(PathBuf, Vec<String>),
     Servir(Box<Ajustes>, Option<Duration>),
 }
 
@@ -33,10 +37,12 @@ fn parse_args() -> Result<Orden, String> {
     let mut work: Option<PathBuf> = None;
     let mut ajustes = Ajustes::new(PathBuf::new(), PathBuf::new());
     let mut idle_exit = None;
+    let mut comprobar: Option<Vec<String>> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--version" => return Ok(Orden::Version),
+            "--check" => comprobar = Some(Vec::new()),
             "--home" => home = Some(args.next().ok_or("--home necesita un valor")?.into()),
             "--work" => work = Some(args.next().ok_or("--work necesita un valor")?.into()),
             "--read-timeout-ms" => {
@@ -63,7 +69,10 @@ fn parse_args() -> Result<Orden, String> {
             "--dash" => {
                 return Err("--dash no existe en jighubd: el tablero es de jigd".to_string());
             }
-            other => return Err(format!("argumento desconocido: {other}")),
+            other => match comprobar.as_mut() {
+                Some(proyectos) if !other.starts_with('-') => proyectos.push(other.to_string()),
+                _ => return Err(format!("argumento desconocido: {other}")),
+            },
         }
     }
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
@@ -76,6 +85,9 @@ fn parse_args() -> Result<Orden, String> {
         .or_else(|| env("JIG_HOME"))
         .or_else(|| user_home.clone().map(|h| h.join(".jig")))
         .ok_or("no se pudo determinar JIG_HOME")?;
+    if let Some(proyectos) = comprobar {
+        return Ok(Orden::Comprobar(ajustes.home, proyectos));
+    }
     ajustes.work = work
         .or_else(|| env("JIG_WORK"))
         .or_else(|| user_home.map(|h| h.join("jig-work")))
@@ -135,6 +147,7 @@ fn main() -> ExitCode {
     jig_fs::limit_heap_arenas();
     let (ajustes, idle_exit) = match parse_args() {
         Ok(Orden::Servir(a, idle)) => (*a, idle),
+        Ok(Orden::Comprobar(home, proyectos)) => return check::check(&home, &proyectos),
         Ok(Orden::Version) => {
             // El guion de empaquetado exige «jig @N»; sin número compilado dice «?» y no se empaqueta.
             println!("jig @{}", JIG_N.unwrap_or("?"));

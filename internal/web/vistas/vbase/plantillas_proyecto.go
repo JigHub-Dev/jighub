@@ -14,6 +14,7 @@ type FromTemplateVM struct {
 	Val       map[string]string
 	Vis       []VisOpt
 	Error     string
+	Notice    string // el dueño elegido no es el que pedía la dirección
 	// CanCreateOrg: la cuenta puede crear organizaciones aquí.
 	CanCreateOrg bool
 }

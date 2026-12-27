@@ -104,7 +104,7 @@ func (a *API) issueTaskConvert(w http.ResponseWriter, r *http.Request, c caller)
 	}
 	j := issueView(a.base(store.Organization{Slug: org.Slug}, p), full)
 	if untold != nil {
-		j.Warnings = append(j.Warnings, "El sub-issue se abrió, pero no quedó anotado en la historia de los issues.")
+		j.Warnings = append(j.Warnings, said(w, "El sub-issue se abrió, pero no quedó anotado en la historia de los issues."))
 	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(j)

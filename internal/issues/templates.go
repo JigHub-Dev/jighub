@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"jighub/internal/ajeno"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -62,18 +64,39 @@ type Template struct {
 
 const templateDir = ".jighub/ISSUE_TEMPLATE"
 
-//go:embed plantillas/*.yml
+//go:embed plantillas/*.yml plantillas_en/*.yml
 var defaultFiles embed.FS
 
 // DefaultTemplates son las que ofrece un proyecto que no escribió las suyas.
-func DefaultTemplates() []Template {
-	entries, err := defaultFiles.ReadDir("plantillas")
+func DefaultTemplates() []Template { return builtIn("plantillas") }
+
+// CatalogIn pone las plantillas de fábrica de cat en el idioma de ctx; las del proyecto no se tocan. cat puede ser el de la
+// caché: se copia antes de cambiarlo.
+func CatalogIn(ctx context.Context, cat Catalog) Catalog {
+	if idioma.Actual(ctx) == idioma.ES {
+		return cat
+	}
+	english := map[string]Template{}
+	for _, t := range builtIn("plantillas_en") {
+		english[t.Slug] = t
+	}
+	cat.Templates = slices.Clone(cat.Templates)
+	for i, t := range cat.Templates {
+		if en, ok := english[t.Slug]; ok && t.Source == "" {
+			cat.Templates[i] = en
+		}
+	}
+	return cat
+}
+
+func builtIn(dir string) []Template {
+	entries, err := defaultFiles.ReadDir(dir)
 	if err != nil {
 		panic(err)
 	}
 	var out []Template
 	for _, e := range entries {
-		b, err := defaultFiles.ReadFile("plantillas/" + e.Name())
+		b, err := defaultFiles.ReadFile(dir + "/" + e.Name())
 		if err != nil {
 			panic(err)
 		}

@@ -8,6 +8,8 @@
 .maq-sin-land { display: none; margin: var(--e2) 0 0; color: var(--texto); font-weight: 600 }
 .maq-form:has(input[name="permiso"]:not(:checked)) .maq-sin-land { display: block }
 /* La lista es de «Solo los que marque»: va justo debajo de esa opción, sangrada. */
+.maq-atajos { gap: var(--e3); scroll-margin-top: var(--e8) }
+.maq-atajos p { margin: 0 }
 .maq-proyectos { padding-left: var(--e6) }
 .maq-proyectos:empty { display: none }
 /* Lo que falta para aprobar, sin JS: sale mientras no haya ni «Todos» ni un proyecto marcado. */

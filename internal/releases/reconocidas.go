@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // thankHelpers añade a las notas las gracias por la ayuda que no deja commits (community/reconocidas.go) anotada desde la versión
@@ -39,7 +40,10 @@ func (s *Service) thankHelpers(ctx context.Context, p store.Project, prev *Relea
 		var handle string
 		var kinds []string
 		err := row.Scan(&handle, &kinds)
-		return noteText(handle) + " (" + strings.ReplaceAll(strings.Join(kinds, ", "), "disenar", "diseñar") + ")", err // idioma: no (notas generadas: contenido de la versión, se guarda)
+		for i, k := range kinds {
+			kinds[i] = helpKind(ctx, k)
+		}
+		return noteText(handle) + " (" + strings.Join(kinds, ", ") + ")", err
 	})
 	if err != nil {
 		slog.WarnContext(ctx, "versiones: ayudas reconocidas", "proyecto", p.ID, "error", err) // idioma: no (registro)
@@ -48,9 +52,28 @@ func (s *Service) thankHelpers(ctx context.Context, p store.Project, prev *Relea
 	if len(thanked) == 0 {
 		return md
 	}
-	line := "\nGracias por ayudar sin escribir código: " + strings.Join(thanked, ", ") + "\n" // idioma: no (notas generadas: contenido de la versión, se guarda)
+	line := "\n" + textos.EntregaGNotasAyuda.T(ctx) + strings.Join(thanked, ", ") + "\n"
 	if len(md)+len(line) > MaxNoteBytes {
 		return md
 	}
 	return md + line
+}
+
+// helpKind es la clase de ayuda en el idioma de ctx.
+func helpKind(ctx context.Context, kind string) string {
+	switch kind {
+	case "responder":
+		return textos.EntregaGNotasResponder.T(ctx)
+	case "revisar":
+		return textos.EntregaGNotasRevisar.T(ctx)
+	case "documentar":
+		return textos.EntregaGNotasDocumentar.T(ctx)
+	case "probar":
+		return textos.EntregaGNotasProbar.T(ctx)
+	case "traducir":
+		return textos.EntregaGNotasTraducir.T(ctx)
+	case "disenar":
+		return textos.EntregaGNotasDisenar.T(ctx)
+	}
+	return kind
 }

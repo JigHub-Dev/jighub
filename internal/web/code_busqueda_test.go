@@ -16,6 +16,7 @@ import (
 	"jighub/internal/codesearch/fakejigd"
 	"jighub/internal/config"
 	"jighub/internal/dbtest"
+	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/web"
 )
@@ -356,4 +357,21 @@ func TestSearchPageIsBounded(t *testing.T) {
 		}
 	}
 	notContain(t, "página corriente", body(e.get(t, B+"&q=visible")), "solo las primeras líneas")
+}
+
+// Con el motor nuevo contestando no se espera a que PostgreSQL indexe el árbol: aquí tardaría más que la petición.
+func TestTextSearchEngineDoesNotWaitForIndex(t *testing.T) {
+	codesearch.SetSecond("engine")
+	t.Cleanup(func() { codesearch.SetSecond("postgres") })
+	repo := busqRepo(time.Second)
+	repo.Answer = func(op string, _ map[string]any) (any, *jigd.Error, bool) {
+		if op != "code_search" {
+			return nil, nil, false
+		}
+		line := map[string]any{"n": 1, "text": "del motor", "spans": [][2]int{{4, 9}}, "matches": 1}
+		return map[string]any{"state": "ready", "at": 2, "cut": "", "next": "",
+			"files": []any{map[string]any{"path": "main.go", "more": false, "lines": []any{line}}}}, nil, true
+	}
+	e := newBusqEnv(t, repo)
+	mustContain(t, "motor", body(e.get(t, B+"&q=motor")), "del <mark>motor</mark>", "1 coincidencia en 1 archivo")
 }

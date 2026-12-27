@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"jighub/internal/authz"
 	"jighub/internal/community"
 )
@@ -38,6 +40,15 @@ func (a *API) orgAwaitingReply(w http.ResponseWriter, r *http.Request, c caller)
 		return
 	}
 	ctx := r.Context()
+	ids := make([]uuid.UUID, len(refs))
+	for i, ref := range refs {
+		ids[i] = ref.Project.ID
+	}
+	empty, err := com.AwaitingEmptyAmong(ctx, org.ID, ids)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer lo que espera respuesta.")
+		return
+	}
 	var all []community.ProjectAwaiting
 	looked, more := 0, false
 	for _, ref := range refs {
@@ -53,6 +64,7 @@ func (a *API) orgAwaitingReply(w http.ResponseWriter, r *http.Request, c caller)
 		if !good {
 			return
 		}
+		may.Empty = empty[ref.Project.ID]
 		list, cut, err := com.AwaitingReply(ctx, c.actor, ref.Project, days, may)
 		if err != nil {
 			fail(w, http.StatusInternalServerError, "server_error", "No se pudo leer lo que espera respuesta.")

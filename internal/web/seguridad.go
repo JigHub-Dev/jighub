@@ -318,7 +318,7 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 				}
 				plain := "El cuerpo de la petición es demasiado grande." // idioma: no
 				if registryPath(path) {
-					plain = packages.TooLargeMsg()
+					plain = packages.TooLargeMsgFor(registryFormat(path))
 				}
 				refuseEarly(w, r, http.StatusRequestEntityTooLarge, textos.CodigoAnalisisMuyGrande.T(r.Context()), detail, plain)
 				return
@@ -333,19 +333,24 @@ func (s *Server) guardWith(next http.Handler, lim *windowLimiter) http.Handler {
 func tooMany(w http.ResponseWriter, r *http.Request, scope string, whose idioma.Texto, top, secs int) {
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	wait := strconv.Itoa(secs) + " s"
-	limit := fmt.Sprintf(" (el máximo es %d por minuto)", top)                                                     // idioma: no
-	plain := "Demasiadas peticiones " + whose.En(idioma.ES) + limit + ". Espera " + wait + " y vuelve a intentar." // idioma: no
+	limit := fmt.Sprintf(" (el máximo es %d por minuto)", top)                                                       // idioma: no
+	plain := "Demasiadas peticiones " + whose.En(idioma.ES) + limit + ". Espera " + wait + " y vuelve a intentar." + // idioma: no
+		" Ese tope lo puede subir la administración de esta instalación." // idioma: no
 	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
 		h.Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusTooManyRequests)
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "rate_limited", "message": plain,
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "rate_limited", "message": apiSpoken(r, http.StatusTooManyRequests, plain),
 			"details": map[string]any{"scope": scope, "limit_per_minute": top, "remaining": 0, "retry_after_seconds": secs}}})
 		return
 	}
+	next := textos.CodigoAnalisisLlegaste
+	if r.Method == http.MethodGet || r.Method == http.MethodHead { // no se había enviado nada: basta recargar
+		next = textos.CodigoAnalisisLlegasteLeyendo
+	}
 	refuseEarly(w, r, http.StatusTooManyRequests, textos.CodigoAnalisisSeguidas.T(r.Context()),
-		textos.CodigoAnalisisLlegaste.T(r.Context(), whose.T(r.Context()), top, wait), plain)
+		next.T(r.Context(), whose.T(r.Context()), top, wait)+" "+textos.TopesLoSube.T(r.Context()), plain)
 }
 
 // refuseEarly rechaza antes de atender: a un navegador, la página de error (sin consultar nada); a un programa, una línea.
@@ -360,7 +365,7 @@ func refuseEarly(w http.ResponseWriter, r *http.Request, status int, head, detai
 	var body bytes.Buffer
 	browser := r.Header.Get("HX-Request") != "" || strings.Contains(r.Header.Get("Accept"), "text/html")
 	if !browser || vtrabajo.ErrorPage(unreadSessionError(r, status, head, detail)).Render(r.Context(), &body) != nil {
-		http.Error(w, plain, status)
+		http.Error(w, apiSpoken(r, status, plain), status)
 		return
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")

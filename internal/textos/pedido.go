@@ -16,7 +16,8 @@ var (
 	PedidoDarPorVistoUno  = t("Mark 1 change as seen", "Dar por visto 1 cambio")
 	PedidoDarPorVistos    = idioma.Nuevo1[int]("Mark %d changes as seen", "Dar por vistos %d cambios")
 	PedidoVistoPorTi      = t("seen by you", "visto por ti")
-	PedidoMarcadoVisto    = t("Marked as seen", "Marcado como visto")
+	PedidoMarcadoVisto    = t("1 change marked as seen", "1 cambio dado por visto")
+	PedidoMarcadosVistos  = idioma.Nuevo1[int]("%d changes marked as seen", "%d cambios dados por vistos")
 	PedidoEntro           = t("What landed on the trunk", "Lo que entró en el tronco")
 	PedidoNadaEntro       = t("Nothing has landed for this request yet.", "Todavía no ha entrado nada de este pedido.")
 	PedidoMasAntiguos     = idioma.Nuevo1[int]("%d older changes are on the trunk.", "Hay %d cambios más antiguos en el tronco.")
@@ -43,6 +44,8 @@ var (
 	PedidoTareaEsperando  = t("waiting", "esperando")
 	PedidoTareaPendiente  = t("pending", "pendiente")
 	PedidoTareaDescartada = t("discarded", "descartada")
+	PedidoConReparo       = t("There is an open concern on:", "Hay un reparo abierto en:")
+	PedidoPorUnir         = t("A proposal is waiting to be merged:", "Hay una propuesta esperando a unirse:")
 	PedidoDeshacer        = t("Undo", "Deshacer")
 	PedidoDeshacerNota    = t("You see what would be removed before anything happens.", "Antes de hacer nada ves lo que se quita.")
 	PedidoDeshacerBoton   = t("Undo the request", "Deshacer el pedido")
@@ -68,4 +71,57 @@ var (
 	PedidoSeguir          = t("Carry on", "Seguir")
 	PedidoVerAprobaciones = t("See approvals", "Ver aprobaciones")
 	PedidoOmitido         = t("left as it is", "se deja como está")
+
+	// Por qué no se puede deshacer, o se paró. La forma en español es la que se apunta y la que leen la API, jh y el MCP.
+	PedidoErrEnMarcha = t("Another undo is running in this project. Nothing was written: wait for it to finish and look again.",
+		"Ya hay un deshacer en marcha en este proyecto. No se escribió nada: espera a que termine y vuelve a mirar.")
+	PedidoErrCambio = t("Something landed that was not in what you confirmed. Nothing else was undone: review the preview and confirm again.",
+		"Entró algo que no estaba en lo que confirmaste. No se siguió: pide otra vista previa y confírmala.")
+	PedidoErrNada   = t("There are no changes of this request to undo.", "No hay cambios de ese pedido que deshacer.")
+	PedidoErrMuchos = idioma.Nuevo1[int]("This request has more than %d changes, so it can’t be undone in one go.",
+		"El pedido tiene más de %d cambios: no se deshace de una vez.")
+	PedidoErrLeyendo = idioma.Nuevo2[int64, uint64]("jighub is still reading what landed (it is at @%d of @%d) and can’t tell yet what belongs to the request. Try again in a while.",
+		"jighub todavía está leyendo lo que entró (va por @%d de @%d) y no puede asegurar cuál es del pedido. Inténtalo en un rato.")
+	PedidoErrSinMedias  = t("There is no half-finished undo of this request.", "No hay un deshacer a medias de ese pedido.")
+	PedidoNoDesdeAqui   = idioma.Nuevo1[uint64]("@%d can’t be reverted from here. Leave it as it is to undo the rest.", "@%d no se puede revertir desde aquí. Déjalo como está para deshacer el resto.")
+	PedidoSoloNoSePuede = idioma.Nuevo1[uint64]("@%d can’t be reverted from here.", "@%d no se puede revertir desde aquí.")
+	PedidoChoca         = idioma.Nuevo3[uint64, string, uint64]("@%d clashes with %s, which landed later, so nothing can be undone yet. Leave @%d as it is to undo the rest, or revert the later change first.",
+		"@%d choca con %s, que entró después, y así no se puede deshacer nada. Deja @%d como está para deshacer el resto, o revierte antes lo posterior.")
+	PedidoChocaSolo = idioma.Nuevo2[uint64, string]("@%d clashes with %s, which landed later. Revert the later change first, or fix the files by hand.",
+		"@%d choca con %s, que entró después. Revierte antes lo posterior o corrige los archivos a mano.")
+	PedidoLoPosterior = t("a later change", "un cambio posterior")
+	PedidoNadaEspera  = t("Nothing else can be undone until what is waiting is approved or rejected.", "No queda nada que deshacer hasta que se apruebe o se rechace lo que está esperando.")
+	PedidoParoTiempo  = t("It ran out of time. Carry on and it continues where it left off.", "Se acabó el tiempo de este envío: pide seguir y continúa por donde iba.")
+	PedidoParoMuchos  = t("You have made many changes in a row. Wait a few minutes and carry on.", "Has hecho muchos cambios seguidos: espera unos minutos y pide seguir.")
+	PedidoParoAprobar = t("It waits for an approval. Carry on once it is approved or rejected.", "Espera una aprobación. Cuando se apruebe o se rechace, pide seguir.")
+	PedidoParoSinVer  = t("What you confirmed was reverted, but jighub could not check that nothing else of the request landed. Review the preview.",
+		"Se revirtió lo confirmado, pero no se pudo comprobar que no entrara nada más del pedido. Pide una vista previa.")
+	PedidoParoNuevos = idioma.Nuevo1[string]("New changes of this request landed while it was being undone: %s. Review them and confirm again.",
+		"Entraron cambios nuevos del pedido mientras se deshacía: %s. Pide una vista previa y confírmala.")
+	PedidoParoChoca = idioma.Nuevo2[uint64, string]("@%d clashes with what landed after it in %s. Review what is left to leave it as it is, or revert the later change first.",
+		"@%d choca con lo que entró después en %s. Revisa lo que queda para dejarlo como está, o revierte antes lo posterior.")
+	PedidoParoOtro = idioma.Nuevo2[uint64, string]("@%d was not reverted. The recorded reason: %s", "@%d no se revirtió. El motivo apuntado: %s")
+
+	// El ensayo y el avance en la web.
+	PedidoDejarComoEsta = idioma.Nuevo1[string]("Leave %s as it is", "Dejar %s como está")
+	PedidoDeshacerEste  = idioma.Nuevo1[string]("Undo %s too", "Deshacer también %s")
+	PedidoNadaFuera     = t("Apart from what you leave as it is, everything in this request is already undone.", "Fuera de lo que dejas como está, todo lo de este pedido ya está deshecho.")
+	PedidoSeQuedan      = t("Left as they are", "Se quedan como están")
+	PedidoPosteriores   = t("Later changes from outside the request touch the same files. They stay:", "Cambios posteriores de fuera del pedido tocan los mismos archivos. Se quedan:")
+	PedidoSobreNoSeSabe = idioma.Nuevo1[string]("jig can’t say whether %s will clash until the changes above are reverted, because changes from outside the request also touched it. If it clashes, undoing stops here.",
+		"Sobre %s jig no puede decir si chocará hasta revertir los de arriba, porque también lo tocaron cambios de fuera del pedido. Si choca, se para aquí.")
+	PedidoEnTurno          = t("waiting its turn", "esperando turno")
+	PedidoAvanceTituloFin  = t("Request undone", "Pedido deshecho")
+	PedidoAvanceHechoMenos = idioma.Nuevo1[string]("Done. Left as they were: %s.", "Listo. Se dejó como estaba: %s.")
+	PedidoRevisarQueda     = t("Review what is left", "Revisar lo que queda")
+	PedidoAMedias          = t("An undo of this request stopped halfway.", "Un deshacer de este pedido se quedó a medias.")
+	PedidoVerAMedias       = t("See where it stopped", "Ver dónde se paró")
+
+	// Deshacer un deshacer (se pide por jh o MCP; la web enseña cómo quedó).
+	PedidoAvanceRehechoDespues = t("It was redone afterwards: what it had removed is back.", "Después se rehízo: lo que quitó ha vuelto.")
+	PedidoAvanceTituloRehecho  = t("Undo redone", "Deshacer rehecho")
+	PedidoAvanceTituloDevuelve = t("Bringing the request back", "Devolviendo el pedido")
+	PedidoAvanceTituloDevuelto = t("Request restored", "Pedido devuelto")
+	PedidoAvanceDevueltos      = idioma.Nuevo2[int, int]("%d of %d changes brought back", "%d de %d cambios devueltos")
+	PedidoAvanceDevuelto       = t("Done: what the undo removed is back.", "Listo: ha vuelto lo que quitó el deshacer.")
 )

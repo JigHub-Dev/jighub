@@ -7,14 +7,13 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 )
 
 func init() {
-	vbase.AuditLabels[audit.MemberToOutside] = textos.ProyectoAjustesAuditAExterno.En(idioma.ES)
+	vbase.AuditText(audit.MemberToOutside, textos.ProyectoAjustesAuditAExterno)
 }
 
 func (s *Server) orgMemberToOutside(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

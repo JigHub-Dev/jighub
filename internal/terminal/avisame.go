@@ -28,15 +28,15 @@ type vigiliaCodigo struct {
 }
 
 func (p *peticion) pintarVigiliaCodigo(v vigiliaCodigo) {
-	que := "líneas " + strconv.Itoa(v.FromLine) + "-" + strconv.Itoa(v.ToLine)
+	que := p.tr("líneas ") + strconv.Itoa(v.FromLine) + "-" + strconv.Itoa(v.ToLine)
 	if v.Symbol != "" {
 		que = linea(v.Symbol)
 	}
 	if v.WithUsers {
-		que += " (dice quién la usa)"
+		que += p.tr(" (dice quién la usa)")
 	}
 	if v.WholeFile {
-		que += " (avisa todo el archivo: no se pudo seguir)"
+		que += p.tr(" (avisa todo el archivo: no se pudo seguir)")
 	}
 	p.di("%s", partes(v.ID, linea(v.Path), que))
 }

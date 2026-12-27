@@ -19,6 +19,8 @@ import (
 )
 
 type fixture struct {
+	t    *testing.T
+	spec contrato // lo que get y send cotejan (contrato_respuestas_test.go)
 	h    http.Handler
 	a    *api.API
 	pool *pgxpool.Pool
@@ -39,7 +41,7 @@ func setup(t *testing.T) *fixture {
 	pool := dbtest.Pool(t)
 	q := store.New(pool)
 	az := authz.New(q)
-	f := &fixture{q: q, tok: tokens.New(pool, az), acc: accounts.New(pool, az)}
+	f := &fixture{t: t, q: q, tok: tokens.New(pool, az), acc: accounts.New(pool, az)}
 	f.a = api.New(api.Deps{Q: q, Authz: az, Tokens: f.tok, BaseURL: "https://hub.example.com", DB: pool, SecretKey: testSecretKey})
 	f.h, f.pool = f.a, pool
 	mk := func(h string) store.User {
@@ -94,7 +96,7 @@ func (f *fixture) get(path, token string) (int, map[string]any, []any, http.Head
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	w := httptest.NewRecorder()
-	f.h.ServeHTTP(w, req)
+	f.serve(w, req)
 	var obj map[string]any
 	var arr []any
 	_ = json.Unmarshal(w.Body.Bytes(), &obj)

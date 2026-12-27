@@ -25,7 +25,8 @@
 #     BACKUP_POLL (60) segundos y, si es más nuevo que el último atendido, respalda. Solo cuenta su fecha: no se lee.
 #   S3_BUCKET y las RCLONE_CONFIG_S3_* (remoto «s3» de rclone; sin RCLONE_CONFIG_S3_TYPE no se copia S3),
 #   OFFSITE_ENDPOINT/OFFSITE_BUCKET/OFFSITE_ACCESS_KEY/OFFSITE_SECRET_KEY (opcionales: copia cada respaldo a un S3 externo, p. ej. R2;
-#     si está configurada y falla, el respaldo local queda pero NO se anota last_success y `once` sale con 2),
+#     si está configurada y falla, el respaldo local queda pero NO se anota last_success y `once` sale con 2; si queda completo
+#     salvo algún proyecto que jig no pudo copiar, tampoco se anota y sale con 4),
 #   BACKUP_HEARTBEAT_URL (opcional: se le hace GET al terminar bien, para un monitor tipo healthchecks.io),
 #   BACKUP_ENSAYO_DIAS (7; 0 la apaga: cada cuántos días se prueba a restaurar la copia más nueva, con «restore.sh --probar»; en
 #     el servidor con systemd lo hace «jighub-servidor.sh semanal», no este guion),
@@ -47,6 +48,8 @@ LIBRE_PCT="${BACKUP_MIN_FREE_PCT:-15}"
 TOPE_PCT="${BACKUP_MAX_PCT:-35}"
 PEDIDO="${BACKUP_REQUEST_FILE:-$JIGHUB_DATA/pedir-respaldo}"
 PARCIAL="" # la copia a medias de esta pasada
+DE_ANTES="" # los proyectos que jig no pudo copiar en esta pasada y van como estaban en la copia anterior
+SIN_COPIA="" # los que tampoco estaban en ella
 log() { printf '%s backup: %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
 
 # Constancia legible desde fuera: un número por archivo, escrito entero y renombrado (nunca se lee a medias). 0644 para que lo lea
@@ -203,19 +206,47 @@ with open(os.path.join(base, "MANIFEST.json"), "w") as f:
 PY
 }
 
+# llevar_de_antes <jig-backup anterior> <proyecto> <carpeta nueva>: deja en «carpeta nueva» un jig-backup con ese proyecto tal como está
+# en la copia anterior, en enlaces duros. Sale con 3 si la anterior no lo tiene.
+llevar_de_antes() {
+  [ -f "$1/MANIFEST.json" ] && [ -d "$1/projects/$2" ] || return 3
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import json, os, sys
+
+antes, nombre, nueva = sys.argv[1:]
+with open(os.path.join(antes, "MANIFEST.json")) as f:
+    todo = json.load(f)
+todo["projects"] = [p for p in todo["projects"] if p["name"] == nombre]
+if not todo["projects"]:
+    sys.exit(3)
+todo["home_dirs"] = []
+origen = os.path.join(antes, "projects", nombre)
+for raiz, _, archivos in os.walk(origen):
+    destino = os.path.normpath(os.path.join(nueva, "projects", nombre, os.path.relpath(raiz, origen)))
+    os.makedirs(destino, exist_ok=True)
+    for a in archivos:
+        os.link(os.path.join(raiz, a), os.path.join(destino, a), follow_symlinks=False)
+with open(os.path.join(nueva, "MANIFEST.json"), "w") as f:
+    json.dump(todo, f, indent=2)
+PY
+}
+
 # Un «jig backup» por proyecto, y cada uno comparte con la copia anterior antes de hacer el siguiente: mientras se copia solo sobra
 # en disco el proyecto en curso, no todo jigd. Queda una carpeta jig-backup como la de siempre, que «jig restore» no distingue.
+# El proyecto que jig no puede copiar (un contenido dañado, un archivo que falta) no deja sin respaldo a los demás: va como estaba en
+# la copia anterior, y así la poda nunca se lleva lo último bueno que hay de él. Si falla con todos, falla el respaldo.
 copiar_jigd() { # carpeta nueva, copia anterior (puede faltar)
-  local dir="$1" anterior="$2" antes="" base="" d p hecho proyectos=()
+  local dir="$1" anterior="$2" antes="" base="" d p hecho rc proyectos=() fallidos=()
   for d in "$anterior"/jigd/jig-backup-*; do [ ! -d "$d" ] || antes="$d"; done
   for d in "$JIG_HOME"/projects/*; do
-    [ ! -f "$d/project.json" ] || proyectos+=("${d##*/}")
+    # Sin project.json está a medio crear, salvo que la copia anterior ya lo tuviera.
+    if [ -f "$d/project.json" ] || { [ -d "$d" ] && [ -n "$antes" ] && [ -d "$antes/projects/${d##*/}" ]; }; then proyectos+=("${d##*/}"); fi
   done
   for p in ${proyectos[@]+"${proyectos[@]}"}; do
     rm -rf "$dir/.jigd"
     if ! JIG_HOME="$JIG_HOME" jig backup "$dir/.jigd" --project "$p" >&2; then
-      [ ! -f "$JIG_HOME/projects/$p/project.json" ] || return 1
-      continue # se borró mientras se copiaba
+      [ ! -d "$JIG_HOME/projects/$p" ] || fallidos+=("$p") # si no está, se borró mientras se copiaba
+      continue
     fi
     hecho=""
     for d in "$dir"/.jigd/jig-backup-*; do hecho="$d"; done
@@ -229,6 +260,17 @@ copiar_jigd() { # carpeta nueva, copia anterior (puede faltar)
     fi
   done
   rm -rf "$dir/.jigd"
+  [ -n "$base" ] || [ ${#fallidos[@]} = 0 ] || return 1
+  for p in ${fallidos[@]+"${fallidos[@]}"}; do
+    rc=0
+    mkdir -p "$dir/.jigd" && llevar_de_antes "$antes" "$p" "$dir/.jigd" || rc=$?
+    case "$rc" in
+      0) unir_jigd "$base" "$dir/.jigd" || return 1; DE_ANTES="$DE_ANTES $p"; log "AVISO: jig no pudo copiar $p; va como estaba en la copia anterior" ;;
+      3) SIN_COPIA="$SIN_COPIA $p"; log "AVISO: jig no pudo copiar $p y la copia anterior no lo tiene; este respaldo va sin él" ;;
+      *) return 1 ;;
+    esac
+    rm -rf "$dir/.jigd"
+  done
   # Sin proyectos queda lo del hogar (resolvers, runners).
   [ -n "$base" ] || JIG_HOME="$JIG_HOME" jig backup "$dir/jigd" >&2
 }
@@ -282,7 +324,7 @@ abrir_sitio() {
   while IFS= read -r d; do sobra+=("$d"); done < <(borrables)
   liberable=$(liberable_kb)
   if [ $((LIBRE + liberable - peor)) -lt "$reserva" ]; then
-    log "no cabe: harían falta $((peor / 1024)) MB dejando libre el ${LIBRE_PCT} %; libres $((LIBRE / 1024)) de $((TOTAL / 1024)) MB y borrando lo que se puede, $((liberable / 1024)) MB más. No se borró nada"
+    log "no cabe: harían falta $((peor / 1024)) MB dejando libre el ${LIBRE_PCT} %; libres $((LIBRE / 1024)) de $((TOTAL / 1024)) MB y borrando lo que se puede, $((liberable / 1024)) MB más. No se borró nada. Libera disco, baja BACKUP_KEEP o pon BACKUP_PATH en un disco mayor"
     return 1
   fi
   for d in ${sobra[@]+"${sobra[@]}"}; do
@@ -356,7 +398,7 @@ do_backup() {
   limpiar_parcial
   [ "$rc" = 0 ] || mark last_failure "$(date -u +%s)"
   exec 8>&-
-  case "$rc" in 0 | 2) verificar_si_toca ;; esac # 2: falló la copia externa, pero la local está
+  case "$rc" in 0 | 2 | 4) verificar_si_toca ;; esac # 2: falló la copia externa; 4: algún proyecto. La local está
   return "$rc"
 }
 
@@ -364,6 +406,7 @@ do_backup() {
 # Sin ellos un pg_dump caído seguía adelante, escribía «listo» y daba por bueno un respaldo vacío.
 copiar() {
   local ts dir now anterior sub
+  DE_ANTES="" SIN_COPIA=""
   anterior=$(buenas | tail -n 1)
   ts=$(date -u +%Y%m%dT%H%M%SZ)
   dir="$BACKUP_DIR/jighub-$ts"
@@ -425,6 +468,8 @@ copiar() {
     echo "migraciones: $(psql -Atc 'select max(version_id) from goose_db_version' 2>/dev/null || echo desconocido)"
     # «usuarios: 0» es una instalación recién hecha: restore.sh no la toma como «latest».
     echo "usuarios: $(psql -Atc 'select count(*) from users' 2>/dev/null || echo desconocido)"
+    [ -z "$DE_ANTES" ] || echo "de la copia anterior:$DE_ANTES"
+    [ -z "$SIN_COPIA" ] || echo "sin copia:$SIN_COPIA"
     [ -z "${BACKUP_INFO:-}" ] || printf '%s\n' "$BACKUP_INFO"
   } > "$dir.partial/INFO.txt"
   (cd "$dir.partial" && find . -type f ! -name MANIFEST.sha256 -print0 | sort -z | xargs -0 sha256sum > MANIFEST.sha256) || { log "FALLÓ el MANIFEST"; return 1; }
@@ -435,6 +480,14 @@ copiar() {
   log "listo: $dir ($(du -sh "$dir" | cut -f1))"
 
   if [ -n "${OFFSITE_ENDPOINT:-}" ]; then
+    local v faltan=""
+    for v in OFFSITE_BUCKET OFFSITE_ACCESS_KEY OFFSITE_SECRET_KEY; do [ -n "${!v:-}" ] || faltan="$faltan $v"; done
+    if [ -n "$faltan" ]; then
+      log "FALLÓ la copia externa: OFFSITE_ENDPOINT está puesta y falta:$faltan (en .env). El respaldo local quedó en $dir, pero no se anota como bueno"
+      prune
+      avisar_sitio
+      return 2
+    fi
     log "copia externa → S3"
     RCLONE_CONFIG_OFFSITE_TYPE=s3 RCLONE_CONFIG_OFFSITE_PROVIDER=Other RCLONE_CONFIG_OFFSITE_ENDPOINT="$OFFSITE_ENDPOINT" \
       RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID="$OFFSITE_ACCESS_KEY" RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY="$OFFSITE_SECRET_KEY" \
@@ -444,6 +497,12 @@ copiar() {
         avisar_sitio
         return 2
       }
+  fi
+  if [ -n "$DE_ANTES$SIN_COPIA" ]; then
+    log "FALLÓ copiar algún proyecto:$DE_ANTES$SIN_COPIA. Lo demás está en $dir, pero no se anota como bueno. Mira qué tienen con «jighubd --check»"
+    prune
+    avisar_sitio
+    return 4
   fi
   # last_success es «hay un respaldo completo»: con copia externa configurada, solo si también salió.
   now=$(date -u +%s)
@@ -546,7 +605,7 @@ case "${1:-loop}" in
     [ "${BACKUP_ON_START:-1}" = 1 ] && [ -z "$(ls -d "$BACKUP_DIR"/jighub-* 2>/dev/null | head -1)" ] && {
       log "no hay respaldos: hago el primero ahora"
       # PostgreSQL puede estar aún terminando su primer arranque («recovery mode»): se reintenta unas veces antes de rendirse hasta mañana.
-      for i in 1 2 3 4; do do_backup && break; log "FALLÓ el respaldo inicial (intento $i de 4)"; sleep 30; done
+      for i in 1 2 3 4; do do_backup && break; [ -z "$(buenas)" ] || break; log "FALLÓ el respaldo inicial (intento $i de 4)"; sleep 30; done
     }
     while true; do
       siguiente=$(($(date -u +%s) + $(seconds_until "${BACKUP_HORA:-03:17}")))

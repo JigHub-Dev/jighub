@@ -56,7 +56,7 @@ func (p *peticion) verificacionCorridas() error {
 		Failed *int `json:"failed"`
 		Flaky  *int `json:"flaky"`
 	}) {
-		estado := "falló"
+		estado := p.tr("falló")
 		if x.OK {
 			estado = "bien"
 		} else {
@@ -93,7 +93,7 @@ func (p *peticion) papelera() error {
 		return err
 	}
 	// «papelera» es la de comentarios; lo que quitan los agentes (etiquetas, hitos, filtros…) está en «quitado».
-	vacio := "La papelera de comentarios está vacía. Las etiquetas, hitos, filtros o reglas que quitaron los agentes: " + terminalid.Nombre + " quitado " + p.args[0]
+	vacio := p.tr("La papelera de comentarios está vacía. Las etiquetas, hitos, filtros o reglas que quitaron los agentes: ") + terminalid.Nombre + " quitado " + p.args[0]
 	return lista(p, base+"/trash", q, vacio, func(x struct {
 		ID      string `json:"id"`
 		Kind    string `json:"subject_kind"`
@@ -102,6 +102,6 @@ func (p *peticion) papelera() error {
 		Deleted string `json:"deleted_at"`
 		Purge   string `json:"purge_at"`
 	}) {
-		p.di("%s", partes(linea(x.Kind), linea(x.Key), arroba(x.By), linea(x.Deleted), "se borra "+linea(x.Purge), linea(x.ID)))
+		p.di("%s", partes(linea(x.Kind), linea(x.Key), arroba(x.By), linea(x.Deleted), p.tr("se borra ")+linea(x.Purge), linea(x.ID)))
 	})
 }

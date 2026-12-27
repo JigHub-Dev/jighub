@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,7 @@ const (
 
 // avanceJig recibe los errores de jig. Escribe renglones enteros: partido en dos, un secreto pasaría el filtro sin verse.
 type avanceJig struct {
+	ingles    bool
 	mu        sync.Mutex
 	w         io.Writer
 	resto     []byte    // renglón a medias
@@ -42,6 +44,7 @@ type avanceJig struct {
 	progreso  time.Time // última vez que se enseñó un avance
 	dicho     string    // ese avance
 	pendiente string    // el que aún no se ha enseñado
+	calla     []string  // principios de los renglones de jig que jh ya dijo con más detalle
 }
 
 func (a *avanceJig) Write(b []byte) (int, error) {
@@ -58,10 +61,18 @@ func (a *avanceJig) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// dice es la frase en el idioma de quien llama.
+func (a *avanceJig) dice(es string) string {
+	if en, ok := salidaIngles[es]; a.ingles && ok {
+		return en
+	}
+	return es
+}
+
 func (a *avanceJig) renglon() {
 	t := a.resto
 	a.resto = a.resto[:0]
-	if len(bytes.TrimSpace(t)) == 0 {
+	if len(bytes.TrimSpace(t)) == 0 || slices.ContainsFunc(a.calla, func(c string) bool { return bytes.HasPrefix(t, []byte(c)) }) {
 		return
 	}
 	var r struct {
@@ -75,9 +86,9 @@ func (a *avanceJig) renglon() {
 		x := r.Progress
 		cuantos := fmt.Sprint(x.Objects)
 		if x.Of > 0 {
-			cuantos += fmt.Sprintf(" de %d", x.Of)
+			cuantos += fmt.Sprintf(a.dice(" de %d"), x.Of)
 		}
-		a.pendiente = fmt.Sprintf("Subiendo: %s objetos, %.1f MB enviados", cuantos, float64(x.Sent)/1e6)
+		a.pendiente = fmt.Sprintf(a.dice("Subiendo: %s objetos, %.1f MB enviados"), cuantos, float64(x.Sent)/1e6)
 		if (x.Of > 0 && x.Objects >= x.Of) || time.Since(a.progreso) >= cadaAvance {
 			a.suelta()
 		}
@@ -141,7 +152,7 @@ func (a *avanceJig) latir(haciendo string) func() {
 				if lleva >= time.Minute {
 					texto = fmt.Sprintf("%d min %s", int(lleva/time.Minute), texto)
 				}
-				a.escribe(fmt.Sprintf("%s: sigue %s (%s)…", terminalid.Nombre, haciendo, texto))
+				a.escribe(fmt.Sprintf(a.dice("%s: sigue %s (%s)…"), terminalid.Nombre, a.dice(haciendo), texto))
 			}
 			a.mu.Unlock()
 		}
@@ -161,7 +172,7 @@ func (p *peticion) jigConAvance(haciendo string, args ...string) (json.RawMessag
 
 // conAvance corre una llamada a jig enseñando cómo va.
 func (p *peticion) conAvance(haciendo string, llamada func(*peticion) (json.RawMessage, error)) (json.RawMessage, error) {
-	a := &avanceJig{w: p.err}
+	a := &avanceJig{w: p.err, calla: p.calla, ingles: p.ingles}
 	q, e := *p, *p.e
 	if e.Jig == nil {
 		e.Jig = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
@@ -170,7 +181,7 @@ func (p *peticion) conAvance(haciendo string, llamada func(*peticion) (json.RawM
 				return nil, err
 			}
 			cmd := exec.CommandContext(ctx, bin, args...)
-			cmd.Dir, cmd.Env, cmd.Stderr = dir, entornoJig(), a
+			cmd.Dir, cmd.Env, cmd.Stderr = dir, entornoJig(ctx), a
 			salida, err := cmd.Output()
 			var sale *exec.ExitError
 			if errors.As(err, &sale) { // jigNeutro saca de aquí el motivo cuando jig no lo da en la salida

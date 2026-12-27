@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"jighub/internal/authz"
 	"jighub/internal/jigd"
 )
 
@@ -21,6 +22,15 @@ func TestPlainHidesTechnicalDetail(t *testing.T) {
 		if got == "" {
 			t.Errorf("%s: sin texto", code)
 		}
+	}
+	for _, code := range []string{"Io", "QuotaExceeded"} { // al escribir, y con el archivo que marca el disco lleno
+		full := fmt.Errorf("al entrar: %w", &jigd.Error{Op: "land", Code: code, Message: "no queda sitio", Details: []byte(`{"reason":"disk_full"}`)})
+		if !errors.Is(full, authz.ErrDiskFull) || !strings.Contains(jigd.Plain(full), "disco") {
+			t.Errorf("%s: el disco lleno se dice como otra cosa: %q", code, jigd.Plain(full))
+		}
+	}
+	if errors.Is(&jigd.Error{Code: "Io", Message: "otro fallo"}, authz.ErrDiskFull) {
+		t.Error("cualquier fallo de disco pasa por disco lleno")
 	}
 	if got := jigd.Plain(&jigd.Error{Code: "CheckFailed", Message: "FAIL TestSuma"}); !strings.Contains(got, "FAIL TestSuma") {
 		t.Errorf("falta la salida de la comprobación: %q", got)

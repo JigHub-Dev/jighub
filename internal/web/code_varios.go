@@ -369,7 +369,7 @@ func (s *Server) variosSave(ctx context.Context, p store.Project, u store.User, 
 	ctx, cancel := jigd.Uncut(ctx)
 	defer cancel()
 	landed, err := s.jd.Land(ctx, jigd.LandInput{Project: p.JigdProject, Base: tip, IfUnchangedSince: tip, Files: files,
-		Task: "Cambiar " + vbase.Plural(len(items), "archivo", "archivos") + " desde la web", Agent: agent, Human: human, Motive: motive, Notes: editNotes(editForm{Notes: notes}), Replace: replace, ClobberGuard: true}) // idioma: no (la tarea se guarda en jig)
+		Task: textos.CodigoEditarTareaVarios.T(ctx, textos.CodigoEditarArchivos.T(ctx, len(items))), Agent: agent, Human: human, Motive: motive, Notes: editNotes(ctx, editForm{Notes: notes}), Replace: replace, ClobberGuard: true})
 	switch {
 	case err != nil:
 		return editOutcome{}, err

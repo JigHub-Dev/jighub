@@ -72,7 +72,7 @@ func (s *session) ackErrand(ctx context.Context, in ackErrandInput) (string, err
 	if err := s.post(ctx, errandsInbox+"/"+id.String()+"/ack", map[string]any{"agent": in.Agent}, nil); err != nil {
 		return "", err
 	}
-	return "Acusado: quien lo mandó ya ve que lo leíste.", nil
+	return s.dice("Acusado: quien lo mandó ya ve que lo leíste."), nil
 }
 
 // errandBlock junta los avisos. Cada uno ya dice quién lo escribe y que no concede nada (issues.Errand.Notice).

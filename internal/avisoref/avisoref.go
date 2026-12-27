@@ -84,6 +84,11 @@ func Open(link string) (command, call string) {
 			}
 		case "aprobaciones":
 			return "aprobaciones " + project, "waiting_for_me"
+		case "incidentes":
+			if numbered {
+				return "incidente ver " + project + " " + number, "incidents " + arg + " id=" + number
+			}
+			return "incidentes " + project, "incidents " + arg
 		case "verificacion":
 			return "incidentes " + project, "incidents " + arg
 		case "despliegues":

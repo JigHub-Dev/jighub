@@ -46,6 +46,7 @@ type FileAnalysis struct {
 	Coverable int
 	Stale     []uint64          // @N de informes hechos sobre otro contenido del archivo
 	Marks     map[int]*LineMark `json:"-"`
+	Unread    bool              // no se pudieron leer los informes
 }
 
 func (a *FileAnalysis) Mark(n int) *LineMark {
@@ -102,4 +103,7 @@ type ChangeAnalysis struct {
 	Touched  map[string]bool
 	Open     int
 	Changed  *ChangedCoverage // cobertura de las líneas añadidas (analisis_cambiado.go)
+	Unread   bool             // no se pudieron leer los informes
+	// ChangedUnread: los informes sí, la cobertura de lo añadido no.
+	ChangedUnread bool
 }

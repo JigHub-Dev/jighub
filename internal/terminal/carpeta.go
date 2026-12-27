@@ -35,7 +35,7 @@ func ejecutarJig(ctx context.Context, variable func(string) string, dir string, 
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
-	cmd.Env = entornoJig()
+	cmd.Env = entornoJig(ctx)
 	if hogar := hogarDeLaCarpeta(variable, dir); hogar != "" {
 		cmd.Env = append(cmd.Env, "JIG_HOME="+hogar)
 	}
@@ -43,7 +43,12 @@ func ejecutarJig(ctx context.Context, variable func(string) string, dir string, 
 }
 
 // entornoJig es el del jig que corre jh: habla el idioma de jh, que repite lo que dice. En «jh jig» habla el de la persona.
-func entornoJig() []string { return append(os.Environ(), "JIG_LANG=es") }
+func entornoJig(ctx context.Context) []string {
+	if ctx.Value(claveIngles{}) != nil {
+		return append(os.Environ(), "JIG_LANG=en")
+	}
+	return append(os.Environ(), "JIG_LANG=es")
+}
 
 // hogarDeLaCarpeta es el JIG_HOME de una carpeta que dio «jh jig»: jig solo reconoce solas las que cuelgan de ~/.jig. Vacío con
 // JIG_HOME ya puesto o fuera de lo que escribe «jh jig»; nunca sale de lo que diga la propia carpeta.
@@ -98,7 +103,16 @@ func (p *peticion) preguntarJig(dir string, en any, args ...string) error {
 			return ejecutarJig(ctx, p.e.Var, dir, args...)
 		}
 	}
+	if p.e.Jig == nil && dir != "" {
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+			return uso("No existe la carpeta «" + linea(dir) + "».")
+		}
+	}
 	salida, errJig := correr(p.ctx, dir, append(args, "--json")...)
+	var sinPrograma *exec.Error
+	if errors.As(errJig, &sinPrograma) {
+		return fallo(salidaOtro, "No encuentro jig en esta máquina (ni en el PATH ni en ~/.jig/bin). Sin jig, los archivos se nombran: --base @N con --poner RUTA o --parche.")
+	}
 	var r struct {
 		OK     bool            `json:"ok"`
 		Result json.RawMessage `json:"result"`

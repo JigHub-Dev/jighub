@@ -2,13 +2,17 @@ package proposals
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 
+	"jighub/internal/approvals"
 	"jighub/internal/candado"
+	"jighub/internal/textos"
 )
 
 // cerrojoPropuesta deja trabajar en el tronco de una propuesta a uno solo: el mutex ordena dentro del proceso y el cerrojo de
@@ -19,6 +23,23 @@ type cerrojoPropuesta struct {
 	interior bool // el de la versión: se toma con el de la propuesta o el de una sugerencia en la mano (candado.Interior)
 	mu       *sync.Mutex
 	c        *candado.Cerrojo // lo escribe y lee quien tiene mu
+	// sinSitio: el último intento no llegó a preguntar por el cerrojo (sin conexión libre a la base, o en el tope de cerrojos del
+	// proceso). No es que alguien la esté subiendo o uniendo.
+	sinSitio atomic.Bool
+}
+
+// crowdedWait es lo que se pide esperar antes de repetir lo que no se hizo por estar jighub ocupado.
+const crowdedWait = 5 * time.Second
+
+// ocupada es el error de no haber conseguido el cerrojo: enCurso si otro la tiene y, si no se pudo ni preguntar, que jighub
+// está ocupado y hay que repetir.
+func (l *cerrojoPropuesta) ocupada(enCurso error) error {
+	if !l.sinSitio.Load() {
+		return enCurso
+	}
+	err := diTexto(textos.RevisionPropuestasSinSitio)
+	err.Retry, err.Busy = crowdedWait, true
+	return err
 }
 
 // esperaCerrojo es lo más que se espera al otro proceso antes de seguir solo con el mutex propio.
@@ -62,6 +83,14 @@ func (l *cerrojoPropuesta) Lock() {
 	l.c = c
 }
 
+// ocupadaAlAprobar es ocupada para quien aprobaba lo retenido (approvals).
+func (l *cerrojoPropuesta) ocupadaAlAprobar() error {
+	if l.sinSitio.Load() {
+		return approvals.ErrCrowded
+	}
+	return approvals.ErrBusy
+}
+
 // TryLock toma la propuesta solo si está libre.
 func (l *cerrojoPropuesta) TryLock() bool {
 	if !l.mu.TryLock() {
@@ -70,7 +99,12 @@ func (l *cerrojoPropuesta) TryLock() bool {
 	ctx, cancel := context.WithTimeout(l.base(), 5*time.Second)
 	defer cancel()
 	c, err := candado.Intentar(ctx, l.s.pool, l.nombre())
+	l.sinSitio.Store(err != nil)
 	if err != nil || c == nil {
+		// Quien espera se queda con «se está uniendo»: si lo que falló es la base, que conste.
+		if err != nil && !errors.Is(err, candado.ErrLleno) {
+			slog.Warn("propuestas: no se pudo pedir el cerrojo", "propuesta", l.id, "error", err)
+		}
 		l.mu.Unlock()
 		return false
 	}

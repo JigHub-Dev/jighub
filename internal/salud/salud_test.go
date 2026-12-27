@@ -286,6 +286,27 @@ func TestJigSinFrenoDeDiscoSeEnseñaSinAvisar(t *testing.T) {
 	}
 }
 
+// El buscador que se pide al motor y no está se enseña sin avisar; si no se sabe, no se dice nada.
+func TestBuscadorQueElMotorNoAtiendeSeEnseñaSinAvisar(t *testing.T) {
+	v, mail, now := nuevaVigia(t)
+	serves, unknown := false, error(nil)
+	v.Buscador = func(context.Context) (bool, error) { return serves, unknown }
+	visto := func() bool {
+		return slices.ContainsFunc(v.Mirar(context.Background()), func(s Senal) bool { return s.Clave == Buscador && s.Estado == Mal })
+	}
+	revisar(t, v, mail, now, 0, 0)
+	revisar(t, v, mail, now, 48*time.Hour, 0)
+	if !visto() {
+		t.Fatal("no se enseña")
+	}
+	if unknown = errors.New("no contesta"); visto() {
+		t.Fatal("se da por ausente sin saberlo")
+	}
+	if serves, unknown = true, nil; visto() {
+		t.Fatal("sigue a la vista con el buscador puesto")
+	}
+}
+
 // Con todo bien y nada abierto, cerrar avisos no escribe: se lee una vez cuáles hay.
 func TestSinAvisosAbiertosNoEscribe(t *testing.T) {
 	v, _, _ := nuevaVigia(t)
@@ -296,5 +317,42 @@ func TestSinAvisosAbiertosNoEscribe(t *testing.T) {
 	}
 	if q := consultas.Tomar("UPDATE instance_settings"); len(q) != 0 {
 		t.Fatalf("escribió %d veces: %q", len(q), q)
+	}
+}
+
+// Sin base, el aviso de la base es lo único que sale: con el disco lleno tiene que decirlo. Y el disco de PostgreSQL, que
+// desde aquí no se mide, se ve cuando él contesta que no le queda.
+func TestDiscoLlenoYDiscoDeLaBase(t *testing.T) {
+	v, mail, now := nuevaVigia(t)
+	v.Disco = func() (int, error) { return 40, nil }
+	var said time.Time
+	v.BaseSinSitio = func() time.Time { return said }
+	disco := func() Senal {
+		t.Helper()
+		for _, s := range v.Mirar(context.Background()) {
+			if s.Clave == Disco {
+				return s
+			}
+		}
+		t.Fatal("sin la comprobación del disco")
+		return Senal{}
+	}
+	if s := disco(); s.Estado != Bien {
+		t.Fatalf("con sitio: %+v", s)
+	}
+	said = *now
+	if s := disco(); s.Estado != Mal || !strings.Contains(s.Detalle, "no queda disco") || !strings.Contains(s.Remedio, "PostgreSQL") {
+		t.Fatalf("PostgreSQL sin disco: %+v", s)
+	}
+	if estado, _ := v.SondaDisco(); estado != "lleno" {
+		t.Fatalf("sonda: %q", estado)
+	}
+	revisar(t, v, mail, now, 0, 1)
+	said = time.Time{}
+	v.Disco = func() (int, error) { return 99, nil }
+	v.Pool.Close()
+	got := v.Mirar(context.Background())
+	if len(got) != 1 || !strings.Contains(got[0].Remedio, "Reiniciar no libera sitio") {
+		t.Fatalf("base caída con el disco lleno: %+v", got)
 	}
 }

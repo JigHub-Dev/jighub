@@ -99,7 +99,7 @@ func (s *session) saveIssueView(ctx context.Context, in saveIssueViewInput) (str
 	}
 	said := "Guardada (id " + out.ID + ")."
 	if in.ID == "" {
-		said += undoHint("delete_issue_view con id=" + oneLine(out.ID, 40) + " la quita")
+		said += s.deshacer("delete_issue_view con id=" + oneLine(out.ID, 40) + " la quita")
 	}
 	return said, nil
 }
@@ -112,5 +112,5 @@ func (s *session) deleteIssueView(ctx context.Context, in issueViewRef) (string,
 	if err := s.call(ctx, http.MethodDelete, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Búsqueda quitada.", nil
+	return s.dice("Búsqueda quitada."), nil
 }

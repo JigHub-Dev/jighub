@@ -46,7 +46,7 @@ func (s *Service) Authenticate(ctx context.Context, raw, ip string) (tokens.Prin
 	_ = s.q.TouchOAuthToken(ctx, row.TokenID)
 	_ = s.q.TouchOAuthGrant(ctx, store.TouchOAuthGrantParams{ID: row.GrantID, LastUsedIp: &ip})
 
-	sc.ID, sc.Born = row.TokenID, row.GrantCreatedAt.Time // se renueva solo: sin Expires
+	sc.ID, sc.Grant, sc.Born = row.TokenID, row.GrantID, row.GrantCreatedAt.Time // se renueva solo: sin Expires
 	names := make([]string, len(perms))
 	for i, p := range perms {
 		names[i] = string(p)

@@ -56,7 +56,11 @@ func (s *Server) profileAtom(w http.ResponseWriter, r *http.Request, handle stri
 		s.notFound(w, r)
 		return
 	}
-	projects, ids := s.visibleProjects(ctx, nil) // lo que ve un anónimo: proyectos públicos
+	projects, ids, err := s.readableProjects(ctx, nil) // lo que ve un anónimo: proyectos públicos
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGentePerfilNoLeido.T(ctx), idioma.Mensaje(ctx, err))
+		return
+	}
 	byID := make(map[uuid.UUID]store.Project, len(projects))
 	for _, p := range projects {
 		byID[p.ID] = p

@@ -325,10 +325,10 @@ func (p *peticion) gastoImportar() error {
 		if enviar {
 			return err
 		}
-		_, _ = io.WriteString(p.err, "Aviso: no se pudieron comprobar los @N contra el proyecto; se enseña sin ellos.\n")
+		_, _ = io.WriteString(p.err, p.tr("Aviso: no se pudieron comprobar los @N contra el proyecto; se enseña sin ellos.\n"))
 	}
 	if noCoinciden > 0 {
-		_, _ = io.WriteString(p.err, "Aviso: algunos @N de los registros no coinciden con los de este proyecto (son de otro, o el reloj va mal): van sin @N.\n")
+		_, _ = io.WriteString(p.err, p.tr("Aviso: algunos @N de los registros no coinciden con los de este proyecto (son de otro, o el reloj va mal): van sin @N.\n"))
 	}
 	for i := range entradas {
 		if t := entradas[i].tramo; t != nil {
@@ -348,7 +348,7 @@ func (p *peticion) gastoImportar() error {
 		}
 	}
 	if sinLeer > 0 {
-		_, _ = io.WriteString(p.err, "Aviso: hubo registros que no se pudieron leer; las cifras pueden quedar cortas.\n")
+		_, _ = io.WriteString(p.err, p.tr("Aviso: hubo registros que no se pudieron leer; las cifras pueden quedar cortas.\n"))
 	}
 	if p.json() {
 		if entradas == nil {

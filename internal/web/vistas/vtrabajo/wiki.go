@@ -56,10 +56,12 @@ type WikiEditVM struct {
 	Problem   string
 	Preview   string
 	// Si otra persona guardó entretanto: la versión vigente y lo que va de ella a lo escrito.
-	Theirs  *wiki.Page
-	Lines   []vbase.DiffLine
-	Added   int
-	Removed int
+	Theirs *wiki.Page
+	// Reviewed es la versión ajena que la casilla daba por revisada: una vista previa no la desmarca.
+	Reviewed int32
+	Lines    []vbase.DiffLine
+	Added    int
+	Removed  int
 }
 
 type WikiHistoryVM struct {

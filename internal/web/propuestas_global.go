@@ -80,6 +80,9 @@ func (s *Server) propGlobal(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	lists := s.listRefs(ctx)
 	vm.Refs = map[uuid.UUID]templ.Component{}
+	lists.load(len(vm.Items), func(n int) (store.Project, string) {
+		return refs[vm.Items[n].Project].Project, vm.Items[n].Proposal.Title
+	})
 	for _, it := range vm.Items {
 		vm.Refs[it.Proposal.ID] = lists.beside(refs[it.Project].Project, it.Proposal.Title)
 	}

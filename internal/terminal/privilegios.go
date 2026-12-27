@@ -23,13 +23,13 @@ func (p *peticion) organizacionPrivilegios() error {
 		return err
 	}
 	return leer(p, ruta, nil, func(x privilegiosJSON) {
-		p.di("Crean proyectos: %s", quienCrea(x.ProjectCreation))
-		p.di("Crean equipos: %s", quienCrea(x.TeamCreation))
+		p.di("Crean proyectos: %s", p.tr(quienCrea(x.ProjectCreation)))
+		p.di("Crean equipos: %s", p.tr(quienCrea(x.TeamCreation)))
 		p.di("Visibilidad máxima que pone quien no es dueño: %s", linea(x.MemberMaxVisibility))
-		p.di("Permiso base en proyectos internos y públicos: %s", enClaroRol(x.MemberBaseRole))
-		fuera := "el dueño de cada proyecto"
+		p.di("Permiso base en proyectos internos y públicos: %s", p.enClaroRol(x.MemberBaseRole))
+		fuera := p.tr("el dueño de cada proyecto")
 		if x.OutsideInvitations == "owners" {
-			fuera = "solo los dueños de la organización"
+			fuera = p.tr("solo los dueños de la organización")
 		}
 		p.di("Dan acceso a gente de fuera: %s", fuera)
 	})

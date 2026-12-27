@@ -19,9 +19,9 @@ func ordenesIssueAvisos() []orden {
 
 func (p *peticion) issueSeguir() error {
 	if p.marcas["todo"] {
-		return p.issueSuscripcion("all", "Sigues el issue y te avisamos de cada comentario.")
+		return p.issueSuscripcion("all", p.tr("Sigues el issue y te avisamos de cada comentario."))
 	}
-	return p.issueSuscripcion("subscribed", "Sigues el issue.")
+	return p.issueSuscripcion("subscribed", p.tr("Sigues el issue."))
 }
 
 func (p *peticion) issueSilenciar() error { return p.issueSuscripcion("muted", "Issue silenciado.") }

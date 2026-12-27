@@ -76,6 +76,6 @@ func (p *peticion) decirAvance() {
 		_, err = p.api(http.MethodPost, base+"/swarm/progress", nil, map[string]any{"doing": texto, "stuck": atascado})
 	}
 	if err != nil {
-		p.avisa("No se guardó tu línea: " + linea(err.Error()))
+		p.avisa(p.tr("No se guardó tu línea: ") + linea(err.Error()))
 	}
 }

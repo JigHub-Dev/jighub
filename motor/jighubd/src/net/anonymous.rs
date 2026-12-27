@@ -354,7 +354,12 @@ async fn answer(
     let lang = jig_types::lang::of_request(&request);
     let shown = sh.cfg.public_reads_include_private;
     let mut response = tokio::task::spawn_blocking(move || {
-        jig_server::with_private_paths_shown(shown, || server.handle_value(request))
+        jig_server::with_private_paths_shown(shown, || {
+            if request["op"] == crate::arbol::LISTA {
+                return crate::arbol::responder(&server, &request, &Default::default());
+            }
+            server.handle_value(request)
+        })
     })
     .await
     .unwrap_or_else(|_| {

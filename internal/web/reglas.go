@@ -16,7 +16,6 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/idioma"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -33,10 +32,10 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/reglas/revocar", s.acct(s.orgRulesRevoke))
 		p.HandleFunc("POST /{org}/{proj}/ajustes/reglas/revocar", s.project(s.projRulesRevoke))
 	})
-	vbase.AuditLabels[audit.OrgRulesChanged] = textos.ProyectoAjustesAuditReglasOrg.En(idioma.ES)
-	vbase.AuditLabels[audit.ProjectRulesChanged] = textos.ProyectoAjustesAuditReglasProyecto.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgTokensCut] = textos.ProyectoAjustesAuditCortadasOrg.En(idioma.ES)
-	vbase.AuditLabels[audit.ProjectTokensCut] = textos.ProyectoAjustesAuditCortadasProyecto.En(idioma.ES)
+	vbase.AuditText(audit.OrgRulesChanged, textos.ProyectoAjustesAuditReglasOrg)
+	vbase.AuditText(audit.ProjectRulesChanged, textos.ProyectoAjustesAuditReglasProyecto)
+	vbase.AuditText(audit.OrgTokensCut, textos.ProyectoAjustesAuditCortadasOrg)
+	vbase.AuditText(audit.ProjectTokensCut, textos.ProyectoAjustesAuditCortadasProyecto)
 }
 
 // canDirect dice si u entra al tronco sin pasar por una propuesta: puede escribir y el proyecto no exige revisión.

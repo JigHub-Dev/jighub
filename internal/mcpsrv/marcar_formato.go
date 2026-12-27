@@ -44,9 +44,9 @@ func (s *session) markFormatOnly(ctx context.Context, in formatOnlyInput) (strin
 	}
 	switch {
 	case out.Proposal > 0:
-		return fmt.Sprintf("No entró al tronco: quedó como propuesta %s#%d.", in.Project, out.Proposal), nil
+		return fmt.Sprintf(s.dice("No entró al tronco: quedó como propuesta %s#%d."), in.Project, out.Proposal), nil
 	case out.Pending:
-		return fmt.Sprintf("No entró todavía: espera la aprobación %s.", oneLine(out.Approval, 40)), nil
+		return fmt.Sprintf(s.dice("No entró todavía: espera la aprobación %s."), oneLine(out.Approval, 40)), nil
 	}
-	return fmt.Sprintf("@%d %s (entró en %s @%d).", in.Change, done, in.Project, out.Tx), nil
+	return fmt.Sprintf(s.dice("@%d %s (entró en %s @%d)."), in.Change, done, in.Project, out.Tx), nil
 }

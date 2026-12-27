@@ -30,15 +30,15 @@ type autoMergeOut struct {
 }
 
 // autoMergeView es lo pedido sobre pr para quien llama; nil si no hay nada.
-func (a *API) autoMergeView(ctx context.Context, c caller, p store.Project, pr proposals.Proposal) *autoMergeJSON {
+func (a *API) autoMergeView(ctx context.Context, c caller, p store.Project, pr proposals.Proposal) (*autoMergeJSON, error) {
 	if pr.State != proposals.StateOpen {
-		return nil
+		return nil, nil
 	}
 	auto, err := a.prop.Props.AutoMergeOf(ctx, pr)
 	if err != nil || auto == nil {
-		return nil
+		return nil, err
 	}
-	return &autoMergeJSON{Version: auto.Rev, RequestedBy: authz.MembersOnly(a.member(ctx, c, p), auto.Handle), Since: auto.Since}
+	return &autoMergeJSON{Version: auto.Rev, RequestedBy: authz.MembersOnly(a.member(ctx, c, p), auto.Handle), Since: auto.Since}, nil
 }
 
 // propAutoMerge deja pedida la unión de la versión revisada. Recibe lo mismo que «unir» y comprueba lo mismo.
@@ -83,9 +83,14 @@ func (a *API) propAutoMerge(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failProp(w, err)
 		return
 	}
-	out, _ := a.prop.Props.Get(r.Context(), p, pr.Number)
+	out, good := a.releida(w, r, p, pr.Number, "La unión quedó pedida")
+	if !good {
+		return
+	}
 	j := a.propView(a.projectBase(org.Slug, p.Slug), out)
-	j.AutoMerge = a.autoMergeView(r.Context(), c, p, out)
+	auto, err := a.autoMergeView(r.Context(), c, p, out)
+	falta(r.Context(), &j.Incomplete, "la unión pedida", err)
+	j.AutoMerge = auto
 	ok(w, autoMergeOut{Proposal: j, Fixes: fixes, FixesNote: note})
 }
 

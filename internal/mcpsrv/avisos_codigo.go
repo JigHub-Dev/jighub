@@ -66,7 +66,7 @@ func (s *session) watchCode(ctx context.Context, in codeWatchInput) (string, err
 	}
 	t := newText(ctx, textInput{})
 	if len(d.Watches) == 0 {
-		t.line("No sigues funciones ni líneas.")
+		t.line("%s", s.dice("No sigues funciones ni líneas."))
 	}
 	for _, w := range d.Watches {
 		what := "líneas " + strconv.Itoa(w.FromLine) + "-" + strconv.Itoa(w.ToLine)

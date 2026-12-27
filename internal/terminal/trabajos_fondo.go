@@ -38,7 +38,7 @@ func (p *peticion) instalacionTrabajos() error {
 			p.di("No hay trabajos pendientes ni descartados.")
 		}
 		for _, c := range x.Queues {
-			p.di("cola %s, %s: %d, desde %s", linea(c.Queue), enClaro(c.State), c.Jobs, linea(c.Since))
+			p.di("cola %s, %s: %d, desde %s", linea(c.Queue), p.enClaro(c.State), c.Jobs, linea(c.Since))
 		}
 		for _, d := range x.Discarded {
 			p.di("descartado %d: %s, %d intentos, %s", d.ID, linea(d.Kind), d.Attempts, linea(d.At))

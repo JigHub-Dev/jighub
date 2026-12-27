@@ -181,7 +181,7 @@ func (p *peticion) troncoVer() error {
 			}
 			con := ""
 			if !g.Exact {
-				con = "con ediciones"
+				con = p.tr("con ediciones")
 			}
 			p.di("  %s", partes(de+" → @"+n10(g.ToTx), con))
 		}
@@ -189,7 +189,7 @@ func (p *peticion) troncoVer() error {
 			p.di("Lo de principal que no tiene: %s cambios %s --sin-llevar %s [--area program]", terminalid.Nombre, linea(p.args[0]), linea(x.Trunk.Name))
 		}
 		for _, c := range x.Changes {
-			p.di("%s", partes(linea(x.Trunk.Name)+"@"+n10(c.Tx), linea(c.Agent), linea(c.Motive)))
+			p.di("%s", partes(linea(x.Trunk.Name)+"@"+n10(c.Tx), linea(c.Agent), p.motivoCorto(c.Motive)))
 		}
 		if x.Truncated {
 			p.di("Hay más: salen los %d últimos cambios. Todos: %s cambios %s --tronco %s", len(x.Changes), terminalid.Nombre, linea(p.args[0]), linea(x.Trunk.Name))
@@ -286,13 +286,13 @@ func (p *peticion) cambioLlevar() error {
 				estado := ""
 				switch {
 				case t.Undone:
-					estado = "entró como @" + n10(t.As) + " y allí se deshizo"
+					estado = p.tr("entró como @") + n10(t.As) + p.tr(" y allí se deshizo")
 				case t.As > 0:
-					estado = "ya está como @" + n10(t.As)
+					estado = p.tr("ya está como @") + n10(t.As)
 				case t.CameFrom:
-					estado = "el cambio salió de aquí"
+					estado = p.tr("el cambio salió de aquí")
 				case t.BornFrom > 0:
-					estado = "ya lo trae desde que nació de " + nacidoDe(t.BornTrunk) + "@" + n10(t.BornFrom)
+					estado = p.tr("ya lo trae desde que nació de ") + nacidoDe(t.BornTrunk) + "@" + n10(t.BornFrom)
 				}
 				p.di("%s", partes(linea(t.Trunk), versionesDeTronco(t.Versions), estado, linea(t.Purpose)))
 			}

@@ -85,3 +85,45 @@ func TestVersionBajarConUnoSinPreparar(t *testing.T) {
 		t.Errorf("%d %q %q", code, out, errs)
 	}
 }
+
+// Tras un corte a mitad, repetir la orden baja lo que falta y deja en paz lo que ya llegó entero; lo distinto no se pisa. Y si
+// el servidor no entrega, se dice por qué.
+func TestVersionBajarSigueDondeQuedo(t *testing.T) {
+	suma := func(s string) string { x := sha256.Sum256([]byte(s)); return hex.EncodeToString(x[:]) }
+	caducada := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case caducada && strings.Contains(r.URL.Path, "/descargar/"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":{"code":"forbidden","message":"ya no puedes ver ese proyecto"}}`)
+		case strings.HasSuffix(r.URL.Path, "/a.zip"):
+			_, _ = io.WriteString(w, "abc")
+		case strings.HasSuffix(r.URL.Path, "/b.zip"):
+			_, _ = io.WriteString(w, "defg")
+		default:
+			_, _ = io.WriteString(w, `{"tag":"v1","assets":[{"name":"a.zip","state":"ready","size":3,"sha256":"`+suma("abc")+`"},{"name":"b.zip","state":"ready","size":4,"sha256":"`+suma("defg")+`"}]}`)
+		}
+	}))
+	defer srv.Close()
+	dir, destino := conSesion(t, srv.URL), t.TempDir()
+	if err := os.WriteFile(filepath.Join(destino, "a.zip"), []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := correr(dir, "version", "bajar", "o/p", "v1", "--en", destino)
+	if got, err := os.ReadFile(filepath.Join(destino, "b.zip")); code != 0 || err != nil || string(got) != "defg" || !strings.Contains(out, "ya estaba") {
+		t.Fatalf("no siguió donde quedó: %d %q %q %q %v", code, out, errs, got, err)
+	}
+	if err := os.WriteFile(filepath.Join(destino, "a.zip"), []byte("xyz"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errs = correr(dir, "version", "bajar", "o/p", "v1", "--en", destino)
+	if got, _ := os.ReadFile(filepath.Join(destino, "a.zip")); code == 0 || string(got) != "xyz" {
+		t.Errorf("pisó un archivo distinto: %d %q %q", code, got, errs)
+	}
+	caducada = true
+	code, _, errs = correr(dir, "version", "bajar", "o/p", "v1", "--en", t.TempDir())
+	if code != salidaPermiso || !strings.Contains(errs, "ya no puedes ver ese proyecto") {
+		t.Errorf("no dijo por qué: %d %q", code, errs)
+	}
+}

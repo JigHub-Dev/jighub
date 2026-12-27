@@ -25,4 +25,5 @@ const (
 	labelErrand  = "Mandarle un recado"
 	labelClaim   = "Tomarlo"
 	labelOpen    = "Abrir su página"
+	labelNewRev  = "Subir otra versión desde tu derivado"
 )

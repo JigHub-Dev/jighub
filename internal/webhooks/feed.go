@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -153,6 +154,14 @@ func feedData(typ string, d map[string]any) map[string]any {
 	return out
 }
 
+// incidentPath es la página del incidente de principal que nombra el asunto («incidente 4»); sin número, Verificación.
+func incidentPath(subject string) string {
+	if n, err := strconv.ParseUint(strings.TrimPrefix(subject, "incidente "), 10, 63); err == nil && n > 0 {
+		return "/incidentes/" + strconv.FormatUint(n, 10)
+	}
+	return "/verificacion"
+}
+
 // trunkFields son los campos de un incidente o de una reversión de un tronco que no es el principal (data["trunk"]): el
 // tronco, el enlace a ese tronco y el identificador sin el nombre del tronco. nil en el principal y en lo demás.
 func trunkFields(kind notify.Kind, subject string, data map[string]any, base string) map[string]any {
@@ -203,7 +212,7 @@ func CompleteHubData(kind, subject string, tx *int64, data map[string]any, base 
 		put("url", base+"/enjambre")
 	case notify.KindIncident, notify.KindIncidentClosed:
 		put("id", subject)
-		put("url", base+"/verificacion")
+		put("url", base+incidentPath(subject))
 	case notify.KindRevert:
 		if reverted, has := data["revierte"]; has {
 			data["tx"] = reverted // como en el webhook: el revertido; el que revierte es revert_tx

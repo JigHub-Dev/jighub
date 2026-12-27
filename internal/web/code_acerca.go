@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"jighub/internal/db"
 	"jighub/internal/jigd"
 	"jighub/internal/lenguajes"
 	"jighub/internal/licencia"
@@ -155,14 +156,17 @@ func (s *Server) actividadDe(ctx context.Context, p store.Project, rf vbase.RefI
 	}
 	v, err := memo(s.cache, fmt.Sprintf("acerca-act:%s:%d", s.llave(ctx, p), rf.Tx), ttl, func() (act, error) {
 		var o act
-		var err error
-		if o.res, err = s.q.AcercaResumen(ctx, store.AcercaResumenParams{ProjectID: p.ID, Tx: int64(rf.Tx)}); err != nil {
-			return o, err
-		}
-		if o.agentes, err = s.q.AcercaAgentes(ctx, store.AcercaAgentesParams{ProjectID: p.ID, Tx: int64(rf.Tx), Limit: maxAgentesAcerca}); err != nil {
-			return o, err
-		}
-		o.total, err = s.q.AcercaContarAgentes(ctx, store.AcercaContarAgentesParams{ProjectID: p.ID, Tx: int64(rf.Tx)})
+		// En un lote propio: memo tiene un candado y esto no puede esperar al de quien llame.
+		err := db.Juntas(db.Sola(ctx), func(ctx context.Context) (err error) {
+			o.res, err = s.q.AcercaResumen(ctx, store.AcercaResumenParams{ProjectID: p.ID, Tx: int64(rf.Tx)})
+			return
+		}, func(ctx context.Context) (err error) {
+			o.agentes, err = s.q.AcercaAgentes(ctx, store.AcercaAgentesParams{ProjectID: p.ID, Tx: int64(rf.Tx), Limit: maxAgentesAcerca})
+			return
+		}, func(ctx context.Context) (err error) {
+			o.total, err = s.q.AcercaContarAgentes(ctx, store.AcercaContarAgentesParams{ProjectID: p.ID, Tx: int64(rf.Tx)})
+			return
+		})
 		return o, err
 	})
 	if err != nil {
@@ -171,7 +175,7 @@ func (s *Server) actividadDe(ctx context.Context, p store.Project, rf vbase.RefI
 	a.Cambios, a.Primero, a.Ultimo = v.res.Cambios, uint64(v.res.Primero), uint64(v.res.Ultimo)
 	a.Desde, a.Hasta = v.res.Desde.Time, v.res.Hasta.Time
 	for _, g := range v.agentes {
-		if g.Agent == "jighub" { // el primer cambio lo entra jighub al crear el proyecto: no es alguien que aportó
+		if systemSigner(g.Agent) { // el primer cambio lo entra el sistema al crear el proyecto: no es alguien que aportó
 			continue
 		}
 		a.Agentes = append(a.Agentes, vbase.AgenteAporte{
@@ -181,6 +185,9 @@ func (s *Server) actividadDe(ctx context.Context, p store.Project, rf vbase.RefI
 	}
 	a.MasAgentes = max(0, v.total-int64(len(v.agentes)))
 }
+
+// systemSigner dice si name es como firma el sistema lo que hace solo.
+func systemSigner(name string) bool { return name == "jighub" || name == "jig" || name == "jigd" }
 
 // acercaTroncoCambios son los cambios de otro tronco que se miran para saber quién aportó: el índice es de principal y a jig se le
 // piden en una sola lectura.
@@ -234,7 +241,7 @@ func (s *Server) actividadTronco(ctx context.Context, ref vbase.ProjectRef, rf v
 	}
 	by := map[string]*vbase.AgenteAporte{}
 	for _, rec := range v.recientes {
-		if rec.Agent == "jighub" {
+		if systemSigner(rec.Agent) {
 			continue
 		}
 		g := by[rec.Agent]

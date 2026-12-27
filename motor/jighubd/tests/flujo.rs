@@ -55,7 +55,9 @@ fn al_reconectar_no_se_pierde_ni_se_repite_ningun_aviso() {
     const NOMBRES: [&str; 3] = ["alfa", "beta", "gama"];
     let casa = Casa::nueva("");
     let server = casa.abrir();
-    NOMBRES.map(|n| crear(&server, n));
+    for nombre in NOMBRES {
+        crear(&server, nombre);
+    }
     let red = casa.servir(&server);
     let token = casa.token("lector", "all:read");
 

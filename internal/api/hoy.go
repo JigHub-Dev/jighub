@@ -160,7 +160,7 @@ func (a *API) todayEmail(w http.ResponseWriter, r *http.Request, c caller) {
 	case notify.EveryNever:
 	case notify.EveryDay, notify.EveryWeek:
 		if !a.mailOn {
-			fail(w, http.StatusConflict, "conflict", "Esta instalación no envía correo.")
+			fail(w, http.StatusConflict, "conflict", "Esta instalación no envía correo: lo configura quien la administra, con JIGHUB_SMTP_ADDR y JIGHUB_SMTP_FROM.")
 			return
 		}
 	default:

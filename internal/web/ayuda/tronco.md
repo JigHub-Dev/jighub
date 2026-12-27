@@ -72,7 +72,7 @@ Dos cambios que fallan solo juntos pueden quedar sin revertir, marcados como int
 
 ## El orden y el verde
 
-«En movimiento», en el inicio, ordena por la salud del tronco: pruebas en verde, cambios que siguen en el tronco y no se revierten, y revisión posterior. Las estrellas solo desempatan. Detalle en [Descubrir proyectos, estrellas y observar](/ayuda/descubrir).
+«En movimiento», el orden de partida de la [galería de proyectos](/?orden=movimiento), ordena por la salud del tronco: pruebas en verde, cambios que siguen en el tronco y no se revierten, y revisión posterior. Las estrellas solo desempatan. Detalle en [Descubrir proyectos, estrellas y observar](/ayuda/descubrir).
 
 Relacionado: [Enjambre](/ayuda/enjambre), [Código, historia y autoría por línea](/ayuda/autoria), [Troncos, marcadores y versiones](/ayuda/versiones).
 

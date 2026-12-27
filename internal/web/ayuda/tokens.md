@@ -42,7 +42,7 @@ El SSO y los dos pasos rigen **cada vez que se usa** un acceso de un agente de o
 
 `jig` recibe credenciales de 5 minutos: la ya entregada se corta en segundos ([qué se corta al momento](#rotar-y-revocar)) y la siguiente ya sale recortada.
 
-La página **Entrar y seguridad > Seguridad** de la organización los lista en **Accesos de agente que no cumplen**, y al encender la exigencia te lleva allí. Se ve el agente, su responsable, quién lo emitió o aprobó si es miembro y la última vez que se usó; del acceso de un agente de otra organización no se ve ni el nombre.
+La página **Seguridad > Seguridad** de los ajustes de la organización los lista en **Accesos de agente que no cumplen**, y al encender la exigencia te lleva allí. Se ve el agente, su responsable, quién lo emitió o aprobó si es miembro y la última vez que se usó; del acceso de un agente de otra organización no se ve ni el nombre.
 
 Si apagas la exigencia vuelven a entrar. **Quitar acceso** (o **Quitar el acceso a todos**) lo hace definitivo, solo para tu organización:
 
@@ -51,7 +51,7 @@ Si apagas la exigencia vuelven a entrar. **Quitar acceso** (o **Quitar el acceso
 
 ## Todo lo que alcanza tu organización (dueños)
 
-En **Entrar y seguridad > Seguridad**, **Tokens y sesiones que alcanzan la organización** lista los tokens, las sesiones de aplicación y las políticas de CI vivos que llegan a ella, de personas y de agentes, con sus permisos, los proyectos tuyos de su lista, cuándo se dieron y cuándo se usaron. El nombre solo se ve en los de agentes de la organización y en los tuyos; de otras organizaciones no sale nada. **Quitar acceso** corta solo en la tuya y no se deshace: en las demás sigue igual y se avisa por correo a quien lo dio. Lo que `jig` ya tenía no se corta por organización: a un agente se le cortan en segundos todas sus credenciales de `jig` (con lo que le quede saca otras) y a una persona le caducan solas en 5 minutos como mucho. La cuenta puede crear otro. Por programa: `jh accesos tokens <org>` y `jh accesos quitar-token <org> <id>`, `GET /api/v1/orgs/{org}/token-access` y `DELETE …/token-access/{id}`, y por MCP `org_token_access` y `remove_org_token_access`; piden `org.access.review` marcado, y quitar lo hace una persona.
+En **Seguridad > Seguridad**, **Tokens y sesiones que alcanzan la organización** lista los tokens, las sesiones de aplicación y las políticas de CI vivos que llegan a ella, de personas y de agentes, con sus permisos, los proyectos tuyos de su lista, cuándo se dieron y cuándo se usaron. El nombre solo se ve en los de agentes de la organización y en los tuyos; de otras organizaciones no sale nada. **Quitar acceso** corta solo en la tuya y no se deshace: en las demás sigue igual y se avisa por correo a quien lo dio. Lo que `jig` ya tenía no se corta por organización: a un agente se le cortan en segundos todas sus credenciales de `jig` (con lo que le quede saca otras) y a una persona le caducan solas en 5 minutos como mucho. La cuenta puede crear otro. Por programa: `jh accesos tokens <org>` y `jh accesos quitar-token <org> <id>`, `GET /api/v1/orgs/{org}/token-access` y `DELETE …/token-access/{id}`, y por MCP `org_token_access` y `remove_org_token_access`; piden `org.access.review` marcado, y quitar lo hace una persona.
 
 ### Aprobación antes de entrar
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -56,6 +57,8 @@ type GitLab struct {
 
 	mu   sync.Mutex
 	info *glInfo
+	// heads es el último commit de cada merge request listado: dice qué comentarios de línea son del diff que hoy se puede leer.
+	heads map[int]string
 }
 
 // Oversized es cuántos elementos saltó el cliente por tamaño.
@@ -70,6 +73,8 @@ var (
 	_ RepoRefer     = (*GitLab)(nil)
 	_ CustomServer  = (*GitLab)(nil)
 	_ FileFetcher   = (*GitLab)(nil)
+	_ TagLister     = (*GitLab)(nil)
+	_ HistoryReader = (*GitLab)(nil)
 )
 
 // AllowPrivateRedirects es issueimport.Core.AllowPrivateRedirects (Service.openProvider).
@@ -113,6 +118,7 @@ type glInfo struct {
 	Path          string `json:"path_with_namespace"`
 	WebURL        string `json:"web_url"`
 	Visibility    string `json:"visibility"`
+	DefaultBranch string `json:"default_branch"`
 	IssuesEnabled *bool  `json:"issues_enabled"`
 	MREnabled     *bool  `json:"merge_requests_enabled"`
 	WikiEnabled   *bool  `json:"wiki_enabled"`
@@ -206,9 +212,16 @@ func (g *GitLab) Milestones(ctx context.Context, fn func(Milestone) error) error
 		Description string  `json:"description"`
 		State       string  `json:"state"` // active | closed
 		DueDate     *string `json:"due_date"`
+		// GitLab no dice cuándo se cerró un hito: se toma su último cambio.
+		CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
 	}
-	return glEach(ctx, g, "/milestones", url.Values{}, func(x m) error {
-		out := Milestone{Title: x.Title, Description: g.gl.Project().Links(x.Description), Closed: x.State == "closed"}
+	// Con los del grupo, que la lista del proyecto no da por omisión y sus issues y merge requests usan.
+	return glEach(ctx, g, "/milestones", url.Values{"include_ancestors": {"true"}}, func(x m) error {
+		out := Milestone{Title: x.Title, Description: g.gl.Project().Links(x.Description), Closed: x.State == "closed", CreatedAt: x.CreatedAt}
+		if out.Closed && !x.UpdatedAt.IsZero() {
+			out.ClosedAt = &x.UpdatedAt
+		}
 		if x.DueDate != nil {
 			if d, err := time.Parse("2006-01-02", *x.DueDate); err == nil {
 				out.Due = &d
@@ -286,6 +299,61 @@ func (g *GitLab) Releases(ctx context.Context, fn func(Release) error) error {
 		}
 	}
 	return over
+}
+
+// Tags implementa TagLister. GitLab da el commit al que apunta cada etiqueta, ya sin la capa de una anotada.
+func (g *GitLab) Tags(ctx context.Context) (map[string]string, error) {
+	type t struct {
+		Name   string `json:"name"`
+		Commit struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+	}
+	out := map[string]string{}
+	err := glEach(ctx, g, "/repository/tags", url.Values{}, func(x t) error {
+		if len(out) >= maxTags {
+			return overLimit("el repositorio tiene más de %d tags", maxTags) // idioma: no (se guarda en la migración)
+		}
+		out[issueimport.Clip(x.Name, 256)] = issueimport.Clip(x.Commit.ID, 64)
+		return nil
+	})
+	if noRepository(err) {
+		return nil, nil
+	}
+	return out, err
+}
+
+// History implementa HistoryReader con la lista de commits (100 por petición).
+func (g *GitLab) History(ctx context.Context, tip string, fn func(sha string, parents []string)) error {
+	type c struct {
+		ID      string   `json:"id"`
+		Parents []string `json:"parent_ids"`
+	}
+	most, n := maxHistoryAnonymous, 0
+	if g.gl.Authenticated() {
+		most = maxHistory
+	}
+	err := glEach(ctx, g, "/repository/commits", url.Values{"ref_name": {tip}}, func(x c) error {
+		if n >= most {
+			return overLimit("se leyeron los %d commits más nuevos de la historia", n) // idioma: no (se guarda en la migración)
+		}
+		n++
+		for i := range x.Parents {
+			x.Parents[i] = issueimport.Clip(x.Parents[i], 64)
+		}
+		fn(issueimport.Clip(x.ID, 64), x.Parents)
+		return nil
+	})
+	if noRepository(err) {
+		return nil
+	}
+	return err
+}
+
+// noRepository dice si GitLab contestó que ahí no hay repositorio que leer.
+func noRepository(err error) bool {
+	var pe *PermanentError
+	return errors.As(err, &pe) && pe.Code == CodeNotFound
 }
 
 type glAssetLink struct {
@@ -367,6 +435,11 @@ func (g *GitLab) mrURL(number int) string {
 }
 
 func (g *GitLab) PullRequests(ctx context.Context, fn func(PullRequest) error) error {
+	return g.mergeRequests(ctx, "all", fn)
+}
+
+// mergeRequests entrega los cerrados y unidos («all») o los abiertos («opened»).
+func (g *GitLab) mergeRequests(ctx context.Context, state string, fn func(PullRequest) error) error {
 	in, err := g.projectInfo(ctx)
 	if err != nil {
 		return err
@@ -388,6 +461,7 @@ func (g *GitLab) PullRequests(ctx context.Context, fn func(PullRequest) error) e
 		ClosedAt    *time.Time                   `json:"closed_at"`
 		CreatedAt   time.Time                    `json:"created_at"`
 		UpdatedAt   time.Time                    `json:"updated_at"`
+		Draft       bool                         `json:"draft"`
 		Source      string                       `json:"source_branch"`
 		Target      string                       `json:"target_branch"`
 		Labels      issueimport.Bounded[glLabel] `json:"labels"`
@@ -395,13 +469,14 @@ func (g *GitLab) PullRequests(ctx context.Context, fn func(PullRequest) error) e
 			Title string `json:"title"`
 		} `json:"milestone"`
 	}
-	q := url.Values{"state": {"all"}, "order_by": {"created_at"}, "sort": {"asc"}, "with_labels_details": {"true"}}
+	q := url.Values{"state": {state}, "order_by": {"created_at"}, "sort": {"asc"}, "with_labels_details": {"true"}}
 	return glEach(ctx, g, "/merge_requests", q, func(x mr) error {
-		if x.State != "merged" && x.State != "closed" { // los abiertos (y los que se están uniendo) no son historia todavía
+		open := x.State == "opened"
+		if open != (state == "opened") || !open && x.State != "merged" && x.State != "closed" { // el que se está uniendo, en la siguiente vez
 			return nil
 		}
 		p := PullRequest{Number: x.IID, Ref: "!" + strconv.Itoa(x.IID), Title: x.Title, Body: g.gl.Project().Links(x.Description), Author: glLogin(x.Author), URL: x.WebURL,
-			HeadRef: x.Source, BaseRef: x.Target, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt, Merged: x.State == "merged"}
+			HeadRef: x.Source, BaseRef: x.Target, HeadSHA: issueimport.Clip(x.HeadSHA, 64), Draft: x.Draft, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt, Merged: x.State == "merged"}
 		if p.URL == "" {
 			p.URL = g.mrURL(x.IID)
 		}
@@ -431,12 +506,19 @@ func (g *GitLab) PullRequests(ctx context.Context, fn func(PullRequest) error) e
 		for _, l := range x.Labels {
 			p.Labels = append(p.Labels, l.label())
 		}
+		g.mu.Lock()
+		if g.heads == nil {
+			g.heads = map[int]string{}
+		}
+		g.heads[x.IID] = x.HeadSHA
+		g.mu.Unlock()
 		return fn(p)
 	})
 }
 
 // Conversation lee las notas de un merge request, sin las que escribe el sistema («cambió la etiqueta», «unió») ni las internas. Las que
-// comentan una línea del diff van como comentarios de línea; GitLab no guarda las reseñas como textos aparte, así que no hay de ese tipo.
+// comentan una línea del diff van como comentarios de línea, con su hilo y lo que comentaban (anchorNotes); GitLab no guarda las reseñas
+// como textos aparte, así que no hay de ese tipo.
 func (g *GitLab) Conversation(ctx context.Context, number int) ([]Comment, error) {
 	type note struct {
 		ID        int64     `json:"id"`
@@ -445,19 +527,23 @@ func (g *GitLab) Conversation(ctx context.Context, number int) ([]Comment, error
 		CreatedAt time.Time `json:"created_at"`
 		System    bool      `json:"system"`
 		Internal  bool      `json:"internal"`
-		Type      string    `json:"type"`
-		Position  *struct {
+		// GitLab da los dos nombres.
+		Confidential bool   `json:"confidential"`
+		Type         string `json:"type"`
+		Position     *struct {
 			NewPath string `json:"new_path"`
 			OldPath string `json:"old_path"`
 			NewLine *int   `json:"new_line"`
 			OldLine *int   `json:"old_line"`
+			HeadSHA string `json:"head_sha"`
 		} `json:"position"`
 	}
 	base := g.mrURL(number)
+	heads := map[int64]string{} // comentario de línea → el commit del diff que comentaba
 	t := conversation{max: g.gl.Limits()}
 	q := url.Values{"order_by": {"created_at"}, "sort": {"asc"}}
 	err := glEach(ctx, g, "/merge_requests/"+strconv.Itoa(number)+"/notes", q, func(x note) error {
-		if x.System && !x.Internal {
+		if x.System && !x.Internal && !x.Confidential {
 			// Las aprobaciones solo quedan en estas notas del sistema, con texto fijo en inglés. La que se retiró no se guarda.
 			switch x.Body {
 			case "approved this merge request": // idioma: no (se compara con lo que manda GitLab)
@@ -469,7 +555,7 @@ func (g *GitLab) Conversation(ctx context.Context, number int) ([]Comment, error
 				})
 			}
 		}
-		if x.System || x.Internal || strings.TrimSpace(x.Body) == "" {
+		if x.System || x.Internal || x.Confidential || strings.TrimSpace(x.Body) == "" {
 			return nil
 		}
 		c := Comment{Kind: CommentIssue, ID: x.ID, Author: glLogin(x.Author), Body: g.gl.Project().Links(x.Body), URL: base + "#note_" + strconv.FormatInt(x.ID, 10), CreatedAt: x.CreatedAt}
@@ -483,8 +569,9 @@ func (g *GitLab) Conversation(ctx context.Context, number int) ([]Comment, error
 			case x.Position.NewLine != nil:
 				c.Line = *x.Position.NewLine
 			case x.Position.OldLine != nil:
-				c.Line = *x.Position.OldLine
+				c.Line, c.Side = *x.Position.OldLine, "LEFT"
 			}
+			heads[c.ID] = x.Position.HeadSHA
 		}
 		return t.add(c)
 	})
@@ -497,7 +584,115 @@ func (g *GitLab) Conversation(ctx context.Context, number int) ([]Comment, error
 	}
 	out := t.all
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	if aerr := g.anchorNotes(ctx, number, out, heads); aerr != nil {
+		return nil, aerr
+	}
 	return out, err
+}
+
+// anchorNotes completa los comentarios de línea: a cuál contesta cada uno (las discusiones) y, de los que comentaban el diff
+// que sigue siendo el del merge request, el trozo que comentaban. Sin línea comentada no se pide nada; lo que GitLab no deje
+// leer se queda sin ello y los comentarios entran igual.
+func (g *GitLab) anchorNotes(ctx context.Context, number int, list []Comment, heads map[int64]string) error {
+	lines := map[int64]*Comment{}
+	for i := range list {
+		if list[i].Kind == CommentLine {
+			lines[list[i].ID] = &list[i]
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	rest := "/merge_requests/" + strconv.Itoa(number)
+	optional := func(err error) error {
+		var pe *PermanentError
+		if errors.As(err, &pe) || errors.Is(err, issueimport.ErrLimit) && !errors.Is(err, issueimport.ErrBudget) {
+			return nil
+		}
+		return err
+	}
+	type discussion struct {
+		Notes []struct {
+			ID int64 `json:"id"`
+		} `json:"notes"`
+	}
+	err := glEach(ctx, g, rest+"/discussions", url.Values{}, func(d discussion) error {
+		var root int64
+		for _, n := range d.Notes {
+			c := lines[n.ID]
+			switch {
+			case c == nil:
+			case root == 0:
+				root = n.ID
+			default:
+				c.ReplyTo = root
+			}
+		}
+		return nil
+	})
+	if err = optional(err); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	head := g.heads[number]
+	g.mu.Unlock()
+	wanted := map[string][]*Comment{} // archivo → los que abren hilo sobre el diff de hoy
+	for id, c := range lines {
+		if c.ReplyTo == 0 && head != "" && heads[id] == head && c.Line > 0 {
+			wanted[c.Path] = append(wanted[c.Path], c)
+		}
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+	type file struct {
+		NewPath string `json:"new_path"`
+		OldPath string `json:"old_path"`
+		Diff    string `json:"diff"`
+	}
+	err = glEach(ctx, g, rest+"/diffs", url.Values{}, func(f file) error {
+		path := f.NewPath
+		if path == "" {
+			path = f.OldPath
+		}
+		for _, c := range wanted[path] {
+			if hunk := hunkUpTo(f.Diff, c.Side == "LEFT", c.Line); hunk != "" {
+				c.Hunk, c.HunkLine = hunkTail(hunk), c.Line
+			}
+		}
+		return nil
+	})
+	return optional(err)
+}
+
+var hunkHeadRE = regexp.MustCompile(`^@@ -([0-9]{1,9})(?:,[0-9]+)? \+([0-9]{1,9})(?:,[0-9]+)? @@`)
+
+// hunkUpTo es el trozo de diff que acaba en la línea comentada (del lado de antes si old), como lo da GitHub; vacío si no está.
+func hunkUpTo(diff string, old bool, line int) string {
+	lines := strings.Split(diff, "\n")
+	start, was, now := -1, 0, 0
+	for i, l := range lines {
+		if m := hunkHeadRE.FindStringSubmatch(l); m != nil {
+			start = i
+			was, _ = strconv.Atoi(m[1])
+			now, _ = strconv.Atoi(m[2])
+			continue
+		}
+		if start < 0 || l == "" || l[0] == '\\' { // «\ No newline at end of file»
+			continue
+		}
+		before, after := l[0] != '+', l[0] != '-'
+		if old && before && was == line || !old && after && now == line {
+			return strings.Join(lines[start:i+1], "\n")
+		}
+		if before {
+			was++
+		}
+		if after {
+			now++
+		}
+	}
+	return ""
 }
 
 // ImportIssues trae los issues con internal/issueimport (el mismo trabajo de «Importar issues»), con el mismo cliente. Los issues

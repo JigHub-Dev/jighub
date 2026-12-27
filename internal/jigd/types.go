@@ -106,7 +106,7 @@ const UploadTask = "subida desde git"
 // Uploaded dice si el registro es historia que alguien trajo de su máquina y no un cambio nuevo: no avisa, no cierra issues, no
 // suma actividad a nadie (docs/WEBHOOKS.md, «Historia subida desde git»). Lo que entra por `git push` al espejo trae SHA de origen pero no esta tarea.
 func (r Record) Uploaded() bool {
-	return r.Declared() || r.Kind.Type == "land" && r.OriginCommit != nil && r.Task == UploadTask
+	return r.Declared() || (r.Kind.Type == "land" || r.Kind.Type == "import") && r.OriginCommit != nil && r.Task == UploadTask
 }
 
 // IndexKind es la clase con la que el índice de jighub guarda el registro: la historia traída es `import`, igual que el @1 de
@@ -201,6 +201,8 @@ type Change struct {
 	Op   string `json:"op"`
 	Path string `json:"path"`
 	Size int64  `json:"size"`
+	// OldPath es la ruta de antes de un renombre. `show` no la da: la pone jighub con lo que empareja el diff.
+	OldPath string `json:"old_path,omitempty"`
 }
 
 // Links reúne los enlaces entrantes y salientes de un cambio.
@@ -453,6 +455,7 @@ type VerifyStatus struct {
 	// CanRun: algo puede probar este proyecto ahora (el servidor o una máquina conectada). nil si jigd no lo dice.
 	CanRun   *bool     `json:"can_run"`
 	Untested *Untested `json:"untested"`
+	Blocked  *Blocked  `json:"blocked"`
 }
 
 // Held es un cambio del que el verificador sospecha sin que un segundo ejecutor lo confirme: no lo revierte y decide una

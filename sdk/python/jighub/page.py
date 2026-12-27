@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Any, Callable, Generic, Iterator, List, Mapping, Optional, TypeVar
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Generic, Iterator, List, Mapping, Optional, TypeVar
 from urllib.parse import quote
 
 Item = TypeVar("Item")
@@ -16,10 +16,13 @@ class Page(Generic[Item]):
 
     data: List[Item]
     next_cursor: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict)
+    """Lo que algunas listas añaden (por ejemplo ``truncated``: está recortada)."""
 
 
 def page_of(raw: Mapping[str, Any]) -> Page[Any]:
-    return Page(raw.get("data") or [], raw.get("next_cursor"))
+    extra = {k: v for k, v in raw.items() if k not in ("data", "next_cursor")}
+    return Page(raw.get("data") or [], raw.get("next_cursor"), extra)
 
 
 def paginate(cursor: Optional[str], fetch: Callable[[Optional[str]], Page[Item]]) -> Iterator[Item]:

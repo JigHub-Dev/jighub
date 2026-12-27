@@ -38,13 +38,16 @@ func (p *peticion) cambioFalta() error {
 		declarado.Campos          // solo en un cambio subido con jig
 	}) {
 		estado := enclaro.Verificacion(x.Verification)
-		revisado := "sin visto bueno de una persona (no bloquea)"
+		if p.ingles {
+			estado = p.enClaro(x.Verification)
+		}
+		revisado := p.tr("sin visto bueno de una persona (no bloquea)")
 		if x.Reviewed {
-			revisado = "revisado por una persona"
+			revisado = p.tr("revisado por una persona")
 		}
 		version := ""
 		if x.Release != "" {
-			version = "en " + linea(x.Release)
+			version = p.tr("en ") + linea(x.Release)
 		}
 		p.di("@%s: %s", n10(x.Tx), partes(estado, revisado, version))
 		if f := x.Faltan(); len(f) > 0 {

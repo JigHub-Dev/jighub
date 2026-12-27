@@ -44,11 +44,12 @@ func init() {
 
 func (s *Server) swarmHaltState(ctx context.Context, p store.Project) vbase.SwarmHaltVM {
 	h, err := s.q.GetProjectHalt(ctx, p.ID)
-	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			slog.Warn("enjambre: no se pudo saber si está parado", "proyecto", p.Slug, "error", err)
-		}
+	if errors.Is(err, pgx.ErrNoRows) {
 		return vbase.SwarmHaltVM{}
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "enjambre: no se pudo saber si está parado", "proyecto", p.Slug, "error", err)
+		return vbase.SwarmHaltVM{Unread: true}
 	}
 	return vbase.SwarmHaltVM{Halted: true, Reason: claves.Redact(h.Reason), By: h.ByHandle, Since: vbase.FechaHora(h.HaltedAt.Time)}
 }

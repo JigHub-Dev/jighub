@@ -35,5 +35,5 @@ func (s *session) declineReview(ctx context.Context, in declineReviewInput) (str
 	default:
 		return "", errors.New("manda «proposal» o «change», uno de los dos")
 	}
-	return "Ya no se te pide esa revisión.", s.call(ctx, http.MethodDelete, base+"/review-queue"+query, nil, nil)
+	return s.dice("Ya no se te pide esa revisión."), s.call(ctx, http.MethodDelete, base+"/review-queue"+query, nil, nil)
 }

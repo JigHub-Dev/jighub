@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/authz"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/rls"
@@ -207,16 +208,25 @@ func (s *Service) List(ctx context.Context, p store.Project) ([]State, error) {
 		return nil, err
 	}
 	now := s.Clock()
-	out := make([]State, 0, len(rows))
-	for _, r := range rows {
+	// Lo gastado de todos, en una ida: hay un presupuesto por agente.
+	used := make([]int64, len(rows))
+	reads := make([]func(context.Context) error, len(rows))
+	for i, r := range rows {
 		start, end := Bounds(r.Period, now)
 		b := store.TokenBudget{ProjectID: r.ProjectID, AccountID: r.AccountID, FloorPeriod: r.FloorPeriod, FloorTokens: r.FloorTokens}
-		_, counted, err := s.used(ctx, b, start, end)
-		if err != nil {
-			return nil, err
+		reads[i] = func(ctx context.Context) (err error) {
+			_, used[i], err = s.used(ctx, b, start, end)
+			return err
 		}
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
+		return nil, err
+	}
+	out := make([]State, 0, len(rows))
+	for i, r := range rows {
+		start, end := Bounds(r.Period, now)
 		st := State{ID: r.ID, Agent: r.AccountID, Handle: r.Handle, Period: r.Period, Tokens: r.Tokens, WarnPercent: int(r.WarnPercent),
-			Used: counted, Start: start, End: end}
+			Used: used[i], Start: start, End: end}
 		if r.StoppedAt.Valid {
 			st.StoppedAt = r.StoppedAt.Time
 			st.stop = &stop{p.Slug, r.AccountID != nil, r.StoppedUsed, r.StoppedLimit, r.StoppedPeriod}

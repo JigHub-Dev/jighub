@@ -30,6 +30,9 @@ type gitCommit struct{ sha, header, msg string }
 // posterior a lo ya enviado, que no se mira.
 func (s *Service) maskPush(ctx context.Context, dir string, tr *transport, u *url.URL, token string, m store.ProjectPushMirror, limit int64, onlyNew bool, head string) (string, error) {
 	failed := func(err error) error {
+		if diskFull(err) {
+			return diskFailure(err)
+		}
 		return &Failure{Code: CodeGit, Msg: oculto("No se pudo preparar la historia que se iba a enviar. Se vuelve a probar solo.", err)} // idioma: no, se guarda; lo traduce textos.EntregaBEnvioGuardado
 	}
 	revs := []string{sendRef}

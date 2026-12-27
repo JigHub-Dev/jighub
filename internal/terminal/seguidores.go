@@ -17,11 +17,11 @@ func ordenesSeguidores() []orden {
 }
 
 func (p *peticion) cuentaSeguidores() error {
-	return p.seguidos("followers", "No la sigue nadie que puedas ver.")
+	return p.seguidos("followers", p.tr("No la sigue nadie que puedas ver."))
 }
 
 func (p *peticion) cuentaSiguiendo() error {
-	return p.seguidos("following", "No sigue a nadie que puedas ver.")
+	return p.seguidos("following", p.tr("No sigue a nadie que puedas ver."))
 }
 
 // cuentaTrabajo son las tareas recientes, la última primero.
@@ -38,9 +38,9 @@ func (p *peticion) cuentaTrabajo() error {
 	}) {
 		mark := ""
 		if x.Reverted {
-			mark = "  (con revertidos)"
+			mark = p.tr("  (con revertidos)")
 		}
-		p.di("%s @%d%s  %s", linea(x.Project), x.LastTx, mark, linea(x.Motive))
+		p.di("%s @%d%s  %s", linea(x.Project), x.LastTx, mark, p.motivoCorto(x.Motive))
 	})
 }
 
@@ -72,7 +72,7 @@ func (p *peticion) seguidos(lado, vacia string) error {
 	if err != nil {
 		return err
 	}
-	kinds := map[string]string{"person": "persona", "agent": "agente", "org": "organización"}
+	kinds := map[string]string{"person": "persona", "agent": "agente", "org": p.tr("organización")}
 	return lista(p, "/api/v1/users/"+name+"/"+lado, q, vacia, func(x struct {
 		Kind   string `json:"kind"`
 		Handle string `json:"handle"`

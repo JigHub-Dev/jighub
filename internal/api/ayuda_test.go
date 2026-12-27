@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -29,11 +30,11 @@ func TestAyudaPorLaAPI(t *testing.T) {
 
 	var asked []string
 	a.SetHelp(api.HelpSource{
-		Search: func(q string) []api.HelpDoc {
+		Search: func(_ context.Context, q string) []api.HelpDoc {
 			asked = append(asked, q)
 			return []api.HelpDoc{{Page: "tokens", Title: "Tokens"}}
 		},
-		Page: func(name string) (api.HelpDoc, bool) {
+		Page: func(_ context.Context, name string) (api.HelpDoc, bool) {
 			return api.HelpDoc{Page: name, Body: "Texto\n"}, name == "tokens"
 		},
 	})

@@ -31,15 +31,15 @@ func init() {
 		g.HandleFunc("POST /admin/organizaciones/{org}/plan", s.adminOnly(s.adminSetPlan))
 	})
 	for k, v := range billingAuditLabels {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 
-var billingAuditLabels = map[string]string{
-	"billing.plan.changed": textos.ComunidadPortalFacturacionAuditPlan.En(idioma.ES), "billing.cancelled": textos.ComunidadPortalFacturacionAuditCancelada.En(idioma.ES), "billing.resumed": textos.ComunidadPortalFacturacionAuditMantenida.En(idioma.ES),
-	"billing.payment_method.set": textos.ComunidadPortalFacturacionAuditMetodo.En(idioma.ES), "billing.invoice.issued": textos.ComunidadPortalFacturacionAuditFactura.En(idioma.ES),
-	"billing.renewed": textos.ComunidadPortalFacturacionAuditPeriodo.En(idioma.ES), "quota.override.set": textos.ComunidadPortalFacturacionAuditLimite.En(idioma.ES), "quota.override.cleared": textos.ComunidadPortalFacturacionAuditLimiteQuitado.En(idioma.ES),
-	"quota.exceeded": textos.ComunidadPortalFacturacionAuditCuota.En(idioma.ES),
+var billingAuditLabels = map[string]idioma.Texto{
+	"billing.plan.changed": textos.ComunidadPortalFacturacionAuditPlan, "billing.cancelled": textos.ComunidadPortalFacturacionAuditCancelada, "billing.resumed": textos.ComunidadPortalFacturacionAuditMantenida,
+	"billing.payment_method.set": textos.ComunidadPortalFacturacionAuditMetodo, "billing.invoice.issued": textos.ComunidadPortalFacturacionAuditFactura,
+	"billing.renewed": textos.ComunidadPortalFacturacionAuditPeriodo, "quota.override.set": textos.ComunidadPortalFacturacionAuditLimite, "quota.override.cleared": textos.ComunidadPortalFacturacionAuditLimiteQuitado,
+	"quota.exceeded": textos.ComunidadPortalFacturacionAuditCuota,
 }
 
 func (s *Server) billingBack(org store.Organization) string {
@@ -85,9 +85,9 @@ func (s *Server) billingPlan(w http.ResponseWriter, r *http.Request, u store.Use
 		}
 		plan, _ := s.q.GetPlan(r.Context(), key)
 		if inv == nil {
-			return textos.ComunidadPortalFacturacionPrueba.T(r.Context(), plan.Name, int(plan.TrialDays), textos.CuentasDatosModoPrueba.T(r.Context())), nil
+			return textos.ComunidadPortalFacturacionPrueba.T(r.Context(), textos.PlanNombre(r.Context(), plan.Key, plan.Name), int(plan.TrialDays), textos.CuentasDatosModoPrueba.T(r.Context())), nil
 		}
-		return textos.ComunidadPortalFacturacionCambiado.T(r.Context(), plan.Name, inv.Number, textos.CuentasDatosModoPrueba.T(r.Context())), nil
+		return textos.ComunidadPortalFacturacionCambiado.T(r.Context(), textos.PlanNombre(r.Context(), plan.Key, plan.Name), inv.Number, textos.CuentasDatosModoPrueba.T(r.Context())), nil
 	})
 }
 
@@ -158,7 +158,7 @@ func (s *Server) adminSetPlan(w http.ResponseWriter, r *http.Request, u store.Us
 		return
 	}
 	plan, err := s.billing.AdminSetPlan(r.Context(), c, org, formVal(r, "plan"))
-	s.finish(w, r, "/admin/organizaciones/"+org.Slug, err, textos.ComunidadPortalFacturacionEnPlan.T(r.Context(), org.Name, plan.Name))
+	s.finish(w, r, "/admin/organizaciones/"+org.Slug, err, textos.ComunidadPortalFacturacionEnPlan.T(r.Context(), org.Name, textos.PlanNombre(r.Context(), plan.Key, plan.Name)))
 }
 
 // ---- límites a mano (solo el administrador de la instalación) ----
@@ -182,7 +182,7 @@ func (s *Server) limitsView(w http.ResponseWriter, r *http.Request, u store.User
 		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalFacturacionNoLimites.T(r.Context()), idioma.Mensaje(r.Context(), err))
 		return
 	}
-	vm := vcuentas.LimitsVM{OrgVM: s.orgBase(w, r, u, c, org, role, "facturacion", textos.ComunidadPortalFacturacionLimitesMano.T(r.Context())), Plan: ov.Summary.Plan.Name}
+	vm := vcuentas.LimitsVM{OrgVM: s.orgBase(w, r, u, c, org, role, "facturacion", textos.ComunidadPortalFacturacionLimitesMano.T(r.Context())), Plan: textos.PlanNombre(r.Context(), ov.Summary.Plan.Key, ov.Summary.Plan.Name)}
 	vm.CanBilling = true
 	manual := map[quota.Resource]store.OrgQuotaOverride{}
 	for _, o := range ovs {

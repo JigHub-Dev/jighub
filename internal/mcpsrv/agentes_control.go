@@ -77,7 +77,7 @@ func (s *session) pauseAgent(ctx context.Context, in pauseAgentInput) (string, e
 	if err := s.post(ctx, "/api/v1/agents/"+url.PathEscape(name)+"/pause", map[string]any{"reason": in.Reason}, nil); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("@%s está en pausa. La quita una persona que responda por él, en la web.", name), nil
+	return fmt.Sprintf(s.dice("@%s está en pausa. La quita una persona que responda por él, en la web."), name), nil
 }
 
 func (s *session) myAgents(ctx context.Context, in myAgentsInput) (string, error) {

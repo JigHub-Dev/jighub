@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -73,7 +74,7 @@ func (s *Service) Note(ctx context.Context, p store.Project, number int, by *sto
 }
 
 // TellAsker avisa a quien pidió algo de la #number (si es un agente, a su responsable) y a quien la propuso.
-func (s *Service) TellAsker(ctx context.Context, p store.Project, number int, asker uuid.UUID, what, kind string) {
+func (s *Service) TellAsker(ctx context.Context, p store.Project, number int, asker uuid.UUID, what func(context.Context) string, kind string) {
 	if s.hub == nil {
 		return
 	}
@@ -86,9 +87,10 @@ func (s *Service) TellAsker(ctx context.Context, p store.Project, number int, as
 	if t, ok := recipientOf(row); ok && t != to[0] {
 		to = append(to, t)
 	}
+	say := wordings(ctx, func(c context.Context) notify.Wording { return notify.Wording{Title: what(c)} })
 	s.publish(ctx, nil, notify.Event{
 		Project: p, Kind: notify.KindProposal, Targets: to, Actor: systemActor.Name, Subject: subjectOf(row.Number),
-		Title: what, Href: s.Href(ctx, p, number), Key: fmt.Sprintf("propuesta:%s:%d:%s", p.ID, number, kind),
+		Title: say[idioma.ES].Title, Wordings: say, Href: s.Href(ctx, p, number), Key: fmt.Sprintf("propuesta:%s:%d:%s", p.ID, number, kind),
 		Data: map[string]any{"number": row.Number}, Mail: notify.CatReview,
 	})
 }

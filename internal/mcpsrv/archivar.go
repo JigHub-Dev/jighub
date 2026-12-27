@@ -34,6 +34,6 @@ func (s *session) setProjectArchived(ctx context.Context, in projectArchivedInpu
 		return "", err
 	}
 	t := &text{}
-	t.line("%s/%s queda %s %s", out.Org, out.Slug, now, out.URL)
+	t.line(s.dice("%s/%s queda %s %s"), out.Org, out.Slug, now, out.URL)
 	return t.finish(), nil
 }

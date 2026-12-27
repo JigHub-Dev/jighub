@@ -35,13 +35,21 @@ fs.mkdirSync(dist, { recursive: true })
 const manifest = {}
 const rel = (p) => path.relative(raiz, p)
 const comunes = { bundle: true, minify: true, legalComments: 'none', target: 'es2022', outdir: dist, metafile: true, absWorkingDir: raiz, logLevel: 'warning', charset: 'utf8' }
+// En cada página y en cada cambio, htmx recorre todos los elementos y sus atributos buscando «hx-on:», que aquí no hace nada
+// (allowEval = false, js/htmx.js). Con miles de filas se nota: la búsqueda se cambia por una que no mira nada. Si otra versión
+// de htmx la escribe distinto, el build falla.
+const BUSCA_HX_ON = /createExpression\('\.\/\/\*\[@\*\[ starts-with\(name\(\), "hx-on:"\)(?:'\+'|[^'])*'\)/
+const sinBuscarHxOn = (htmx) => {
+  if (!BUSCA_HX_ON.test(htmx)) throw new Error('htmx cambió su búsqueda de hx-on: revisar web/build.mjs')
+  return htmx.replace(BUSCA_HX_ON, "createExpression('self::node()[false()]')")
+}
 // La mínima oficial de htmx pesa 1,6 KB (gzip) menos que minificar su ESM aquí; solo le falta el export. Vale también para
 // el «import htmx» de idiomorph: así entra una sola copia.
 const htmxMinima = {
   name: 'htmx-minima',
   setup: (b) => {
     b.onResolve({ filter: /^htmx\.org$/ }, () => ({ path: path.join(raiz, 'node_modules/htmx.org/dist/htmx.min.js') }))
-    b.onLoad({ filter: /htmx\.min\.js$/ }, (a) => ({ contents: fs.readFileSync(a.path, 'utf8') + ';export default htmx', loader: 'js' }))
+    b.onLoad({ filter: /htmx\.min\.js$/ }, (a) => ({ contents: sinBuscarHxOn(fs.readFileSync(a.path, 'utf8')) + ';export default htmx', loader: 'js' }))
   },
 }
 

@@ -12,14 +12,15 @@ import (
 
 type whatWasTriedInput struct {
 	Project string   `json:"project" jsonschema:"org/proyecto"`
-	Paths   []string `json:"paths,omitempty" jsonschema:"archivos que vas a tocar, hasta 20"`
-	Topic   string   `json:"topic,omitempty" jsonschema:"palabras del título o el motivo"`
+	Paths   []string `json:"paths,omitempty" jsonschema:"archivos que vas a tocar (no carpetas), hasta 20"`
+	Topic   string   `json:"topic,omitempty" jsonschema:"una o dos palabras del tema; deben estar todas (título, motivo o ruta)"`
 	Trunk   string   `json:"trunk,omitempty" jsonschema:"tronco de una versión; sin él, principal"`
 	Limit   int      `json:"limit,omitempty" jsonschema:"de 1 a 40; sin él, 20"`
 	textInput
 }
 
-var attemptLabels = map[string]string{"reverted": "Revertido", "held": "Señalado sin revertir", "rejected": "Propuesta cerrada sin unir"}
+var attemptLabels = map[string]string{"reverted": "Revertido", "held": "Señalado sin revertir", "rejected": "Propuesta cerrada sin unir",
+	"released": "Issue devuelto sin terminar"}
 
 func (s *session) whatWasTried(ctx context.Context, in whatWasTriedInput) (string, error) {
 	base, err := projectPath(in.Project)
@@ -55,7 +56,13 @@ func (s *session) whatWasTried(ctx context.Context, in whatWasTriedInput) (strin
 	}
 	t := newText(ctx, in.textInput)
 	if len(d.Attempts) == 0 {
-		t.line("Nada revertido, señalado ni cerrado sin unir que puedas ver con eso. No quiere decir que nadie lo haya probado.")
+		t.line("Nada revertido, señalado, cerrado sin unir ni devuelto que puedas ver con eso. No quiere decir que nadie lo haya probado.")
+		if len(strings.Fields(in.Topic)) > 1 {
+			t.line("topic pide todas las palabras: prueba con menos.")
+		}
+		if len(in.Paths) > 0 {
+			t.line("paths son archivos enteros, no carpetas.")
+		}
 		return t.finish(), nil
 	}
 	t.line("Intentos que no quedaron: %d, lo más nuevo primero.", len(d.Attempts))

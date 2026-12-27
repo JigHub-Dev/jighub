@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"net"
 	"time"
+
+	"jighub/internal/authz"
 )
 
 // jigd es uno solo y se reinicia al actualizarlo. En vez de enseñar el error, una llamada espera a que vuelva: una lectura se
-// repite; una escritura, si consta que la petición nunca salió (no hubo conexión) o si jigd reconoce la repetida por su `id`
-// (repetiblePorID). Las demás no: no se sabe si la que se cortó llegó a aplicarse (docs/PETICIONES-A-JIG.md). Lo que sube contenido
+// repite; una escritura, si consta que jigd no hizo nada (no hubo conexión, o dijo que se está parando) o si reconoce la repetida
+// por su `id` (repetiblePorID). Las demás no: no se sabe si la que se cortó llegó a aplicarse (docs/PETICIONES-A-JIG.md). Lo que sube contenido
 // sin entrarlo (nadaEntra) no deja esa duda.
 
 // repetiblePorID son las escrituras que se pueden volver a enviar aunque la primera saliera: jigd comprueba el estado y contesta lo
@@ -30,8 +32,17 @@ func (c *Client) WaitFor(d time.Duration) { c.wait = d }
 // eventos ya reintenta por su cuenta; `code_search` tiene a quién acudir (PostgreSQL) sin esperar.
 var sinEspera = map[string]bool{"ping": true, "events": true, "code_search": true}
 
-// Is hace que el 502/503/504 de un proxy delante de jigd cuente como que jigd no responde.
-func (e *Error) Is(target error) bool { return target == ErrUnavailable && e.Code == "Unavailable" }
+// Is hace que el 502/503/504 de un proxy delante de jigd cuente como que jigd no responde, y que «no queda sitio en el disco»,
+// dicho por jig o por la puerta de aquí (puerta.go), sea el mismo authz.ErrDiskFull que mira el resto.
+func (e *Error) Is(target error) bool {
+	switch target {
+	case ErrUnavailable:
+		return e.Code == "Unavailable"
+	case authz.ErrDiskFull:
+		return e.Code == "DiskFull" || e.Reason() == "disk_full"
+	}
+	return false
+}
 
 // falloConexion es ErrUnavailable sabiendo qué pasó con la petición.
 type falloConexion struct {
@@ -44,10 +55,17 @@ func (f *falloConexion) Error() string { return ErrUnavailable.Error() + ": " + 
 // Unwrap deja que errors.Is(err, ErrUnavailable) lo reconozca.
 func (f *falloConexion) Unwrap() error { return ErrUnavailable }
 
-// NeverSent dice que la petición no llegó a salir en ningún intento (no hubo conexión): jig no hizo ni apartó nada.
+// NeverSent dice que ningún intento llegó a jig (no hubo conexión) o que los que llegaron los rechazó por estar parándose: no hizo
+// ni apartó nada.
 func NeverSent(err error) bool {
+	return !MaybeDone(err) && sinHacer(err)
+}
+
+// sinHacer dice si consta que jig no hizo nada con ese intento. El que se está parando contesta eso antes de mirar la petición.
+func sinHacer(err error) bool {
 	var f *falloConexion
-	return !MaybeDone(err) && errors.As(err, &f) && f.sinEnviar
+	var e *Error
+	return errors.As(err, &f) && f.sinEnviar || errors.As(err, &e) && !e.NotJig && e.Reason() == ReasonShuttingDown
 }
 
 // sinRespuesta envuelve un fallo de transporte.
@@ -69,8 +87,7 @@ func quiza(op string, err error) error {
 	if !writeOps[op] || nadaEntra[op] || !errors.Is(err, ErrUnavailable) {
 		return err
 	}
-	var f *falloConexion
-	if errors.As(err, &f) && f.sinEnviar {
+	if sinHacer(err) {
 		return err
 	}
 	return quizaHecha{err}
@@ -87,15 +104,18 @@ func repetible(op string, err error) bool {
 	if sinEspera[op] || !errors.Is(err, ErrUnavailable) {
 		return false
 	}
+	if sinHacer(err) {
+		return true
+	}
 	var f *falloConexion
 	if !errors.As(err, &f) { // 502/503/504 de un proxy: no se sabe si llegó
 		return readOnlyOps[op] || repetiblePorID[op]
 	}
 	var ne net.Error
-	if !f.sinEnviar && errors.As(f.err, &ne) && ne.Timeout() { // jigd está, pero tarda: repetir solo lo alarga
+	if errors.As(f.err, &ne) && ne.Timeout() { // jigd está, pero tarda: repetir solo lo alarga
 		return false
 	}
-	return f.sinEnviar || readOnlyOps[op] || repetiblePorID[op]
+	return readOnlyOps[op] || repetiblePorID[op]
 }
 
 // sendWaiting es send esperando a que jigd vuelva si se está reiniciando.

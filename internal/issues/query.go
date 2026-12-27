@@ -2,6 +2,7 @@ package issues
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"jighub/internal/antes"
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/labels"
 	"jighub/internal/store"
 )
@@ -745,36 +747,50 @@ func (s *Service) decorate(ctx context.Context, ps []conv.Project, rows []store.
 		ids = append(ids, r.ID)
 		keys[r.ProjectID] = append(keys[r.ProjectID], strconv.Itoa(int(r.Number)))
 	}
-	as, err := s.assigneesOf(ctx, ids)
-	if err != nil {
+	refs := make([]*Issue, len(items))
+	for i := range items {
+		refs[i] = &items[i]
+	}
+	// Cada dato se lee aparte y escribe en sus propios campos: van juntos.
+	var as map[uuid.UUID][]Assignee
+	ls := map[uuid.UUID]map[string][]labels.Label{}
+	reads := []func(context.Context) error{
+		func(ctx context.Context) (err error) { as, err = s.assigneesOf(ctx, ids); return },
+		func(ctx context.Context) error { return s.fillEstimates(ctx, refs) },
+		func(ctx context.Context) error { return s.fillTypes(ctx, ps, refs) },
+	}
+	if len(keys) == 1 {
+		for _, p := range ps {
+			if len(keys[p.ID]) > 0 {
+				reads = append(reads, func(ctx context.Context) (err error) {
+					ls[p.ID], err = s.labels.ForSubjects(ctx, p, "issue", keys[p.ID])
+					return
+				})
+			}
+		}
+	} else if len(keys) > 1 { // varios proyectos: una consulta para todos
+		reads = append(reads, func(ctx context.Context) error {
+			all, err := s.labels.ForSubjectsAcross(ctx, "issue", keys)
+			maps.Copy(ls, all)
+			return err
+		})
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
 		return nil, err
 	}
-	ls := map[uuid.UUID]map[string][]labels.Label{}
-	for _, p := range ps {
-		if len(keys[p.ID]) == 0 {
-			continue
-		}
-		if ls[p.ID], err = s.labels.ForSubjects(ctx, p, "issue", keys[p.ID]); err != nil {
-			return nil, err
-		}
-	}
-	refs := make([]*Issue, len(items))
 	for i := range items {
 		items[i].Assignees = as[items[i].ID]
 		items[i].Labels = ls[items[i].ProjectID][strconv.Itoa(items[i].Number)]
-		refs[i] = &items[i]
 	}
-	if err := s.fillEstimates(ctx, refs); err != nil {
-		return nil, err
-	}
-	return items, s.fillTypes(ctx, ps, refs)
+	return items, nil
 }
 
 // likeLiteral deja el texto libre como texto en LIKE: % y _ no son comodines.
 var likeLiteral = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // params traduce la búsqueda a parámetros de la consulta. empty = no puede haber resultados (no hay proyectos, la persona
-// que `menciona:` no existe, ningún issue contiene el texto o la búsqueda pasa de MaxValues). Las etiquetas y el hito se comparan por nombre en la propia consulta, así que valen igual en un
+// que `menciona:` no existe, ningún issue contiene el texto, los que nombra `asignado:` no tienen nada asignado o la búsqueda
+// pasa de MaxValues). Las etiquetas y el hito se comparan por nombre en la propia consulta, así que valen igual en un
 // proyecto que en varios.
 func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store.ListIssuesParams, bool, error) {
 	// Si los fijados van arriba se decide con lo que se escribió, no con los nombres ya cambiados.
@@ -855,8 +871,36 @@ func (s *Service) params(ctx context.Context, ps []conv.Project, q Query) (store
 			return pr, true, err
 		}
 		pr.TextMatches = ids
+		return pr, false, nil
 	}
+	ids, err := s.assignedTo(ctx, q, pr.ProjectIds)
+	if err != nil || ids != nil && len(ids) == 0 {
+		return pr, true, err
+	}
+	pr.TextMatches = ids
 	return pr, false, nil
+}
+
+// maxAssigned es hasta cuántas asignaciones una búsqueda parte de ellas: el mismo tope con el que ListIssues va por el índice.
+const maxAssigned = 1000
+
+// assignedTo son los issues donde está asignado alguno de los que nombra la búsqueda, para estrecharla a ellos. La consulta
+// vuelve a comprobar el asignado, así que aquí basta con que no falte ninguno. nil: no se estrecha (no filtra por nombre, o
+// son tantos que es mejor recorrer la lista en su orden); vacío: no hay resultados.
+func (s *Service) assignedTo(ctx context.Context, q Query, projects []uuid.UUID) ([]uuid.UUID, error) {
+	p := store.IssuesAssignedToParams{ProjectIds: projects, Names: lowered(q.Assignees), MaxRows: maxAssigned + 1}
+	if len(p.Names) == 0 {
+		// `*` y `ninguno` no son un nombre.
+		if q.Assignee == "" || q.Assignee == "*" || q.Assignee == "ninguno" {
+			return nil, nil
+		}
+		p.Name = q.Assignee
+	}
+	ids, err := s.q.IssuesAssignedTo(ctx, p)
+	if err != nil || len(ids) > maxAssigned {
+		return nil, err
+	}
+	return append([]uuid.UUID{}, ids...), nil
 }
 
 // Column son las primeras max de una búsqueda y cuántas la cumplen en total: una columna del tablero, sin traer las demás.
@@ -900,16 +944,31 @@ func (s *Service) all(ctx context.Context, ps []conv.Project, q Query, max int) 
 }
 
 func (s *Service) page(ctx context.Context, ps []conv.Project, q Query, skip, max int) ([]Issue, int, error) {
-	items, params, err := s.rows(ctx, ps, q, skip, max)
+	rows, params, err := s.matching(ctx, ps, q, skip, max)
 	if err != nil || len(params.ProjectIds) == 0 {
 		return nil, 0, err
 	}
-	total, err := s.total(ctx, params, skip, max, len(items))
+	// Los datos de la página y el total no dependen entre sí.
+	var items []Issue
+	var total int
+	err = db.Juntas(ctx,
+		func(ctx context.Context) (err error) { items, err = s.decorate(ctx, ps, rows); return },
+		func(ctx context.Context) (err error) { total, err = s.total(ctx, params, skip, max, len(rows)); return })
 	return items, total, err
 }
 
 // rows es una página sin contar el total. Si no puede haber resultados, los parámetros salen sin proyectos.
 func (s *Service) rows(ctx context.Context, ps []conv.Project, q Query, skip, max int) ([]Issue, store.ListIssuesParams, error) {
+	rows, params, err := s.matching(ctx, ps, q, skip, max)
+	if err != nil || len(params.ProjectIds) == 0 {
+		return nil, params, err
+	}
+	items, err := s.decorate(ctx, ps, rows)
+	return items, params, err
+}
+
+// matching son las filas de la página, sin sus datos aparte.
+func (s *Service) matching(ctx context.Context, ps []conv.Project, q Query, skip, max int) ([]store.ListIssuesRow, store.ListIssuesParams, error) {
 	params, empty, err := s.params(ctx, ps, q)
 	if err != nil || empty {
 		return nil, store.ListIssuesParams{}, err
@@ -919,6 +978,5 @@ func (s *Service) rows(ctx context.Context, ps []conv.Project, q Query, skip, ma
 	if err != nil {
 		return nil, store.ListIssuesParams{}, err
 	}
-	items, err := s.decorate(ctx, ps, rows)
-	return items, params, err
+	return rows, params, nil
 }

@@ -40,8 +40,13 @@ templ InboxPage(vm InboxVM) {
 templ InboxLive(vm InboxVM) {
 	<div id="bandeja-vivo" data-bandeja>
 		<div hidden aria-hidden="true" data-island="vivo-sse" data-pausa-oculta data-vivo-sse="/avisos/eventos" hx-get={ inboxURL(vm) } hx-trigger="every 30s, vivo" hx-target="#bandeja-vivo" hx-swap="morph:outerHTML"></div>
+		if vm.Unchecked {
+			@ui.Flash("aviso", textos.ErroresQAvisosSinComprobar.T(ctx))
+		}
 		if vm.Empty {
-			@ui.EmptyState(textos.AvisosVacio.T(ctx), textos.AvisosVacioAyuda.T(ctx), nil)
+			if !vm.Unchecked {
+				@ui.EmptyState(textos.AvisosVacio.T(ctx), textos.AvisosVacioAyuda.T(ctx), nil)
+			}
 		} else {
 			<div class="bandeja-filtros">
 				<nav aria-label={ textos.AvisosFiltrarTipo.T(ctx) }>
@@ -95,7 +100,7 @@ templ InboxLive(vm InboxVM) {
 			</div>
 			<div class="bandeja">
 				<div class="bandeja-columna">
-					if len(vm.Items) == 0 {
+					if len(vm.Items) == 0 && !vm.Unchecked {
 						<p class="bandeja-vacia">
 							@ui.Icon("circle-check")
 							<span>
@@ -183,7 +188,7 @@ templ inboxRow(vm InboxVM, it InboxItem) {
 		<span class="bandeja-texto">
 			<span class="bandeja-titulo">{ it.Title }</span>
 			<span class="bandeja-sub">
-				<span>{ it.Label }</span>
+				<span>{ itemLabel(ctx, it) }</span>
 				if it.Project != "" {
 					<span>· { it.Project }</span>
 				}
@@ -195,7 +200,7 @@ templ inboxRow(vm InboxVM, it InboxItem) {
 						<span class="estado-fila">@ui.Icon("check") <span>{ textos.AvisosHecho.T(ctx) }</span></span>
 					}
 					if it.Snoozed {
-						<span class="estado-fila">@ui.Icon("clock") <span>{ textos.AvisosVuelve.T(ctx, SnoozeLabel(it.Until)) }</span></span>
+						<span class="estado-fila">@ui.Icon("clock") <span>{ textos.AvisosVuelve.T(ctx, SnoozeLabel(ctx, it.Until)) }</span></span>
 					}
 					if it.Saved {
 						<span class="estado-fila">@ui.Icon("bookmark") <span>{ textos.AvisosGuardado.T(ctx) }</span></span>
@@ -216,6 +221,9 @@ templ inboxHidden(vm InboxVM) {
 	}
 	if vm.Proyecto != "" {
 		<input type="hidden" name="proyecto" value={ vm.Proyecto }/>
+	}
+	if len(vm.Painted()) > InboxStep {
+		<input type="hidden" name="ver" value={ strconv.Itoa(len(vm.Painted())) }/>
 	}
 }
 
@@ -301,7 +309,12 @@ templ InboxPreviewV(vm InboxVM) {
 						for _, f := range vm.Preview.Files {
 							<li>
 								<span class="mono reciente-motivo">{ f.Path }</span>
-								<span class="delta"><span class="mas">+{ vbase.CifraEs(f.Added) }</span> <span class="menos">−{ vbase.CifraEs(f.Removed) }</span></span>
+								// Un binario, una imagen o un renombre no tienen líneas: «+0 −0» diría que no cambió nada.
+								if f.Added+f.Removed > 0 {
+									<span class="delta"><span class="mas">+{ vbase.CifraEs(f.Added) }</span> <span class="menos">−{ vbase.CifraEs(f.Removed) }</span></span>
+								} else {
+									<span class="delta mut">{ vbase.OpLabelCtx(ctx, f.Op) }</span>
+								}
 							</li>
 						}
 					</ul>
@@ -326,7 +339,7 @@ templ InboxPreviewV(vm InboxVM) {
 			</div>
 		}
 		if vm.Selected.Snoozed {
-			<p class="vista-aviso">@ui.Icon("clock") <span>{ textos.AvisosPospuestoHasta.T(ctx, SnoozeLabel(vm.Selected.Until)) }</span></p>
+			<p class="vista-aviso">@ui.Icon("clock") <span>{ textos.AvisosPospuestoHasta.T(ctx, SnoozeLabel(ctx, vm.Selected.Until)) }</span></p>
 		}
 		<footer class="vista-pie">
 			<div class="vista-acciones">

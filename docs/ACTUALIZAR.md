@@ -3,6 +3,16 @@
 Lo que hay que hacer a mano al actualizar una instalación de jighub. Lo demás (migraciones de la base) se aplica solo al arrancar.
 Lo más nuevo va arriba.
 
+## La base y la clave se comprueban al arrancar
+
+No hay que hacer nada: con su base y su clave, jighub arranca como siempre.
+
+- Antes de escribir nada mira que la base y la clave de cifrado sean las de la instalación; si no, se detiene sin cambiar nada y
+  dice qué hacer (`docs/DESPLIEGUE.md`, «jighub no sigue al arrancar»).
+- Restaurar un respaldo de antes de cambiar la clave de cifrado pide la de entonces en `JIGHUB_SECRET_KEY_ANTERIOR`.
+- En una instalación nueva, la primera cuenta se crea con el código que sale en el registro del servidor
+  (`jighub admin codigo-registro`). Si tenías un guion que daba de alta al primer dueño por la web, ahora lo necesita.
+
 ## Direcciones de los webhooks, cifradas (con corte)
 
 Las direcciones de los webhooks pasan a guardarse cifradas con la clave maestra y la columna en claro queda vacía. Al arrancar,
@@ -61,7 +71,21 @@ fallar. **Sin ensayar** la marcha atrás.
 no es nuestro). Si tu `.env` trae `JIGHUB_IMAGE`, `JIGD_IMAGE` o `BACKUP_IMAGE` con `jighub/…`, antepón `localhost/` en el `.env`
 nuevo; si no hay un jig nuevo que construir, además `docker tag jighub/jigd:dev localhost/jighub/jigd:dev`.
 
-1. Pon la versión nueva en **otra carpeta** y copia a ella `.env` y `docker-compose.override.yml`. Con el mismo
+1. Pon la versión nueva en **otra carpeta** y copia a ella `.env` y `docker-compose.override.yml`. Las versiones publicadas se
+   traen con `git clone https://github.com/jighub-dev/jighub.git <carpeta>`. Si quieres lo último del tronco, que puede ir por
+   delante de GitHub y no necesita cuenta:
+
+   ```bash
+   jig clone https://jighub.dev/jighub-dev/jighub
+   jig --server https://jighub.dev --project jighub-dev.jighub-2 export <carpeta> | tee export.log
+   sed -n 's/^Exportado \(@[0-9]*\) .*/\1/p' export.log > <carpeta>/VERSION   # el @N que dirá «jighub version»
+   ```
+
+   `jighub version` dice de qué se construyó: ese `@N`, o la etiqueta de git si la carpeta es un `git clone`. Si pusiste
+   `JIGHUB_VERSION` en `.env` (distinto de `dev`), manda ella.
+
+   Las notas de este archivo que te tocan son las que no estaban en la carpeta anterior:
+   `diff <carpeta-anterior>/docs/ACTUALIZAR.md <carpeta>/docs/ACTUALIZAR.md`. Con el mismo
    `COMPOSE_PROJECT_NAME` usa los mismos volúmenes. Conserva la carpeta anterior. El `.env` manda sobre las imágenes de terceros que
    fija `docker-compose.yml` (el de ejemplo trae `S3_IMAGE`): compárala con la de `deploy/.env.example` nuevo.
 2. Si hay un jig nuevo: `JIG_SRC=/ruta/al/codigo-nuevo deploy/construir-jigd.sh`.
@@ -99,6 +123,28 @@ propio en Grafana (usuarios, paneles hechos a mano), copia antes el volumen `gra
 de archivos y no dependen de él. La subida sobre un volumen de 11.4 se probó en una VM: siguieron el usuario, un
 tablero hecho a mano y la alerta y el punto de contacto de Grafana. `rclone`, Prometheus y Alertmanager no piden nada.
 
+## Mientras migra
+
+jighub migra la base **antes** de abrir su puerto: hasta que termina no contesta `/salud` ni `/listo`, y el proxy da 502 o 503.
+Tarda según lo pendiente y el tamaño de la base; cada migración que encuentra una tabla ocupada puede esperar casi un minuto y
+medio. Solo entonces el registro dice `migraciones: una tabla está ocupada; se reintenta`; si no, puede no decir nada. La causa
+más común es una transacción larga, como la de un respaldo en curso: no actualices a la hora del respaldo.
+
+- **Helm.** `kubectl get pods` enseña `jighub-0` en `1/2 Running` (jigd en marcha, jighub sin estar listo), y mientras tanto
+  tampoco se llega a jigd por el Service. Míralo con `kubectl logs jighub-0 -c jighub -f` y espera: el chart da **una hora**
+  antes de reiniciarlo. Si usas `helm upgrade --wait`, añade `--timeout 65m` (el de Helm son 5 minutos); con
+  `--rollback-on-failure` o `--atomic`, un plazo corto volvería a la versión anterior a media migración.
+- **Si pasa de la hora**, Kubernetes lo reinicia: las migraciones terminadas quedan y sigue por la que iba. Solo si una sola
+  tarda más de una hora no avanza: sube `failureThreshold` de la `startupProbe` (cada unidad son 10 s) con
+  `kubectl edit statefulset jighub` y borra el pod (`kubectl delete pod jighub-0`). También hay que borrarlo si ya se reiniciaba
+  en bucle con un chart anterior: Kubernetes no sustituye solo un pod que no llegó a estar listo.
+- **Si el pod se reinicia antes**, mira el error con `kubectl logs jighub-0 -c jighub --previous`. Cuando es una tabla que no se
+  libera, dice cómo encontrar la transacción que la retiene.
+- **Compose y Coolify.** Docker no reinicia un contenedor por estar `unhealthy`: sigue migrando. `deploy/actualizar.sh` espera
+  `/listo` 5 minutos y, si no llega, dice que la actualización no terminó y cómo volver. Antes de volver, mira
+  `docker compose ps` y `docker compose logs jighub`: si `jighub` sigue en marcha, sin reinicios ni error, espera a que `/listo`
+  responda.
+
 ## Actualizar sin cortes
 
 La versión nueva arranca en otro puerto junto a la vieja, contra la misma base; cuando `/listo` responde 200, el proxy cambia y la
@@ -116,8 +162,10 @@ No escribe nada en la base. Sale con **0** si no hay pendientes o todas sirven p
 vacía), con **3** si alguna obliga a parar la versión en marcha (lista cada motivo con su archivo y línea) y con **1** si no pudo
 mirarlo. Como red, un jighub que arranca con una migración incompatible pendiente se niega a aplicarla mientras otro siga atendiendo.
 
-Al arrancar migra un solo proceso (candado en PostgreSQL); los demás esperan. Cada migración de jighub espera como mucho 5 s por un
-bloqueo de tabla y reintenta, para no dejar en cola detrás de ella las peticiones de la versión anterior.
+Al arrancar migra un solo proceso (candado en PostgreSQL); los demás esperan. Para no dejar en cola detrás de ella las
+peticiones de la versión anterior, cada migración (también las de la cola) espera como mucho 1,5 s por un bloqueo de tabla y lo
+reintenta cada segundo durante casi un minuto y medio. Si aun así no puede, el arranque falla y dice cómo encontrar la
+transacción que retiene la tabla; lo ya aplicado queda, y al arrancar otra vez sigue donde estaba.
 
 Una migración **nueva** tiene que servir para la versión anterior; `internal/migcheck` lo comprueba en las pruebas. Lo que no sirve
 (borrar o renombrar columnas o tablas, cambiar tipos, `NOT NULL` sin `DEFAULT`, restricciones o índices únicos nuevos en tablas que
@@ -127,7 +175,9 @@ ya existían, índices sin `CONCURRENTLY` en tablas grandes, etc.) se hace así:
    `DEFAULT`, tabla nueva), escribe en los dos sitios y lee del nuevo con el viejo de respaldo. La versión N+1, cuando N ya no corre,
    borra lo viejo o aprieta la restricción; esa migración lleva encima de la sentencia `-- jighub:compatible: <por qué>`.
 2. **Un índice en una tabla grande** va solo en su archivo con `-- +goose NO TRANSACTION` y `CREATE INDEX CONCURRENTLY`, precedido
-   de `DROP INDEX CONCURRENTLY IF EXISTS` (un intento cortado deja el índice inservible) y de `SET lock_timeout = 0`.
+   de `DROP INDEX CONCURRENTLY IF EXISTS` (un intento cortado deja el índice inservible) y de `SET lock_timeout = 0`. Es el único
+   caso en que una migración cambia ese plazo: `TestPlazoDeBloqueo` (`internal/migcheck`) rechaza otra sentencia sin plazo o con
+   más de 1,5 s.
 3. **Si no hay otra, con corte avisado.** La sentencia lleva `-- jighub:corte: <por qué>`. Se avisa, se para la versión en marcha, se
    arranca la nueva y no hay marcha atrás sin restaurar el respaldo.
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -206,6 +207,32 @@ func (a *API) checkRelations(w http.ResponseWriter, ctx context.Context, cp conv
 		}
 		if err == nil && !blocked[x] {
 			check(svc.CheckBlock(ctx, cp, x, n))
+		}
+	}
+	// Quitar un bloqueo que no está no cambia nada, pero el número tiene que ser el de otro issue.
+	for _, x := range list(in.RemoveBlockedBy) {
+		if err == nil && x == n {
+			check(issues.ErrSelfRelation)
+		} else if err == nil && !blockers[x] {
+			_, e := svc.Get(ctx, cp, x)
+			check(e)
+		}
+	}
+	// El padre pedido no puede ser a la vez sub-issue: por separado las dos relaciones pasan.
+	if in.Parent != nil && slices.Contains(list(in.SubIssues), *in.Parent) {
+		check(issues.ErrParentCycle)
+	}
+	// Se ordenan los sub-issues que quedarán, sin repetir.
+	if in.SubIssuesOrder != nil {
+		left := kids
+		if in.SubIssues != nil {
+			left = toSet(*in.SubIssues)
+		}
+		for _, x := range *in.SubIssuesOrder {
+			if !left[x] {
+				check(issues.ErrOrder)
+			}
+			delete(left, x)
 		}
 	}
 	if err != nil {

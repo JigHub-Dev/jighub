@@ -157,7 +157,7 @@ func (s *session) saveReplyTemplate(ctx context.Context, in saveReplyInput) (str
 		said += "\n" + oneLine(x.URL, 300)
 	}
 	if method == http.MethodPost {
-		said += undoHint("delete_reply_template con id=" + oneLine(x.ID, 40) + " la borra")
+		said += s.deshacer("delete_reply_template con id=" + oneLine(x.ID, 40) + " la borra")
 	}
 	return said, nil
 }
@@ -173,5 +173,5 @@ func (s *session) deleteReplyTemplate(ctx context.Context, in replyRefInput) (st
 	if err := s.call(ctx, http.MethodDelete, path+"/"+url.PathEscape(in.ID), nil, nil); err != nil {
 		return "", err
 	}
-	return "Borrada.", nil
+	return s.dice("Borrada."), nil
 }

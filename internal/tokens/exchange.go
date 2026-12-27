@@ -495,6 +495,9 @@ func narrow(allowed []string, requested string) ([]string, error) {
 			if _, op, _, ok := scope.Parse(r); ok && op == scope.Land {
 				return nil, errors.New("el alcance «" + r + "» no está permitido para ese token. Si el proyecto exige revisión no se entra directo: sube el cambio como propuesta") // idioma: no: lo lee la API
 			}
+			if _, op, _, ok := scope.Parse(r); ok && op == scope.Read {
+				return nil, errors.New("el alcance «" + r + "» no está permitido para ese token. Si es un proyecto público en el que no tienes un rol, derívalo en jighub y trabaja sobre tu copia") // idioma: no: lo lee la API
+			}
 			return nil, errors.New("el alcance «" + r + "» no está permitido para ese token") // idioma: no: lo lee la API
 		}
 		for _, m := range matches {
@@ -627,7 +630,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	}
 	// Desde aquí se sabe quién pide: sus negativas quedan a su nombre.
 	reject = func(oe *OAuthError, why string) (ExchangeResponse, *OAuthError) {
-		e.au.Log(ctx, audit.Event{ActorID: pr.Actor.ID, ActorKind: pr.Actor.Kind, TokenID: &pr.Token.ID, Action: audit.TokenRejected, ResourceKind: "token", Result: audit.Denied, IP: r.IP, Detail: map[string]any{"motivo": why}})
+		e.au.Log(ctx, audit.Event{ActorID: pr.Actor.ID, ActorKind: pr.Actor.Kind, TokenID: audit.Credential(pr.Actor), Action: audit.TokenRejected, ResourceKind: "token", Result: audit.Denied, IP: r.IP, Detail: map[string]any{"motivo": why}})
 		return zero, oe
 	}
 	var jkt string
@@ -684,7 +687,7 @@ func (e *Exchanger) Exchange(ctx context.Context, r ExchangeRequest) (ExchangeRe
 	if err != nil {
 		return zero, oerr(500, "server_error", "no se pudo firmar el token") // idioma: no: lo lee la API
 	}
-	e.au.Log(ctx, audit.Event{OrgID: owner.ResponsibleOrgID, ActorID: owner.ID, ActorKind: owner.Kind, TokenID: &pr.Token.ID, Action: audit.TokenExchanged,
+	e.au.Log(ctx, audit.Event{OrgID: owner.ResponsibleOrgID, ActorID: owner.ID, ActorKind: owner.Kind, TokenID: audit.Credential(pr.Actor), Action: audit.TokenExchanged,
 		ResourceKind: "token", ResourceID: claims.Jti, IP: r.IP,
 		Detail: map[string]any{"aud": aud, "alcances": len(scopes), "proyectos_fuera": ProjectsIn(scopes) - ProjectsIn(strings.Fields(claims.Scope)), "dpop": jkt != "", "vence": time.Unix(claims.Exp, 0).UTC().Format(time.RFC3339)}})
 	typ, issued := "Bearer", TypeAccessToken

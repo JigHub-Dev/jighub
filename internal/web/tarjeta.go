@@ -118,7 +118,7 @@ func (s *Server) projectCardData(ctx context.Context, ref vbase.ProjectRef) (car
 	case c.LastRunOK == nil:
 	case !*c.LastRunOK:
 		d.Kind, d.Headline = card.KindRed, textos.TarjetaRojo.T(ctx)
-	case c.LastOKAt != nil && !c.SinCubrir: // lo último que entró está probado
+	case !c.SinCubrir: // lo último que entró está probado
 		if st, err := s.loadStatus(ctx, p); err != nil || !st.PendienteSinRunner() {
 			d.Kind, d.Headline = card.KindOK, textos.TarjetaVerde.T(ctx)
 		}
@@ -143,7 +143,7 @@ func (s *Server) sendCard(w http.ResponseWriter, r *http.Request, d card.Data) {
 	if err != nil {
 		h.Del("ETag")
 		h.Set("Cache-Control", "no-store")
-		http.Error(w, "no pudimos dibujar la tarjeta", http.StatusInternalServerError)
+		http.Error(w, textos.ErrorWebNoTarjeta.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	h.Set("Content-Type", "image/png")
@@ -169,7 +169,7 @@ func (s *Server) projectCard(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.projectCardData(r.Context(), ref)
 	if err != nil {
-		http.Error(w, "no pudimos leer el proyecto", http.StatusInternalServerError)
+		http.Error(w, textos.ErrorWebNoProyecto.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	s.sendCard(w, r, d)
@@ -177,10 +177,12 @@ func (s *Server) projectCard(w http.ResponseWriter, r *http.Request) {
 
 // profileCardData arma la tarjeta de una cuenta con sus cifras honestas, solo sobre proyectos públicos.
 func (s *Server) profileCardData(ctx context.Context, who store.User) (card.Data, error) {
-	_, ids := s.visibleProjects(ctx, nil)
+	_, ids, err := s.readableProjects(ctx, nil)
+	if err != nil {
+		return card.Data{}, err // sin la lista, la tarjeta diría cero
+	}
 	fam := []store.User{who}
 	if who.Kind != "agent" {
-		var err error
 		if fam, err = s.com.Family(ctx, who.ID); err != nil {
 			return card.Data{}, err
 		}
@@ -214,7 +216,7 @@ func (s *Server) profileCard(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.profileCardData(r.Context(), who)
 	if err != nil {
-		http.Error(w, "no pudimos leer ese perfil", http.StatusInternalServerError)
+		http.Error(w, textos.ErrorWebNoPerfil.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	s.sendCard(w, r, d)
@@ -281,7 +283,7 @@ func (s *Server) orgCard(w http.ResponseWriter, r *http.Request) {
 	pub = slices.DeleteFunc(pub, func(p store.Project) bool { return !s.canView(ctx, p, nil) })
 	d, err := s.orgCardData(ctx, org, pub)
 	if err != nil {
-		http.Error(w, "no pudimos leer la organización", http.StatusInternalServerError)
+		http.Error(w, textos.ErrorWebNoOrg.T(r.Context()), http.StatusInternalServerError)
 		return
 	}
 	s.sendCard(w, r, d)

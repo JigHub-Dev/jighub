@@ -14,7 +14,7 @@ import (
 
 // Etiquetas en las discusiones: las del proyecto, con el permiso de etiquetar issues (project.land).
 //
-//	PUT    /api/v1/projects/{org}/{project}/discussions/{number}/labels/{label}
+//	PUT    /api/v1/projects/{org}/{project}/discussions/{number}/labels/{label} (varias a la vez: etiquetas_juntas.go)
 //	DELETE /api/v1/projects/{org}/{project}/discussions/{number}/labels/{label}
 
 const discussionLabelPath = discussionsBase + "/{number}/labels/{label}"
@@ -73,25 +73,40 @@ func (a *API) discussionLabelDelete(w http.ResponseWriter, r *http.Request, c ca
 	a.discussionLabel(w, r, c, false)
 }
 
-func (a *API) discussionLabel(w http.ResponseWriter, r *http.Request, c caller, on bool) {
+// discussionLabelTarget es la discusión a la que se le cambian etiquetas (project.land).
+func (a *API) discussionLabelTarget(w http.ResponseWriter, r *http.Request, c caller) (conv.Subject, bool) {
 	_, p, cp, good := a.discussionsIn(w, r, c)
 	if !good {
-		return
+		return conv.Subject{}, false
 	}
 	if !a.can(r.Context(), c, authz.ProjectLand, p) {
 		a.deny(w, r, c, authz.ProjectLand, "project", p.ID.String())
-		return
+		return conv.Subject{}, false
 	}
 	d, _, good := a.discussionOne(w, r, c, p)
+	if !good {
+		return conv.Subject{}, false
+	}
+	if a.iss.Labels == nil {
+		fail(w, http.StatusNotFound, "not_found", "No existe esa etiqueta en el proyecto.")
+		return conv.Subject{}, false
+	}
+	return conv.Subject{Project: cp, Kind: "discussion", Key: strconv.Itoa(int(d.Number))}, true
+}
+
+func (a *API) discussionLabelsPatch(w http.ResponseWriter, r *http.Request, c caller) {
+	if sub, good := a.discussionLabelTarget(w, r, c); good {
+		a.labelsChange(w, r, c, a.iss.Labels, sub)
+	}
+}
+
+func (a *API) discussionLabel(w http.ResponseWriter, r *http.Request, c caller, on bool) {
+	sub, good := a.discussionLabelTarget(w, r, c)
 	if !good {
 		return
 	}
 	const missing = "No existe esa etiqueta en el proyecto."
-	if a.iss.Labels == nil {
-		fail(w, http.StatusNotFound, "not_found", missing)
-		return
-	}
-	all, err := a.iss.Labels.Effective(r.Context(), cp)
+	all, err := a.iss.Labels.Effective(r.Context(), sub.Project)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudieron leer las etiquetas.")
 		return
@@ -106,7 +121,6 @@ func (a *API) discussionLabel(w http.ResponseWriter, r *http.Request, c caller, 
 		fail(w, http.StatusNotFound, "not_found", missing)
 		return
 	}
-	sub := conv.Subject{Project: cp, Kind: "discussion", Key: strconv.Itoa(int(d.Number))}
 	if on {
 		_, err = a.iss.Labels.Apply(r.Context(), sub, found.ID, c.convActor())
 	} else {

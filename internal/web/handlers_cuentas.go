@@ -141,10 +141,25 @@ func formVal(r *http.Request, k string) string { return strings.TrimSpace(r.Post
 func (s *Server) formOrFail(w http.ResponseWriter, r *http.Request) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
+		var big *http.MaxBytesError
+		if errors.As(err, &big) {
+			s.tooLarge(w, r)
+			return false
+		}
 		s.fail(w, r, http.StatusBadRequest, textos.CuentasEntrarFormularioNo.T(r.Context()), textos.CuentasEntrarRecargaPagina.T(r.Context()))
 		return false
 	}
 	return true
+}
+
+// tooLarge contesta a un envío que pasa del tope. Con htmx lo escrito sigue en el formulario (envio.go).
+func (s *Server) tooLarge(w http.ResponseWriter, r *http.Request) {
+	head, detail := textos.FormulariosWebGrande.T(r.Context()), textos.FormulariosWebAcortalo.T(r.Context())
+	if wantsJSON(r) {
+		s.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": head + ". " + detail})
+		return
+	}
+	s.fail(w, r, http.StatusRequestEntityTooLarge, head, detail)
 }
 
 // cuentasRoutes son las rutas que añaden otros archivos del área de identidad, empresa y nube: cada uno registra la suya con
@@ -217,6 +232,7 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	g.HandleFunc("POST /orgs/{org}/miembros/{uid}/vetar", s.acct(s.orgMemberVeto))
 	g.HandleFunc("POST /orgs/{org}/invitaciones", s.acct(s.orgInviteCreate))
 	g.HandleFunc("POST /orgs/{org}/invitaciones/{id}/revocar", s.acct(s.orgInviteRevoke))
+	g.HandleFunc("POST /orgs/{org}/invitaciones/{id}/renovar", s.acct(s.orgInviteRenew))
 	g.HandleFunc("GET /orgs/{org}/equipos", s.acct(s.orgTeams))
 	g.HandleFunc("POST /orgs/{org}/equipos", s.acct(s.orgTeamCreate))
 	g.HandleFunc("GET /orgs/{org}/equipos/{team}", s.acct(s.orgTeam))
@@ -254,6 +270,7 @@ func (s *Server) registerCuentas(g, p *http.ServeMux) {
 	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/usuario", s.project(s.projAccessUser))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/enlaces", s.project(s.projLinkCreate))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/enlaces/{id}/revocar", s.project(s.projLinkRevoke))
+	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/enlaces/{id}/renovar", s.project(s.projLinkRenew))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/equipo", s.project(s.projAccessTeam))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/{id}/quitar", s.project(s.projAccessRemove))
 	p.HandleFunc("POST /{org}/{proj}/ajustes/acceso/{id}/caduca", s.project(s.projAccessExpiry))

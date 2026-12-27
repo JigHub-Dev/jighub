@@ -3,9 +3,12 @@ package migcheck
 import (
 	"io/fs"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"jighub/migrations"
 )
@@ -146,6 +149,78 @@ func TestPeligrosConColumnasOrgID(t *testing.T) {
 	} {
 		if got := Suelto().Peligros("m.sql", c.sql); len(got) != c.want {
 			t.Errorf("%s: %v, se esperaban %d avisos", c.sql, got, c.want)
+		}
+	}
+}
+
+// Ninguna migración deja sentencias esperando un candado más que PlazoBloqueo: solo `CONCURRENTLY`, que no frena a nadie,
+// va con `SET lock_timeout = 0`.
+func TestPlazoDeBloqueo(t *testing.T) {
+	nombres, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range nombres {
+		src, err := fs.ReadFile(migrations.FS, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if linea := sinPlazo(string(src)); linea != 0 {
+			t.Errorf("%s:%d: cambia lock_timeout y puede frenar a la versión en marcha más de %s: quita el SET, o ponlo a 0 solo para CONCURRENTLY", n, linea, PlazoBloqueo)
+		}
+	}
+}
+
+var cambiaPlazo = regexp.MustCompile(`(?i)^\s*(?:SET\s+(?:SESSION\s+|LOCAL\s+)?lock_timeout\s*(?:=|TO\b)|RESET\s+(?:lock_timeout|ALL))\s*'?([0-9]*)\s*(ms|s|min)?`)
+
+// sinPlazo da la línea de la primera sentencia de Up que corre con un plazo de bloqueo más largo que el de migrar; 0, ninguna.
+func sinPlazo(src string) int {
+	estado := "" // "": el de migrar; "0": sin plazo; "largo"
+	for _, s := range partir(seccionUp(src)) {
+		var palabras []string
+		for _, p := range s.piezas {
+			palabras = append(palabras, p.texto)
+		}
+		texto := strings.Join(palabras, " ")
+		if m := cambiaPlazo.FindStringSubmatch(texto); m != nil {
+			n, err := strconv.Atoi(m[1])
+			d := time.Duration(n) * map[string]time.Duration{"": time.Millisecond, "ms": time.Millisecond, "s": time.Second, "min": time.Minute}[strings.ToLower(m[2])]
+			switch {
+			case err != nil || n == 0: // RESET y DEFAULT vuelven al del servidor, que de fábrica es sin plazo
+				estado = "0"
+			case d > PlazoBloqueo:
+				estado = "largo"
+			default:
+				estado = ""
+			}
+			continue
+		}
+		mayus := strings.ToUpper(texto)
+		if estado == "largo" || estado == "0" && !strings.Contains(mayus, "CONCURRENTLY") || strings.Contains(mayus, "LOCK_TIMEOUT") {
+			return s.linea
+		}
+	}
+	return 0
+}
+
+func TestSinPlazo(t *testing.T) {
+	for _, c := range []struct {
+		sql  string
+		mala bool
+	}{
+		{"ALTER TABLE a ADD b int;", false},
+		{"SET lock_timeout = 0;\nDROP INDEX CONCURRENTLY IF EXISTS i;\nSET lock_timeout = '5s';", false},
+		{"SET lock_timeout = '1s';\nALTER TABLE a ADD b int;", false},
+		{"SET lock_timeout = '5s';\nALTER TABLE a ADD b int;", true},
+		{"SET LOCAL lock_timeout TO 30000;\nALTER TABLE a ADD b int;", true},
+		{"SET lock_timeout = 0;\nALTER TABLE a ADD b int;", true},
+		{"RESET lock_timeout;\nALTER TABLE a ADD b int;", true},
+		{"SET lock_timeout TO DEFAULT;\nALTER TABLE a ADD b int;", true},
+		{"SELECT set_config('lock_timeout', '0', false);", true},
+		{"DO $$ BEGIN SET LOCAL lock_timeout = 0; END $$;", true},
+	} {
+		if got := sinPlazo("-- +goose Up\n" + c.sql + "\n-- +goose Down\nSET lock_timeout = 0;\nDROP TABLE a;\n"); (got != 0) != c.mala {
+			t.Errorf("%q: línea %d, mala=%v", c.sql, got, c.mala)
 		}
 	}
 }

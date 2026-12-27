@@ -91,6 +91,7 @@ func (s *session) listProposals(ctx context.Context, in listProposalsInput) (str
 		Check      string    `json:"check"`
 		AutoMerge  bool      `json:"auto_merge_pending"`
 		UpdatedAt  time.Time `json:"updated_at"`
+		Incomplete []string  `json:"incomplete"`
 	}]
 	if err := s.get(ctx, listProposalsPath(base, in), &d); err != nil {
 		return "", err
@@ -116,6 +117,9 @@ func (s *session) listProposals(ctx context.Context, in listProposalsInput) (str
 		}
 		if p.On > 0 {
 			extra += " · encima de #" + strconv.Itoa(p.On)
+		}
+		if len(p.Incomplete) > 0 {
+			extra += " · no se pudo leer " + t.inline(strings.Join(p.Incomplete, ", "), 100)
 		}
 		t.line("#%d %s · %s · versión %d · de: %s · %d archivos +%d -%d · %s%s", p.Number, t.inline(p.Title, 160), state, p.Version, who,
 			p.Files, p.Added, p.Removed, day(p.UpdatedAt), extra)

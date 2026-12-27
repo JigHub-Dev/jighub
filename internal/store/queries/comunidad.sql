@@ -168,6 +168,11 @@ SELECT EXISTS (
     WHERE (ub.blocker_id = ANY(@root_a::uuid[]) AND ub.blocked_id = ANY(@root_b::uuid[]))
        OR (ub.blocker_id = ANY(@root_b::uuid[]) AND ub.blocked_id = ANY(@root_a::uuid[])));
 
+-- name: BlockedAmong :many
+-- De estas cuentas (raíces), las que tienen un bloqueo personal con root, en cualquier sentido (BlocksBetween, de una vez).
+SELECT CASE WHEN blocker_id = @root::uuid THEN blocked_id ELSE blocker_id END::uuid AS other FROM user_blocks
+WHERE (blocker_id = @root::uuid AND blocked_id = ANY(@others::uuid[])) OR (blocked_id = @root::uuid AND blocker_id = ANY(@others::uuid[]));
+
 -- name: BlockersAmong :many
 -- De estas cuentas (raíces), las que bloquearon a alguna de las otras: una mención de esas no les llega.
 SELECT DISTINCT blocker_id FROM user_blocks WHERE blocked_id = ANY(@blocked::uuid[]) AND blocker_id = ANY(@blockers::uuid[]);
@@ -277,6 +282,11 @@ VALUES ($1, $2, $3, $4, $5, $6) RETURNING *;
 
 -- name: GetDiscussion :one
 SELECT * FROM discussions WHERE project_id = $1 AND number = $2;
+
+-- name: DiscussionsFound :many
+-- Las que existen de esos números; la oculta, sin título.
+SELECT number, (CASE WHEN hidden THEN '' ELSE title END)::text AS title FROM discussions
+WHERE project_id = sqlc.arg(project_id)::uuid AND number = ANY(sqlc.arg(numbers)::integer[]);
 
 -- name: LockDiscussion :one
 SELECT * FROM discussions WHERE project_id = $1 AND number = $2 FOR UPDATE;

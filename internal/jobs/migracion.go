@@ -23,11 +23,11 @@ type MigrateArgs struct {
 // Kind identifica el trabajo en la cola.
 func (MigrateArgs) Kind() string { return "migrate_project" }
 
-// InsertOpts: cola propia, 4 intentos (el último cierra la migración como fallida) y sin duplicar mientras haya uno vivo. Un trabajo
-// pospuesto (límite de peticiones) sigue vivo, así que Reanudar solo vale para una migración fallida.
+// InsertOpts: cola propia, hasta 8 intentos (el último cierra la migración como fallida; solo un origen que no contesta los gasta
+// todos) y sin duplicar mientras haya uno vivo. Un trabajo pospuesto (límite de peticiones) sigue vivo, así que Reanudar solo vale para una migración fallida.
 func (MigrateArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
-		Queue: QueueMigrate, MaxAttempts: 4,
+		Queue: QueueMigrate, MaxAttempts: 8,
 		UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
 			rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateRetryable, rivertype.JobStateScheduled}},
 	}
@@ -50,7 +50,16 @@ type migrateWorker struct {
 // Timeout: migrar un repositorio grande con su límite de peticiones tarda mucho más que el minuto que River concede por omisión.
 func (*migrateWorker) Timeout(*river.Job[MigrateArgs]) time.Duration { return 6 * time.Hour }
 
+// migrateBackoff es lo que se espera tras cada intento fallido: en total aguanta un corte de unas dos horas.
+var migrateBackoff = []time.Duration{15 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, 30 * time.Minute, 30 * time.Minute}
+
+// NextRetry implementa river.Worker.
+func (*migrateWorker) NextRetry(job *river.Job[MigrateArgs]) time.Time {
+	return time.Now().Add(migrateBackoff[min(max(len(job.Errors)-1, 0), len(migrateBackoff)-1)])
+}
+
 func (w *migrateWorker) Work(ctx context.Context, job *river.Job[MigrateArgs]) error {
+	ctx = migrate.WithAttempt(ctx, job.Attempt)
 	wait, err := w.svc.Run(migrate.WithQueuedAt(ctx, job.CreatedAt), job.Args.MigrationID, job.Attempt >= job.MaxAttempts)
 	if err != nil {
 		return err

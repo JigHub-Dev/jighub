@@ -58,11 +58,12 @@ class IdempotencyTest(unittest.TestCase):
             client.request("POST", "/api/v1/projects/acme/api/proposals/1/merge")
         self.assertEqual(self.keys(opener), [None])
 
-    def test_a_second_cut_reaches_the_caller(self):
-        client, opener, _ = self.client(ConnectionResetError("uno"), ConnectionResetError("dos"))
-        with self.assertRaisesRegex(ConnectionResetError, "dos"):
+    def test_a_creation_gives_up_after_30_s_saying_it_is_not_known(self):
+        client, opener, waits = self.client(*[ConnectionResetError("corte") for _ in range(7)])
+        with self.assertRaisesRegex(urllib.error.URLError, "no se sabe si la escritura"):
             client.request("POST", ISSUES, body={})
-        self.assertEqual(len(opener.requests), 2)
+        self.assertEqual(waits, [1.0, 2.0, 4.0, 8.0, 8.0, 7.0])
+        self.assertEqual(len(set(self.keys(opener))), 1)
 
     def test_creation_routes(self):
         self.assertTrue(is_creation("POST", "/api/v1/projects/o/p/releases/v%2F1/discussion"))

@@ -30,9 +30,9 @@ func init() {
 		g.HandleFunc("POST /orgs/{org}/pedir-entrar/{id}/aceptar", s.acct(s.orgJoinApprove))
 		g.HandleFunc("POST /orgs/{org}/pedir-entrar/{id}/rechazar", s.acct(s.orgJoinReject))
 	})
-	vbase.AuditLabels[audit.OrgAccessRequested] = textos.CuentasEmpresaAuditPidioEntrar.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgAccessWithdrawn] = textos.CuentasEmpresaAuditRetiroEntrar.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgAccessRejected] = textos.CuentasEmpresaAuditRechazoEntrar.En(idioma.ES)
+	vbase.AuditText(audit.OrgAccessRequested, textos.CuentasEmpresaAuditPidioEntrar)
+	vbase.AuditText(audit.OrgAccessWithdrawn, textos.CuentasEmpresaAuditRetiroEntrar)
+	vbase.AuditText(audit.OrgAccessRejected, textos.CuentasEmpresaAuditRechazoEntrar)
 }
 
 // orgJoinOrg es la organización si quien mira la ve; si no, contesta como si no existiera.

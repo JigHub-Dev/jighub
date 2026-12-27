@@ -45,10 +45,10 @@ func (s *session) setTrunkSettings(ctx context.Context, in trunkSettingsInput) (
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("Troncos abiertos por responsable: %d", v.PerOwner)
+	t.line(s.dice("Troncos abiertos por responsable: %d"), v.PerOwner)
 	if v.PrincipalPurpose != "" {
 		t.open()
-		t.line("Propósito de principal: %s", t.inline(v.PrincipalPurpose, 300))
+		t.line(s.dice("Propósito de principal: %s"), t.inline(v.PrincipalPurpose, 300))
 		t.close()
 	}
 	return t.finish(), nil

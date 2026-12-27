@@ -58,8 +58,8 @@ func (s *session) projectPresentation(ctx context.Context, in presentationInput)
 		t.line("etag: %s", read)
 	}
 	t.open()
-	t.line("Descripción: %s", t.inline(v.Description, 400))
-	t.line("Temas: %s", t.inline(strings.Join(v.Topics, ", "), 500))
+	t.line(s.dice("Descripción: %s"), t.inline(v.Description, 400))
+	t.line(s.dice("Temas: %s"), t.inline(strings.Join(v.Topics, ", "), 500))
 	t.line("Web: %s", t.inline(v.Homepage, 250))
 	t.close()
 	return t.finish(), nil

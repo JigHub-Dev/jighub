@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/idioma"
 	"jighub/internal/onboarding"
 )
 
@@ -53,9 +54,16 @@ func (a *API) firstSteps(w http.ResponseWriter, r *http.Request, c caller) {
 	switch {
 	case a.jigAccess.Remote != "": // primero: las órdenes por red valen desde cualquier máquina, también la de jigd
 		out.Where = "remote"
-		steps = onboarding.RemoteSteps(strings.TrimRight(a.d.BaseURL, "/"), a.jigAccess.Remote, "/"+org.Slug+"/"+p.Slug, p.JigdProject)
+		lang := a.LanguageOf(r.Context(), c.actor.ID, r.Header.Get("Accept-Language"))
+		steps = onboarding.RemoteStepsIn(idioma.Con(r.Context(), string(lang)), strings.TrimRight(a.d.BaseURL, "/"), a.jigAccess.Remote, "/"+org.Slug+"/"+p.Slug, p.JigdProject)
 	case a.jigAccess.Folders:
 		out.Where, steps = "server", onboarding.FirstSteps(p.JigdProject, onboarding.LangOther, true).Work
+	}
+	if a.forks.Props != nil { // en un derivado, lo que entra no llega al original hasta que se propone
+		if o, from := a.forks.Props.PullOrigin(r.Context(), p, a.pullMay(c)); o != nil {
+			g := onboarding.Guide{Work: steps}
+			g.ForkIn(r.Context(), from.Slug+"/"+o.Slug)
+		}
 	}
 	for _, s := range steps {
 		out.Steps = append(out.Steps, stepJSON{Title: s.Title, Command: s.Command, Note: s.Note})

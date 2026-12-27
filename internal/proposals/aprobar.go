@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -146,13 +146,13 @@ func (s *Service) BeforeApproval(ctx context.Context, p store.Project, a jigd.Ap
 	mu := s.lockFor(pr.ID)
 	if !mu.LockWithin(mergeLockWait) {
 		free()
-		return none, approvals.ErrBusy
+		return none, mu.ocupadaAlAprobar()
 	}
 	ver := s.versionLock(pr.ID)
 	if !ver.LockWithin(mergeLockWait) {
 		mu.Unlock()
 		free()
-		return none, approvals.ErrBusy
+		return none, ver.ocupadaAlAprobar()
 	}
 	release := func() {
 		ver.Unlock()
@@ -164,8 +164,8 @@ func (s *Service) BeforeApproval(ctx context.Context, p store.Project, a jigd.Ap
 		release()
 		return none, err
 	}
-	out := approvals.Recheck{Why: why, Release: release}
-	if why != "" {
+	out := approvals.Recheck{Why: saidES(why), Release: release}
+	if why != nil {
 		out.Refused = func(ctx context.Context) { s.refuseHeld(ctx, p, row, a.ID, why) }
 	}
 	return out, nil
@@ -197,42 +197,42 @@ func (s *Service) proposalWaiting(ctx context.Context, p store.Project, a jigd.A
 	return 0, nil
 }
 
-// heldWhy, con los cerrojos puestos, dice por qué la unión de la propuesta number retenida en approval ya no puede entrar; ""
+// heldWhy, con los cerrojos puestos, dice por qué la unión de la propuesta number retenida en approval ya no puede entrar; nil
 // si puede.
-func (s *Service) heldWhy(ctx context.Context, p store.Project, number int, approval string) (store.Proposal, string, error) {
+func (s *Service) heldWhy(ctx context.Context, p store.Project, number int, approval string) (store.Proposal, saying, error) {
 	var none store.Proposal
 	p, err := s.q.GetProjectByID(ctx, p.ID)
 	if err != nil {
-		return none, "", err
+		return none, nil, err
 	}
 	row, err := s.q.GetProposal(ctx, store.GetProposalParams{ProjectID: p.ID, Number: int32(number)})
 	if err != nil {
-		return none, "", err
+		return none, nil, err
 	}
 	if row.PendingApproval == nil || *row.PendingApproval != approval {
 		if row.State == StateMerged {
-			return row, "", nil
+			return row, nil, nil
 		}
-		return row, fmt.Sprintf("jighub no tiene anotado que la propuesta #%d espere por este cambio, así que no puede volver a comprobar si puede entrar", number), nil // idioma: no (motivo que se guarda)
+		return row, says1(textos.UnionZonaSinApunte, number), nil
 	}
 	if p.ArchivedAt.Valid {
-		return row, "el proyecto está archivado: es de solo lectura", nil // idioma: no (motivo que se guarda)
+		return row, says(textos.UnionZonaArchivado), nil
 	}
 	if row.PendingByID == nil {
-		return row, "no consta quién pulsó «Unir»", nil // idioma: no (motivo que se guarda)
+		return row, says(textos.UnionZonaSinQuien), nil
 	}
 	// Sin apunte no hay credencial que volver a mirar y ningún «pido cambios» queda cubierto.
 	held, err := s.q.GetProposalHeldMerge(ctx, store.GetProposalHeldMergeParams{ProposalID: row.ID, Approval: approval})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return row, "", err
+		return row, nil, err
 	}
 	// Sin la sesión ni el origen de quien aprueba: se pregunta por quien pulsó «Unir».
 	act, merger, lost, err := s.heldRequester(authz.WithoutSession(authz.WithoutOrigin(ctx)), p, *row.PendingByID, held)
 	if err != nil {
-		return row, "", err
+		return row, nil, err
 	}
-	if lost != "" {
-		return row, "quien pulsó «Unir» ya no puede unirla: " + lost, nil // idioma: no (motivo que se guarda)
+	if lost != nil {
+		return row, func(c context.Context) string { return textos.UnionZonaYaNoPuede.T(c, lost(c)) }, nil
 	}
 	why, err := s.stillMergeable(act, p, merger, number, held)
 	return row, why, err
@@ -240,52 +240,52 @@ func (s *Service) heldWhy(ctx context.Context, p store.Project, number int, appr
 
 // heldRequester es autoRequester para quien pulsó «Unir» y quedó retenido: además del token, mira que la aplicación o la política
 // de CI con la que vino sigan vivas. Lo que se dejó «cuando pase» desde una aplicación se comprueba como al unirlo solo.
-func (s *Service) heldRequester(ctx context.Context, p store.Project, account uuid.UUID, held store.ProposalHeldMerge) (context.Context, store.User, string, error) {
+func (s *Service) heldRequester(ctx context.Context, p store.Project, account uuid.UUID, held store.ProposalHeldMerge) (context.Context, store.User, func(context.Context) string, error) {
 	var none store.User
 	if held.Auto && held.GrantID != nil {
-		return s.autoRequester(ctx, p, account, autoCred{session: held.SessionID, grant: held.GrantID, scope: held.AppScope})
+		return s.autoRequesterSay(ctx, p, account, autoCred{session: held.SessionID, grant: held.GrantID, scope: held.AppScope})
 	}
 	m := rls.Maintenance(ctx, "aprobar una unión retenida: la credencial con la que se pidió") // idioma: no (motivo interno)
 	var app *authz.TokenScope
 	if held.AppScope != nil {
 		app = &authz.TokenScope{}
 		if err := json.Unmarshal(held.AppScope, app); err != nil {
-			return ctx, none, "", err
+			return ctx, none, nil, err
 		}
 	}
 	if held.GrantID != nil {
 		g, err := s.q.GetOAuthGrant(m, *held.GrantID)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows) || err == nil && g.RevokedAt.Valid:
-			return ctx, none, "la aplicación conectada con la que se pidió ya no tiene acceso", nil // idioma: no (motivo que se guarda)
+			return ctx, none, textos.UnionZonaAppSinAcceso.T, nil
 		case err != nil:
-			return ctx, none, "", err
+			return ctx, none, nil, err
 		}
 	}
 	if held.PolicyID != nil {
 		switch _, err := s.q.GetTrustPolicyForToken(m, *held.PolicyID); {
 		case errors.Is(err, pgx.ErrNoRows):
-			return ctx, none, "la política de CI con la que se pidió ya no está activa", nil // idioma: no (motivo que se guarda)
+			return ctx, none, textos.UnionZonaPoliticaCI.T, nil
 		case err != nil:
-			return ctx, none, "", err
+			return ctx, none, nil, err
 		}
 	}
-	return s.requester(ctx, p, account, held.TokenID, held.SessionID, app)
+	return s.requesterSay(ctx, p, account, held.TokenID, held.SessionID, app)
 }
 
 // refusal convierte una negativa a quien une en el motivo; lo demás sigue siendo un error.
-func refusal(err error) (string, error) {
+func refusal(err error) (saying, error) {
 	if IsUserError(err) {
-		return err.Error(), nil
+		return saidError(err), nil
 	}
-	return "", err
+	return nil, err
 }
 
-// stillMergeable repite lo que MergeSeen comprueba antes de unir; "" si todo sigue valiendo. ctx actúa como merger.
-func (s *Service) stillMergeable(ctx context.Context, p store.Project, merger store.User, number int, held store.ProposalHeldMerge) (string, error) {
+// stillMergeable repite lo que MergeSeen comprueba antes de unir; nil si todo sigue valiendo. ctx actúa como merger.
+func (s *Service) stillMergeable(ctx context.Context, p store.Project, merger store.User, number int, held store.ProposalHeldMerge) (saying, error) {
 	pr, err := s.Get(ctx, p, number)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	pr.PendingApproval = "" // es justo lo que se va a aprobar
 	rev := int(held.Rev)
@@ -310,7 +310,7 @@ func (s *Service) stillMergeable(ctx context.Context, p store.Project, merger st
 	over, err := s.reviewGate(ctx, p, merger, pr, held.Auto)
 	var asked *ErrChangesRequested
 	if errors.As(err, &asked) {
-		return "hay cambios pedidos por " + handles(asked.Who) + " desde que se pulsó «Unir»", nil // idioma: no (motivo que se guarda)
+		return says1(textos.UnionZonaPidenCambios, handles(asked.Who)), nil
 	}
 	if err != nil {
 		return refusal(err)
@@ -322,70 +322,70 @@ func (s *Service) stillMergeable(ctx context.Context, p store.Project, merger st
 		}
 	}
 	if len(fresh) > 0 {
-		return "hay cambios pedidos por " + handles(fresh) + " después de que se pulsara «Unir»: el motivo que se dio solo cubre los que había entonces", nil // idioma: no (motivo que se guarda)
+		return says1(textos.UnionZonaPidenCambiosMas, handles(fresh)), nil
 	}
 	return s.stillVerified(ctx, p, pr, held)
 }
 
 // stillVerified: la verificación previa no revirtió ni cambió lo que se injertó y, si se unió sola, sigue en verde.
-func (s *Service) stillVerified(ctx context.Context, p store.Project, pr Proposal, held store.ProposalHeldMerge) (string, error) {
+func (s *Service) stillVerified(ctx context.Context, p store.Project, pr Proposal, held store.ProposalHeldMerge) (saying, error) {
 	if held.Auto {
 		green, why, err := s.autoReady(ctx, p, pr)
 		switch {
 		case err != nil:
-			return "", err
-		case why != "":
+			return nil, err
+		case why != nil:
 			return why, nil
 		case !green:
-			return "la verificación previa ya no está en verde", nil // idioma: no (motivo que se guarda)
+			return says(textos.UnionZonaYaNoEstaEnVerde), nil
 		}
 	}
 	if held.Trunk == "" { // se unió sin tronco corto: no hay nada con qué comparar
-		return "", nil
+		return nil, nil
 	}
 	row, have, err := s.trunkRowOf(ctx, pr.ID)
 	if err != nil || !have || row.Name != held.Trunk || row.ClosedAt.Valid || int(row.Rev) != pr.Rev {
-		return "", err
+		return nil, err
 	}
 	det, err := s.trunkDetail(ctx, p.JigdProject, row.Name)
 	switch {
 	case jigd.IsNotFound(err):
-		return "", nil
+		return nil, nil
 	case err != nil:
-		return "", err
+		return nil, err
 	case det.IsClosed():
-		return "", nil
+		return nil, nil
 	}
 	bad, _, err := s.trunkDiffers(ctx, p, pr, row, det.Tip)
 	switch {
 	case errors.Is(err, errTrunkHeavy):
-		return "", nil
+		return nil, nil
 	case err != nil:
 		return refusal(err)
 	case len(bad) > 0:
-		return trunkMoved(row.Name, pr.Rev, bad).Error(), nil
+		return saidError(trunkMoved(row.Name, pr.Rev, bad)), nil
 	}
-	return "", nil
+	return nil, nil
 }
 
 // refuseHeld deja la propuesta lista para volver a unir cuando lo retenido en id se rechazó al aprobarlo, y dice por qué en la
 // conversación y a quien la unió. true si lo anotó.
-func (s *Service) refuseHeld(ctx context.Context, p store.Project, row store.Proposal, id, why string) bool {
+func (s *Service) refuseHeld(ctx context.Context, p store.Project, row store.Proposal, id string, why saying) bool {
 	if err := s.q.VoidChangeMarks(ctx, store.VoidChangeMarksParams{ProjectID: p.ID, Proposal: row.Number}); err != nil {
 		slog.ErrorContext(ctx, "propuestas: no se pudo anular lo que la unión iba a cerrar", "proyecto", p.Slug, "propuesta", row.Number, "error", err)
 	}
-	data := map[string]any{"approval": id, "message": strings.TrimSuffix(why, ".")}
+	data := map[string]any{"approval": id, "message": strings.TrimSuffix(saidES(why), ".")}
 	if row.PendingApproval == nil || *row.PendingApproval != id { // nunca quedó anotada: solo se cuenta
 		if err := s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), int(row.Number)), conv.System, "proposal_merge_blocked", data); err != nil {
 			slog.ErrorContext(ctx, "propuestas: no se pudo apuntar por qué no entró", "proyecto", p.Slug, "propuesta", row.Number, "error", err)
 			return false
 		}
 		if to, ok := recipientOf(row); ok {
-			s.notifyUsers(ctx, p, row, []uuid.UUID{to}, fmt.Sprintf("La propuesta #%d no entró al aprobarse: %s", row.Number, why), "aprobacion-"+id) // idioma: no (motivo que se guarda)
+			s.notifyUsers(ctx, p, row, []uuid.UUID{to}, func(c context.Context) string { return textos.UnionZonaAvisoNoEntro.T(c, row.Number, why(c)) }, "aprobacion-"+id)
 		}
 		return true
 	}
-	if !s.clearPending(ctx, p, row, id, "proposal_merge_blocked", data, "no entró al aprobarse: "+why) { // idioma: no (motivo que se guarda)
+	if !s.clearPending(ctx, p, row, id, "proposal_merge_blocked", data, func(c context.Context) string { return textos.UnionZonaNoEntroPorque.T(c, why(c)) }) {
 		return false
 	}
 	s.changed(p, int(row.Number))

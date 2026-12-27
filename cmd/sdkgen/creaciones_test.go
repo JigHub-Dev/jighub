@@ -36,6 +36,7 @@ var sinRepetir = map[string]string{
 	"projects/*/*/proposals/*/analysis/coverage": esSubida,
 	"projects/*/*/proposals/*/analysis/junit":    esSubida,
 	"projects/*/*/proposals/*/analysis/sarif":    esSubida,
+	"projects/*/*/proposals/import":              "repetirla no duplica: responde con la que ya hay",
 	"projects/*/*/releases/*/assets/*":           esSubida,
 	"projects/*/*/replace":                       "trata la clave como /commits, pero el OpenAPI no la anuncia y ningún SDK la repite",
 	"projects/*/*/restore":                       leeLaPunta,

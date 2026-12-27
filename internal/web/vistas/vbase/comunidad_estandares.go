@@ -11,4 +11,6 @@ type CommunitySet struct {
 	Profile *ProjectRef       // el proyecto `perfil` de la organización, si existe y quien mira lo puede ver; nil si no
 	// ProfileRoot es la raíz de ese proyecto.
 	ProfileRoot map[string]string
+	// Unread: no se pudo leer alguna raíz, así que lo que no aparece puede estar.
+	Unread bool
 }

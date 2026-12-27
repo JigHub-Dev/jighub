@@ -61,7 +61,11 @@ func (s *Server) exploreStarters(w http.ResponseWriter, r *http.Request) {
 		}
 		vm.Org, vm.OrgName = org.Slug, org.Name
 		sq.Among = []uuid.UUID{} // vacía y no nil: nil no filtraría
-		visible, _ := s.visibleProjects(ctx, up)
+		visible, _, err := s.readableProjects(ctx, up)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadPortalEmpezarNoIssues.T(ctx), idioma.Mensaje(ctx, err))
+			return
+		}
 		for _, p := range visible {
 			if p.OrgID == org.ID {
 				sq.Among = append(sq.Among, p.ID)

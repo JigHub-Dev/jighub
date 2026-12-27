@@ -27,7 +27,7 @@ func commentURL(vm vbase.ChangeVM, c conv.Comment, action string) string {
 // y al lector de pantalla.
 templ RelacionAutor(r community.Relation) {
 	if r != community.RelNone {
-		<span class="com-rol com-relacion" title={ r.Explain() }>{ r.Label() }<span class="sr">{ ": " + r.Explain() }</span></span>
+		<span class="com-rol com-relacion" title={ r.ExplainIn(ctx) }>{ r.LabelIn(ctx) }<span class="sr">{ ": " + r.ExplainIn(ctx) }</span></span>
 	}
 }
 
@@ -201,7 +201,7 @@ templ hiddenForModerator(vm vbase.ChangeVM, c conv.Comment, title string) {
 			@ui.Icon("eye-off")
 			<span>{ title }</span>
 			<small>
-				if l := conv.ReasonLabel(c.Hidden.Reason); l != "" {
+				if l := conv.ReasonName(ctx, c.Hidden.Reason); l != "" && c.Hidden.Reason != "" {
 					{ strings.ToLower(l) + ", " }
 				}
 				{ textos.RevisionCompararConvPorArroba.T(ctx, c.Hidden.By) }
@@ -224,9 +224,9 @@ templ hiddenForModerator(vm vbase.ChangeVM, c conv.Comment, title string) {
 	</div>
 }
 
-// dropImagesControl: quien modera quita para siempre las imágenes de un comentario o descripción de issue.
+// dropImagesControl: quien modera quita para siempre las imágenes de un comentario o descripción de issue o de cambio.
 templ DropImagesControl(vm vbase.ChangeVM, c conv.Comment) {
-	if vm.X.Conv.Subject.Kind == "issue" && strings.Contains(c.Raw, "-/imagen/") {
+	if (vm.X.Conv.Subject.Kind == "issue" || vm.X.Conv.Subject.Kind == "land") && strings.Contains(c.Raw, "-/imagen/") {
 		<details class="editor">
 			<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("trash-2")<span>{ textos.RevisionCompararConvQuitarImagenes.T(ctx) }</span></summary>
 			<form class="form-com" method="post" action={ templ.SafeURL(commentURL(vm, c, "quitar-imagenes")) }>
@@ -250,7 +250,7 @@ templ hideControl(vm vbase.ChangeVM, c conv.Comment) {
 				<span class="campo-etiqueta">{ textos.ComunMotivo.T(ctx) }</span>
 				<select class="entrada" name="motivo">
 					for _, r := range conv.HideReasons {
-						<option value={ r.Key }>{ r.Label }</option>
+						<option value={ r.Key }>{ conv.ReasonName(ctx, r.Key) }</option>
 					}
 				</select>
 			</label>
@@ -436,19 +436,56 @@ templ TimelineView(vm vbase.ChangeVM) {
 				case e.Back != nil:
 					@backlinkView(*e.Back)
 				case e.More != nil:
-					@MoreEntries(vm, *e.More)
+					@moreEntries(vm, *e.More, entriesAnchor(vm.X.Conv.Entries))
 			}
 		}
 	</div>
 }
 
-// moreEntries es el tramo de la línea de tiempo que no se cargó.
+// MoreEntries es el tramo de la línea de tiempo que no se cargó.
 templ MoreEntries(vm vbase.ChangeVM, m conv.More) {
+	@moreEntries(vm, m, "conversacion")
+}
+
+// entriesAnchor es el último comentario del principio de la línea de tiempo (las 10 entradas que salen siempre, conv.pageHead):
+// lo que se pide con «Ver las entradas siguientes» sale justo después, y allí se queda la página en lugar de volver arriba.
+func entriesAnchor(entries []conv.Entry) string {
+	id := "conversacion"
+	for i, e := range entries {
+		if i == 10 || e.More != nil {
+			break
+		}
+		if t := e.Thread; t != nil {
+			last := t.Root
+			if n := len(t.Replies); n > 0 {
+				last = t.Replies[n-1]
+			}
+			id = "c-" + idStr(last)
+		}
+	}
+	return id
+}
+
+// repliesAnchor es lo mismo en un hilo: la segunda respuesta, la última de las que salen antes del tramo (conv.replyHead).
+func repliesAnchor(t conv.Thread) string {
+	if len(t.Replies) < 2 {
+		return "c-" + idStr(t.Root)
+	}
+	return "c-" + idStr(t.Replies[1])
+}
+
+// anchored cambia el ancla de una dirección.
+func anchored(href, id string) string {
+	href, _, _ = strings.Cut(href, "#")
+	return href + "#" + id
+}
+
+templ moreEntries(vm vbase.ChangeVM, m conv.More, anchor string) {
 	<p class="ev">
 		<span class="ev-i">@ui.Icon("messages-square")</span>
 		<span class="ev-t">
 			{ textos.RevisionCompararConvHayEntradas.T(ctx) }
-			<a href={ templ.SafeURL(entriesHref(vm.Base, m.After)) }>{ textos.RevisionCompararConvVerEntradas.T(ctx) }</a>
+			<a href={ templ.SafeURL(anchored(entriesHref(vm.Base, m.After), anchor)) }>{ textos.RevisionCompararConvVerEntradas.T(ctx) }</a>
 		</span>
 	</p>
 }
@@ -458,7 +495,7 @@ templ moreReplies(vm vbase.ChangeVM, t conv.Thread, g conv.ReplyGap) {
 	<p class="ev">
 		<span class="ev-i">@ui.Icon("corner-down-right")</span>
 		<span class="ev-t">
-			<a href={ templ.SafeURL(moreRepliesHref(vm.Base, t.Root.ID, g.After)) }>{ textos.RevisionCompararConvVerMasRespuestas.T(ctx) }</a>
+			<a href={ templ.SafeURL(anchored(moreRepliesHref(vm.Base, t.Root.ID, g.After), repliesAnchor(t))) }>{ textos.RevisionCompararConvVerMasRespuestas.T(ctx) }</a>
 		</span>
 	</p>
 }
@@ -509,7 +546,7 @@ templ reviewPurge(vm vbase.ChangeVM, target, action, field, own, asked string) {
 		if b.Pending != nil {
 			@vbase.PendingNote(*b.Pending)
 			if b.Pending.Ready() {
-				@vbase.PurgeForm(action, b.Pending.ConfirmLabel(), b.Pending.ConfirmLabel()) {
+				@vbase.PurgeForm(action, b.Pending.ConfirmLabelIn(ctx), b.Pending.ConfirmLabelIn(ctx)) {
 					<input type="hidden" name="campo" value={ field }/>
 				}
 			}
@@ -869,7 +906,8 @@ func eventText(ctx context.Context, e conv.Event) string {
 		}
 		return textos.RevisionCompararConvEvCerro.T(ctx)
 	case "locked":
-		if l := conv.ReasonLabel(vbase.Str(e.Data["reason"])); l != "" {
+		if k := vbase.Str(e.Data["reason"]); k != "" && conv.ReasonName(ctx, k) != "" {
+			l := conv.ReasonName(ctx, k)
 			return textos.RevisionCompararConvEvBloqueoPor.T(ctx, strings.ToLower(l))
 		}
 		return textos.RevisionCompararConvEvBloqueo.T(ctx)
@@ -886,7 +924,7 @@ templ backlinkView(b conv.Backlink) {
 			<a class="mono" href={ templ.SafeURL(b.Href) }>{ b.Label }</a>
 			{ " " + backlinkText(ctx, b) }
 			if b.Title != "" {
-				<span class="mut">«{ b.Title }»</span>
+				<span class="mut">{ textos.RevisionUnionEnjCita.T(ctx, b.Title) }</span>
 			}
 			@ui.TimeEl(b.At)
 		</span>
@@ -894,7 +932,7 @@ templ backlinkView(b conv.Backlink) {
 }
 
 func backlinkText(ctx context.Context, b conv.Backlink) string {
-	if b.FromComment {
+	if b.FromComment && !b.InDescription {
 		return textos.RevisionCompararConvMencionoComentario.T(ctx)
 	}
 	return textos.RevisionCompararConvMenciona.T(ctx)
@@ -908,7 +946,7 @@ templ lockBar(vm vbase.ChangeVM) {
 				@ui.Icon("lock")
 				<span>
 					{ textos.RevisionCompararConvBloqueada.T(ctx) }
-					if l := conv.ReasonLabel(vm.X.Conv.Lock.Reason); l != "" {
+					if l := conv.ReasonName(ctx, vm.X.Conv.Lock.Reason); l != "" && vm.X.Conv.Lock.Reason != "" {
 						{ " (" + strings.ToLower(l) + ")" }
 					}
 					{ textos.RevisionCompararConvSoloMantiene.T(ctx) }
@@ -936,7 +974,7 @@ templ lockBar(vm vbase.ChangeVM) {
 					<span class="campo-etiqueta">{ textos.ComunMotivo.T(ctx) }</span>
 					<select class="entrada" name="motivo">
 						for _, r := range conv.LockReasons {
-							<option value={ r.Key }>{ r.Label }</option>
+							<option value={ r.Key }>{ conv.ReasonName(ctx, r.Key) }</option>
 						}
 					</select>
 				</label>
@@ -1023,6 +1061,7 @@ templ DescriptionPanel(vm vbase.ChangeVM) {
 
 templ descriptionBox(vm vbase.ChangeVM) {
 	<section class="caja" id="descripcion" data-citable>
+		<span id={ "c-" + vm.X.Conv.Description.ID.String() }></span>
 		<header class="caja-cab">
 			<h2>{ textos.ComunDescripcion.T(ctx) }</h2>
 			<div class="pagina-acciones">
@@ -1034,6 +1073,9 @@ templ descriptionBox(vm vbase.ChangeVM) {
 		<div class="caja-cuerpo">
 			@ui.Prose(vm.X.Conv.Description.HTML)
 			@descReactions(vm)
+			if vm.X.Conv.Moderator {
+				@DropImagesControl(vm, vm.X.Conv.Description)
+			}
 			if vm.X.CanWrite || vm.X.CanDescribe {
 				@descriptionEditor(vm)
 			}
@@ -1096,13 +1138,13 @@ templ LabelsPanel(vm vbase.ChangeVM) {
 				<ul class="etq-lista" role="list">
 					for _, l := range vm.X.Labels {
 						<li>
-							<a class="etq-enlace" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs("etiqueta:"+vbase.QuoteIf(l.Name))) } title={ textos.RevisionCompararConvVerCambiosCon.T(ctx, l.Name) }>@ui.LabelChip(vbase.LabelProps(l))</a>
+							<a class="etq-enlace" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs(textos.CodigoBuscaKeyLabel.T(ctx)+vbase.QuoteIf(l.Name))) } title={ textos.RevisionCompararConvVerCambiosCon.T(ctx, textos.NombreEtiqueta(ctx, l.Name)) }>@ui.LabelChip(vbase.LabelProps(l))</a>
 							if vm.X.CanWrite {
 								<form method="post" id={ "quitar-etq-" + l.ID.String() } action={ templ.SafeURL(vbase.LandURL(vm, "etiquetas")) }>
 									<input type="hidden" name="volver" value={ vbase.ReturnTo(vm) }/>
 									<input type="hidden" name="accion" value="quitar"/>
 									<input type="hidden" name="etiqueta" value={ l.ID.String() }/>
-									<button class="boton-icono" type="submit" aria-label={ textos.RevisionCompararConvQuitarEtiqueta.T(ctx, l.Name) }>@ui.Icon("x")</button>
+									<button class="boton-icono" type="submit" aria-label={ textos.RevisionCompararConvQuitarEtiqueta.T(ctx, textos.NombreEtiqueta(ctx, l.Name)) }>@ui.Icon("x")</button>
 								</form>
 							}
 						</li>
@@ -1115,7 +1157,7 @@ templ LabelsPanel(vm vbase.ChangeVM) {
 					<label class="sr" for="etq-sel">{ textos.RevisionCompararConvEtiquetaAPoner.T(ctx) }</label>
 					<select class="entrada" id="etq-sel" name="etiqueta">
 						for _, l := range vm.X.Available {
-							<option value={ l.ID.String() }>{ l.Name }</option>
+							<option value={ l.ID.String() }>{ textos.NombreEtiqueta(ctx, l.Name) }</option>
 						}
 					</select>
 					<button class="btn btn-secundario btn-pequeno" type="submit">{ textos.RevisionCompararConvPoner.T(ctx) }</button>
@@ -1501,10 +1543,10 @@ templ HistoryView(vm HistoryVM) {
 									if p, ok := vm.Pending[conv.VersionTarget(vm.Comment, r.ID)]; ok {
 										@vbase.PendingNote(p)
 										if p.Ready() {
-											@vbase.PurgeForm(vm.Action+strconv.FormatInt(r.ID, 10)+"/borrar", p.ConfirmLabel(), p.ConfirmLabel())
+											@vbase.PurgeForm(vm.Action+strconv.FormatInt(r.ID, 10)+"/borrar", p.ConfirmLabelIn(ctx), p.ConfirmLabelIn(ctx))
 										}
 									} else {
-										@vbase.PurgeForm(vm.Action+strconv.FormatInt(r.ID, 10)+"/borrar", vbase.PurgeSummary(vm.Right.Second, textos.RevisionCompararConvEliminarEsta.T(ctx)), vbase.PurgeSummary(vm.Right.Second, textos.RevisionCompararConvEliminarLa.T(ctx)))
+										@vbase.PurgeForm(vm.Action+strconv.FormatInt(r.ID, 10)+"/borrar", vbase.PurgeSummaryIn(ctx, vm.Right.Second, textos.RevisionCompararConvEliminarEsta.T(ctx)), vbase.PurgeSummaryIn(ctx, vm.Right.Second, textos.RevisionCompararConvEliminarLa.T(ctx)))
 									}
 								}
 							}
@@ -1544,13 +1586,13 @@ templ LabelsPageView(vm vbase.LabelsVM) {
 						<li class="etq-fila">
 							<div class="etq-fila-vista">
 								@ui.LabelChip(vbase.LabelProps(l))
-								<span class="etq-desc">{ l.Description }</span>
+								<span class="etq-desc">{ labels.DescriptionIn(ctx, l.Description) }</span>
 								<span class="mut etq-uso">{ usoLabel(ctx, l) }</span>
 								if l.Inherited {
 									<span class="pill">{ textos.RevisionCompararConvHeredada.T(ctx) }</span>
 								}
 								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/issues?q=" + vbase.Qs("is:open etiqueta:"+vbase.QuoteIf(l.Name))) }>{ textos.RevisionCompararConvVerIssues.T(ctx) }</a>
-								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs("etiqueta:"+vbase.QuoteIf(l.Name))) }>{ textos.RevisionCompararConvVerCambios.T(ctx) }</a>
+								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/tronco?q=" + vbase.Qs(textos.CodigoBuscaKeyLabel.T(ctx)+vbase.QuoteIf(l.Name))) }>{ textos.RevisionCompararConvVerCambios.T(ctx) }</a>
 								<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/discusiones?etiqueta=" + vbase.Qs(l.Name)) }>{ textos.RevisionCompararConvVerDiscusiones.T(ctx) }</a>
 							</div>
 							if l.Inherited && vm.CanEditOrg && vm.CanEdit || !l.Inherited && vm.CanAdd {
@@ -1558,7 +1600,7 @@ templ LabelsPageView(vm vbase.LabelsVM) {
 									<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("pencil")<span>{ textos.ComunEditar.T(ctx) }</span></summary>
 									@labelForm(vm, "/etiquetas/"+l.ID.String()+"/editar", l.Name, l.Color, l.Description, textos.ComunGuardar.T(ctx), false)
 									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + l.ID.String() + "/borrar") }>
-										<button class="btn btn-peligro btn-pequeno" type="submit" hx-confirm={ textos.RevisionCompararConvBorrarEtiqueta.T(ctx, l.Name) }>@ui.Icon("trash-2")<span>{ textos.RevisionCompararConvBorrar.T(ctx) }</span></button>
+										<button class="btn btn-peligro btn-pequeno" type="submit" hx-confirm={ textos.RevisionCompararConvBorrarEtiqueta.T(ctx, textos.NombreEtiqueta(ctx, l.Name)) }>@ui.Icon("trash-2")<span>{ textos.RevisionCompararConvBorrar.T(ctx) }</span></button>
 									</form>
 									if vm.CanEdit && !l.Inherited && len(vm.Labels) > 1 {
 										<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vm.Proj.Base() + "/etiquetas/" + l.ID.String() + "/fusionar") }>{ textos.RevisionCompararConvFusionar.T(ctx) }</a>
@@ -1614,10 +1656,10 @@ templ labelForm(vm vbase.LabelsVM, path, name, color, desc, submit string, canOr
 			<legend>{ textos.RevisionCompararConvColor.T(ctx) }</legend>
 			<div class="etq-muestras">
 				for _, c := range vm.Swatches {
-					<label class="etq-muestra" title={ vbase.NombresSwatch[c] }>
+					<label class="etq-muestra" title={ vbase.NombreSwatch(ctx, c) }>
 						<input type="radio" name="color" value={ c } checked?={ c == color }/>
 						<span class="etq-muestra-i">@ui.ColorDot(c)</span>
-						<span class="sr">{ vbase.NombresSwatch[c] }</span>
+						<span class="sr">{ vbase.NombreSwatch(ctx, c) }</span>
 					</label>
 				}
 			</div>

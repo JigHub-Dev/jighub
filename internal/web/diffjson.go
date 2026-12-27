@@ -28,6 +28,8 @@ type islandFile struct {
 	// Pending: tiene líneas cambiadas pero su texto no viajó; la isla lo pide con ?archivo= al elegirlo.
 	Pending bool   `json:"pending,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// EmptyDir: la entrada es una carpeta sin archivos, no un archivo vacío.
+	EmptyDir bool `json:"empty_dir,omitempty"`
 	// Gone: el diff ya no está guardado y no se pudo rearmar (Note dice por qué). Aviso: se enseña, pero no es el que se revisó.
 	Gone  bool   `json:"gone,omitempty"`
 	Aviso string `json:"aviso,omitempty"`
@@ -49,6 +51,9 @@ func diffJSON(w io.Writer, d jigd.Diff, text ...func(jigd.FileDiff) string) erro
 			Image: imageExt[strings.ToLower(path.Ext(f.Path))] != "", Cells: cellsKind(f.Path), Generated: isGenerated(f.Path)}
 		if len(text) > 0 { // después del hash: la función de cada tramo no cambia lo que ya se marcó como visto
 			file.Diff = text[0](f)
+		}
+		if f.NoteCode == jigd.NoteEmptyDir {
+			file.EmptyDir, file.Note = true, ""
 		}
 		if f.NoteCode == jigd.NoteBinary {
 			file.Binary = true

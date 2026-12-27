@@ -25,3 +25,6 @@ var (
 	ComunidadPortalSitioNoDisponible = t("Not available", "No disponible")
 	ComunidadPortalSitioNoSeLeyo     = t("The site couldn’t be read. Try again in a few seconds.", "No se pudo leer el sitio. Vuelve a probar en unos segundos.")
 )
+
+// La pestaña de la administración.
+var ComunidadPortalSitiosPestana = t("Sites", "Sitios")

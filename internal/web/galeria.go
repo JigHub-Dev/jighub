@@ -29,16 +29,19 @@ const (
 )
 
 // galleryScope dice qué proyectos entran en la galería de quien mira: nil, los públicos (la nube, o cualquiera sin cuenta); en una instalación de empresa, lo que la persona puede ver.
-func (s *Server) galleryScope(r *http.Request, u *store.User) []uuid.UUID {
+func (s *Server) galleryScope(r *http.Request, u *store.User) ([]uuid.UUID, error) {
 	if u == nil || s.cfg.Mode == config.ModeCloud {
-		return nil
+		return nil, nil
 	}
-	ps, _ := s.visibleProjects(r.Context(), u)
+	ps, _, err := s.readableProjects(r.Context(), u)
+	if err != nil {
+		return nil, err // sin la lista, la galería saldría como si no hubiera proyectos
+	}
 	ids := make([]uuid.UUID, len(ps)) // nunca nil: sin nada que ver, no sale nada
 	for i, p := range ps {
 		ids[i] = p.ID
 	}
-	return ids
+	return ids, nil
 }
 
 // home es `/`: con sesión, Inicio; buscando, por tema u orden, y sin sesión, descubrir proyectos.
@@ -65,8 +68,11 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	fail := func(err error) {
 		s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteGaleriaFallo.T(ctx), idioma.Mensaje(ctx, err))
 	}
-	only := s.galleryScope(r, up)
-	var err error
+	only, err := s.galleryScope(r, up)
+	if err != nil {
+		fail(err)
+		return
+	}
 	q := r.URL.Query()
 	vm := vcomunidad.GalleryVM{Text: strings.TrimSpace(q.Get("q")), Topic: community.CleanFilter(q.Get("tema")), Sort: community.SortMoving, Visitor: !logged}
 	if o := q.Get("orden"); o == community.SortNew || o == community.SortWeek {
@@ -156,8 +162,8 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	for i, c := range vm.Cards {
 		vm.Covers[i] = gallery.ImageSrc("/"+c.Org+"/"+c.Slug, c.CoverVersion, c.Image, s.img.URL)
 	}
-	// Sin cuenta y sin nada público no hay nada que enseñar: a entrar.
-	if !logged && vm.Total == 0 && vm.Text == "" && vm.Topic == "" && page == 1 {
+	// Sin cuenta y sin nada público no hay nada que enseñar: a entrar. «Esta semana» vacía no dice que no haya nada: enseña su aviso.
+	if !logged && vm.Total == 0 && vm.Text == "" && vm.Topic == "" && vm.Sort != community.SortWeek && page == 1 {
 		s.toLogin(w, r)
 		return
 	}

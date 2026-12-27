@@ -57,6 +57,7 @@ type Client struct {
 	wait      time.Duration // cuánto se espera a un jigd que se reinicia (WaitFor, reintentos.go)
 	downSince atomic.Int64  // desde cuándo no contesta (UnixNano; 0, contesta)
 	answered  atomic.Int64  // cuándo contestó por última vez (UnixNano; timing.go)
+	damagedAt atomic.Int64  // cuándo encontró jig algo guardado dañado (UnixNano; danado.go)
 	stalledAt atomic.Int64  // cuándo una llamada agotó su plazo sin que contestara a nadie entretanto
 	pause     time.Duration // primera pausa ante un `Busy` sin plazo (RetryPause, limite.go); 0: limitedPause
 

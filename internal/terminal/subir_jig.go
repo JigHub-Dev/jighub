@@ -91,6 +91,18 @@ func (p *peticion) mirarCarpeta(carpeta string) loQueHay {
 	}
 }
 
+// reposDentro son las carpetas de dentro que tienen su propio repositorio de git.
+func reposDentro(raiz string) []string {
+	entradas, _ := os.ReadDir(raiz)
+	var repos []string
+	for _, e := range entradas {
+		if e.IsDir() && hayRepo(filepath.Join(raiz, e.Name())) {
+			repos = append(repos, e.Name())
+		}
+	}
+	return repos
+}
+
 // ordenDePush dice desde dónde se corre «jig push» para esa carpeta; la orden en sí es terminalid.JigPush.
 func ordenDePush(hay loQueHay, remoto, destino string, mas ...string) (dir string, args []string) {
 	args = terminalid.JigPush(remoto, destino, mas...)
@@ -308,7 +320,7 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 		org = t.Personal
 	}
 	if org == "" {
-		return uso(sinEspacioPersonal("dónde"))
+		return p.sinEspacioPersonal(p.tr("dónde"))
 	}
 	if nombre == "" {
 		nombre = hay.proyecto
@@ -335,26 +347,34 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 		return fallo(salidaChoque, linea(org+"/"+nombre)+" ya existe, vacío, y jh no lo creó desde esta carpeta: no se tocó nada. Si es donde quieres subirla:\n  jh subir "+
 			x+" --dueno "+citar(org)+" --nombre "+citar(nombre))
 	}
+	// Con historia propia y sin enlazar, jig no le sube nada: se dice antes de abrir historia y de sacar un informe que no vale.
+	if ya != nil && !vacio && !destino.ReceiveOnly {
+		return fallo(salidaChoque, linea(org+"/"+nombre)+" ya existe, con historia propia, y no recibe la de esta carpeta: no se tocó nada. Sube a un proyecto nuevo:\n  jh subir "+
+			x+" --dueno "+citar(org)+" --nombre OTRO\nPara trabajar en el que ya está: jh bajar "+citar(nombre)+" --dueno "+citar(org))
+	}
 
 	var avisos []string
 	switch {
 	case hay.clase == haySinHistoria:
+		if repos := reposDentro(hay.raiz); len(repos) > 0 {
+			avisos = append(avisos, "Dentro hay repositorios de git ("+algunas(repos, 5)+"): así van como carpetas, sin su historia. Para subir cada uno con la suya: jh subir-varios "+x)
+		}
 		if claves := clavesEnLaCarpeta(hay.raiz); len(claves.orden) > 0 {
-			avisos = append(avisos, "Archivos de claves en la carpeta: "+claves.texto()+". "+puedenEntrar)
+			avisos = append(avisos, p.tr("Archivos de claves en la carpeta: ")+claves.texto()+". "+puedenEntrar)
 		}
 		grandes, enlaces := loQueJigNoLleva(hay.raiz, t.Archivo)
 		if len(grandes.orden) > 0 {
-			avisos = append(avisos, fmt.Sprintf("Se quedarán fuera. Archivos de más de %d MiB en la carpeta: %s.", t.Archivo>>20, grandes.texto()))
+			avisos = append(avisos, fmt.Sprintf(p.tr("Se quedarán fuera. Archivos de más de %d MiB en la carpeta: %s."), t.Archivo>>20, grandes.texto()))
 		}
 		if len(enlaces.orden) > 0 {
-			avisos = append(avisos, "Se quedarán fuera. Enlaces que salen de la carpeta: "+enlaces.texto()+".")
+			avisos = append(avisos, p.tr("Se quedarán fuera. Enlaces que salen de la carpeta: ")+enlaces.texto()+".")
 		}
 	case hay.trabajo:
-		avisos = append(avisos, "Se sube lo que ya entró con «jig land»; lo que esté sin entrar no va.")
+		avisos = append(avisos, p.tr("Se sube lo que ya entró con «jig land»; lo que esté sin entrar no va."))
 	default:
-		avisos = append(avisos, "Se sube lo que jig tiene de esta carpeta. Lo que cambiaste aquí después de «jig init» no está: los cambios entran desde una carpeta de «jig start».")
+		avisos = append(avisos, p.tr("Se sube lo que jig tiene de esta carpeta. Lo que cambiaste aquí después de «jig init» no está: los cambios entran desde una carpeta de «jig start»."))
 		if claves := clavesEnLaCarpeta(hay.raiz); len(claves.orden) > 0 {
-			avisos = append(avisos, "Archivos de claves en la carpeta: "+claves.texto()+". Si ya estaban al hacer «jig init», van en lo que se sube: solo se quedan fuera los que frenen sus reglas [scan].")
+			avisos = append(avisos, p.tr("Archivos de claves en la carpeta: ")+claves.texto()+p.tr(". Si ya estaban al hacer «jig init», van en lo que se sube: solo se quedan fuera los que frenen sus reglas [scan]."))
 		}
 	}
 	if p.soloRevisar {
@@ -412,7 +432,7 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 	dir, args := ordenDePush(hay, t.Remoto, destino.JigProject, mas...)
 	sinEco := *p
 	sinEco.err = sinRenglonDeFallo{p.err}
-	resultado, err := sinEco.conAvance("subiendo la historia", func(q *peticion) (json.RawMessage, error) { return q.jigEn(dir, args...) })
+	resultado, err := sinEco.conAvance(p.tr("subiendo la historia"), func(q *peticion) (json.RawMessage, error) { return q.jigEn(dir, args...) })
 	if err != nil {
 		// La orden que se enseña lleva el destino que se dijo: sin él, repetirla iría al nombre de la carpeta.
 		if p.valores["dueno"] != "" {
@@ -423,7 +443,7 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 		}
 		msg := "No se subió: " + errorDePush(err, x) + "\nEl proyecto " + linea(destino.Org+"/"+destino.Slug) + " existe y nada entra a medias."
 		if confirmar != "" {
-			msg += " Si algo cambió desde el informe, sácalo otra vez: jh subir " + x + " --estado"
+			msg += p.tr(" Si algo cambió desde el informe, sácalo otra vez: jh subir ") + x + " --estado"
 		}
 		return fallo(salidaRechazo, msg)
 	}
@@ -447,7 +467,7 @@ func (p *peticion) subirConJig(hay loQueHay, visibilidad string, pedida bool) er
 		p.di("%s está al día: no hay cambios nuevos.", donde)
 		return nil
 	}
-	p.di("Subido %s (%s) %s", donde, enClaroVisibilidad(destino.Visibility), linea(destino.URL))
+	p.di("Subido %s (%s) %s", donde, p.enClaroVisibilidad(destino.Visibility), linea(destino.URL))
 	if subido.Hasta > 0 {
 		p.di("El tronco llega a @%d.", subido.Hasta)
 	}
@@ -471,9 +491,9 @@ func (p *peticion) subirClon(hay loQueHay, remoto string) error {
 	x := citar(p.args[0])
 	comoEntra := func() string {
 		if p.jigSoloRecibe(hay.proyecto) {
-			return "Esta carpeta es un clon de un proyecto enlazado, que solo recibe. " + authz.ReceiveOnlyPhrase
+			return p.tr("Esta carpeta es un clon de un proyecto enlazado, que solo recibe. ") + authz.ReceiveOnlyPhrase
 		}
-		return "Esta carpeta es un clon de «" + linea(hay.proyecto) + "», que ya está aquí: sus cambios entran con «jig land \"por qué\"»."
+		return p.tr("Esta carpeta es un clon de «") + linea(hay.proyecto) + p.tr("», que ya está aquí: sus cambios entran con «jig land \"por qué\"».")
 	}
 	if p.marcas["estado"] {
 		como := comoEntra()
@@ -490,7 +510,7 @@ func (p *peticion) subirClon(hay loQueHay, remoto string) error {
 	dir, args := ordenDePush(hay, remoto, hay.proyecto, mas...)
 	callado := *p
 	callado.err = sinRenglonDeFallo{p.err} // con «no ha entrado» mentiría: aquí sí hay sesión
-	resultado, err := callado.conAvance("subiendo la historia", func(q *peticion) (json.RawMessage, error) { return q.jigEn(dir, args...) })
+	resultado, err := callado.conAvance(p.tr("subiendo la historia"), func(q *peticion) (json.RawMessage, error) { return q.jigEn(dir, args...) })
 	if err != nil {
 		// Dentro de una copia jig busca la sesión en la carpeta de la copia y no la halla aunque exista (entraJig ya la comprobó):
 		// repetir «jig login» no cambia nada, y desde una copia no hay nada que subir.
@@ -575,12 +595,12 @@ func (p *peticion) diSinInforme(ya *proyectoSubido, org, nombre string, avisos [
 // diInforme enseña lo que «jig push --dry-run» dice que saldría. No sube nada.
 func (p *peticion) diInforme(dir string, args []string, destino proyectoSubido, creado, vacio bool, avisos []string) error {
 	x, donde := citar(p.args[0]), linea(destino.Org+"/"+destino.Slug)
-	hecho := "No se subió nada."
+	hecho := p.tr("No se subió nada.")
 	switch {
 	case creado:
-		hecho = "Se creó " + donde + " (" + enClaroVisibilidad(destino.Visibility) + "), vacío; no se subió nada."
+		hecho = p.tr("Se creó ") + donde + " (" + p.enClaroVisibilidad(destino.Visibility) + p.tr("), vacío; no se subió nada.")
 	case vacio:
-		hecho = donde + " ya estaba creado, vacío. No se subió nada."
+		hecho = donde + p.tr(" ya estaba creado, vacío. No se subió nada.")
 	}
 	noSale := func(err error) error {
 		return fallo(salidaRechazo, errorDePush(err, x)+"\n"+hecho)

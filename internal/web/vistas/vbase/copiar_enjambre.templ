@@ -13,7 +13,7 @@ templ SwarmCopyView(vm SwarmCopyVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ textos.EnjambreAgentesCopiarAjustesDe.T(ctx, vm.PS.Ref.Project.Name) }</h1>
-					<p>{ textos.EnjambreAgentesCopiarTuRol.T(ctx, vm.PS.MyRole.Label()) }</p>
+					<p>{ textos.EnjambreAgentesCopiarTuRol.T(ctx, vm.PS.MyRole.LabelIn(ctx)) }</p>
 				</div>
 			</header>
 			@ProjSettingsTabs(vm.PS)

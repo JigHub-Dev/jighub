@@ -20,9 +20,9 @@ func (p *peticion) issueDeshacerConversion() error {
 		Discussion int  `json:"discussion"`
 		Reopened   bool `json:"reopened"`
 	}) {
-		estado := "El issue sigue como estaba antes de convertirlo."
+		estado := p.tr("El issue sigue como estaba antes de convertirlo.")
 		if x.Reopened {
-			estado = "El issue quedó abierto."
+			estado = p.tr("El issue quedó abierto.")
 		}
 		p.di("Conversión deshecha. La discusión %d sigue con sus comentarios. %s", x.Discussion, estado)
 	})

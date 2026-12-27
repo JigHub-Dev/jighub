@@ -54,7 +54,7 @@ func (s *session) markSwarmReportSeen(ctx context.Context, in markSwarmReportInp
 	if err := s.post(ctx, path+"/seen", body, &out); err != nil {
 		return "", err
 	}
-	return "Visto hasta " + day(out.Until) + " (UTC).", nil
+	return s.dice("Visto hasta ") + day(out.Until) + s.dice(" (UTC)."), nil
 }
 
 type reportedItem struct {

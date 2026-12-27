@@ -88,7 +88,7 @@ func (p *peticion) fueraCerrar() error {
 	cuerpo := map[string]any{}
 	total := 0
 	for _, par := range [][2]string{{"issues", "issues"}, {"discusiones", "discussions"}, {"propuestas", "proposals"}} {
-		lista, err := numerosDe(p.valores[par[0]], "Cada número de --"+par[0])
+		lista, err := numerosDe(p.valores[par[0]], p.tr("Cada número de --")+par[0])
 		if err != nil {
 			return err
 		}
@@ -131,7 +131,7 @@ func (p *peticion) fueraCerrar() error {
 			return strings.Join(partes, ", ")
 		}
 		p.di("Cerrado. Issues: %s. Discusiones: %s. Propuestas: %s.", lista(r.Closed.Issues), lista(r.Closed.Discussions), lista(r.Closed.Proposals))
-		que := map[string]string{"issue": "el issue", "discussion": "la discusión", "proposal": "la propuesta"}
+		que := map[string]string{"issue": "el issue", "discussion": p.tr("la discusión"), "proposal": "la propuesta"}
 		for _, f := range r.Failed {
 			p.di("Sin cerrar, %s #%d: %s", que[f.Kind], f.Number, linea(f.Message))
 		}

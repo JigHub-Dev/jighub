@@ -232,5 +232,5 @@ func (s *session) setProjectProperties(ctx context.Context, in projectProperties
 	for _, r := range rows {
 		names = append(names, r.Project)
 	}
-	return "Propiedades puestas en: " + strings.Join(names, ", "), nil
+	return s.dice("Propiedades puestas en: ") + strings.Join(names, ", "), nil
 }

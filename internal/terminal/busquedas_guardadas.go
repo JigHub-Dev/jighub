@@ -29,7 +29,7 @@ func (p *peticion) pintarBusqueda(x busquedaGuardada) {
 		opts = append(opts, "regex")
 	}
 	if x.Case {
-		opts = append(opts, "mayúsculas")
+		opts = append(opts, p.tr("mayúsculas"))
 	}
 	if x.Word {
 		opts = append(opts, "palabra")
@@ -92,7 +92,7 @@ func (p *peticion) busquedaEvolucion() error {
 		return err
 	}
 	if p.marcas["csv"] {
-		return p.bajarCortable(ruta, url.Values{"format": {"csv"}}, "Descárgala en la web.")
+		return p.bajarCortable(ruta, url.Values{"format": {"csv"}}, p.tr("Descárgala en la web."))
 	}
 	type punto struct {
 		Tx      uint64 `json:"tx"`
@@ -123,7 +123,7 @@ func (p *peticion) busquedaEvolucion() error {
 			for _, c := range x.Points[desde:] {
 				marca := ""
 				if c.Partial {
-					marca = "al menos "
+					marca = p.tr("al menos ")
 				}
 				p.di("  @%d  %s%d líneas, %d archivos", c.Tx, marca, c.Lines, c.Files)
 			}

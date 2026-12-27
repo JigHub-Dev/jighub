@@ -181,37 +181,37 @@ func (p *peticion) entornos() error {
 			reglas = append(reglas, "pide visto bueno")
 		}
 		if e.NoAuthors {
-			reglas = append(reglas, "no aprueba quien escribió lo que entra")
+			reglas = append(reglas, p.tr("no aprueba quien escribió lo que entra"))
 		}
 		if e.AutoRequest != "" {
-			reglas = append(reglas, "pide solo («"+linea(e.AutoRequest)+"»)")
+			reglas = append(reglas, p.tr("pide solo («")+linea(e.AutoRequest)+"»)")
 		}
 		if len(e.Approvers) > 0 {
-			reglas = append(reglas, "dan el visto bueno "+linea(strings.Join(e.Approvers, ", ")))
+			reglas = append(reglas, p.tr("dan el visto bueno ")+linea(strings.Join(e.Approvers, ", ")))
 		}
 		if e.NeedsPrevious {
-			reglas = append(reglas, "solo lo que ya está en el anterior")
+			reglas = append(reglas, p.tr("solo lo que ya está en el anterior"))
 		}
 		if e.ReleasedOnly {
 			reglas = append(reglas, "solo versiones publicadas")
 		}
 		if e.OneAtATime {
-			reglas = append(reglas, "uno a la vez")
+			reglas = append(reglas, p.tr("uno a la vez"))
 		}
 		if e.RunTimeout > 0 {
-			reglas = append(reglas, "falla solo tras "+strconv.Itoa(e.RunTimeout)+" min en curso")
+			reglas = append(reglas, "falla solo tras "+strconv.Itoa(e.RunTimeout)+p.tr(" min en curso"))
 		}
 		if e.ExpireHours > 0 {
-			reglas = append(reglas, "caduca sin decidir en "+strconv.Itoa(e.ExpireHours)+" h")
+			reglas = append(reglas, p.tr("caduca sin decidir en ")+strconv.Itoa(e.ExpireHours)+" h")
 		}
 		if e.VerifiedOnly {
 			reglas = append(reglas, "solo verificados")
 		}
 		if e.AutoRollback {
-			reglas = append(reglas, "vuelve atrás solo si falla")
+			reglas = append(reglas, p.tr("vuelve atrás solo si falla"))
 		}
 		if e.PreviousMin > 0 {
-			reglas = append(reglas, "antes lleva "+strconv.Itoa(e.PreviousMin)+" min en el entorno anterior")
+			reglas = append(reglas, "antes lleva "+strconv.Itoa(e.PreviousMin)+p.tr(" min en el entorno anterior"))
 		}
 		if e.WaitMinutes > 0 {
 			reglas = append(reglas, "espera "+strconv.Itoa(e.WaitMinutes)+" min")
@@ -220,7 +220,7 @@ func (p *peticion) entornos() error {
 			reglas = append(reglas, "empieza solo "+linea(e.Window))
 		}
 		if e.RespectFreeze {
-			reglas = append(reglas, "no empieza durante una congelación")
+			reglas = append(reglas, p.tr("no empieza durante una congelación"))
 		}
 		p.di("%s", partes(linea(e.Name), linea(e.URL), strings.Join(reglas, ", ")))
 		if e.Current == nil {
@@ -356,7 +356,7 @@ func (p *peticion) despliegueVer() error {
 			p.di("Resultado: %s", linea(d.OutcomeNote))
 		}
 		for _, e := range d.Events {
-			p.di("  %s", partes(fecha(e.At), enClaro(e.State), arroba(e.By), linea(e.Note)))
+			p.di("  %s", partes(fecha(e.At), p.enClaro(e.State), arroba(e.By), linea(e.Note)))
 		}
 		p.di("%s", linea(d.URL))
 	})
@@ -379,7 +379,7 @@ func (p *peticion) despliegueAprobaciones() error {
 	}
 	if p.marcas["csv"] {
 		q.Set("format", "csv")
-		return p.bajarCortable(ruta, q, "Son los más recientes: acota con --entorno, o recorre todo sin --csv con --cursor.")
+		return p.bajarCortable(ruta, q, p.tr("Son los más recientes: acota con --entorno, o recorre todo sin --csv con --cursor."))
 	}
 	return lista(p, ruta, q, "No hay ninguna decisión apuntada.", func(d struct {
 		Deployment  string    `json:"deployment"`
@@ -391,7 +391,7 @@ func (p *peticion) despliegueAprobaciones() error {
 		At          time.Time `json:"at"`
 		RequestedBy string    `json:"requested_by"`
 	}) {
-		p.di("%s", partes(fecha(d.At), enClaro(d.Decision), arroba(d.By), "@"+n10(d.Tx)+" en "+linea(d.Environment), "pedido por "+arroba(d.RequestedBy), linea(d.Note), linea(d.Deployment)))
+		p.di("%s", partes(fecha(d.At), p.enClaro(d.Decision), arroba(d.By), "@"+n10(d.Tx)+p.tr(" en ")+linea(d.Environment), p.tr("pedido por ")+arroba(d.RequestedBy), linea(d.Note), linea(d.Deployment)))
 	})
 }
 

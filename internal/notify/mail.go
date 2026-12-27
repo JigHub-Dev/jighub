@@ -18,6 +18,7 @@ import (
 	"jighub/internal/quota"
 	"jighub/internal/secret"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 	"jighub/internal/textos"
 )
 
@@ -132,7 +133,7 @@ type Mailer struct {
 	Now         func() time.Time
 	// Subject nombra el asunto de una conversación («el issue #3») y da su ruta dentro del proyecto («/issues/3»). Lo pone
 	// la capa web, que es quien registra los tipos; sin él el correo enlaza a /avisos.
-	Subject func(kind, key string) (ref, path string)
+	Subject func(ctx context.Context, kind, key string) (ref, path string)
 	// Status es la base de quienes siguen el estado del servicio (estado.go); sin ella no sale nada de eso.
 	Status estado.DB
 
@@ -223,6 +224,9 @@ func (m *Mailer) flushSecurity(ctx context.Context, rows []store.ListPendingSecu
 		}
 		if len(list) == 0 {
 			continue // ya se escribió lo suficiente: queda pendiente (y en la web) y sale junto más tarde
+		}
+		for i := range list { // la misma regla que los demás avisos
+			list[i].Title, list[i].Body = tapado.Texto(list[i].Title), tapado.Texto(list[i].Body)
 		}
 		lang := conIdiomaDe(ctx, m.Q, d.user)
 		subject := "jighub: " + list[0].Title

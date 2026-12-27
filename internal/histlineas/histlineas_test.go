@@ -91,6 +91,24 @@ func TestLoBorradoDentroCuentaYEnElBordeNo(t *testing.T) {
 	}
 }
 
+// «Ver antes»: cada paso dice en qué línea estaba el tramo justo antes, y el que creó el archivo, que no había antes.
+func TestCadaPasoDiceDondeEstabaElTramoAntes(t *testing.T) {
+	r := walk(t, falso{map[uint64]jigd.FileDiff{
+		1: born(3),
+		2: mod("--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n l1\n-l2\n+dos\n l3\n"),
+		3: mod("--- a/a\n+++ b/a\n@@ -1,3 +1,5 @@\n+x\n+y\n l1\n dos\n l3\n"), // corre el tramo sin tocarlo
+	}}, 3, 4, 4)
+	if got := txs(r); !slices.Equal(got, []uint64{2, 1}) {
+		t.Fatalf("pasos: %v", got)
+	}
+	if s := r.Steps[0]; s.PriorPath != "a" || s.PriorFrom != 2 {
+		t.Errorf("antes de @2 era la línea 2: %q %d", s.PriorPath, s.PriorFrom)
+	}
+	if s := r.Steps[1]; s.PriorPath != "" {
+		t.Errorf("@1 creó el archivo: %q %d", s.PriorPath, s.PriorFrom)
+	}
+}
+
 func TestSePaginaConCursor(t *testing.T) {
 	diffs := map[uint64]jigd.FileDiff{1: born(1)}
 	const n = histlineas.MaxSteps + 5

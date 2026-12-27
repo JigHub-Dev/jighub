@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, ensure};
 use find_grams::Gram;
 
-use crate::codec::{Reader, Run, damaged, get_runs, push_run, u32_at, u64_at};
+use crate::codec::{Reader, Run, damaged, each_run, get_runs, push_run, u32_at, u64_at};
 use crate::definitions::DEFINITION;
 use crate::file::Checked;
 use crate::units::{Chunk, Units};
@@ -260,33 +260,45 @@ impl Segment {
 
     /// Decodes a posting into runs of global ids, appending to runs that end before it starts.
     pub(crate) fn runs(&self, gram: Gram, posting: &Posting<'_>, out: &mut Vec<Run>) -> Result<()> {
+        self.each_run(gram, posting, |run| push_run(out, run))
+    }
+
+    /// Calls `f` with the runs of a posting, in order.
+    #[inline]
+    pub(crate) fn each_run(&self, gram: Gram, posting: &Posting<'_>, mut f: impl FnMut(Run)) -> Result<()> {
         let (base, limit) = self.ids(gram);
         match *posting {
             Posting::One(d) => {
                 ensure!(d < limit - base, damaged());
-                push_run(out, (base + d, base + d + 1));
+                f((base + d, base + d + 1));
+                Ok(())
             }
-            Posting::Bytes { bytes, .. } => get_runs(bytes, base, limit, out)?,
+            Posting::Bytes { bytes, .. } => each_run(bytes, base, limit, f),
             Posting::Big { at, len, .. } => {
                 let bytes = self.get(Section::Big, usize::try_from(at)?, usize::try_from(len)?)?;
-                get_runs(bytes, base, limit, out)?;
+                each_run(bytes, base, limit, f)
             }
         }
-        Ok(())
     }
 
     fn piece(&self, i: usize) -> Result<(u32, u32)> {
         Ok((self.u32(Section::Pieces, i * 8)?, self.u32(Section::Pieces, i * 8 + 4)?))
     }
 
-    /// Calls `f` for every stretch of `runs` (global unit ids) whose documents are consecutive, with the first
-    /// unit, the first document (both global) and the length.
+    /// Calls `f` for every stretch of `runs` (global unit ids, in order) whose documents are consecutive, with the
+    /// first unit, the first document (both global) and the length.
     pub(crate) fn stretches(&self, runs: &[Run], mut f: impl FnMut(u32, u32, u32)) -> Result<()> {
         let pieces = self.len(Section::Pieces) / 8;
+        let mut after = 0;
         for &(from, to) in runs {
             let (mut unit, end) = (from - self.base_units, to - self.base_units);
-            // The last piece that starts at or before the run.
-            let (mut lo, mut hi) = (0, pieces);
+            // The last piece that starts at or before the run: from the previous one on, in ever longer steps, as
+            // it is mostly near.
+            let (mut lo, mut hi) = (after, after + 1);
+            while hi < pieces && self.u32(Section::Pieces, hi * 8)? <= unit {
+                (lo, hi) = (hi + 1, hi + 1 + 2 * (hi - after));
+            }
+            hi = hi.min(pieces);
             while lo < hi {
                 let mid = (lo + hi) / 2;
                 if self.u32(Section::Pieces, mid * 8)? <= unit {
@@ -297,6 +309,7 @@ impl Segment {
             }
             ensure!(lo > 0, damaged());
             let mut i = lo - 1;
+            after = i;
             while unit < end {
                 let (first, doc) = self.piece(i)?;
                 let next = if i + 1 < pieces { self.piece(i + 1)?.0 } else { self.nunits };

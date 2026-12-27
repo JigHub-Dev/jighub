@@ -88,12 +88,17 @@ func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	vm.MailOn = s.vivo.Mail
 	every, sched, err := notify.DaySettings(ctx, s.q, u.ID)
-	if err != nil {
+	if err != nil { // pintado con los valores por omisión, guardarlo apagaría el que tenía
 		slog.WarnContext(ctx, "correo del resumen: preferencias", "error", err)
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerAjustesTuyos.T(ctx), err.Error())
+		return
 	}
 	vm.Every, vm.Hour, vm.Zone = every, sched.Hour, sched.Zone
 	if vm.MailOn {
-		vm.Choices = s.todayChoices(ctx, u, sched.Projects)
+		if vm.Choices, err = s.todayChoices(ctx, u, sched.Projects); err != nil {
+			s.fail(w, r, http.StatusInternalServerError, textos.CuentasDatosNoLeerProyectos.T(ctx), err.Error())
+			return
+		}
 	}
 	pending, err := s.accounts.PendingNoticeEmail(ctx, c)
 	if err != nil {
@@ -134,7 +139,10 @@ func (s *Server) avisosForm(w http.ResponseWriter, r *http.Request, u store.User
 		}
 		vm.Projects = append(vm.Projects, vcuentas.AvisosRow{ID: p.ID.String(), Name: names[p.ID], Level: lv})
 	}
-	vm.Muted, _ = s.q.ListMutedAgents(ctx, u.ID)
+	if vm.Muted, err = s.q.ListMutedAgents(ctx, u.ID); err != nil {
+		slog.ErrorContext(ctx, "avisos: no se pudieron leer los agentes silenciados", "error", err)
+		vm.MutedUnread = true
+	}
 	s.render(w, r, http.StatusOK, vcuentas.AvisosPage(vm))
 }
 

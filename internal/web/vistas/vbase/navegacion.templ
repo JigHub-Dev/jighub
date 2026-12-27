@@ -15,7 +15,7 @@ templ CountersSwap(data map[string]string, inbox bool) {
 		@ui.CounterSwap("verde", data["verde"], "")
 		@ui.CounterSwap("issues", data["issues"], textos.BarraAbiertos.T(ctx))
 		@ui.CounterSwap("propuestas", data["propuestas"], textos.BarraAbiertas.T(ctx))
-		@ui.CounterSwap("enjambre", data["enjambre"], textos.BarraAgentesTrabajando.T(ctx))
+		@ui.CounterSwap("enjambre", data["enjambre"], textos.BarraEnLaCifra(ctx, data["enjambre"]))
 	}
 	if inbox {
 		if n := badgeOf(ctx); n > 0 {

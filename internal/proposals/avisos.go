@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -27,12 +28,17 @@ func (s *Service) Href(ctx context.Context, p store.Project, number int) string 
 func subjectOf(number int32) string { return fmt.Sprintf("propuesta #%d", number) } // idioma: no (clave del asunto)
 
 // Resumen de lo que cambia una propuesta, para el cuerpo del aviso: «3 archivos, +12 −4».
-func summary(files, added, removed int) string {
-	w := "archivos" // idioma: no (va a varias personas)
-	if files == 1 {
-		w = "archivo" // idioma: no (va a varias personas)
+func summary(ctx context.Context, files, added, removed int) string {
+	return fmt.Sprintf("%s, +%d −%d", textos.RevisionAvisoResumen.T(ctx, files), added, removed)
+}
+
+// wordings es un aviso que va a varias personas, dicho en cada idioma: a cada una le llega el suyo (notify.Event.Wordings).
+func wordings(ctx context.Context, say func(context.Context) notify.Wording) map[idioma.Lengua]notify.Wording {
+	out := map[idioma.Lengua]notify.Wording{}
+	for _, l := range []idioma.Lengua{idioma.EN, idioma.ES} {
+		out[l] = say(idioma.Con(ctx, string(l)))
 	}
-	return fmt.Sprintf("%d %s, +%d −%d", files, w, added, removed)
+	return out
 }
 
 func (s *Service) notifyOpened(ctx context.Context, p store.Project, row store.Proposal, changes []Change) {
@@ -47,9 +53,12 @@ func (s *Service) notifyOpened(ctx context.Context, p store.Project, row store.P
 		added += c.Added
 		removed += c.Removed
 	}
+	say := wordings(ctx, func(ctx context.Context) notify.Wording {
+		return notify.Wording{Title: textos.RevisionAvisoPropone.T(ctx, row.AuthorName, row.Title), Body: summary(ctx, len(changes), added, removed)}
+	})
 	s.publish(ctx, row.AuthorID, notify.Event{
 		Project: p, Kind: notify.KindProposal, Actor: row.AuthorName, Subject: subjectOf(row.Number),
-		Title: fmt.Sprintf("@%s propone: %s", row.AuthorName, row.Title), Body: summary(len(changes), added, removed), // idioma: no (va a varias personas; purga.go lo reconoce)
+		Title: say[idioma.ES].Title, Body: say[idioma.ES].Body, Wordings: say,
 		Href: s.Href(ctx, p, int(row.Number)), Key: fmt.Sprintf("propuesta:%s:%d:abierta", p.ID, row.Number),
 		Data:   map[string]any{"number": row.Number, "te_espera": true}, // va al teléfono (internal/push)
 		Except: s.muters(ctx, p, int(row.Number)),
@@ -81,6 +90,11 @@ func recipientOf(row store.Proposal) (uuid.UUID, bool) {
 }
 
 func (s *Service) notifyAuthor(ctx context.Context, p store.Project, row store.Proposal, by *uuid.UUID, who, what, kind string) []uuid.UUID {
+	return s.notifyAuthorIn(ctx, p, row, by, who, func(context.Context) string { return what }, kind)
+}
+
+// notifyAuthorIn es notifyAuthor con lo que pasó dicho en el idioma de quien lo recibe.
+func (s *Service) notifyAuthorIn(ctx context.Context, p store.Project, row store.Proposal, by *uuid.UUID, who string, what func(context.Context) string, kind string) []uuid.UUID {
 	if s.hub == nil {
 		return nil
 	}
@@ -90,7 +104,7 @@ func (s *Service) notifyAuthor(ctx context.Context, p store.Project, row store.P
 	}
 	s.publish(ctx, by, notify.Event{
 		Project: p, Kind: notify.KindProposal, Targets: []uuid.UUID{t}, Actor: who, Subject: subjectOf(row.Number),
-		Title: fmt.Sprintf("%s %s: #%d %s", who, what, row.Number, row.Title), Href: s.Href(ctx, p, int(row.Number)),
+		Title: fmt.Sprintf("%s %s: #%d %s", who, what(s.languageOf(ctx, t)), row.Number, row.Title), Href: s.Href(ctx, p, int(row.Number)),
 		Key:  fmt.Sprintf("propuesta:%s:%d:%s", p.ID, row.Number, kind),
 		Data: map[string]any{"number": row.Number}, Mail: mailCategory(kind),
 	})
@@ -122,7 +136,8 @@ func (s *Service) NotifyComment(ctx context.Context, p store.Project, pr Proposa
 // noticeComment (COMUNIDAD §8, por excepción): si lo escribe alguien que no es la
 // autora, le llega a la autora (o a su responsable, si es un agente); si lo escribe la autora, a quienes aprueban. Nunca a
 // quien comenta ni a quien la silenció, y solo mientras la propuesta siga abierta. Varios comentarios seguidos suman a un mismo
-// aviso abierto. Devuelve a quiénes se lo mandó.
+// aviso abierto. A quien ese comentario ya le llegó como respuesta o mención no le llega otra vez. Devuelve quiénes quedan
+// avisados.
 func (s *Service) noticeComment(ctx context.Context, p store.Project, pr Proposal, by store.User, c store.ConvComment) []uuid.UUID {
 	if s.hub == nil || pr.State != StateOpen {
 		return nil
@@ -142,11 +157,16 @@ func (s *Service) noticeComment(ctx context.Context, p store.Project, pr Proposa
 		Data: map[string]any{"number": row.Number}, Except: []uuid.UUID{by.ID}, Coalesce: true,
 	}
 	var told []uuid.UUID
+	noticed := s.noticedBy(ctx, c.ID)
+	ev.Except = append(ev.Except, noticed...)
 	if byAuthor {
 		if pr.Draft {
 			return nil // un borrador no avisa a quienes aprueban hasta que se marque lista
 		}
-		ev.Title = fmt.Sprintf("@%s respondió en #%d %s", by.Handle, row.Number, row.Title) // sin Targets: quienes aprueban // idioma: no (va a varias personas)
+		ev.Wordings = wordings(ctx, func(ctx context.Context) notify.Wording { // sin Targets: quienes aprueban
+			return notify.Wording{Title: textos.RevisionAvisoRespondio.T(ctx, by.Handle, row.Number, row.Title)}
+		})
+		ev.Title = ev.Wordings[idioma.ES].Title
 		ev.Data["te_espera"] = true
 		ev.Except = append(ev.Except, s.muters(ctx, p, pr.Number)...)
 		if told, err = s.hub.Approvers(ctx, p); err != nil {
@@ -171,7 +191,23 @@ func (s *Service) noticeComment(ctx context.Context, p store.Project, pr Proposa
 		}
 	}
 	s.publish(ctx, &by.ID, ev)
-	return told
+	return append(told, noticed...)
+}
+
+// noticedBy son las cuentas a las que la conversación ya avisó de ese comentario (una respuesta en su hilo, una mención).
+func (s *Service) noticedBy(ctx context.Context, comment uuid.UUID) []uuid.UUID {
+	rows, err := s.q.CommentNoticeRecipients(ctx, comment)
+	if err != nil {
+		slog.WarnContext(ctx, "propuestas: no se pudo saber a quién avisó ya la conversación", "comentario", comment, "error", err)
+		return nil // mejor repetido que perdido
+	}
+	var out []uuid.UUID
+	for _, r := range rows {
+		if r.RecipientUserID != nil {
+			out = append(out, *r.RecipientUserID)
+		}
+	}
+	return out
 }
 
 func excerpt(s string, max int) string {

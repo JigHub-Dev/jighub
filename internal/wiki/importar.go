@@ -116,6 +116,25 @@ func (s *Service) Import(ctx context.Context, p store.Project, who Who, pages []
 		case err != nil:
 			return res, err
 		}
+		// Las versiones anteriores que sigan siendo válidas, neutralizadas como la vigente.
+		versions := make([]Draft, 0, len(in.Older)+1)
+		for _, old := range in.Older {
+			text, oerr := md.Neutralize(ctx, old.Body)
+			if oerr != nil {
+				continue
+			}
+			title := old.Title
+			if title == "" {
+				title = d.Title
+			}
+			if past, _, oerr := clean(ctx, Draft{Title: title, Body: text, Note: old.Note}); oerr == nil {
+				past.Author = old.Author
+				versions = append(versions, past)
+			}
+		}
+		last := d
+		last.Author = in.Author
+		versions = append(versions, last)
 		err = s.conv.DocTx(ctx, func(ctx context.Context, q *store.Queries) error {
 			n, err := q.NextWikiNumber(ctx, p.ID) // bloquea la fila del proyecto: las altas van de una en una
 			if err != nil {
@@ -136,25 +155,39 @@ func (s *Service) Import(ctx context.Context, p store.Project, who Who, pages []
 			if err := q.DeleteWikiAlias(ctx, store.DeleteWikiAliasParams{ProjectID: p.ID, Slug: slug}); err != nil {
 				return err
 			}
-			saved, err := s.conv.PutDoc(ctx, q, sub(p, n), actor, d.Body)
-			if err != nil {
-				return err
-			}
-			if err := s.conv.StoredIn(ctx, q, p.ID, len(d.Body)); err != nil {
-				return err
-			}
 			var by *uuid.UUID
 			if who.User.ID != uuid.Nil {
 				by = &who.User.ID
 			}
-			page, err := q.InsertWikiPage(ctx, store.InsertWikiPageParams{ProjectID: p.ID, Number: n, Slug: slug, Title: d.Title,
-				CommentID: saved.ID, Rev: saved.Rev, SoloAuthorID: by})
-			if err != nil {
-				return err
+			solo := by
+			if in.Author != "" || len(versions) > 1 {
+				solo = nil // lo escribieron otras personas
 			}
-			if err := q.InsertWikiRevision(ctx, store.InsertWikiRevisionParams{PageID: page.ID, ProjectID: p.ID, Rev: saved.Rev, Title: d.Title,
-				Slug: slug, Note: d.Note, AuthorID: by, AuthorKind: actor.Kind, AuthorName: actor.Name}); err != nil {
-				return err
+			var page store.WikiPage
+			var saved store.ConvComment
+			for k, v := range versions {
+				if saved, err = s.conv.PutDoc(ctx, q, sub(p, n), actor, v.Body); err != nil {
+					return err
+				}
+				if err := s.conv.StoredIn(ctx, q, p.ID, len(v.Body)); err != nil {
+					return err
+				}
+				if k == 0 {
+					if page, err = q.InsertWikiPage(ctx, store.InsertWikiPageParams{ProjectID: p.ID, Number: n, Slug: slug, Title: d.Title,
+						CommentID: saved.ID, Rev: saved.Rev, SoloAuthorID: solo}); err != nil {
+						return err
+					}
+				} else if err := q.UpdateWikiPage(ctx, store.UpdateWikiPageParams{ID: page.ID, Slug: slug, Title: d.Title, Rev: saved.Rev, SoloAuthorID: solo}); err != nil {
+					return err
+				}
+				rev := store.InsertWikiRevisionParams{PageID: page.ID, ProjectID: p.ID, Rev: saved.Rev, Title: v.Title,
+					Slug: slug, Note: v.Note, AuthorID: by, AuthorKind: actor.Kind, AuthorName: actor.Name}
+				if v.Author != "" {
+					rev.AuthorID, rev.AuthorKind, rev.AuthorName = nil, "system", v.Author
+				}
+				if err := q.InsertWikiRevision(ctx, rev); err != nil {
+					return err
+				}
 			}
 			if in.Source == "" {
 				return nil

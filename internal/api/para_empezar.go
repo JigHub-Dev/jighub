@@ -42,10 +42,15 @@ func (a *API) registerStarters() {
 func (a *API) starterProject(w http.ResponseWriter, r *http.Request, c caller, name string) (uuid.UUID, bool) {
 	orgSlug, slug, _ := strings.Cut(name, "/")
 	ctx := r.Context()
-	if org, err := a.d.Q.GetOrgBySlug(ctx, orgSlug); err == nil {
-		if p, err := a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: slug}); err == nil && p.JigdDoubtMs == nil && a.can(ctx, c, authz.ProjectRead, p) {
+	org, err := a.d.Q.GetOrgBySlug(ctx, orgSlug)
+	if err == nil {
+		var p store.Project
+		if p, err = a.d.Q.GetProject(ctx, store.GetProjectParams{OrgID: org.ID, Slug: slug}); err == nil && p.JigdDoubtMs == nil && a.can(ctx, c, authz.ProjectRead, p) {
 			return p.ID, true
 		}
+	}
+	if sinLeer(w, r, err) {
+		return uuid.Nil, false
 	}
 	fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto o no tienes acceso.")
 	return uuid.Nil, false

@@ -152,6 +152,9 @@ func (j *edToy) revertsSent() []map[string]any {
 
 const revURL = "/equipo/jig/cambio/2/revertir"
 
+// envioApagado es el primer botón de envío de un formulario en el que Intro no debe decidir nada.
+const envioApagado = `<button type="submit" disabled hidden></button>`
+
 func revForm(motive string) url.Values { return url.Values{"motivo": {motive}, "envio": {"k1"}} }
 
 func TestRevertirDesdeLaWeb(t *testing.T) {
@@ -166,6 +169,8 @@ func TestRevertirDesdeLaWeb(t *testing.T) {
 
 	// La página enseña qué se deshace y no escribe nada.
 	expect(t, e.get(t, revURL), 200, "Revertir @2", "A llama a x", "a.go", "vuelve a como estaba", "-func B() {}", `name="motivo"`)
+	// Intro en el motivo no revierte: el primer botón de envío del formulario va apagado.
+	expect(t, e.get(t, revURL), 200, envioApagado)
 	expect(t, e.postForm(t, revURL, revForm("")), 422, "Escribe por qué se revierte")
 	if n := len(toy.revertsSent()); n != 0 {
 		t.Fatalf("todavía no se debía pedir nada a jig: %d", n)

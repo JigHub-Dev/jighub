@@ -48,6 +48,7 @@ type PropListVM struct {
 	ContribHref     string                  // «Cómo contribuir»
 	HasGuide        bool                    // el proyecto tiene CONTRIBUTING.md
 	CanSet          bool                    // puede cambiar los ajustes del proyecto
+	SettingsUnread  bool                    // no se pudieron leer: no se pintan los formularios
 	Stale           proposals.StaleSettings // plazo de las propuestas sin movimiento
 	RequireResolved bool                    // «Exigir conversaciones resueltas» antes de unir
 	Review          proposals.ReviewSettings
@@ -71,14 +72,18 @@ type PropFormVM struct {
 	Tip    uint64
 	BaseTx string
 	Forks  []PropFork
-	Fork   string // id del derivado elegido
-	On     string // número de la propuesta sobre la que se abre (encadenadas)
-	From   string
-	To     string
-	Alert  string
-	Note   string
-	Quota  string
-	Draft  bool // subir como borrador
+	// CanDerive: sin ningún derivado, el servidor le dejaría crear uno; si no, no se ofrece.
+	CanDerive bool
+	Fork      string // id del derivado elegido
+	On        string // número de la propuesta sobre la que se abre (encadenadas)
+	From      string
+	To        string
+	Alert     string
+	Note      string
+	// Already es la propuesta que ya tienes abierta desde el derivado elegido: corregirla es subirle una versión (0: ninguna).
+	Already int
+	Quota   string
+	Draft   bool // subir como borrador
 	// TitleSeen es, al subir una versión, el título que traía el formulario: si no se tocó, no pisa el de ahora.
 	TitleSeen string
 	// BodySeen es lo mismo con la descripción: su huella (textHash).

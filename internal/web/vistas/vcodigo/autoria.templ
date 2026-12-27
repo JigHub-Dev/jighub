@@ -16,7 +16,9 @@ import (
 templ AutorDeCambio(r jigd.Record, a vbase.AutoriaCambio) {
 	if a.Autor.Handle == "" {
 		@ui.Agent(r.Agent)
-		<span class="mut" title={ textos.RevisionAgentesAutoriaNombreDeclarado.T(ctx) }>{ textos.RevisionAgentesAutoriaSinCuenta.T(ctx) }</span>
+		if r.Agent != ui.SystemSignature {
+			<span class="mut" title={ textos.RevisionAgentesAutoriaNombreDeclarado.T(ctx) }>{ textos.RevisionAgentesAutoriaSinCuenta.T(ctx) }</span>
+		}
 	} else {
 		if mismoNombre(r.Agent, a.Autor) {
 			if a.Autor.Href != "" {

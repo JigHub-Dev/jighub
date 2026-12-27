@@ -33,10 +33,10 @@ func (p *peticion) proyectoRelacion() error {
 		for _, r := range v.Data {
 			label := r.Label
 			if label == "" {
-				label = "sin relación conocida"
+				label = p.tr("sin relación conocida")
 			}
 			if r.AgentOf != "" {
-				label += " (agente de @" + r.AgentOf + ")"
+				label += p.tr(" (agente de @") + r.AgentOf + ")"
 			}
 			p.di("@%s: %s", linea(r.User), linea(label))
 		}

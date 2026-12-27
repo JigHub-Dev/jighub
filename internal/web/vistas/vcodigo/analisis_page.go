@@ -38,6 +38,8 @@ type AnalysisVM struct {
 	NOpen, NDismissed int
 	Tests             *vbase.ProjectTestsVM // pruebas inestables y lentas (resultados_pruebas.go)
 	Coverage          []analysis.File       // los que más líneas dejan sin cubrir
+	TestsUnread       bool
+	FollowingUnread   bool
 }
 
 // analysisWhere dice dónde está un resultado.

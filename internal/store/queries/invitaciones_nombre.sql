@@ -70,6 +70,21 @@ SELECT i.id, i.role, i.created_at, i.expires_at, i.access_expires_at, u.handle, 
    AND (i.access_expires_at IS NULL OR i.access_expires_at > now())
  ORDER BY i.created_at DESC;
 
+-- Las que caducaron hace poco sin contestar. Al entrar o al volver a invitar, la base las cierra y dejan de salir.
+-- name: ListExpiredOrgMemberInvites :many
+SELECT i.id, i.role, i.created_at, i.expires_at, u.handle, u.kind
+  FROM org_member_invites i JOIN users u ON u.id = i.user_id
+ WHERE i.org_id = $1 AND i.project_id IS NULL AND i.outcome IS NULL AND i.expires_at <= now() AND i.expires_at > now() - interval '30 days'
+   AND u.deleted_at IS NULL
+ ORDER BY i.expires_at DESC LIMIT 20;
+
+-- name: ListExpiredProjectMemberInvites :many
+SELECT i.id, i.role, i.created_at, i.expires_at, i.access_expires_at, u.handle, u.kind
+  FROM org_member_invites i JOIN users u ON u.id = i.user_id
+ WHERE i.project_id = sqlc.arg(project)::uuid AND i.outcome IS NULL AND i.expires_at <= now() AND i.expires_at > now() - interval '30 days'
+   AND u.deleted_at IS NULL AND (i.access_expires_at IS NULL OR i.access_expires_at > now())
+ ORDER BY i.expires_at DESC LIMIT 20;
+
 -- Las que una persona puede contestar: las suyas y las de los agentes de los que responde (con rls.Maintenance).
 -- name: ListMyMemberInvites :many
 SELECT i.id, i.role, i.expires_at, i.access_expires_at, o.slug AS org_slug, o.name AS org_name,

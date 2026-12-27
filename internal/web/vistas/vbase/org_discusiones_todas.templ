@@ -5,9 +5,9 @@ import "jighub/internal/textos"
 // discussionFilterHelp dice con qué se filtra, al lado de la caja.
 templ DiscussionFilterHelp() {
 	<p class="mut">
-		{ textos.IssuesDDiscFiltraCon.T(ctx) } <span class="mono">categoria:preguntas</span>, <span class="mono">is:sin-responder</span>,
-		<span class="mono">respuesta:agente</span>, <span class="mono">etiqueta:error</span> { textos.IssuesDDiscFiltraO.T(ctx) }
-		<span class="mono">orden:votos</span>.
+		{ textos.IssuesDDiscFiltraCon.T(ctx) } <span class="mono">{ textos.IssuesDDiscEjCategoria.T(ctx) }</span>, <span class="mono">{ textos.IssuesDDiscEjSinResp.T(ctx) }</span>,
+		<span class="mono">{ textos.IssuesDDiscEjAgente.T(ctx) }</span>, <span class="mono">{ textos.IssuesDDiscEjEtiqueta.T(ctx) }</span> { textos.IssuesDDiscFiltraO.T(ctx) }
+		<span class="mono">{ textos.IssuesDDiscEjVotos.T(ctx) }</span>.
 	</p>
 	@ScreenHelp("filtros-discusiones")
 }

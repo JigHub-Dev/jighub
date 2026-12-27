@@ -34,7 +34,7 @@
 .cod-nombre h1 { font: 600 var(--t-seccion)/1.25 var(--f-titulo); letter-spacing: -.018em; overflow-wrap: anywhere }
 .cod-vis { flex: none; padding: 2px var(--e2); border: 1px solid var(--borde-fuerte); border-radius: var(--r-pildora); color: var(--texto-3); font-size: var(--t-micro); font-weight: 500 }
 .cod-desc, .cod-origen { grid-column: 1 / -1; color: var(--texto-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.cod-origen { display: flex; align-items: center; gap: var(--e2); font-size: var(--t-pequeno) }
+.cod-origen { display: flex; align-items: center; gap: var(--e2); font-size: var(--t-pequeno); white-space: normal } /* en el móvil, cortada, escondía «proponer» */
 @media (max-width: 640px) { .cod-desc { white-space: normal; overflow-wrap: anywhere } }
 .cod-origen a { color: var(--accion-texto) }
 .cod-aldia { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--e2) var(--e3); font-size: var(--t-pequeno); color: var(--texto-2) }
@@ -67,6 +67,7 @@
 .cod-acciones { display: flex; align-items: center; gap: var(--e2); margin-left: auto }
 .cod-social-movil { display: none }
 .cod-social-plegado { display: none }
+.cod-cab .cod-derivar-movil { display: none }
 
 /* Inicio: el README sin caja, a ancho de lectura */
 .pagina-inicio .cod-cab, .pagina-portada .cod-cab { margin-bottom: var(--e2) }
@@ -103,6 +104,8 @@
   .cod-social-movil { display: grid; gap: var(--e1); margin-top: var(--e1); padding-top: var(--e1); border-top: 1px solid var(--borde) }
   .cod-social-movil :is(a, button, summary).btn { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--e2); width: 100%; min-height: 44px; padding: 0 var(--e3) }
   .cod-social-movil :is(details, form > button) { width: 100% }
+  .cod-social-movil a.btn.cod-derivar { display: none }
+  .cod-cab .cod-derivar-movil { display: inline-flex; grid-column: 1 / -1; justify-self: start; min-height: 44px; margin-top: var(--e1) }
   .cod-barra { gap: var(--e1) var(--e2); margin-bottom: var(--e2) }
   .cod-barra > .btn, .cod-barra .sel-boton, .cod-barra .cod-acciones .btn { height: 40px }
   .cod-barra .cod-acciones { order: 1 }
@@ -131,20 +134,23 @@
 .caja-archivo { margin-top: var(--e3) }
 .barra-archivo { display: flex; align-items: center; justify-content: space-between; gap: var(--e2) var(--e4); flex-wrap: wrap; min-height: 44px; padding: var(--e1) var(--e3); border-bottom: 1px solid var(--borde); background: var(--sup-panel-2) }
 .barra-izq, .barra-der { display: flex; align-items: center; gap: var(--e1) var(--e3); flex-wrap: wrap }
-/* Teléfono: las acciones del archivo son una sola fila que se desliza, para que el código se vea al abrir. Los menús se anclan a
-   la barra entera (no a su botón) para que la fila no los recorte; el hueco del final deja ver el último sin desvanecer. */
+/* Teléfono: las acciones del archivo bajan a las filas que hagan falta (en una sola fila deslizable no se sabía que había más). */
 @media (max-width: 700px) {
   .autor-franja { margin-top: 0; padding-block: var(--e2) }
   .aviso-autoria { padding-block: var(--e1) }
-  .barra-archivo { position: relative }
-  .barra-der { flex: 1 0 100%; min-width: 0; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; padding: 3px var(--e6) 3px 0; scroll-padding-inline-end: var(--e6); mask-image: linear-gradient(to right, #000 calc(100% - var(--e6)), transparent) }
-  .barra-der:has(details[open]) { mask-image: none }
-  .barra-der > * { flex: none }
   .barra-der > :is([data-copiar-lineas], [data-historia-lineas], [data-issue-lineas]) { order: -1 } /* salen al elegir líneas: a la vista */
   .barra-der > [data-ancho-conmutar] { display: none } /* en un teléfono no hay ancho que quitar */
+}
+/* Algo más estrechos que los demás menús: «Copiar como» puede quedar junto al margen y con 15rem se salía de la ventana. */
+.barra-der .menu-mas-cuerpo { min-width: 13.5rem }
+/* Hasta 900 px los menús de la barra se anclan a la barra entera y no a su botón, para que no se salgan de la ventana por un lado. */
+@media (max-width: 900px) {
+  .barra-archivo { position: relative }
   .barra-der .menu-mas { position: static }
   .barra-der .menu-mas-cuerpo { left: var(--e3); right: var(--e3); min-width: 0; max-width: none }
 }
+/* Con un menú abierto la caja no lo recorta: en un archivo corto, o con el botón cerca del borde, quedaban opciones fuera. */
+.caja-archivo:has(.barra-der details[open]) { overflow: visible }
 /* Con poco ancho (árbol abierto, móvil), las utilidades secundarias quedan en icono; el nombre sigue para el lector y en el `title`. */
 .caja-archivo { container-type: inline-size }
 @container (max-width: 1100px) {
@@ -210,15 +216,26 @@
 .f { display: flex; height: 24px }
 .codigo .f { tab-size: inherit }
 .f > .l { flex: 1 0 auto; padding: 0 var(--e4); white-space: pre; min-width: 0 }
-/* Línea de un archivo largo aún sin pintar: un solo elemento, con el número puesto desde data-n. */
+/* Archivo largo sin pintar: cada trozo es un bloque de texto con su columna de números (.llano), y la fila que js/llanas.js arma
+   de él, un solo elemento con el número puesto desde data-n (.llana). */
+.llano { display: flex; position: relative }
+.llano > pre { position: relative; z-index: 1; flex: none; margin: 0; padding-right: var(--e4); font: inherit; tab-size: inherit }
+.llano > b { font-weight: 400; white-space: pre }
+/* Sin JavaScript, una lista encima de la columna numera las líneas y da las anclas de #L; su fondo queda detrás del texto. */
+.llano > noscript { position: absolute; inset: 0 }
+.llano li { height: 24px; list-style: none }
+.llano li::before { content: counter(list-item); display: block }
+.llano li:target { background: var(--accion-suave) }
 .f.llana { white-space: pre; padding-right: var(--e4) }
-.f.llana > .pliegue { display: none }
-.f.llana::before {
-  content: attr(data-n); position: sticky; left: 0; z-index: 2; flex: none; box-sizing: border-box; width: 56px; margin-right: var(--e4); padding: 0 var(--e3) 0 var(--e2);
+.f.llana::before { content: attr(data-n) }
+.f.llana::before, .llano > b, .llano li::before {
+  position: sticky; left: 0; z-index: 2; flex: none; box-sizing: border-box; width: 56px; margin-right: var(--e4); padding: 0 var(--e3) 0 var(--e2);
   text-align: right; user-select: none; background: var(--sup-panel-2); border-right: 1px solid var(--borde); color: var(--texto-3); font-variant-numeric: tabular-nums;
 }
-.vista-codigo[data-autoria='lista'] .f.llana::before { left: var(--ancho-autoria); margin-left: var(--ancho-autoria) }
-html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f.llana::before { left: 0; margin-left: 0 }
+.vista-codigo[data-autoria='lista'] .f.llana::before, .vista-codigo[data-autoria='lista'] .llano > b, .vista-codigo[data-autoria='lista'] .llano li::before { left: var(--ancho-autoria); margin-left: var(--ancho-autoria) }
+html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f.llana::before,
+html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .llano > b,
+html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .llano li::before { left: 0; margin-left: 0 }
 /* Marcas de análisis en el número: subrayado si hay resultados; fondo y trazo para la cobertura (no solo el color). */
 .f.an-cubierta > .n { background: var(--ok-fondo); color: var(--ok-texto) }
 .f.an-sin-cubrir > .n { background: var(--peligro-fondo); color: var(--peligro-texto); box-shadow: inset -3px 0 0 var(--peligro-texto) }
@@ -243,7 +260,7 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f.llana::
 .f.f-oculta[hidden='until-found'] { display: flex; height: 0; overflow: hidden }
 .trozo.trozo-plegado { content-visibility: visible }
 .codigo[data-plegable]:not([data-plegable='0']) .f > .l { padding-left: 24px }
-.codigo[data-plegable]:not([data-plegable='0']) .f.llana::before { margin-right: 24px }
+.codigo[data-plegable]:not([data-plegable='0']) .f.llana::before, .codigo[data-plegable]:not([data-plegable='0']) .llano > b { margin-right: 24px }
 .f > .pliegue { position: sticky; left: 56px; z-index: 2; flex: none; width: 24px; height: 24px; margin-right: -24px; padding: 0; border: 0; background: var(--sup-panel); color: var(--texto-2); cursor: pointer }
 .vista-codigo[data-autoria='lista'] .f > .pliegue { left: calc(56px + var(--ancho-autoria)) }
 .f:target > .pliegue, .f.sel > .pliegue { background: var(--accion-suave) }
@@ -284,22 +301,27 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .plie
 .autoria-linea-quien > :is(.bl-n, .bl-prev) { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; width: auto; height: auto }
 .autoria-linea-quien .bl-ag { max-width: 100% }
 .autoria-linea > .bl-mo { overflow-wrap: anywhere; color: var(--texto) }
+.autoria-linea-acciones { display: flex; flex-wrap: wrap; gap: var(--e2) }
+.autoria-linea-acciones .btn { min-height: 44px }
+.autoria-linea-acciones p { flex-basis: 100%; margin: 0 }
+/* Con la hoja abierta la página se puede desplazar más: una línea del final no queda debajo de ella. */
+body:has(.autoria-linea) #contenido { padding-bottom: 50dvh }
 @media (max-width: 900px) {
   .vista-codigo { --autoria-al-tocar: 1 }
   .autoria-pista { display: flex }
   .bl { display: none }
   .vista-codigo[data-autoria='lista'] .f > .n { left: 0 }
-  .vista-codigo[data-autoria='lista'] .f.llana::before { left: 0; margin-left: 0 }
+  .vista-codigo[data-autoria='lista'] .f.llana::before, .vista-codigo[data-autoria='lista'] .llano > b, .vista-codigo[data-autoria='lista'] .llano li::before { left: 0; margin-left: 0 }
   .vista-codigo[data-autoria='lista'] .f > .pliegue { left: 56px }
   [data-autoria-conmutar] { display: none }
 }
-/* Lo mismo si la caja es estrecha aunque la ventana no lo sea (árbol y panel de símbolos abiertos): con la columna de autoría no se vería el código. */
-@container (max-width: 640px) {
+/* Lo mismo si la caja es estrecha aunque la ventana no lo sea (a 1024 px con el árbol abierto): con la columna de autoría no se vería el código. */
+@container (max-width: 800px) {
   .vista-codigo { --autoria-al-tocar: 1 }
   .autoria-pista { display: flex }
   .bl { display: none }
   .vista-codigo[data-autoria='lista'] .f > .n { left: 0 }
-  .vista-codigo[data-autoria='lista'] .f.llana::before { left: 0; margin-left: 0 }
+  .vista-codigo[data-autoria='lista'] .f.llana::before, .vista-codigo[data-autoria='lista'] .llano > b, .vista-codigo[data-autoria='lista'] .llano li::before { left: 0; margin-left: 0 }
   .vista-codigo[data-autoria='lista'] .f > .pliegue { left: 56px }
   [data-autoria-conmutar] { display: none }
 }
@@ -381,6 +403,8 @@ html[data-autoria-vista='oculta'] .vista-codigo[data-autoria='lista'] .f > .plie
 .indice-archivo .menu-mas-cuerpo a.n2 { padding-left: var(--e6) }
 .menu-descarga-t, .menu-descarga-n { margin: 0; padding: var(--e2) var(--e3); font-size: var(--t-pequeno); color: var(--texto-3) }
 .menu-descarga-t .mono { color: var(--texto); font-weight: 600 }
+/* Las dos sumas van dentro de una frase, no como opciones del menú. */
+.menu-mas-cuerpo .menu-descarga-n a { display: inline; width: auto; padding: 0; color: var(--accion-texto); font-size: inherit; text-decoration: underline; white-space: nowrap }
 .menu-descarga .opcion-menu small { white-space: normal }
 
 /* ---------- aviso de otro tronco ---------- */

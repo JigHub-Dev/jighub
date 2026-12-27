@@ -13,7 +13,7 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels[audit.AgentCredentialsCut] = "Cortó todas las credenciales de un agente" // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditText(audit.AgentCredentialsCut, textos.EnjambreAgentesAudCortar)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		for _, base := range []string{"/ajustes/agentes/{handle}", "/orgs/{org}/agentes/{handle}"} {
 			g.HandleFunc("POST "+base+"/cortar", s.acct(s.agentCut))

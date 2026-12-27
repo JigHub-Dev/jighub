@@ -35,7 +35,7 @@ templ WikiChangesView(vm WikiChangesVM) {
 										@ui.CuentaFirmada(c.By, c.ByKind == "agent", c.ByID)
 										@ui.TimeEl(c.At)
 										if c.Note != "" {
-											<span>{ c.Note }</span>
+											<span>{ wikiNote(ctx, c.Note) }</span>
 										}
 										if c.Prev > 0 {
 											<a href={ templ.SafeURL(wikiCompareHref(vm.Base, c.Slug, c.Prev, c.Rev)) }>{ textos.IssuesDWikiVerCambio.T(ctx) }<span class="sr">{ textos.IssuesDWikiEnPagina.T(ctx, c.Title) }</span></a>

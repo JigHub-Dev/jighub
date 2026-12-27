@@ -13,6 +13,7 @@ type CollectionsVM struct {
 	vbase.Page
 	Rows      []vbase.CollectionVM
 	CanCreate bool
+	Unread    bool // no se pudieron leer: una lista vacía no dice que no haya
 }
 
 // CollectionPageVM es una colección con sus proyectos.
@@ -23,6 +24,7 @@ type CollectionPageVM struct {
 	Hidden   int // proyectos guardados que hoy no se muestran
 	CanEdit  bool
 	EditHref string
+	Unread   bool // no se pudieron leer sus proyectos
 }
 
 // CollectionFormVM es el formulario de crear o editar una colección.

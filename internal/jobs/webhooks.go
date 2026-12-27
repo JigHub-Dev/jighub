@@ -32,7 +32,7 @@ type deliverWebhookWorker struct {
 	river.WorkerDefaults[DeliverWebhookArgs]
 	svc   *webhooks.Service
 	turns *turns
-	waits sync.Map // id del trabajo -> espera que pidió el destino (429), para NextRetry
+	waits sync.Map // id del trabajo -> espera que no es la del escalón (webhooks.Result.After), para NextRetry
 }
 
 func (w *deliverWebhookWorker) Work(ctx context.Context, job *river.Job[DeliverWebhookArgs]) error {
@@ -60,11 +60,11 @@ func (w *deliverWebhookWorker) Work(ctx context.Context, job *river.Job[DeliverW
 	return nil
 }
 
-// NextRetry da la espera exponencial entre intentos, o la que pidió el destino si es más larga.
+// NextRetry da la espera exponencial entre intentos, o la que diga la entrega si el destino pidió esperar.
 func (w *deliverWebhookWorker) NextRetry(job *river.Job[DeliverWebhookArgs]) time.Time {
 	wait := webhooks.Backoff(job.Attempt)
 	if asked, ok := w.waits.LoadAndDelete(job.ID); ok {
-		wait = max(wait, asked.(time.Duration))
+		wait = asked.(time.Duration)
 	}
 	return time.Now().Add(wait)
 }

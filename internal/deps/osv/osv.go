@@ -129,6 +129,13 @@ func (d *DB) Match(ctx context.Context, ecosystem string, refs []Ref) (map[Ref][
 	return out, nil
 }
 
+// ValidFor es cuánto vale una descarga para dar algo por revisado. La diaria sale a las 23 h de la anterior y la que falla se
+// reintenta cada hora: con más, lleva un día sin salir y no encontrar fallos en ella no dice nada.
+const ValidFor = 48 * time.Hour
+
+// Current dice si una descarga hecha en at todavía vale.
+func Current(at time.Time) bool { return time.Since(at) < ValidFor }
+
 // Synced dice cuándo fue la última descarga buena de cada ecosistema; el que no sale todavía no se descargó.
 func (d *DB) Synced(ctx context.Context) (map[string]time.Time, error) {
 	rows, err := d.q.ListOSVSync(ctx)

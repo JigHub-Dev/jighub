@@ -55,9 +55,9 @@ func (p *peticion) buscarPreguntas() error {
 func (p *peticion) preguntaLinea(x preguntaDeAgente) {
 	parada := ""
 	if x.Blocked {
-		parada = "(el agente está parado)"
+		parada = p.tr("(el agente está parado)")
 	}
-	p.di("%s", partes(linea(x.Project), arroba(x.Agent), fecha(x.CreatedAt), enClaro(x.State), parada, linea(x.ID)))
+	p.di("%s", partes(linea(x.Project), arroba(x.Agent), fecha(x.CreatedAt), p.enClaro(x.State), parada, linea(x.ID)))
 	p.cuerpo(x.Question)
 }
 

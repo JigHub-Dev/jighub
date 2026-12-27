@@ -150,7 +150,7 @@ func (s *Server) accessLost(w http.ResponseWriter, r *http.Request) {
 	vm := s.errorVM(r, http.StatusForbidden, textos.ProyectoVariosYaSinAcceso.T(r.Context()),
 		textos.ProyectoVariosYaSinAccesoExplica.T(r.Context()), "")
 	if vm.User != nil {
-		vm.Detail += " " + vbase.SignedInAs(vm.User.Handle)
+		vm.Detail += " " + vbase.SignedInAsIn(r.Context(), vm.User.Handle)
 	}
 	s.renderError(w, r, vm)
 }

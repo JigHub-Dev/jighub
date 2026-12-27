@@ -261,3 +261,12 @@ func TestPushMirrorBySSH(t *testing.T) {
 		t.Errorf("al borrar el proyecto se borra su llave: %v", err)
 	}
 }
+
+// La llave es para enviar: en ningún servidor se pide solo de lectura.
+func TestDeployKeyPlaceAsksForWriting(t *testing.T) {
+	for _, raw := range []string{"git@github.com:a/b.git", "git@gitlab.com:a/b.git", "ssh://git@gitea.example/a/b.git"} {
+		if where, _ := onboarding.DeployKeyPlace(raw); !strings.Contains(where, "con permiso de escritura") && !strings.Contains(where, "marcando «Allow write access»") {
+			t.Errorf("%s: %s", raw, where)
+		}
+	}
+}

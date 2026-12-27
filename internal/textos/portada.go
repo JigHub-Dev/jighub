@@ -44,6 +44,7 @@ var (
 	PortadaCrearCuenta     = t("Create account", "Crear cuenta")
 	PortadaUsarInvitacion  = t("Use my invitation", "Usar mi invitación")
 	PortadaPie             = t("jighub is the server side: it keeps the code, merges the changes and shows the web. jig is what you use on your machine.", "jighub es lo del servidor: guarda el código, une los cambios y muestra la web. jig es lo que se usa en tu máquina.")
+	PortadaPieInstalar     = t("Install jig", "Instalar jig")
 	PortadaPieRoble        = t("The Wotton oak, engraved by J. G. Strutt (1830). Names and changes are examples.", "El roble de Wotton, grabado por J. G. Strutt (1830). Los nombres y cambios son de ejemplo.")
 	PortadaCondiciones     = t("Terms", "Condiciones")
 	PortadaPrivacidad      = t("Privacy", "Privacidad")

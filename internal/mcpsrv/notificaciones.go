@@ -48,9 +48,9 @@ func (s *session) markAllNotifications(ctx context.Context, in markAllInput) (st
 		return "", err
 	}
 	if out.DryRun {
-		return "Simulacro: no se cerró ninguno. Se marcarían como hechos " + strconv.Itoa(out.Done) + " avisos.", nil
+		return s.dice("Simulacro: no se cerró ninguno. Se marcarían como hechos ") + strconv.Itoa(out.Done) + s.dice(" avisos."), nil
 	}
-	return "Avisos marcados como hechos: " + strconv.Itoa(out.Done) + ".", nil
+	return s.dice("Avisos marcados como hechos: ") + strconv.Itoa(out.Done) + ".", nil
 }
 
 func (s *session) markNotification(ctx context.Context, in markNotificationInput) (string, error) {
@@ -92,23 +92,23 @@ func (s *session) markNotification(ctx context.Context, in markNotificationInput
 	}
 	switch {
 	case in.Mute != nil && *in.Mute:
-		return "Aviso " + id + ": silenciada su conversación; las menciones directas te siguen llegando.", nil
+		return s.dice("Aviso ") + id + s.dice(": silenciada su conversación; las menciones directas te siguen llegando."), nil
 	case in.Mute != nil:
-		return "Aviso " + id + ": su conversación ya no está silenciada.", nil
+		return s.dice("Aviso ") + id + s.dice(": su conversación ya no está silenciada."), nil
 	case in.Snooze != nil && out.SnoozedUntil != nil:
-		return "Aviso " + id + ": pospuesto hasta " + out.SnoozedUntil.Format(time.RFC3339) + ".", nil
+		return s.dice("Aviso ") + id + s.dice(": pospuesto hasta ") + out.SnoozedUntil.Format(time.RFC3339) + ".", nil
 	case in.Snooze != nil && *in.Snooze != "":
-		return "Aviso " + id + ": no se pospuso; los hechos y los resúmenes no se posponen.", nil
+		return s.dice("Aviso ") + id + s.dice(": no se pospuso; los hechos y los resúmenes no se posponen."), nil
 	case in.Snooze != nil:
-		return "Aviso " + id + ": despierto.", nil
+		return s.dice("Aviso ") + id + s.dice(": despierto."), nil
 	case in.Saved == nil:
-		return "Aviso " + id + ": " + enClaro(out.State) + ".", nil
+		return s.dice("Aviso ") + id + ": " + enClaro(out.State) + ".", nil
 	case out.Saved:
-		return "Aviso " + id + ": guardado.", nil
+		return s.dice("Aviso ") + id + s.dice(": guardado."), nil
 	case *in.Saved:
-		return "Aviso " + id + ": no se guardó; los hechos y los resúmenes no se guardan.", nil
+		return s.dice("Aviso ") + id + s.dice(": no se guardó; los hechos y los resúmenes no se guardan."), nil
 	}
-	return "Aviso " + id + ": quitado de guardados.", nil
+	return s.dice("Aviso ") + id + s.dice(": quitado de guardados."), nil
 }
 
 // markNotifications es POST /user/notifications/bulk: el mismo cambio en varios.

@@ -77,7 +77,7 @@ func (a *API) avatarPut(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !a.avatar.Upload {
-		fail(w, http.StatusForbidden, "forbidden", "Subir foto está desactivado en esta instalación.")
+		fail(w, http.StatusForbidden, "forbidden", "Subir foto está desactivado en esta instalación: lo activa quien la administra, con JIGHUB_FOTO_SUBIDA.")
 		return
 	}
 	if !subidas.OnlyType(r, "application/json") {

@@ -44,7 +44,7 @@ func (a scopedAuth) Token(ctx context.Context, r jigd.TokenRequest) (string, tim
 }
 
 // netJigd arranca un jigd de prueba que atiende por la red a los tokens firmados con keys; public es también su audiencia.
-func netJigd(t *testing.T, keys *tokens.Keyring) (jd *jigdtest.Server, public, cert string) {
+func netJigd(t *testing.T, keys *tokens.Keyring, opts ...jigdtest.Option) (jd *jigdtest.Server, public, cert string) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -66,11 +66,12 @@ func netJigd(t *testing.T, keys *tokens.Keyring) (jd *jigdtest.Server, public, c
 	if bin, err := os.ReadFile(jigdtest.Binary(t)); err == nil && bytes.Contains(bin, []byte("group_claim")) {
 		group = "group_claim = \"group\"\n"
 	}
-	jd = jigdtest.Start(t, jigdtest.Config(fmt.Sprintf(`[net]
+	jd = jigdtest.Start(t, append(opts, jigdtest.Config(fmt.Sprintf(`[net]
 listen = %q
 tls_cert = %q
 tls_key = %q
 public_url = %q
+public_reads = true
 
 [auth.issuers.jighub]
 iss = "https://jighub.e2e.test"
@@ -81,7 +82,7 @@ dpop = "required"
 typ = ["at+jwt"]
 max_lifetime_s = 300
 require_client_id = true
-%s`, addr, cert, key, public, public, "file://"+jwks, group)))
+%s`, addr, cert, key, public, public, "file://"+jwks, group)))...)
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		conn, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true})
 		if err == nil {
@@ -122,9 +123,9 @@ func TestRealAlcances(t *testing.T) {
 	without := client(func(string) string { return "project:otro:read" })
 	with := client(func(asked string) string { return asked })
 
-	// Lo que jighub envía y el jigd de scripts/jig/JIG_VERSION todavía no tiene: `project_group` llegó en jig @275; las tareas en runners (`task_list`, `job_*`) tampoco las trae; `code_search` es de jighubd: con este jig quedan apagadas; `git_bundle` es posterior. Al subir la
+	// Lo que jighub envía y el jigd de scripts/jig/JIG_VERSION todavía no tiene: `project_group` llegó en jig @275; las tareas en runners (`task_list`, `job_*`) tampoco las trae; `code_search` y `tree_files` son de jighubd: con este jig quedan apagadas; `git_bundle` es posterior. Al subir la
 	// versión se quita de aquí lo que ya traiga, para exigirlo.
-	pending := []string{"project_group", "task_list", "job_submit", "job_status", "job_cancel", "git_bundle", "token_revoke", "freeze_set", "freeze_remove", "freezes", "push_unlink", "runner_revoked", "code_search"}
+	pending := []string{"project_group", "task_list", "job_submit", "job_status", "job_cancel", "git_bundle", "token_revoke", "freeze_set", "freeze_remove", "freezes", "push_unlink", "runner_revoked", "code_search", "tree_files"}
 	needed := func(err error) string {
 		var je *jigd.Error
 		var d struct{ Needed string }

@@ -15,6 +15,7 @@ import (
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -85,19 +86,32 @@ func (s *Server) profileVisible(ctx context.Context, viewer *store.User, who sto
 // loadProfileExtras llena el estado, los enlaces, el número de listas y el feed de un perfil que ya se sabe visible para quien
 // mira; visible son los proyectos de profileVisible.
 func (s *Server) loadProfileExtras(ctx context.Context, vm *vbase.PublicProfileVM, who store.User, visible []store.Project) {
-	vm.Credits = s.profileCredits(ctx, who, visible)
-	if st, err := s.com.StatusOf(ctx, who.ID); err == nil {
-		vm.Status = statusVMEn(ctx, st, vm.IsAgent)
-	}
-	if ls, err := s.com.LinksOf(ctx, who.ID); err == nil {
-		vm.Links = linkVMs(ls)
-	}
-	if lists, err := s.com.ListsOf(ctx, community.UserOwner(who.ID), vm.CanManage); err == nil && len(lists) > 0 {
-		vm.Lists = s.listRows(ctx, listRef{owner: community.UserOwner(who.ID), base: "/u/" + who.Handle + "/listas"}, lists, visibleSet(visible))
-	}
-	if s.canSeeProfile(ctx, nil, who) && s.announceFeeds(ctx) {
-		vm.FeedHref = "/u/" + who.Handle + ".atom"
-	}
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error { vm.Credits = s.profileCredits(ctx, who, visible); return nil },
+		func(ctx context.Context) error {
+			if st, err := s.com.StatusOf(ctx, who.ID); err == nil {
+				vm.Status = statusVMEn(ctx, st, vm.IsAgent)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if ls, err := s.com.LinksOf(ctx, who.ID); err == nil {
+				vm.Links = linkVMs(ls)
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if lists, err := s.com.ListsOf(ctx, community.UserOwner(who.ID), vm.CanManage); err == nil && len(lists) > 0 {
+				vm.Lists = s.listRows(ctx, listRef{owner: community.UserOwner(who.ID), base: "/u/" + who.Handle + "/listas"}, lists, visibleSet(visible))
+			}
+			return nil
+		},
+		func(ctx context.Context) error {
+			if s.canSeeProfile(ctx, nil, who) && s.announceFeeds(ctx) {
+				vm.FeedHref = "/u/" + who.Handle + ".atom"
+			}
+			return nil
+		})
 }
 
 // withStatus pone el estado en las tarjetas de persona de una lista (seguidores, miembros, agentes).
@@ -140,18 +154,20 @@ func (s *Server) cardsInOrder(ctx context.Context, ids []uuid.UUID) []vbase.Card
 // ---------- editor: estado y enlaces (se guardan junto con la presentación) ----------
 
 // accountExtrasForm llena lo que el editor de presentación pinta de estado y enlaces.
-func (s *Server) accountExtrasForm(ctx context.Context, vm *vcomunidad.ProfileEditVM, userID uuid.UUID) {
+func (s *Server) accountExtrasForm(ctx context.Context, vm *vcomunidad.ProfileEditVM, userID uuid.UUID) error {
 	vm.Account = true
-	if st, err := s.com.StatusOf(ctx, userID); err == nil {
-		vm.StatusMsg, vm.StatusAvail, vm.StatusUntil = st.Message, st.Availability, st.ExpiresAt
+	st, err := s.com.StatusOf(ctx, userID)
+	if err != nil {
+		return err
 	}
-	if ls, err := s.com.LinksOf(ctx, userID); err == nil {
-		for i, l := range ls {
-			if i < len(vm.Links) {
-				vm.Links[i] = vbase.LinkSlot{Label: l.Label, URL: l.URL}
-			}
+	vm.StatusMsg, vm.StatusAvail, vm.StatusUntil = st.Message, st.Availability, st.ExpiresAt
+	ls, err := s.com.LinksOf(ctx, userID)
+	for i, l := range ls {
+		if i < len(vm.Links) {
+			vm.Links[i] = vbase.LinkSlot{Label: l.Label, URL: l.URL}
 		}
 	}
+	return err
 }
 
 // accountExtrasParse valida el estado y los enlaces del formulario sin guardar nada: quien llama guarda todo junto o nada.
@@ -297,24 +313,27 @@ func visibleSet(ps []store.Project) map[uuid.UUID]store.Project {
 
 // listVisible son los proyectos que se muestran en las listas de ese dueño: en una cuenta, los que quien mira puede ver; en una
 // organización, sus proyectos públicos (la lista es pública: no depende de quién mire).
-func (s *Server) listVisible(ctx context.Context, viewer *store.User, ref listRef) map[uuid.UUID]store.Project {
+func (s *Server) listVisible(ctx context.Context, viewer *store.User, ref listRef) (map[uuid.UUID]store.Project, error) {
 	if ref.Org != nil {
-		pub, _ := s.q.ListPublicProjectsOfOrg(ctx, ref.Org.ID)
+		pub, err := s.q.ListPublicProjectsOfOrg(ctx, ref.Org.ID)
+		if err != nil {
+			return nil, err
+		}
 		// Lo retirado, lo que está en duda y lo cerrado al restaurar no sale en la lista.
 		pub = slices.DeleteFunc(pub, authz.Hidden)
-		return visibleSet(pub)
+		return visibleSet(pub), nil
 	}
-	projects, _ := s.visibleProjects(ctx, viewer)
-	return visibleSet(projects)
+	projects, _, err := s.readableProjects(ctx, viewer)
+	return visibleSet(projects), err
 }
 
 // listRows arma las filas de un índice, contando solo lo que se muestra.
 func (s *Server) listRows(ctx context.Context, ref listRef, lists []community.ProjectList, vis map[uuid.UUID]store.Project) []vbase.ListRowVM {
+	items, _ := s.com.ItemsOfLists(ctx, lists)
 	var rows []vbase.ListRowVM
 	for _, l := range lists {
 		n := 0
-		ids, _ := s.com.ListItems(ctx, l.ID)
-		for _, id := range ids {
+		for _, id := range items[l.ID] {
 			if _, ok := vis[id]; ok {
 				n++
 			}
@@ -338,7 +357,12 @@ func (s *Server) listIndex(scope listScopeFn) http.HandlerFunc {
 			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteListasFallo.T(ctx), idioma.Mensaje(ctx, err))
 			return
 		}
-		vm.Rows = s.listRows(ctx, ref, lists, s.listVisible(ctx, viewer, ref))
+		vis, err := s.listVisible(ctx, viewer, ref)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteListasFallo.T(ctx), idioma.Mensaje(ctx, err))
+			return
+		}
+		vm.Rows = s.listRows(ctx, ref, lists, vis)
 		vm.CanCreate = manage && len(lists) < community.MaxProjectLists
 		s.render(w, r, http.StatusOK, vcomunidad.ProfileListsPage(vm))
 	}
@@ -358,7 +382,11 @@ func (s *Server) listShow(scope listScopeFn) http.HandlerFunc {
 		}
 		vm := vcomunidad.ProfileListVM{OwnerName: ref.name, Home: ref.home, Base: ref.base, Org: ref.Org != nil, List: l, Manage: manage, Action: ref.base + "/" + l.Slug}
 		vm.Page = s.liteUser(w, r, viewer, "", l.Name+" · "+ref.name, vbase.Crumb{Label: ref.name, Href: ref.home}, vbase.Crumb{Label: textos.ComunidadGenteListas.T(ctx), Href: ref.base}, vbase.Crumb{Label: l.Name})
-		vis := s.listVisible(ctx, viewer, ref)
+		vis, err := s.listVisible(ctx, viewer, ref)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteListaFallo.T(ctx), idioma.Mensaje(ctx, err))
+			return
+		}
 		all, err := s.com.ListItems(ctx, l.ID)
 		if err != nil {
 			s.fail(w, r, http.StatusInternalServerError, textos.ComunidadGenteListaFallo.T(ctx), idioma.Mensaje(ctx, err))
@@ -524,11 +552,18 @@ func (s *Server) listItems(write listWriteFn) func(http.ResponseWriter, *http.Re
 		case "quitar":
 			s.finish(w, r, to, s.com.RemoveFromList(ctx, l, pid), textos.ComunidadGenteListaQuitado.T(ctx))
 		case "subir", "bajar":
-			vis := s.listVisible(ctx, &u, ref)
-			err := s.com.MoveInList(ctx, l, pid, r.PostFormValue("accion") == "subir", func(id uuid.UUID) bool { _, ok := vis[id]; return ok })
+			vis, err := s.listVisible(ctx, &u, ref)
+			if err == nil {
+				err = s.com.MoveInList(ctx, l, pid, r.PostFormValue("accion") == "subir", func(id uuid.UUID) bool { _, ok := vis[id]; return ok })
+			}
 			s.finish(w, r, to, err, textos.ComunidadGenteListaOrden.T(ctx))
 		default:
-			if _, ok := s.listVisible(ctx, &u, ref)[pid]; !ok {
+			vis, err := s.listVisible(ctx, &u, ref)
+			if err != nil {
+				s.finish(w, r, to, err, "")
+				return
+			}
+			if _, ok := vis[pid]; !ok {
 				s.finish(w, r, to, errString(textos.ComunidadGenteListaNoExiste.T(ctx)), "")
 				return
 			}

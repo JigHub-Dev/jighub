@@ -35,7 +35,11 @@ func (s *Server) orgMilestoneScope(w http.ResponseWriter, r *http.Request, up *s
 	if s.strongAuthWall(w, r, org, actor) {
 		return org, nil, false
 	}
-	all, _ := s.visibleProjectsOfOrg(r.Context(), up, org.ID)
+	all, err := s.visibleProjectsOfOrg(r.Context(), up, org.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, textos.ErroresHHitos.T(r.Context()), err.Error())
+		return org, nil, false
+	}
 	var refs []hoja.Ref
 	for _, p := range all {
 		if p.ArchivedAt.Valid || p.JigdDoubtMs != nil {

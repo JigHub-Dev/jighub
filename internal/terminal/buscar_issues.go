@@ -13,11 +13,11 @@ type fechasDeLoHallado struct {
 	Movido time.Time `json:"updated_at"`
 }
 
-func (f fechasDeLoHallado) texto() string {
+func (f fechasDeLoHallado) texto(p *peticion) string {
 	if f.Creado.IsZero() || f.Movido.IsZero() {
 		return ""
 	}
-	return "abierto " + f.Creado.UTC().Format(time.DateOnly) + ", movido " + f.Movido.UTC().Format(time.DateOnly)
+	return p.tr("abierto ") + f.Creado.UTC().Format(time.DateOnly) + p.tr(", movido ") + f.Movido.UTC().Format(time.DateOnly)
 }
 
 func (p *peticion) buscarIssues() error {
@@ -44,10 +44,10 @@ func (p *peticion) buscarIssues() error {
 		switch {
 		case x.Type == "proposal" && x.Proposal != nil:
 			y := x.Proposal
-			p.di("%s", partes(donde+"#"+strconv.Itoa(y.Number), "propuesta", enClaraF(y.State), linea(y.Title), arroba(y.Author), marcasDePropuesta(y.Review, y.Check), y.texto()))
+			p.di("%s", partes(donde+"#"+strconv.Itoa(y.Number), p.tr("propuesta"), p.enClaraF(y.State), linea(y.Title), arroba(y.Author), p.marcasDePropuesta(y.Review, y.Check), y.texto(p)))
 		case x.Type == "issue" && x.Issue != nil:
 			y := x.Issue
-			p.di("%s", partes(donde+"#"+strconv.Itoa(y.Number), "issue", enClaro(y.State), linea(y.Title), arroba(y.Author.Handle), y.texto()))
+			p.di("%s", partes(donde+"#"+strconv.Itoa(y.Number), "issue", p.enClaro(y.State), linea(y.Title), arroba(y.Author.Handle), y.texto(p)))
 		}
 	}
 	return leer(p, "/api/v1/search/issues", q, func(pg struct {

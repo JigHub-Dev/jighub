@@ -27,14 +27,18 @@ func (s *Service) mustAdmin(ctx context.Context, c Caller, what string) error {
 	return s.must(ctx, c, authz.InstanceRead, authz.Resource{Kind: authz.KindInstance}, nil, "instance", what)
 }
 
-// mustAdminWithToken es mustAdmin para lo que también se cambia por la API, MCP y jh. Administrar la instalación no es un
-// permiso de token: con uno se pregunta por la persona, y solo si lleva instance.manage y no está recortado a unos
-// proyectos u organizaciones.
+// mustAdminWithToken es mustAdmin para lo que también se cambia por la API, MCP y jh, con un token que lleve instance.manage.
 func (s *Service) mustAdminWithToken(ctx context.Context, c Caller, what string) error {
-	if t := c.Actor.Token; t != nil && c.Actor.IsHuman() && t.Permissions[authz.InstanceManage] && !t.ListsProjects() {
+	return s.mustAdmin(ctx, personBehind(c, authz.InstanceManage), what)
+}
+
+// personBehind es c sin su token cuando es de una persona, lleva perm y no está recortado a unos proyectos u
+// organizaciones. Administrar la instalación no es un permiso de token: con uno se pregunta por la persona.
+func personBehind(c Caller, perm authz.Action) Caller {
+	if t := c.Actor.Token; t != nil && c.Actor.IsHuman() && t.Permissions[perm] && !t.ListsProjects() {
 		c.Actor.Token = nil // c es una copia: la auditoría sigue apuntando el token
 	}
-	return s.mustAdmin(ctx, c, what)
+	return c
 }
 
 // InstanceOverview son las cifras del panel.

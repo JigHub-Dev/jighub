@@ -230,7 +230,7 @@ SELECT 'issue'::text AS kind, i.project_id, i.number, i.id, i.created_at, i.upda
 FROM issues i
 WHERE $2::boolean AND i.project_id = ANY($1::uuid[])
   AND ($4::text = '' OR i.state = $4::text)
-  AND ($5::text = '' OR lower(i.author_name) = lower($5::text))
+  AND ($5::text = '' OR i.author_key = lower($5::text))
   AND ($6::text = '' OR i.author_kind = $6::text)
   AND ($10::timestamptz IS NULL OR i.created_at >= $10::timestamptz)
   AND ($11::timestamptz IS NULL OR i.created_at < $11::timestamptz)
@@ -244,7 +244,7 @@ WHERE $2::boolean AND i.project_id = ANY($1::uuid[])
   AND ($17::text = '' OR i.close_reason = $17::text)
   AND ($18::text = '' OR ($18::text = 'ninguno' AND NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
        OR ($18::text = '*' AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
-       OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = lower($18::text)))
+       OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.name_key = lower($18::text)))
   AND ($19::text = '' OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.kind = $19::text))
   AND (NOT $26::boolean OR i.accepted)
   AND (NOT $8::boolean OR NOT EXISTS (SELECT 1 FROM label_applications la

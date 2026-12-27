@@ -31,7 +31,7 @@ func (p *peticion) simularZona() error {
 		for _, c := range x.Changes {
 			mas := ""
 			if c.Total > len(c.Files) {
-				mas = " y " + strconv.Itoa(c.Total-len(c.Files)) + " más"
+				mas = " y " + strconv.Itoa(c.Total-len(c.Files)) + p.tr(" más")
 			}
 			p.di("@%d  %s  %d archivos: %s%s", c.Tx, linea(c.Agent), c.Total, linea(strings.Join(c.Files, ", ")), mas)
 		}

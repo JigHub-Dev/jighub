@@ -435,6 +435,7 @@ templ DiscussionView_(vm vbase.DiscussionVM) {
 				@vbase.ReminderBox(vm.CV.Reminder)
 				@vcomunidad.ParticipantsBox(vm.CV.Participants)
 				<section class="caja" id="descripcion" data-citable>
+					<span id={ "c-" + vm.CV.X.Conv.Description.ID.String() }></span>
 					<div class="caja-cuerpo">
 						if vrevision.CitableView(vm.CV.X.Conv.Description) {
 							<div class="com-menu-flota">
@@ -506,6 +507,7 @@ templ DiscussionView_(vm vbase.DiscussionVM) {
 							}
 							if vm.CanManage && !(vm.Closed && (vm.Converted > 0 || !vm.CanReopen)) {
 								<form class="disc-cierre" method="post" action={ templ.SafeURL(vm.Base + "/estado") }>
+									<button type="submit" disabled hidden></button>
 									if vm.Closed {
 										<input type="hidden" name="accion" value="reabrir"/>
 										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.IssuesDDiscReabrir.T(ctx), Icon: "refresh-cw", Small: true, Type: "submit"})

@@ -66,3 +66,14 @@ SELECT DISTINCT ON (issue_number, change_tx) issue_number, change_tx, rev, what,
 FROM request_proofs
 WHERE project_id = sqlc.arg(project_id) AND removed_at IS NULL
 ORDER BY issue_number, change_tx, created_at DESC, rev DESC;
+
+-- name: RequestHasDelivery :one
+-- Si en el issue, o en una de sus sub-issues, dejaron una prueba o archivos: su página enlaza entonces el pedido.
+WITH n AS (
+    SELECT sqlc.arg(number)::int AS number
+    UNION ALL
+    SELECT c.number FROM issues pa JOIN issue_parents x ON x.parent_id = pa.id JOIN issues c ON c.id = x.child_id
+    WHERE pa.project_id = sqlc.arg(project_id) AND pa.number = sqlc.arg(number)::int AND c.project_id = pa.project_id
+)
+SELECT (EXISTS (SELECT 1 FROM request_proofs r JOIN n ON n.number = r.issue_number WHERE r.project_id = sqlc.arg(project_id) AND r.removed_at IS NULL)
+    OR EXISTS (SELECT 1 FROM request_files f JOIN n ON n.number = f.issue_number WHERE f.project_id = sqlc.arg(project_id) AND f.removed_at IS NULL))::bool;

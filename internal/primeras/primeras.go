@@ -13,6 +13,7 @@ import (
 	"jighub/internal/issues"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // Queue es lo que hace falta para publicar.
@@ -32,26 +33,27 @@ func (x Queue) Path(h conv.Held) string {
 	return ""
 }
 
-// Where es cómo se nombra lo retenido: «issue nuevo», «discusión nueva en ideas», o la referencia de lo que comenta («#7», «@13»).
-func (x Queue) Where(h conv.Held) string {
+// Where es cómo se nombra lo retenido, en el idioma de ctx: «issue nuevo», «discusión nueva en ideas», o la referencia de lo
+// que comenta («#7», «@13»).
+func (x Queue) Where(ctx context.Context, h conv.Held) string {
 	switch {
 	case h.Kind == conv.HeldKindIssue:
-		return "issue nuevo"
+		return textos.ComunidadPortalEsperaDeIssue.T(ctx)
 	case h.Kind == conv.HeldKindProposal:
-		return "propuesta nueva"
+		return textos.ComunidadPortalEsperaDePropuesta.T(ctx)
 	case h.Kind == conv.HeldKindDiscussion && h.Extra.Discussion != nil:
-		return "discusión nueva en " + h.Extra.Discussion.Category
+		return textos.ComunidadPortalEsperaDeDiscusionEn.T(ctx, h.Extra.Discussion.Category)
 	case h.Kind == conv.HeldKindDiscussion: // aprobada: la fila ya no guarda la categoría
-		return "discusión nueva"
+		return textos.ComunidadPortalEsperaDeDiscusion.T(ctx)
 	}
 	ref := h.SubjectKey
 	if k, ok := x.Conv.KindOf(h.SubjectKind); ok && k.Ref != nil {
 		ref = k.Ref(h.SubjectKey)
 	}
 	if h.SubjectKind == "discussion" {
-		return "comentario en la discusión " + h.SubjectKey
+		return textos.ComunidadPortalEsperaComentaHilo.T(ctx, h.SubjectKey)
 	}
-	return "comentario en " + ref
+	return textos.ComunidadPortalEsperaComentaEn.T(ctx, ref)
 }
 
 // Approve publica el texto id de la cola de p y devuelve la ruta, bajo la base del proyecto, de lo creado. by ya se comprobó

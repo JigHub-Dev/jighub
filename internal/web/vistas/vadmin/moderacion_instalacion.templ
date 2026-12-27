@@ -79,6 +79,7 @@ templ OrgModerationPage(vm vbase.OrgModerationVM) {
 				<details class="editor">
 					<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("gavel")<span>{ textos.OrgFBlockAccount.T(ctx) }</span></summary>
 					<form class="mod-form" method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/moderacion/bloqueos") }>
+						<button type="submit" disabled hidden></button>
 						@ui.TextInput(ui.FieldProps{ID: "ob-cuenta", Name: "cuenta", Label: textos.ComunCuenta.T(ctx), Placeholder: textos.OrgFUserName.T(ctx), Required: true})
 						@ui.TextArea(ui.FieldProps{ID: "ob-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgFBlockReasonHint.T(ctx)})
 						<label class="campo">

@@ -22,5 +22,5 @@ func ClosingOr(ctx context.Context, visibility, jigdProject, label string) strin
 
 // visLabel es la visibilidad de un proyecto en palabras.
 func VisLabel(ctx context.Context, visibility, jigdProject string) string {
-	return ClosingOr(ctx, visibility, jigdProject, authz.VisibilityLabel(visibility))
+	return ClosingOr(ctx, visibility, jigdProject, authz.VisibilityLabelIn(ctx, visibility))
 }

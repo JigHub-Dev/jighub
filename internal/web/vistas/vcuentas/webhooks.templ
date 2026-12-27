@@ -89,6 +89,9 @@ templ HookListPage(vm WebhooksVM) {
 				if len(vm.Hooks) >= vm.Max {
 					<p class="mut">{ textos.CuentasTokensYaHayMaximo.T(ctx, vm.Max) }</p>
 				} else {
+					if len(vm.Hooks) > 0 {
+						<p class="mut">{ textos.TopesUsoWebhooks.T(ctx, len(vm.Hooks), vm.Max) }</p>
+					}
 					<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } novalidate>
 						@hookFields(vm, nil)
 						<div class="form-acciones">
@@ -339,7 +342,7 @@ templ HookDetailPage(vm WebhooksVM) {
 					@vbase.SecretBox(vm.Secret, textos.CuentasTokensSecretoFirma.T(ctx), textos.CuentasTokensSecretoGuarda.T(ctx))
 				}
 				if vm.Hook.Paused() {
-					@ui.Flash("aviso", textos.CuentasTokensPausadoPorQue.T(ctx, vm.Hook.PausedReason))
+					@ui.Flash("aviso", textos.CuentasTokensPausadoPorQue.T(ctx, webhooks.Explain(ctx, vm.Hook.PausedReason)))
 					<div class="hook-acciones">
 						<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/activo") }>
 							<input type="hidden" name="activo" value="si"/>
@@ -396,6 +399,11 @@ templ HookDetailPage(vm WebhooksVM) {
 			<section class="seccion" aria-labelledby="hk-his-t">
 				<h2 id="hk-his-t">{ textos.CuentasTokensHistorial.T(ctx) }</h2>
 				<p class="mut">{ historyText(ctx, vm.HistoryDays) } { textos.CuentasTokensReenviarQue.T(ctx) }</p>
+				if vm.Hook.Active && !vm.Hook.Paused() && hasFailed(vm.Rows) {
+					<form class="hook-acciones" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.Hook.ID.String() + "/reenviar-fallidas") }>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.WebhookWebReenviarFallidas.T(ctx), Type: "submit", Small: true})
+					</form>
+				}
 				if len(vm.Rows) == 0 {
 					@ui.EmptyState(textos.CuentasTokensSinEntregas.T(ctx), textos.CuentasTokensPulsaPrueba.T(ctx), nil)
 				} else {
@@ -419,7 +427,11 @@ templ HookDetailPage(vm WebhooksVM) {
 										case "failed":
 											@ui.PillIcon("peligro", "x", textos.CuentasTokensFallo.T(ctx))
 										default:
-											@ui.PillIcon("aviso", "clock", textos.CuentasTokensReintentando.T(ctx))
+											if d.Attempts == 0 {
+												@ui.PillIcon("aviso", "clock", textos.WebhookWebEnCola.T(ctx))
+											} else {
+												@ui.PillIcon("aviso", "clock", textos.CuentasTokensReintentando.T(ctx))
+											}
 									}
 									if d.StatusCode > 0 {
 										<span class="mono">HTTP { fmt.Sprint(d.StatusCode) }</span>
@@ -432,7 +444,17 @@ templ HookDetailPage(vm WebhooksVM) {
 									</form>
 								</div>
 								if d.Error != "" {
-									<p class="mut">{ d.Error }</p>
+									<p class="mut">{ webhooks.Explain(ctx, d.Error) }</p>
+								}
+								if advice := vm.Hook.Advice(ctx, d.Delivery); advice != "" {
+									<p class="mut">{ advice }</p>
+								}
+								if d.State == "pending" {
+									if left, next := vm.Hook.Retries(d.Delivery); left == 0 {
+										<p class="mut">{ textos.WebhookWebNoSeReintenta.T(ctx) }</p>
+									} else if next != nil {
+										<p class="mut">{ textos.WebhookWebSiguiente.T(ctx, hookWhen(ctx, *next), left) }</p>
+									}
 								}
 								<details class="entrega-detalle">
 									if vm.Hook.Template != "" {
@@ -468,7 +490,7 @@ templ HookDetailPage(vm WebhooksVM) {
 															}
 														</td>
 														<td>{ fmt.Sprint(a.Ms) } ms</td>
-														<td>{ a.Error }</td>
+														<td>{ webhooks.Explain(ctx, a.Error) }</td>
 													</tr>
 												}
 											</tbody>

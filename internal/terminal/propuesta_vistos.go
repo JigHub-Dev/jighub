@@ -60,15 +60,15 @@ func (p *peticion) cambioVistos() error {
 // vistos lee las marcas o, con --poner, --quitar o --todos, las cambia. cuerpo trae lo que la ruta pide además.
 func (p *peticion) vistos(ruta string, q url.Values, cuerpo map[string]any) error {
 	pinta := func(x vistosAPI) {
-		de := fmt.Sprintf("Versión %d", x.Version)
+		de := fmt.Sprintf(p.tr("Versión %d"), x.Version)
 		if x.Tx > 0 {
 			de = fmt.Sprintf("@%d", x.Tx)
 		}
 		p.di("%s: vistos %d de %d archivos.", de, x.Viewed, x.Total)
 		for _, f := range x.Files {
-			marca := "sin ver"
+			marca := p.tr("sin ver")
 			if f.Viewed {
-				marca = "visto"
+				marca = p.tr("visto")
 			}
 			p.di("%s", partes(marca, linea(f.Path)))
 		}

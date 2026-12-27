@@ -81,7 +81,7 @@ func (m *mudanza) numeros(slug, ruta string, z *zip.Reader, tmp string) (map[uin
 	var indice struct {
 		Historia struct {
 			Hasta uint64 `json:"hasta"`
-		} `json:"historia"`
+		} `json:"historia_del_codigo"`
 	}
 	datos, err := mudanzaLeer(z, "indice.json", 64<<20)
 	if err != nil {
@@ -136,17 +136,22 @@ func (m *mudanza) numeros(slug, ruta string, z *zip.Reader, tmp string) (map[uin
 	if json.Unmarshal(datos, &cambios) != nil || len(cambios.Data) == 0 || cambios.Data[0].Tx != uint64(len(destino)) {
 		return nil, errors.New("no cuadran los @N de este proyecto con su historia")
 	}
-	aqui := map[string]uint64{}
-	for j, c := range destino {
-		aqui[c.sha] = uint64(j + 1)
-	}
-	out := map[uint64]uint64{}
+	return mudanzaEmparejar(origen, destino), nil
+}
+
+// mudanzaEmparejar dice qué @N de aquí tiene cada @N del origen. No vale comparar identificadores: al entrar por «jh subir» la
+// historia queda encima del «proyecto creado» de aquí, así que cambian todos; el árbol, las firmas y el mensaje no.
+func mudanzaEmparejar(origen, destino []confirmacion) map[uint64]uint64 {
+	out, desde := map[uint64]uint64{}, 0
 	for j, c := range origen {
-		if k, ok := aqui[c.sha]; ok {
-			out[uint64(j+1)] = k
+		for k := desde; k < len(destino); k++ {
+			if destino[k].arbol == c.arbol && destino[k].clave() == c.clave() {
+				out[uint64(j+1)], desde = uint64(k+1), k+1
+				break
+			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // versiones monta las del zip que falten.
@@ -159,16 +164,16 @@ func (m *mudanza) versiones(slug, ruta string, z *zip.Reader) {
 	}
 	var faltan []mudanzaVersion
 	for _, v := range todas {
-		que := "la versión " + v.Tag + " de " + ref
+		que := m.p.tr("la versión ") + v.Tag + " de " + ref
 		_, err := m.pedir(http.MethodGet, ruta+"/releases/"+url.PathEscape(v.Tag), nil)
 		var f *falla
 		switch {
 		case err == nil:
-			m.listo("%s: ya estaba, no se toca", que)
+			m.listo(m.p.tr("%s: ya estaba, no se toca"), que)
 		case !errors.As(err, &f) || f.salida != salidaNoExiste:
 			m.fallo(que, err)
 		case v.Trunk != "" && v.Trunk != "principal":
-			m.aMano("%s: sale del tronco %s, que no viaja; créala tú (@%d de ese tronco).", que, v.Trunk, v.Tx)
+			m.aMano(m.p.tr("%s: sale del tronco %s, que no viaja; créala tú (@%d de ese tronco)."), que, v.Trunk, v.Tx)
 		default:
 			faltan = append(faltan, v)
 		}
@@ -181,7 +186,7 @@ func (m *mudanza) versiones(slug, ruta string, z *zip.Reader) {
 		for _, v := range faltan {
 			nombres = append(nombres, v.Tag)
 		}
-		m.aMano("%s: versiones sin montar (%s): %s.", ref, strings.Join(nombres, ", "), err.Error())
+		m.aMano(m.p.tr("%s: versiones sin montar (%s): %s."), ref, strings.Join(nombres, ", "), err.Error())
 	}
 	tmp, err := os.MkdirTemp("", "jh-versiones-*")
 	if err != nil {
@@ -189,7 +194,7 @@ func (m *mudanza) versiones(slug, ruta string, z *zip.Reader) {
 		return
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	numeros, err := m.numeros(slug, ruta, z, tmp)
+	numeros, err := m.numerosDe(slug, ruta, z)
 	if err != nil {
 		sinMontar(err)
 		return
@@ -197,7 +202,7 @@ func (m *mudanza) versiones(slug, ruta string, z *zip.Reader) {
 	for _, v := range faltan {
 		k, ok := numeros[v.Tx]
 		if !ok {
-			m.aMano("la versión %s de %s: su @%d no está igual en este proyecto; créala tú.", v.Tag, ref, v.Tx)
+			m.aMano(m.p.tr("la versión %s de %s: su @%d no está igual en este proyecto; créala tú."), v.Tag, ref, v.Tx)
 			continue
 		}
 		m.version(ref, ruta, v, k, z, tmp)
@@ -206,7 +211,7 @@ func (m *mudanza) versiones(slug, ruta string, z *zip.Reader) {
 
 // version monta una en el @k de aquí.
 func (m *mudanza) version(ref, ruta string, v mudanzaVersion, k uint64, z *zip.Reader, tmp string) {
-	que := "la versión " + v.Tag + " de " + ref
+	que := m.p.tr("la versión ") + v.Tag + " de " + ref
 	notas, err := mudanzaLeer(z, "versiones/"+v.Tag+".md", 1<<20)
 	if err != nil {
 		m.fallo(que, err)
@@ -220,13 +225,13 @@ func (m *mudanza) version(ref, ruta string, v mudanzaVersion, k uint64, z *zip.R
 	// Un borrador sin notas nace con unas escritas solas: las del origen estaban vacías.
 	if len(strings.TrimSpace(string(notas))) == 0 {
 		if _, err := m.pedir(http.MethodPatch, esta, map[string]string{"notes": ""}); err != nil {
-			m.ajusteNo("las notas vacías de "+que, err)
+			m.ajusteNo(m.p.tr("las notas vacías de ")+que, err)
 		}
 	}
 	entero := true
 	for i, a := range v.Adjuntos {
 		if a.Path == "" {
-			m.aMano("%s: el adjunto «%s» (%d bytes, sha256 %s) no venía en el zip.", que, a.Name, a.Size, a.SHA256)
+			m.aMano(m.p.tr("%s: el adjunto «%s» (%d bytes, sha256 %s) no venía en el zip."), que, a.Name, a.Size, a.SHA256)
 			continue
 		}
 		if err := m.adjunto(ref, v.Tag, a.Name, a.Path, a.SHA256, z, filepath.Join(tmp, "adjunto-"+strconv.Itoa(i))); err != nil {
@@ -237,12 +242,12 @@ func (m *mudanza) version(ref, ruta string, v mudanzaVersion, k uint64, z *zip.R
 	switch {
 	case v.Draft:
 		if v.Scheduled != nil {
-			m.aMano("%s: estaba programada para %s y queda en borrador; prográmala tú.", que, v.Scheduled.UTC().Format(time.RFC3339))
+			m.aMano(m.p.tr("%s: estaba programada para %s y queda en borrador; prográmala tú."), que, v.Scheduled.UTC().Format(time.RFC3339))
 		}
-		m.listo("%s: en borrador, en @%d", que, k)
+		m.listo(m.p.tr("%s: en borrador, en @%d"), que, k)
 		return
 	case !entero:
-		m.aMano("%s: queda en borrador porque le falta un adjunto. Para montarla sin avisar a nadie, bórrala y repite con --completar.", que)
+		m.aMano(m.p.tr("%s: queda en borrador porque le falta un adjunto. Para montarla sin avisar a nadie, bórrala y repite con --completar."), que)
 		return
 	}
 	q := url.Values{"imported": {"true"}}
@@ -259,16 +264,16 @@ func (m *mudanza) version(ref, ruta string, v mudanzaVersion, k uint64, z *zip.R
 	if v.Withdrawn != nil {
 		motivo := v.Reason
 		if motivo == "" {
-			motivo = "Retirada en la instalación de origen"
+			motivo = m.p.tr("Retirada en la instalación de origen")
 		}
 		q.Set("withdrawn_reason", motivo)
 		retirada = ", retirada"
 	}
 	if _, err := m.pedirCon(http.MethodPost, esta+"/publish", q, nil); err != nil {
-		m.aMano("%s: queda en borrador y sin publicar (%s). Publicarla tú avisa a quien sigue el proyecto.", que, err.Error())
+		m.aMano(m.p.tr("%s: queda en borrador y sin publicar (%s). Publicarla tú avisa a quien sigue el proyecto."), que, err.Error())
 		return
 	}
-	m.listo("%s: publicada en @%d%s, sin avisos", que, k, retirada)
+	m.listo(m.p.tr("%s: publicada en @%d%s, sin avisos"), que, k, retirada)
 }
 
 // adjunto saca uno del zip, mira que su suma sea la que decía la exportación y lo sube.

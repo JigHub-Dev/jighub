@@ -3,9 +3,12 @@ package onboarding
 import (
 	"errors"
 	"net/url"
+	"strings"
 	"testing"
 
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
+	"jighub/internal/textos"
 )
 
 func TestClassifyPushStopsWhenTheDestinationDiverged(t *testing.T) {
@@ -38,5 +41,32 @@ func TestBundleRefusalsPauseTheMirror(t *testing.T) {
 	var f *Failure
 	if !errors.As(bundleFailure(jigd.ErrBundleTooLarge, 1<<20), &f) || f.Code != CodeTooBig {
 		t.Error("pasado el tope se para")
+	}
+}
+
+// Lo que se arregla solo se reintenta, y lo que no, se para diciendo cuál de las dos cosas pasó.
+func TestClassifyPushSaysWhatTheDestinationDid(t *testing.T) {
+	u := &url.URL{Scheme: "https", Host: "gitlab.example"}
+	const rejected = "\n!\tabc:refs/heads/main\t[remote rejected] "
+	for _, c := range []struct {
+		out, code string
+		permanent bool
+		say       idioma.Texto
+	}{
+		{"remote: GitLab: You are not allowed to push code to protected branches on this project." + rejected + "(pre-receive hook declined)", PushRefused, true, textos.EntregaBEnvioRechazado},
+		{"remote: error: GH001: Large files detected." + rejected + "(pre-receive hook declined)", PushRefused, true, textos.EntregaBEnvioDestinoGrande},
+		{"error: RPC failed; HTTP 413 curl 22 The requested URL returned error: 413\nfatal: the remote end hung up unexpectedly", PushRefused, true, textos.EntregaBEnvioDestinoGrande},
+		{"remote: fatal: write error: No space left on device" + rejected + "(unpacker error)", CodeGit, false, textos.EntregaBEnvioDestinoNoGuardo},
+		{"fatal: write error: No space left on device\nfatal: early EOF", CodeGit, false, textos.EntregaBEnvioDiscoServidor},
+		{rejected + "(failed to lock)", CodeGit, false, textos.EntregaBEnvioDestinoOcupado},
+		{"remote: error: cannot lock ref 'refs/heads/main': 'refs/heads/main/x' exists; cannot create it" + rejected + "(failed to update ref)", PushRefused, true, textos.EntregaBEnvioRechazado},
+		{rejected + "(non-fast-forward)", PushDiverged, true, textos.EntregaBEnvioDivergio},
+	} {
+		if f := classifyPush(c.out, u); f.Code != c.code || f.Permanent != c.permanent || f.Msg != c.say.En(idioma.ES) {
+			t.Errorf("%q: %s (permanente %v): %s", c.out, f.Code, f.Permanent, f.Msg)
+		}
+	}
+	if msg := blockedFailure().Msg; !strings.Contains(msg, "JIGHUB_WEBHOOKS_ALLOW_PRIVATE") {
+		t.Errorf("nombra otro ajuste: %s", msg)
 	}
 }

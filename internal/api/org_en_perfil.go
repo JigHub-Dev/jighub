@@ -38,6 +38,9 @@ func (a *API) orgOnProfilePut(w http.ResponseWriter, r *http.Request, c caller) 
 		return
 	}
 	org, err := a.d.Q.GetOrgBySlug(r.Context(), r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusNotFound, "not_found", "No eres miembro de esa organización.")
 		return

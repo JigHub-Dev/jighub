@@ -161,13 +161,19 @@ templ ContribPage(vm ContribVM) {
 					<li><a href={ templ.SafeURL(vm.Base) }>{ textos.ComunidadGenteContribElCodigo.T(ctx) }</a> { textos.ComunidadGenteContribDelTronco.T(ctx) } <span class="mono">{ "@N" }</span>{ textos.ComunidadGenteContribAutoria.T(ctx) }</li>
 					<li><a href={ templ.SafeURL(vm.Base + "/tronco") }>{ textos.ComunidadGenteContribHistoria.T(ctx) }</a>{ textos.ComunidadGenteContribHistoriaCola.T(ctx) }</li>
 					<li>{ textos.ComunidadGenteContribLlevarte.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/versiones") }>{ textos.ComunidadGenteContribVersionesPublicadas.T(ctx) }</a> { textos.ComunidadGenteContribEn.T(ctx) } <span class="mono">.tar.gz</span> { textos.ComunidadGenteContribY.T(ctx) } <span class="mono">.zip</span> { textos.ComunidadGenteContribConSuma.T(ctx) }</li>
-					if !vbase.CodeClosed(ctx) && !vbase.ReceiveOnly(ctx) && vm.Role != "anonimo" {
+					if vm.CanDerive && !vbase.ReceiveOnly(ctx) && vm.Role != "anonimo" {
 						<li>
 							{ textos.ComunidadGenteContribCopiaPropia.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/derivar") }>{ textos.ComunidadGenteContribDeriva.T(ctx) }</a>{ textos.ComunidadGenteContribDerivaCola.T(ctx) }
 						</li>
 					}
 				</ul>
-				if vbase.JigFolders(ctx) {
+				if vm.NeedsFork {
+					if vm.CanDerive {
+						<p>{ textos.ComunidadGenteContribSinRolJig.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/derivar") }>{ textos.ComunidadGenteContribDeriva.T(ctx) }</a>{ textos.ComunidadGenteContribSinRolJigCola.T(ctx) }</p>
+					}
+				} else if vbase.ReceiveOnly(ctx) {
+					<p class="mut">{ textos.OrgFReceiveOnly.T(ctx) }</p>
+				} else if vbase.JigFolders(ctx) {
 					if len(vm.OtherMachine) > 0 {
 						<p class="mut">{ textos.ComunidadGenteContribMaquinaJigd.T(ctx) } <span class="mono">jigd</span>{ textos.ComunidadGenteContribSigueLos.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/primeros-pasos") }>{ textos.ComunidadGenteContribPrimerosPasos.T(ctx) }</a>{ textos.ComunidadGenteContribOtraMaquina.T(ctx) } <span class="mono">jig</span> { textos.ComunidadGenteContribInstalado.T(ctx) }</p>
 						@vbase.StepList(vm.OtherMachine)
@@ -202,7 +208,13 @@ templ ContribPage(vm ContribVM) {
 			if len(vm.FromFolder) > 0 {
 			<section class="seccion contrib-sec" aria-labelledby="carpeta-t">
 				<h2 id="carpeta-t">{ textos.ComunidadGenteContribDesdeCarpeta.T(ctx) }</h2>
-				<p>{ textos.ComunidadGenteContribSinDerivar.T(ctx) } <span class="mono">jig clone</span> { textos.ComunidadGenteContribSinSesion.T(ctx) } <span class="mono">jig start</span> { textos.ComunidadGenteContribFolderDe.T(ctx) }</p>
+				<p>{ textos.ComunidadGenteContribSinDerivar.T(ctx) } <span class="mono">jig clone</span>
+					if vm.CloneOpen {
+						{ textos.ComunidadGenteContribSinSesion.T(ctx) }
+					} else {
+						{ textos.ComunidadGenteContribTrasLogin.T(ctx) }
+					}
+					<span class="mono">jig start</span> { textos.ComunidadGenteContribFolderDe.T(ctx) }</p>
 				@vbase.StepList(vm.FromFolder)
 			</section>
 			}
@@ -294,8 +306,10 @@ templ ContribPage(vm ContribVM) {
 					if vbase.PublicProject(vm.Page) {
 						<p class="mut">{ textos.ComunidadGenteContribFeeds.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/para-empezar.atom") } hx-boost="false">{ textos.ComunidadGenteContribParaPersonas.T(ctx) }</a> { textos.ComunidadGenteContribO.T(ctx) } <a href={ templ.SafeURL(vm.Base + "/para-empezar.atom?para=agentes") } hx-boost="false">{ textos.ComunidadGenteContribParaAgentes.T(ctx) }</a>.</p>
 					}
-					if len(vm.Starters) == 0 {
-						<p class="mut">{ textos.ComunidadGenteContribSinEmpezar.T(ctx, vm.StartersTag) } <a href={ templ.SafeURL(vm.Base + "/issues") }>{ textos.ComunidadGenteContribMiraIssues.T(ctx) }</a> { textos.ComunidadGenteContribAbreUno.T(ctx) }</p>
+					if vm.StartersUnread {
+						<p class="mut">{ textos.ErrAContribIssues.T(ctx) }</p>
+					} else if len(vm.Starters) == 0 {
+						<p class="mut">{ textos.ComunidadGenteContribSinEmpezar.T(ctx, textos.NombreEtiqueta(ctx, vm.StartersTag)) } <a href={ templ.SafeURL(vm.Base + "/issues") }>{ textos.ComunidadGenteContribMiraIssues.T(ctx) }</a> { textos.ComunidadGenteContribAbreUno.T(ctx) }</p>
 					} else {
 						<ul class="contrib-filas" role="list">
 							for _, it := range vm.Starters {
@@ -303,7 +317,7 @@ templ ContribPage(vm ContribVM) {
 							}
 						</ul>
 						if vm.StartersN > len(vm.Starters) {
-							<p><a href={ templ.SafeURL(vm.StartersAll) }>{ textos.ComunidadGenteContribVerIssues.T(ctx, contribN(vm.StartersN), vm.StartersTag) }</a></p>
+							<p><a href={ templ.SafeURL(vm.StartersAll) }>{ textos.ComunidadGenteContribVerIssues.T(ctx, contribN(vm.StartersN), textos.NombreEtiqueta(ctx, vm.StartersTag)) }</a></p>
 						}
 					}
 					if vm.AgentReadyN > 0 {
@@ -311,7 +325,9 @@ templ ContribPage(vm ContribVM) {
 					}
 				}
 				<h3 class="contrib-sub">{ textos.ComunidadGenteContribAbiertasOtros.T(ctx) }</h3>
-				if len(vm.Open) == 0 {
+				if vm.OpenUnread {
+					<p class="mut">{ textos.ErrAContribPropuestas.T(ctx) }</p>
+				} else if len(vm.Open) == 0 {
 					<p class="mut">{ textos.ComunidadGenteContribSinAbiertas.T(ctx) }</p>
 				} else {
 					<p class="mut">{ textos.ComunidadGenteContribParaLeer.T(ctx) }</p>

@@ -85,15 +85,17 @@ type depFileJSON struct {
 }
 
 type depStatusJSON struct {
-	Computed     bool       `json:"computed"`
-	Tx           uint64     `json:"tx"`
-	ComputedAt   *time.Time `json:"computed_at"`
-	OmittedFiles int        `json:"omitted_files"`
+	Computed   bool       `json:"computed"`
+	Tx         uint64     `json:"tx"`
+	ComputedAt *time.Time `json:"computed_at"`
+	// El proyecto está archivado: ya no se recalcula. `database` es la base con la que se comparó, no la de hoy.
+	Archived     bool `json:"archived"`
+	OmittedFiles int  `json:"omitted_files"`
 	// Fallos menos graves fuera del tope de avisos. Solo si quien llama puede ver los avisos (`project.land`) y hay alguno.
 	OmittedAlerts int                  `json:"omitted_alerts,omitempty"`
 	Files         []depFileJSON        `json:"files"`
-	Database      map[string]time.Time `json:"database"` // ecosistema y última descarga; vacía, no hay base de fallos
-	Missing       []string             `json:"missing"`  // ecosistemas del proyecto sin base: no se revisan
+	Database      map[string]time.Time `json:"database"` // ecosistema y descarga con la que se revisa (archivado: se revisó); vacía, sin base
+	Missing       []string             `json:"missing"`  // ecosistemas sin revisar: sin base de menos de 48 h; en un archivado, nunca comparados
 }
 
 type depDismissalJSON struct {
@@ -242,7 +244,7 @@ func (a *API) depsStatus(w http.ResponseWriter, r *http.Request, c caller) {
 		failDeps(w, err)
 		return
 	}
-	out := depStatusJSON{Computed: st.Computed, Tx: st.Tx, OmittedFiles: st.Omitted, Files: []depFileJSON{}, Database: map[string]time.Time{}, Missing: depList(st.Missing)}
+	out := depStatusJSON{Computed: st.Computed, Tx: st.Tx, Archived: st.Archived, OmittedFiles: st.Omitted, Files: []depFileJSON{}, Database: map[string]time.Time{}, Missing: depList(st.Missing)}
 	if a.can(r.Context(), c, authz.ProjectLand, p) {
 		out.OmittedAlerts = st.AlertsOmitted
 	}

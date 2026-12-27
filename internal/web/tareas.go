@@ -26,21 +26,21 @@ import (
 // ejecuciones.go.
 
 func init() {
-	for k, v := range map[string]string{
-		audit.TaskSecretSet:        "Guardó un secreto de tareas",                                           // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskSecretDeleted:    "Borró un secreto de tareas",                                            // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskAccepted:         "Aceptó la definición de una tarea",                                     // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskUnaccepted:       "Retiró la aceptación de una tarea",                                     // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskRunnerAllowed:    "Autorizó a una máquina a recibir secretos",                             // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskRunnerDisallowed: "Quitó a una máquina los secretos",                                      // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskSecretsDelivered: "Entregó secretos a una máquina",                                        // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskRunRequested:     "Pidió ejecutar una tarea",                                              // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskRunCanceled:      "Canceló la ejecución de una tarea",                                     // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskRunDeleted:       "Borró una ejecución de una tarea",                                      // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskRetentionSet:     "Cambió cuánto se guardan las ejecuciones de tareas",                    // idioma: no (etiquetas de auditoría, en vbase)
-		audit.TaskRunsFreed:        "Liberó espacio borrando ejecuciones de tareas antiguas o sus archivos", // idioma: no (etiquetas de auditoría, en vbase)
+	for k, v := range map[string]idioma.Texto{
+		audit.TaskSecretSet:        textos.CuentasRegistroAudTaskSecretSet,
+		audit.TaskSecretDeleted:    textos.CuentasRegistroAudTaskSecretDeleted,
+		audit.TaskAccepted:         textos.CuentasRegistroAudTaskAccepted,
+		audit.TaskUnaccepted:       textos.CuentasRegistroAudTaskUnaccepted,
+		audit.TaskRunnerAllowed:    textos.CuentasRegistroAudTaskRunnerAllowed,
+		audit.TaskRunnerDisallowed: textos.CuentasRegistroAudTaskRunnerDisallowed,
+		audit.TaskSecretsDelivered: textos.CuentasRegistroAudTaskSecretsDelivered,
+		audit.TaskRunRequested:     textos.CuentasRegistroAudTaskRunRequested,
+		audit.TaskRunCanceled:      textos.CuentasRegistroAudTaskRunCanceled,
+		audit.TaskRunDeleted:       textos.CuentasRegistroAudTaskRunDeleted,
+		audit.TaskRetentionSet:     textos.CuentasRegistroAudTaskRetentionSet,
+		audit.TaskRunsFreed:        textos.CuentasRegistroAudTaskRunsFreed,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 
@@ -148,6 +148,10 @@ func (s *Server) tareasPage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 			return
 		}
 	}
+	var clearance func(context.Context, tasks.Definition) (tasks.Hold, error)
+	if runs := s.TaskRuns(); runs != nil {
+		clearance = runs.Clearances(ref.Project, defs.Tx, accepts)
+	}
 	for _, d := range defs.Tasks {
 		row := vrevision.TareaRow{Def: d, When: whenText(ctx, d), Fingerprint: d.Fingerprint()}
 		if public && tasks.ValidName(d.Name) {
@@ -162,8 +166,8 @@ func (s *Server) tareasPage(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		default:
 			row.Accept, row.Accepted = vrevision.AcceptChanged, a
 		}
-		if runs := s.TaskRuns(); runs != nil && d.Problem == "" {
-			if row.Hold, err = runs.Clearance(ctx, ref.Project, d, defs.Tx); err != nil {
+		if clearance != nil && d.Problem == "" {
+			if row.Hold, err = clearance(ctx, d); err != nil {
 				s.fail(w, r, http.StatusInternalServerError, textos.RevisionTroncoNoAbrirTareas.T(ctx), textos.RevisionTroncoNoComprobarAprobado.T(ctx))
 				return
 			}

@@ -50,16 +50,18 @@ func (s *session) lineHistory(ctx context.Context, in lineHistoryInput) (string,
 		From    int    `json:"from"`
 		To      int    `json:"to"`
 		Changes []struct {
-			Tx        uint64 `json:"tx"`
-			Agent     string `json:"agent"`
-			Human     string `json:"human"`
-			Motive    string `json:"motive"`
-			Path      string `json:"path"`
-			OldPath   string `json:"old_path"`
-			From      int    `json:"from"`
-			To        int    `json:"to"`
-			Born      bool   `json:"born"`
-			MovedFrom *struct {
+			Tx      uint64 `json:"tx"`
+			Agent   string `json:"agent"`
+			Human   string `json:"human"`
+			Motive  string `json:"motive"`
+			Path    string `json:"path"`
+			OldPath string `json:"old_path"`
+			From    int    `json:"from"`
+			To      int    `json:"to"`
+			Born    bool   `json:"born"`
+			// RevertedChange: ese cambio es una reversión que devolvió las líneas.
+			RevertedChange uint64 `json:"reverted_change"`
+			MovedFrom      *struct {
 				Path string `json:"path"`
 				From int    `json:"from"`
 				To   int    `json:"to"`
@@ -96,6 +98,9 @@ func (s *session) lineHistory(ctx context.Context, in lineHistoryInput) (string,
 		born := ""
 		if c.Born {
 			born = ", aquí se escribieron"
+		}
+		if c.RevertedChange > 0 {
+			born = fmt.Sprintf(", volvieron al revertir @%d", c.RevertedChange)
 		}
 		if c.FormatOnly {
 			born += ", listado como solo formato"
@@ -143,7 +148,6 @@ type lineAuthorsInput struct {
 	Path           string `json:"path" jsonschema:"ruta del archivo"`
 	Change         any    `json:"change,omitempty" jsonschema:"mirar en @N o un marcador (verde, v1.0); sin él, la punta del tronco"`
 	SkipFormatting bool   `json:"skip_formatting,omitempty" jsonschema:"saltar los cambios de solo formato que lista el proyecto"`
-	FollowMoves    bool   `json:"follow_moves,omitempty" jsonschema:"las líneas movidas tal cual, a nombre de quien las escribió"`
 	Lines          string `json:"lines,omitempty" jsonschema:"solo esa línea (12) o ese tramo (12-30)"`
 	textInput
 }
@@ -189,13 +193,11 @@ func (s *session) lineAuthors(ctx context.Context, in lineAuthorsInput) (string,
 	if in.SkipFormatting {
 		q.Set("skip_formatting", "true")
 	}
-	if in.FollowMoves {
-		q.Set("follow_moves", "true")
-	}
 	var d struct {
 		Tx        uint64 `json:"tx"`
 		Lines     int    `json:"lines"`
 		Truncated bool   `json:"truncated"`
+		Partial   bool   `json:"partial"`
 		Ranges    []struct {
 			From    int     `json:"from"`
 			To      int     `json:"to"`
@@ -206,6 +208,8 @@ func (s *session) lineAuthors(ctx context.Context, in lineAuthorsInput) (string,
 			Skipped *uint64 `json:"skipped"`
 			MovedIn *uint64 `json:"moved_in"`
 			Source  string  `json:"moved_from"`
+			Back    *uint64 `json:"restored_in"`
+			Undid   uint64  `json:"reverted_change"`
 			firmado.Otros
 		} `json:"ranges"`
 		Authors []struct {
@@ -259,6 +263,9 @@ func (s *session) lineAuthors(ctx context.Context, in lineAuthorsInput) (string,
 		if r.MovedIn != nil {
 			who += ", movido en @" + strconv.FormatUint(*r.MovedIn, 10) + " desde " + t.path(r.Source)
 		}
+		if r.Back != nil {
+			who += ", volvió con la reversión @" + strconv.FormatUint(*r.Back, 10) + " (deshizo @" + strconv.FormatUint(r.Undid, 10) + ")"
+		}
 		// El mismo @N, con el mismo autor, no se vuelve a contar: un archivo repite los mismos en muchos tramos.
 		if said := change + " " + who; r.Tx != nil && told[said] {
 			t.line("%d-%d %s", r.From, r.To, change)
@@ -270,6 +277,9 @@ func (s *session) lineAuthors(ctx context.Context, in lineAuthorsInput) (string,
 	t.close()
 	if d.Truncated {
 		t.line("El archivo es demasiado largo: la autoría está recortada.")
+	}
+	if d.Partial {
+		t.line("No se terminó de seguir lo movido y lo revertido: algunas líneas pueden salir a nombre de quien las movió o revirtió. Repite en unos segundos.")
 	}
 	return t.finish(), nil
 }

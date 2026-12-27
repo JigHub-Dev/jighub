@@ -602,6 +602,7 @@ type Delivery struct {
 	CreatedAt       time.Time
 	LastAttemptAt   *time.Time
 	DeliveredAt     *time.Time
+	waits           []paced // lo que se espera tras cada intento (deliver.go)
 }
 
 // Attempt es un intento de entrega.
@@ -631,6 +632,7 @@ func deliveryOf(d store.WebhookDelivery) Delivery {
 		o.DeliveredAt = &t
 	}
 	_ = json.Unmarshal(d.AttemptLog, &o.Log)
+	_ = json.Unmarshal(d.AttemptLog, &o.waits)
 	_ = json.Unmarshal(d.Headers, &o.Headers)
 	return o
 }

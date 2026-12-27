@@ -57,3 +57,21 @@ func TestColaSiguienteVaciaDiceDeDondeSeReparte(t *testing.T) {
 		t.Errorf("%d %q %q", code, out, errs)
 	}
 }
+
+// Sin user.read, «retomar» dice qué casilla marcar en el token nuevo y con qué orden entrar con él.
+func TestRetomarSinPerfilDiceQueMarcar(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error":{"code":"forbidden","message":"A tu token le falta el permiso «Ver el perfil propio» (user.read)."}}`)
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir() + "/cfg"
+	if code, _, errs := correrCon(dir, tokenAgente, false, "entrar", srv.URL, "--con-token"); code != 0 {
+		t.Fatalf("entrar: %d %s", code, errs)
+	}
+	code, _, errs := correrCon(dir, "", false, "retomar")
+	if code == 0 || !strings.Contains(errs, "marcar «Ver el perfil propio»") || !strings.Contains(errs, "entrar "+srv.URL+" --con-token <") {
+		t.Fatalf("retomar: %d\n%s", code, errs)
+	}
+}

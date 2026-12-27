@@ -304,7 +304,7 @@ templ installedList(rows []InstalledRow, action string, org bool) {
 						if a.LastUsed.IsZero() {
 							{ textos.CuentasOauthSinUsar.T(ctx) }
 						} else {
-							{ textos.CuentasOauthUsada.T(ctx) }
+							{ textos.CuentasOauthUsada.T(ctx) + " " }
 							@ui.TimeEl(a.LastUsed)
 						}
 					</span>
@@ -351,7 +351,7 @@ templ ListingPage(vm ListingVM) {
 			if vm.Err != "" {
 				@ui.Flash("peligro", vm.Err)
 			}
-			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/ficha") } hx-boost="false" novalidate>
+			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base + "/ficha") } hx-boost="false" novalidate data-conserva>
 				@ui.TextInput(ui.FieldProps{ID: "f-resumen", Name: "resumen", Label: textos.CuentasOauthQueHaceEnUnaFrase.T(ctx), Value: vm.Card.Summary, Required: true, Hint: textos.CuentasOauthEntre10y140.T(ctx)})
 				@ui.TextArea(ui.FieldProps{ID: "f-explicacion", Name: "explicacion", Label: textos.CuentasOauthExplicacion.T(ctx), Value: vm.Card.Details, Required: true, Rows: 8, Hint: textos.CuentasOauthTextoCorriente.T(ctx)})
 				@ui.Field(ui.FieldProps{ID: "f-categoria", Label: textos.CuentasOauthCategoria.T(ctx)}) {
@@ -384,7 +384,7 @@ templ ListingPage(vm ListingVM) {
 					}
 				</ul>
 				if len(vm.Card.Shots) < oauthsrv.MaxShots {
-					<form class="form form-ancho" method="post" enctype="multipart/form-data" action={ templ.SafeURL(vm.Base + "/capturas") } hx-boost="false">
+					<form class="form form-ancho" method="post" enctype="multipart/form-data" action={ templ.SafeURL(vm.Base + "/capturas") } hx-boost="false" data-conserva>
 						@ui.Field(ui.FieldProps{ID: "f-captura", Label: textos.CuentasOauthImagen.T(ctx)}) {
 							<input class="entrada" type="file" id="f-captura" name="captura" accept="image/png,image/jpeg,image/webp,image/gif"/>
 						}
@@ -468,7 +468,8 @@ templ AdminAppsPage(vm AdminAppsVM) {
 							<input type="hidden" name="revision" value={ strconv.Itoa(it.Card.Revision) }/>
 							@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasOauthPublicarNombre.T(ctx, it.Card.Name), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasOauthConfirmarPublicar.T(ctx)}})
 						</form>
-						<form class="form form-ancho" method="post" action={ templ.SafeURL("/admin/aplicaciones/" + it.Card.AppID.String() + "/rechazar") } hx-boost="false" novalidate>
+						<form class="form form-ancho" method="post" action={ templ.SafeURL("/admin/aplicaciones/" + it.Card.AppID.String() + "/rechazar") } hx-boost="false" novalidate data-conserva>
+							<button type="submit" disabled hidden></button>
 							<input type="hidden" name="revision" value={ strconv.Itoa(it.Card.Revision) }/>
 							@ui.TextInput(ui.FieldProps{ID: "r-" + it.Card.ClientID, Name: "motivo", Label: textos.CuentasOauthQueTieneQueCambiar.T(ctx), Required: true})
 							<div class="form-acciones">
@@ -482,6 +483,7 @@ templ AdminAppsPage(vm AdminAppsVM) {
 				<h2 id="ap-retirar-t">{ textos.CuentasOauthRetirarUna.T(ctx) }</h2>
 				<p class="mut">{ textos.CuentasOauthRetirarTexto.T(ctx) }</p>
 				<form class="form form-ancho" method="post" action="/admin/aplicaciones/retirar" novalidate>
+					<button type="submit" disabled hidden></button>
 					@ui.TextInput(ui.FieldProps{ID: "ap-cliente", Name: "cliente", Label: textos.CuentasOauthIDCliente.T(ctx), Required: true, Placeholder: "jhc_…"})
 					@ui.TextInput(ui.FieldProps{ID: "ap-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Required: true, Hint: textos.CuentasOauthLoVeraQuienLaHizo.T(ctx)})
 					<div class="form-acciones">

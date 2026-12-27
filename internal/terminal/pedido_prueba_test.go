@@ -32,7 +32,7 @@ func TestPedidoProbarDejaLasCapturasYMandaLaPrueba(t *testing.T) {
 				return
 			}
 			prueba = string(cuerpo)
-			_, _ = io.WriteString(w, `{"state":"current","rev":1,"what":"CSV","by":"claude-1","agent":true}`)
+			_, _ = io.WriteString(w, `{"state":"current","rev":1,"what":"CSV","by":"claude-1","agent":true,"changes":[12,13]}`)
 		case "GET /api/v1/projects/o/p/auto-requests/12/proof":
 			_, _ = io.WriteString(w, `{"state":"outdated","rev":2,"what":"CSV","missing":[14,15],"shots":[{"before":{"name":"a.png"},"after":{"name":"b.png"},"same":true}]}`)
 		default:

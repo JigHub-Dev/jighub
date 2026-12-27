@@ -23,6 +23,7 @@ templ ConnectPage(vm ConnectVM) {
 				<p class="con-texto">
 					{ textos.CuentasConectarBastaLeer.T(ctx) } <a href="/ajustes/tokens">Tokens</a>, { textos.CuentasConectarOEn.T(ctx) } <a href="/ajustes/agentes">{ textos.CuentasConectarAgentes.T(ctx) }</a> { textos.CuentasConectarSiTieneCuenta.T(ctx) } <code>JIGHUB_TOKEN</code>.
 				</p>
+				<p class="con-texto">{ textos.CuentasAltaCuentaPropia.T(ctx) } <a href={ templ.SafeURL(vm.SignupHref) }>{ textos.CuentasAltaConSuAcceso.T(ctx) }</a>: { textos.CuentasAltaPaginaTrae.T(ctx) }</p>
 			</section>
 			<section class="seccion" aria-labelledby="con-cli-t">
 				<h2 id="con-cli-t">{ textos.CuentasConectarAnadeElServidor.T(ctx) }</h2>
@@ -46,7 +47,7 @@ templ ConnectPage(vm ConnectVM) {
 					<p class="con-texto">{ textos.CuentasConectarSinCabecera.T(ctx) } <code>/mcp</code> { textos.CuentasConectarParaAutorizarlo.T(ctx) }</p>
 				} else {
 					<p class="con-texto">
-						{ textos.CuentasConectarNoRegistraSola.T(ctx) } <a href="/ajustes/desarrollador/aplicaciones">{ textos.CuentasConectarDesarrollador.T(ctx) }</a>, { textos.CuentasConectarPublicaConRetorno.T(ctx) } <code>{ "http://localhost:" + CallbackPort + "/callback" }</code>. { textos.CuentasConectarDespuesEjecuta.T(ctx) } <code>/mcp</code> { textos.CuentasConectarDentroDeClaude.T(ctx) }
+						{ textos.CuentasConectarNoRegistraSola.T(ctx) } <a href="/ajustes/desarrollador/aplicaciones">{ textos.CuentasConectarDesarrollador.T(ctx) }</a>, { textos.CuentasConectarPublicaConRetorno.T(ctx) } <code>{ "http://localhost:" + CallbackPort + "/callback" }</code>, { textos.CuentasConectarConEstosPermisos.T(ctx) } <code>{ vm.OAuthScopes }</code>. { textos.CuentasConectarDespuesEjecuta.T(ctx) } <code>/mcp</code> { textos.CuentasConectarDentroDeClaude.T(ctx) }
 					</p>
 				}
 				@vbase.CopyExample("con-claude-oauth", "Claude Code", vm.ClaudeOAuth)

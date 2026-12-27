@@ -60,7 +60,7 @@ func (s *Server) issueToDiscVM(ctx context.Context, ref vbase.ProjectRef, u *sto
 		if c.Archived || c.Kind == community.CatAnnouncement || community.RequiresPoll(c) {
 			continue
 		}
-		vm.Cats = append(vm.Cats, vbase.CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
+		vm.Cats = append(vm.Cats, vbase.CatVM{Slug: c.Slug, Name: categoryText(ctx, c.Name), Help: categoryText(ctx, c.Description), Kind: c.Kind})
 	}
 	return vm, nil
 }
@@ -205,7 +205,7 @@ func (s *Server) loadDiscussionMoves(ctx context.Context, vm *vbase.DiscussionVM
 		if c.Archived || c.ID == vm.D.CategoryID {
 			continue
 		}
-		vm.MoveTo = append(vm.MoveTo, vbase.CatVM{Slug: c.Slug, Name: c.Name, Help: c.Description, Kind: c.Kind})
+		vm.MoveTo = append(vm.MoveTo, vbase.CatVM{Slug: c.Slug, Name: categoryText(ctx, c.Name), Help: categoryText(ctx, c.Description), Kind: c.Kind})
 	}
 	return nil
 }

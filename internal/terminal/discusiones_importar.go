@@ -157,7 +157,7 @@ func (p *peticion) discusionImportar() error {
 
 // discusiones monta las de un proyecto desde su zip de exportación («org importar»).
 func (m *mudanza) discusiones(slug, ruta string, z *zip.Reader) {
-	que := "las discusiones de " + m.destino + "/" + slug
+	que := m.p.tr("las discusiones de ") + m.destino + "/" + slug
 	if _, err := fs.Stat(z, "discusiones"); err != nil {
 		return // el proyecto no tenía
 	}
@@ -178,8 +178,8 @@ func (m *mudanza) discusiones(slug, ruta string, z *zip.Reader) {
 		m.fallo(que, err)
 		return
 	}
-	m.listo("%s: %d nuevas, %d ya estaban, %d comentarios", que, r.Created, r.Existing, r.Comments)
+	m.listo(m.p.tr("%s: %d nuevas, %d ya estaban, %d comentarios"), que, r.Created, r.Existing, r.Comments)
 	if len(r.Skipped) > 0 {
-		m.aMano("%s: %d no entraron.", que, len(r.Skipped)+r.More)
+		m.aMano(m.p.tr("%s: %d no entraron."), que, len(r.Skipped)+r.More)
 	}
 }

@@ -12,9 +12,9 @@ type LabelProps struct {
 // LabelChip es el punto de color y el nombre. El color va en un fill SVG (la CSP no admite style en línea) y nunca es lo único
 // que dice cuál es la etiqueta: el nombre siempre se escribe.
 templ LabelChip(l LabelProps) {
-	<span class="etq" title={ l.Description }>
+	<span class="etq" title={ textos.DescripcionEtiqueta(ctx, l.Description) }>
 		<svg class="etq-punto" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><circle cx="4" cy="4" r="4" fill={ "#" + l.Color }></circle></svg>
-		<span>{ l.Name }</span>
+		<span>{ textos.NombreEtiqueta(ctx, l.Name) }</span>
 	</span>
 }
 
@@ -22,7 +22,7 @@ templ LabelChip(l LabelProps) {
 templ TypeChip(name, color string) {
 	<span class="etq etq-tipo">
 		<svg class="etq-punto" viewBox="0 0 8 8" aria-hidden="true" focusable="false"><rect width="8" height="8" rx="1.5" fill={ "#" + color }></rect></svg>
-		<span><span class="sr">{ textos.ProyectoVariosTipo.T(ctx) }</span>{ name }</span>
+		<span><span class="sr">{ textos.ProyectoVariosTipo.T(ctx) }</span>{ textos.NombreTipo(ctx, name) }</span>
 	</span>
 }
 

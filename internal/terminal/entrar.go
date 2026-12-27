@@ -107,7 +107,7 @@ func (p *peticion) entrarConCodigo(base string) (sesion, error) {
 	}
 	p.ocultos.anota(d.DeviceCode)
 	// La dirección la arma el programa con el servidor que escribiste, no la que venga en la respuesta.
-	p.di("Abre %s/dispositivo en tu navegador y escribe este código:\n\n    %s\n\nComprueba allí qué pide antes de aprobar. Para que «%s subir» cree el proyecto de un repositorio que ya tienes, marca «Todos los que puedes ver» y «Crear proyectos nuevos vacíos». Esperando...", base, d.UserCode, terminalid.Nombre)
+	p.di("Abre %s/dispositivo en tu navegador y escribe este código:\n\n    %s\n\nComprueba allí qué pide antes de aprobar. Para que «%s subir» cree el proyecto de un repositorio que ya tienes, marca «Todos los que puedes ver» y «Crear proyectos nuevos vacíos». Para proponer cambios en un proyecto ajeno, pulsa allí «Para proponer cambios» y marca el proyecto (si vas a derivarlo, «Para proponer desde un derivado»). Esperando...", base, d.UserCode, terminalid.Nombre)
 	espera := time.Duration(min(max(d.Interval, 5), 60)) * time.Second
 	limite := p.e.Ahora().Add(time.Duration(min(max(d.ExpiresIn, 60), 900)) * time.Second)
 	for {
@@ -115,7 +115,7 @@ func (p *peticion) entrarConCodigo(base string) (sesion, error) {
 			return s, err
 		}
 		if p.e.Ahora().After(limite) {
-			return s, fallo(salidaSesion, "El código venció sin aprobarse. Vuelve a entrar.")
+			return s, fallo(salidaSesion, "El código venció sin aprobarse. Vuelve a entrar: "+terminalid.Nombre+" entrar "+base)
 		}
 		r, err := p.formulario(base, "/oauth/token", url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}, "client_id": {terminalid.ClientID}, "device_code": {d.DeviceCode}}, clave)
 		if err != nil {
@@ -129,8 +129,10 @@ func (p *peticion) entrarConCodigo(base string) (sesion, error) {
 		case t.Error == "authorization_pending":
 		case t.Error == "slow_down":
 			espera += 5 * time.Second
-		case t.Error == "access_denied" || t.Error == "expired_token":
-			return s, fallo(salidaSesion, linea(t.Description)+" ("+linea(t.Error)+")")
+		case t.Error == "access_denied":
+			return s, fallo(salidaSesion, "La petición no se aprobó (access_denied). Vuelve a entrar: "+terminalid.Nombre+" entrar "+base)
+		case t.Error == "expired_token":
+			return s, fallo(salidaSesion, "El código venció sin aprobarse (expired_token). Vuelve a entrar: "+terminalid.Nombre+" entrar "+base)
 		default:
 			return s, errorOAuth(r, t)
 		}
@@ -174,6 +176,8 @@ type cuenta struct {
 		Slug string `json:"slug"`
 		Role string `json:"role"`
 	} `json:"orgs"`
+	// Incomplete es lo que el servidor no pudo leer de la cuenta.
+	Incomplete []string `json:"incomplete"`
 }
 
 // quienEs pregunta por la cuenta del token de s, sin tocar lo guardado.
@@ -259,6 +263,7 @@ func (p *peticion) entrar() error {
 	} else {
 		p.di("Si ya tienes un repositorio de git, «%s subir .» desde su carpeta lo sube con su historia a un proyecto nuevo. Lo que le falta a tu cuenta: «%s primeros-pasos».",
 			terminalid.Nombre, terminalid.Nombre)
+		p.di("Para proponer un cambio a un proyecto ajeno: «%s contribuir organización/proyecto».", terminalid.Nombre)
 		p.di("Si te invitaron a un proyecto, acepta antes el enlace en el navegador (crear la cuenta no lo acepta). Después «%s proyecto primeros-pasos organización/proyecto» da las órdenes para traerlo y trabajar en él.", terminalid.Nombre)
 	}
 	p.avisarJig(s, u.Kind == "agent")
@@ -294,9 +299,9 @@ func (p *peticion) avisarJig(s sesion, agente bool) {
 	if falta {
 		entra = "curl -fsSL " + s.Servidor + "/install.sh | sh && ~/.jig/bin/jig login " + t.Remoto
 	}
-	como := "al aprobar, marca «Todos en los que tengas un rol» y «Entrar cambios al tronco»"
+	como := p.tr("al aprobar, marca «Todos en los que tengas un rol» y «Entrar cambios al tronco»")
 	if agente {
-		como = "quien responde por ti lo aprueba eligiéndote en «En nombre de»"
+		como = p.tr("quien responde por ti lo aprueba eligiéndote en «En nombre de»")
 	}
 	p.di("«%s subir» y «jig clone» necesitan que jig entre también en ese servidor: %s   (%s)", terminalid.Nombre, entra, como)
 }
@@ -482,7 +487,7 @@ func (p *peticion) enviarEntero(metodo, ruta string, q url.Values, raw []byte, e
 		cab["Authorization"] = "Bearer " + s.Token
 		r, err := pedir(p.ctx, p.e.Transporte, s.Servidor, metodo, ruta, q, raw, cab)
 		if err != nil {
-			if metodo != http.MethodGet {
+			if metodo != http.MethodGet && !sinEnviar(causaDeRed(err)) {
 				return nil, fallo(salidaServidor, err.Error()+"\nNo se sabe si llegó: compruébalo antes de repetir.")
 			}
 			return nil, err

@@ -32,7 +32,7 @@
 .salida { display: flex; flex-wrap: wrap; gap: var(--e1) var(--e3); margin-top: var(--e1); font-size: var(--t-pequeno) }
 .tabs + .cambio-cols, .tabs + .diff-marco { margin-top: var(--e6) }
 .cambio-cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--e6); align-items: start }
-.cambio-col { display: grid; gap: var(--e6); min-width: 0 }
+.cambio-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e6); min-width: 0 }
 .cambio-col .caja { min-width: 0 }
 .cambio-col .prosa { font-size: var(--t-cuerpo); line-height: var(--alto-linea-cuerpo) }
 @media (max-width: 900px) { .cambio-cols { grid-template-columns: minmax(0, 1fr) } }
@@ -43,6 +43,16 @@
   #cambio-vivo > .tabs { margin-bottom: var(--e2) }
 }
 .enlaces { list-style: none; margin-top: var(--e4); padding-top: var(--e3); border-top: 1px solid var(--borde); display: grid; gap: var(--e1); font-size: var(--t-pequeno) }
+/* La prueba de un cambio: a lo ancho, sobre las dos columnas; sus capturas y archivos no pasan de media pantalla. */
+.tabs + .prueba-cambio { margin-top: var(--e6) }
+.prueba-cambio + .cambio-cols { margin-top: var(--e6) }
+.prueba-cambio code { overflow-wrap: anywhere }
+.prueba-sub { font-size: var(--t-micro); color: var(--texto-3); margin-bottom: var(--e2) }
+.prueba-comprobado { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e3) }
+.prueba-comprobado > .prueba-sub { margin-bottom: 0 }
+.prueba-linea { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e3); min-width: 0; overflow-wrap: anywhere }
+.prueba-adjuntos { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--e3) }
+.prueba-cambio .prueba-img img, .prueba-adjuntos img { display: block; width: auto; max-width: 100%; max-height: 420px; object-fit: contain; object-position: left top; border: 1px solid var(--borde); border-radius: var(--r-control) }
 .comprobado { display: grid; gap: var(--e3) }
 .comprobado dt { font-size: var(--t-micro); color: var(--texto-3) }
 .comprobado dd { margin-top: 2px; overflow-wrap: anywhere }

@@ -79,8 +79,8 @@ func (p *peticion) estadisticasIssues() error {
 		p.di("Abiertos ahora: %d (%d sin responsable); %d de menos de 7 días, %d de 7 a 30, %d de 30 a 90 y %d de más de 90.",
 			o.Total, o.Unassigned, o.Under7, o.Under30, o.Under90, o.Over90)
 		p.di("De lo abierto en el periodo, sin respuesta: %d.", x.Unanswered)
-		p.esperaDeFlujo("De abierto a resuelto", x.ToClose)
-		p.esperaDeFlujo("Hasta la primera respuesta", x.ToResponse)
+		p.esperaDeFlujo(p.tr("De abierto a resuelto"), x.ToClose)
+		p.esperaDeFlujo(p.tr("Hasta la primera respuesta"), x.ToResponse)
 		if len(x.Closers) > 0 {
 			p.di("Quién cerró más:")
 			for _, f := range x.Closers {

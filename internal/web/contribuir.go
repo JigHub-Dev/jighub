@@ -111,6 +111,23 @@ func dirOf(path string) string {
 	return ""
 }
 
+// jigNeedsFork: el proyecto es público, quien mira no tiene rol en él y sin cuenta tampoco se clona. La sesión de «jig login»
+// no lleva los públicos ajenos (tokens/exchange.go), así que con jig el único camino es derivarlo.
+func (s *Server) jigNeedsFork(ctx context.Context, ref vbase.ProjectRef, u *store.User) bool {
+	if ref.Project.Visibility != authz.VisPublic || s.cloneWithoutAccount(ctx, ref) != "" {
+		return false
+	}
+	if u == nil {
+		return true
+	}
+	actor := authz.ActorOf(*u)
+	if actor.Admin && actor.IsHuman() {
+		return false
+	}
+	has, err := s.authz.HasRole(ctx, actor, authz.ProjectRes(ref.Project))
+	return err == nil && !has
+}
+
 // ---------- página «Cómo contribuir» ----------
 
 func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -154,8 +171,15 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		// Sin el paso del instalador: /install.sh no lo sirve toda instalación propia.
 		vm.OtherMachine = onboarding.RemoteStepsIn(ctx, s.cfg.BaseURL, remote, ref.Base(), ref.Project.JigdProject)[2:4]
 	}
-	if jhDir() != "" && !vbase.ReceiveOnly(ctx) {
+	vm.CloneOpen = s.cloneWithoutAccount(ctx, ref) != ""
+	vm.CanDerive = !vbase.CodeClosed(ctx) && vbase.Derivable(ref.Project) && (u == nil || s.canDerive(ctx, *u, ref))
+	vm.NeedsFork = len(vm.OtherMachine) > 0 && !vbase.CodeClosed(ctx) && !vbase.ReceiveOnly(ctx) && s.jigNeedsFork(ctx, ref, u)
+	if jhDir() != "" && !vbase.ReceiveOnly(ctx) && !vm.NeedsFork {
 		vm.FromFolder = onboarding.ProposeStepsIn(ctx, s.cfg.BaseURL, slug)
+		// Antes de proponer una carpeta hay que tenerla: sin estos pasos la página no decía de dónde sale jig.
+		if remote := s.cfg.JigdRemoteURL(); remote != "" {
+			vm.FromFolder = append(onboarding.FolderStepsIn(ctx, s.cfg.BaseURL, remote, ref.Project.JigdProject, vm.CloneOpen), vm.FromFolder...)
+		}
 	}
 	vm.TokenHref = "/ajustes/tokens?" + url.Values{"nombre": {textos.ComunidadGentePropuestasA.T(ctx, slug)}, "permiso": {string(authz.ProjectRead), string(authz.ProjectPropose)}, "proyecto": {slug}}.Encode()
 	if op, org := s.visibleOrigin(ctx, ref.Project, u); op != nil && !s.jd.ReceiveOnly(ctx, op.JigdProject) {
@@ -175,7 +199,10 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 	}
 	q := issues.Query{State: "open", Labels: []string{vm.StartersTag}}
 	vm.StartersAll = ref.Base() + "/issues?q=" + url.QueryEscape(q.String())
-	if res, err := s.issues.List(ctx, cp, q); err == nil {
+	if res, err := s.issues.List(ctx, cp, q); err != nil {
+		slog.ErrorContext(ctx, "contribuir: no se pudieron leer los issues", "proyecto", ref.Project.ID, "error", err)
+		vm.StartersUnread = true
+	} else {
 		vm.StartersN = res.Total
 		for i, it := range res.Items {
 			if i >= 6 {
@@ -184,7 +211,10 @@ func (s *Server) contribute(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 			vm.Starters = append(vm.Starters, vcomunidad.ContribItem{Title: it.Title, Href: vbase.IssueBase(ref, it.Number), Ref: "#" + strconv.Itoa(it.Number), Who: it.Author.Name, WhoAgent: it.Author.Kind == "agent", At: it.UpdatedAt, Comments: it.Comments})
 		}
 	}
-	if items, err := s.props.List(ctx, ref.Project, proposals.ListFilter{State: proposals.StateOpen, Limit: 30}); err == nil {
+	if items, err := s.props.List(ctx, ref.Project, proposals.ListFilter{State: proposals.StateOpen, Limit: 30}); err != nil {
+		slog.ErrorContext(ctx, "contribuir: no se pudieron leer las propuestas", "proyecto", ref.Project.ID, "error", err)
+		vm.OpenUnread = true
+	} else {
 		for _, it := range items {
 			if u != nil && it.Author.ID == u.ID {
 				continue

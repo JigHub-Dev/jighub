@@ -130,6 +130,6 @@ func (p *peticion) clasificacion(i issue) {
 		p.di("Fecha límite: %s%s", linea(i.DueOn), vencido)
 	}
 	if i.Status != "" {
-		p.di("Estado: %s", enClaro(i.Status))
+		p.di("Estado: %s", p.enClaro(i.Status))
 	}
 }

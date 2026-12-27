@@ -527,7 +527,11 @@ func (s *session) listFiles(ctx context.Context, in listFilesInput) (string, err
 			why = ": " + t.inline(who, 200) + ", " + t.inline(c.Motive, 200)
 		}
 		if e.Kind == "dir" {
-			t.line("- %s/ (%d archivos, @%d)%s", t.path(e.Path), e.Files, e.LastTx, why)
+			count := "archivos"
+			if e.Files == 1 {
+				count = "archivo"
+			}
+			t.line("- %s/ (%d %s, @%d)%s", t.path(e.Path), e.Files, count, e.LastTx, why)
 			continue
 		}
 		kind := ""
@@ -815,15 +819,15 @@ func (s *session) manageLinks(ctx context.Context, in manageLinksInput) (string,
 	t := newText(ctx, in.textInput)
 	switch {
 	case in.Target != "":
-		t.line("Enlazado.")
+		t.line("%s", s.dice("Enlazado."))
 	case in.Remove > 0:
-		t.line("Enlace quitado.")
+		t.line("%s", s.dice("Enlace quitado."))
 	}
 	if len(got.Links) == 0 {
-		t.line("%s no tiene enlaces puestos a mano.", what)
+		t.line(s.dice("%s no tiene enlaces puestos a mano."), what)
 		return t.finish(), nil
 	}
-	t.line("Enlaces de %s:", what)
+	t.line(s.dice("Enlaces de %s:"), what)
 	t.open()
 	for _, l := range got.Links {
 		from := ""

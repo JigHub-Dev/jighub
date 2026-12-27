@@ -205,7 +205,10 @@ func TestContenedoresCapasYEtiquetas(t *testing.T) {
 
 	// 1.0.0 es un número: no pasa a otra imagen. latest sí.
 	_, w = e.image(t, "demo", "1.0.0", `{"v":2}`, "base común")
-	expect(t, w, 409)
+	// Un «no» firme: con UNKNOWN el cliente lo reintenta, y con «detail» enseña el texto dos veces.
+	if body := expect(t, w, 409, `"code":"DENIED"`); strings.Contains(body, "UNKNOWN") || strings.Contains(body, `"detail"`) {
+		t.Error(body)
+	}
 	_, w = e.image(t, "demo", "latest", `{"v":2}`, "base común")
 	expect(t, w, 201)
 	expect(t, e.send(t, http.MethodPut, "/v2/equipo/demo/manifests/latest", e.publish, first, "Content-Type", ociManifestType), 201)
@@ -324,5 +327,22 @@ func TestContenedoresIndice(t *testing.T) {
 	expect(t, e.send(t, http.MethodDelete, "/v2/equipo/demo/manifests/"+packages.Digest([]byte(child)), e.publish, ""), 202)
 	if e.onDisk(t, "capa arm") {
 		t.Error("la capa sigue en disco")
+	}
+}
+
+// La página de un chart de Helm manda usar helm: docker no sabe bajarlo.
+func TestContenedoresChartSeBajaConHelm(t *testing.T) {
+	e := newOCIEnv(t)
+	const config = `{"name":"demo","version":"1.0.0"}`
+	e.push(t, "demo", e.publish, config)
+	e.push(t, "demo", e.publish, "chart")
+	m := strings.Replace(ociManifestOf(config, "chart"), `"config":{"mediaType":"application/octet-stream"`, `"config":{"mediaType":"application/vnd.cncf.helm.config.v1+json"`, 1)
+	expect(t, e.send(t, http.MethodPut, "/v2/equipo/demo/manifests/1.0.0", e.publish, m, "Content-Type", ociManifestType), 201)
+	if _, err := e.pool.Exec(t.Context(), `UPDATE projects SET visibility = $1`, authz.VisPublic); err != nil {
+		t.Fatal(err)
+	}
+	body := expect(t, e.send(t, http.MethodGet, "/equipo/demo/paquetes/oci/demo", "", ""), 200, "helm pull oci://localhost:8080/equipo/demo --version 1.0.0 --plain-http")
+	if strings.Contains(body, "docker pull") {
+		t.Fatal(body)
 	}
 }

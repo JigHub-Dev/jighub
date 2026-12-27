@@ -52,7 +52,7 @@ func (p *peticion) instalacionInactivas() error {
 			}
 			kept := ""
 			if c.Kept != "" {
-				kept = " se queda: " + linea(c.Kept)
+				kept = p.tr(" se queda: ") + linea(c.Kept)
 			}
 			p.di("%s última=%s%s", linea(c.Handle), linea(seen), kept)
 		}

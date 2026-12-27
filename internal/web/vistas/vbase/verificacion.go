@@ -11,6 +11,7 @@ type Suspect struct {
 	Tx     uint64
 	Agent  string
 	Motive string
+	Task   string
 	At     time.Time
 	Known  bool
 }

@@ -457,6 +457,24 @@ func (s *Service) Unsuspend(ctx context.Context, c Caller, handle string) (store
 	if err := s.restoreOutgoing(ctx, h); err != nil {
 		return u, err
 	}
+	back := h.Agents
+	if !h.WasDisabled {
+		back = append([]string{u.Handle}, back...)
+	}
+	// Se mira antes de borrar la suspensión: si una cuenta no se puede leer, queda apuntada y se puede repetir.
+	var disabled []string
+	for _, name := range back {
+		who, err := s.userByHandle(ctx, name)
+		if KindOf(err) == KindNotFound {
+			continue
+		}
+		if err != nil {
+			return u, err
+		}
+		if who.DisabledAt.Valid {
+			disabled = append(disabled, name)
+		}
+	}
 	err = s.tx(ctx, nil, func(q *store.Queries) error {
 		if err := q.DeleteSuspension(ctx, u.ID); err != nil {
 			return err
@@ -466,15 +484,7 @@ func (s *Service) Unsuspend(ctx context.Context, c Caller, handle string) (store
 	if err != nil {
 		return u, err
 	}
-	back := h.Agents
-	if !h.WasDisabled {
-		back = append([]string{u.Handle}, back...)
-	}
-	for _, name := range back {
-		who, err := s.userByHandle(ctx, name)
-		if err != nil || !who.DisabledAt.Valid {
-			continue
-		}
+	for _, name := range disabled {
 		if _, err := s.setDisabled(ctx, c, name, false); err != nil {
 			return u, err
 		}

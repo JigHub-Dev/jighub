@@ -241,7 +241,9 @@ type BitbucketInfo struct {
 	IsPrivate   *bool     `json:"is_private"`
 	Size        *int64    `json:"size"` // bytes
 	Parent      *struct{} `json:"parent"`
-	MainBranch  *struct{} `json:"mainbranch"`
+	MainBranch  *struct {
+		Name string `json:"name"`
+	} `json:"mainbranch"`
 }
 
 // Visibility es la que corresponde aquí: público solo si Bitbucket dice que no es privado. Ante cualquier duda, privado.

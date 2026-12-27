@@ -45,7 +45,7 @@ func (a *API) wikiSearchAll(w http.ResponseWriter, r *http.Request, c caller) {
 	text := strings.TrimSpace(r.URL.Query().Get("q"))
 	patterns, first := wiki.Terms(text)
 	if n := utf8.RuneCountInString(text); !utf8.ValidString(text) || strings.ContainsRune(text, 0) || n < 2 || n > 100 || len(patterns) == 0 {
-		fail(w, http.StatusUnprocessableEntity, "invalid_query", `q va de 2 a 100 caracteres: palabras (las páginas que las tienen todas) o una "frase".`)
+		fail(w, http.StatusUnprocessableEntity, "invalid_query", `La búsqueda va de 2 a 100 caracteres (parámetro q): palabras (salen las páginas que las tienen todas) o una "frase".`)
 		return
 	}
 	visible, err := a.d.Authz.VisibleProjects(ctx, c.actor)
@@ -57,9 +57,11 @@ func (a *API) wikiSearchAll(w http.ResponseWriter, r *http.Request, c caller) {
 	only := strings.TrimSpace(r.URL.Query().Get("org"))
 	var onlyOrg uuid.UUID
 	if only != "" {
-		if org, err := a.d.Q.GetOrgBySlug(ctx, only); err == nil {
-			onlyOrg = org.ID
+		org, err := a.d.Q.GetOrgBySlug(ctx, only)
+		if sinLeer(w, r, err) {
+			return
 		}
+		onlyOrg = org.ID
 	}
 	ids := make([]uuid.UUID, 0, len(visible))
 	for _, p := range visible {

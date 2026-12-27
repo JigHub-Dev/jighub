@@ -47,7 +47,7 @@ jig es el control de versiones que usa jighub. Instálalo en tu computadora:
 {{ruta}}
 ```
 
-Añade esa segunda línea a `~/.zshrc` o `~/.bashrc` para no repetirla. Después entra con tu cuenta:
+Esa segunda línea vale solo para esta terminal. Para no repetirla, añádela a `~/.zshrc` (zsh) o `~/.bashrc` (bash; en Mac, `~/.bash_profile`); en fish es `fish_add_path ~/.jig/bin`. Después entra con tu cuenta:
 
 ```sh
 {{entrar}}

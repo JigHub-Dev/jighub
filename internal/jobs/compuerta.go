@@ -25,7 +25,8 @@ const compuertaCada = 10 * time.Minute
 // conAlgo dice, por trabajo, si su pasada encontraría algo. La condición puede decir que sí de más, nunca que no de más: pide lo
 // mismo que la primera consulta de la pasada o menos. $1 es el emisor de los grupos de jig.
 var conAlgo = map[string]string{
-	PushTickArgs{}.Kind():        `SELECT 1 FROM project_push_mirrors WHERE status = 'activo' AND next_run_at <= now()`,
+	PushTickArgs{}.Kind(): `SELECT 1 FROM project_push_mirrors WHERE status = 'activo' AND next_run_at <= now()
+		UNION ALL SELECT 1 FROM project_push_mirrors WHERE status = 'pausado' AND failures < 0`,
 	PublishReleasesArgs{}.Kind(): `SELECT 1 FROM releases WHERE state = 'draft' AND publish_at <= now()`,
 	DeploymentTickArgs{}.Kind(): `SELECT 1 FROM deployments WHERE state IN ('pedido', 'autorizado', 'en_curso')
 		UNION ALL SELECT 1 FROM environments WHERE (auto_rollback OR auto_request <> '') AND removed_at IS NULL`,

@@ -92,7 +92,7 @@ templ markRow(vm MarksVM, row MarkRow) {
 		<span class="mut">
 			if row.Tx > 0 {
 				<a class="mono" href={ templ.SafeURL(row.Change) }>{ vm.point(row.Tx) }</a>
-				{ ui.NombreVisible(row.Agent) }
+				{ ui.Firma(ctx, row.Agent) }
 				if row.Human != "" {
 					({ mensaje.SinCorreos(row.Human) })
 				}

@@ -12,6 +12,7 @@ type ProfileEditVM struct {
 	Title      string // nombre de la cuenta
 	Handle     string
 	Kind       string // person | agent | org
+	Unread     bool   // no se pudo leer lo guardado: no se pintan los campos
 	Action     string
 	Back       string
 	Readme     string

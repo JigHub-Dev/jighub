@@ -46,7 +46,7 @@ func (p *peticion) agenteActividad() error {
 		}
 		estado := ""
 		if x.State != "" {
-			estado = "(" + enClaro(x.State) + ")"
+			estado = "(" + p.enClaro(x.State) + ")"
 		}
 		p.di("%s", partes(fecha(x.At), linea(x.Kind), linea(donde), linea(x.Ref), linea(x.Title), estado))
 	})
@@ -74,7 +74,7 @@ func (p *peticion) agenteResumen() error {
 	}) {
 		solo := ""
 		if d.Org != "" {
-			solo = "solo lo de " + linea(d.Org)
+			solo = p.tr("solo lo de ") + linea(d.Org)
 		}
 		p.di("%s", partes("@"+linea(d.Agent), fecha(d.From)+" a "+fecha(d.Until), solo))
 		p.di("Acciones: %d", d.Total)

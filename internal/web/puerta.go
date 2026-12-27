@@ -30,7 +30,7 @@ import (
 // internal/auth/puerta.go.
 
 func init() {
-	vbase.AuditLabels[audit.LoginEmailRecovery] = "Recuperó el acceso con un código por correo"
+	vbase.AuditText(audit.LoginEmailRecovery, textos.CuentasRegistroAudLoginEmailRecovery)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		s.auth.MaxAccounts, s.auth.Signup = s.cfg.MaxAccounts, s.cfg.Signup
 		s.auth.SignupDomains = s.cfg.SignupDomains
@@ -128,12 +128,15 @@ func (s *Server) rememberFrom(w http.ResponseWriter, r *http.Request) {
 	case "", "entrar", "registro", "recuperar", "salir", "static", "invitacion":
 		return
 	}
-	s.rememberReturn(w, ref.RequestURI())
+	if back := ref.RequestURI(); !vbase.PersonalLink(back) {
+		s.rememberReturn(w, back)
+	}
 }
 
-// rememberProtected guarda la página que pedía sesión antes de mandar a entrar.
+// rememberProtected guarda la página que pedía sesión antes de mandar a entrar. También la de un enlace seguido con hx-boost
+// cuando la sesión venció; lo que una página abierta pide por su cuenta, no.
 func (s *Server) rememberProtected(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet || r.URL.Path == "/" || r.URL.Path == "/proyectos" || r.URL.Path == "/bienvenida" || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+	if !paginaEntera(r) || r.URL.Path == "/" || r.URL.Path == "/proyectos" || r.URL.Path == "/bienvenida" {
 		return
 	}
 	to, _ := askedURI(r) // de un aviso, sin la marca y con su ancla
@@ -396,7 +399,7 @@ func (s *Server) recoverByMailLink(w http.ResponseWriter, r *http.Request, token
 		return
 	case errors.Is(err, auth.ErrCodeExpired), errors.Is(err, auth.ErrBadCode):
 		s.rechazo(r, auth.DoorReason(err))
-		s.fail(w, r, http.StatusUnauthorized, textos.CuentasEntrarEnlaceNoSirve.T(r.Context()), textos.CuentasEntrarEnlaceUnDia.T(r.Context()))
+		s.recoveryLinkGone(w, r, textos.CuentasEntrarEnlaceUnDia.T(r.Context()))
 		return
 	default:
 		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinComprobarEnl.T(r.Context()), auth.Mensaje(r.Context(), err))
@@ -405,6 +408,14 @@ func (s *Server) recoverByMailLink(w http.ResponseWriter, r *http.Request, token
 	cookie, _, _, next := vbase.CodePaths(auth.CodeRecover)
 	s.auth.SetCookie(w, cookie, id.String(), auth.VerifiedTTL)
 	s.codeProven(w, r, auth.CodeRecover, id, next)
+}
+
+// recoveryLinkGone es la página de un enlace de recuperación que ya no sirve, con por dónde pedir otro.
+func (s *Server) recoveryLinkGone(w http.ResponseWriter, r *http.Request, detail string) {
+	ctx := r.Context()
+	vm := s.errorVM(r, http.StatusUnauthorized, textos.CuentasEntrarEnlaceNoSirve.T(ctx), detail, "")
+	vm.Links = []vbase.ErrLink{{Label: textos.CuentasEntrarRecuperar.T(ctx), Href: recoverPath}}
+	s.renderError(w, r, vm)
 }
 
 // ---- alta con correo: nombre de usuario y passkey ----

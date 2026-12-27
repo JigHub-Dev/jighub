@@ -46,7 +46,11 @@ templ pedidoPrueba(p PedidoPrueba) {
 			<h2 id="pedido-prueba">{ textos.PedidoPruebaTitulo.T(ctx) }</h2>
 			switch p.Estado {
 				case "current":
-					@ui.PillIcon("ok", "check", textos.PedidoPruebaAlDia.T(ctx))
+					if len(p.Cubre) == 0 {
+						@ui.PillIcon("neutro", "circle-dashed", textos.PedidoPruebaSinAun.T(ctx))
+					} else {
+						@ui.PillIcon("ok", "check", textos.PedidoPruebaAlDia.T(ctx))
+					}
 				case "outdated":
 					@ui.PillIcon("aviso", "clock", textos.PedidoPruebaVieja.T(ctx))
 				case "reverted":
@@ -63,7 +67,11 @@ templ pedidoPrueba(p PedidoPrueba) {
 					<p class="prueba-aviso" role="note">
 						@ui.Icon("clock")
 						<span>
-							{ textos.PedidoPruebaDespuesDe.T(ctx) }
+							if len(p.Cubre) == 0 {
+								{ textos.PedidoPruebaAntesDe.T(ctx) }
+							} else {
+								{ textos.PedidoPruebaDespuesDe.T(ctx) }
+							}
 							@pruebaTxs(p.Faltan)
 						</span>
 					</p>
@@ -72,7 +80,11 @@ templ pedidoPrueba(p PedidoPrueba) {
 					<p class="prueba-aviso" role="note">
 						@ui.Icon("undo-2")
 						<span>
-							{ textos.PedidoPruebaYaNo.T(ctx) }
+							if p.Estado == "reverted" {
+								{ textos.PedidoPruebaTodoYaNo.T(ctx) }
+							} else {
+								{ textos.PedidoPruebaYaNo.T(ctx) }
+							}
 							@pruebaTxs(p.Deshechos)
 						</span>
 					</p>
@@ -146,7 +158,7 @@ templ pruebaImagen(label, pie string, img PedidoImagen) {
 	<div class="prueba-img">
 		<span class="prueba-lado">{ label }</span>
 		if img.URL != "" {
-			<a href={ templ.SafeURL(img.URL) }><img src={ templ.SafeURL(img.URL) } alt={ label + " " + pie } loading="lazy"/></a>
+			<a href={ templ.SafeURL(img.URL) } hx-boost="false"><img src={ templ.SafeURL(img.URL) } alt={ label + " " + pie } loading="lazy"/></a>
 		} else {
 			<p class="prueba-nota">{ textos.PedidoPruebaQuitada.T(ctx) }</p>
 		}

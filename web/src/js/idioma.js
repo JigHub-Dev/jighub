@@ -9,4 +9,5 @@ export const tx = (en, es) => (lengua() === 'es' ? es : en)
 export const cifra = (n) => n.toLocaleString(lengua())
 
 // txn elige la forma de uno o de varios y pone la cifra donde haya «%s».
-export const txn = (n, en, es) => tx(en, es)[n === 1 ? 0 : 1].replace('%s', cifra(n))
+// Por debajo de mil no hay separador que poner, y toLocaleString cuesta decenas de milisegundos la primera vez en un móvil.
+export const txn = (n, en, es) => tx(en, es)[n === 1 ? 0 : 1].replace('%s', n < 1000 ? n : cifra(n))

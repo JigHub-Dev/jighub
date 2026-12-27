@@ -30,7 +30,7 @@ func relCounts(ctx context.Context, n, tasks int) string {
 	return t
 }
 
-func assetSize(n int64) string { return vbase.HumanSize(n) }
+func assetSize(ctx context.Context, n int64) string { return vbase.HumanSize(ctx, n) }
 
 // relHasSums dice si hay algo que meter en SHA256SUMS.
 func relHasSums(as []releases.Asset, att []releases.Attachment) bool {
@@ -110,6 +110,9 @@ templ RelListView(vm RelListVM) {
 			if vm.Status != nil {
 				@ui.StatusStrip(vbase.StatusProps(*vm.Proj, *vm.Status))
 			}
+			if vm.LatestUnread {
+				@ui.Flash("aviso", textos.ErroresQUltimaSinLeer.T(ctx))
+			}
 			if len(vm.Items) == 0 {
 				@ui.EmptyState(textos.EntregaCVerSinVersiones.T(ctx), textos.EntregaCVerSinVersionesTexto.T(ctx), nil)
 			} else {
@@ -146,7 +149,7 @@ templ RelListView(vm RelListVM) {
 								<p class="rel-archivos">
 									for _, a := range it.Assets {
 										if a.State == "ready" {
-											<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vbase.RelAssetHref(vm.Base, it.R.Tag, a.Name)) }>@ui.Icon("arrow-down")<span>{ a.Format }</span><span class="mut">{ assetSize(a.Size) }</span></a>
+											<a class="btn btn-fantasma btn-pequeno" href={ templ.SafeURL(vbase.RelAssetHref(vm.Base, it.R.Tag, a.Name)) }>@ui.Icon("arrow-down")<span>{ a.Format }</span><span class="mut">{ assetSize(ctx, a.Size) }</span></a>
 										}
 									}
 									for _, a := range it.Attachments {
@@ -196,6 +199,7 @@ templ RelFormView(vm RelFormVM) {
 				<p class="prop-alerta" role="alert">@ui.Icon("triangle-alert")<span>{ vm.Alert }</span></p>
 			}
 			<form class="form-com" method="post" action={ templ.SafeURL(vm.Base) }>
+				<button type="submit" disabled hidden></button>
 				<div class="prop-rango">
 					<div class="campo">
 						<label for="v-tag">{ textos.EntregaCVerEtiqueta.T(ctx) }</label>
@@ -294,11 +298,11 @@ templ relNextNote(base string, next releases.NextVersion) {
 					for _, c := range next.Deciding {
 						<li>
 							if nextHref(base, c) != "" {
-								<a class="mono" href={ templ.SafeURL(nextHref(base, c)) }>{ nextRef(c) }</a>
+								<a class="mono" href={ templ.SafeURL(nextHref(base, c)) }>{ nextRef(ctx, c) }</a>
 							} else {
-								<span class="mono">{ nextRef(c) }</span>
+								<span class="mono">{ nextRef(ctx, c) }</span>
 							}
-							{ " " + c.TitleIn(ctx) + nextLabels(c) }
+							{ " " + c.TitleIn(ctx) + nextLabels(ctx, c) }
 						</li>
 					}
 				</ul>
@@ -343,6 +347,9 @@ templ RelPageView(vm RelVM) {
 			<header class="pagina-cab cambio-cab">
 				<div>
 					<p class="cambio-id">@relTag(vm.R, vm.Latest)</p>
+					if vm.LatestUnread {
+						@ui.Flash("aviso", textos.ErroresQUltimaSinLeer.T(ctx))
+					}
 					<h1>@vbase.Autolinked(vm.R.Title, vm.Autolinks)</h1>
 					<p class="cambio-meta">
 						<span>{ textos.EntregaCVerApuntaA.T(ctx) } <a class="mono" href={ templ.SafeURL(RelTxHref(vm.Proj.Base(), vm.R.Trunk, vm.R.Tx)) }>{ vm.R.Ref() }</a></span>
@@ -447,8 +454,12 @@ templ RelPageView(vm RelVM) {
 				</div>
 				<div class="cambio-col">
 					@ui.Panel(ui.PanelProps{Title: textos.EntregaCVerLasDescargas.T(ctx)}) {
+						if vm.FilesUnread {
+							<p class="aviso-bloque" role="alert">{ textos.ErroresHArchivos.T(ctx) }</p>
+						}
 						if vm.R.Draft {
 							<p class="mut">{ textos.EntregaCVerAlPublicarse.T(ctx) }</p>
+						} else if vm.FilesUnread && len(vm.Assets) == 0 {
 						} else if len(vm.Assets) == 0 {
 							<p class="mut">{ textos.EntregaCVerSinArchivos.T(ctx) }</p>
 							if vm.CanLand {
@@ -463,7 +474,7 @@ templ RelPageView(vm RelVM) {
 										<div class="rel-desc-cab">
 											if a.State == "ready" {
 												<a class="rel-desc-nombre" href={ templ.SafeURL(vbase.RelAssetHref(vm.Base, vm.R.Tag, a.Name)) }>@ui.Icon("arrow-down")<span>{ a.Name }</span></a>
-												<span class="mut num">{ assetSize(a.Size) } · { downloadsText(ctx, a.Downloads) }</span>
+												<span class="mut num">{ assetSize(ctx, a.Size) } · { downloadsText(ctx, a.Downloads) }</span>
 											} else {
 												<span class="rel-desc-nombre">{ a.Name }</span>
 												if a.State == "failed" {
@@ -562,7 +573,9 @@ templ RelPageView(vm RelVM) {
 templ relAttachments(vm RelVM) {
 	if len(vm.Attach) > 0 || vm.CanChange {
 		@ui.Panel(ui.PanelProps{Title: textos.EntregaCVerAdjuntos.T(ctx)}) {
-			if len(vm.Attach) == 0 {
+			if vm.FilesUnread && len(vm.Attach) == 0 {
+				<p class="mut">{ textos.ErroresHArchivos.T(ctx) }</p>
+			} else if len(vm.Attach) == 0 {
 				<p class="mut">{ textos.EntregaCVerSinAdjuntos.T(ctx) }</p>
 			} else {
 				<ul class="rel-descargas" role="list">
@@ -601,12 +614,13 @@ templ relAttachments(vm RelVM) {
 }
 
 templ relChanges(vm RelVM) {
-	@relSummaryBox(vm.R.Summary, SummaryCtx{Base: vm.Base, ProjBase: vm.Proj.Base(), PrevTag: vm.R.PrevTag, PrevTx: vm.R.PrevTx, PrevTrunk: vm.R.PrevTrunk, Others: vm.Others}, textos.EntregaCVerQueCambio.T(ctx))
+	@relSummaryBox(vm.R.Summary, SummaryCtx{Base: vm.Base, ProjBase: vm.Proj.Base(), PrevTag: vm.R.PrevTag, PrevTx: vm.R.PrevTx, PrevTrunk: vm.R.PrevTrunk, Others: vm.Others, De: vm.Procede}, textos.EntregaCVerQueCambio.T(ctx))
 }
 
 // SummaryCtx es el contexto con el que se pinta un resumen de cambios.
 type SummaryCtx struct {
 	Base, ProjBase string
+	De             map[string]vbase.DeLaPropuesta // por releases.TxRef
 	PrevTag        string
 	PrevTx         uint64
 	PrevTrunk      string
@@ -645,7 +659,7 @@ templ relSummaryBox(sum releases.Summary, c SummaryCtx, title string) {
 							if g.Task == "" {
 								{ textos.EntregaCVerSinTarea.T(ctx) }
 							} else {
-								{ g.Task }
+								{ textos.TareaGuardada(ctx, g.Task) }
 							}
 							<span class="mut num">{ strconv.Itoa(len(g.Items)) }</span>
 						</h3>
@@ -654,10 +668,11 @@ templ relSummaryBox(sum releases.Summary, c SummaryCtx, title string) {
 								<li class={ templ.KV("rel-revertido", it.Reverted) }>
 									<a class="mono" href={ templ.SafeURL(RelTxHref(c.ProjBase, it.Trunk, it.Tx)) }>{ releases.TxRef(it.Trunk, it.Tx) }</a>
 									<span class="rel-motivo">{ it.Motive }</span>
+									@vbase.ProcedenciaDe(c.ProjBase, c.De[releases.TxRef(it.Trunk, it.Tx)])
 									@ui.Agent(it.Agent)
 									@relDeclared(it)
 									for _, l := range it.Labels {
-										<span class="pill">{ l }</span>
+										<span class="pill">{ textos.NombreEtiqueta(ctx, l) }</span>
 									}
 									if it.Reverted {
 										@ui.PillIcon("peligro", "undo-2", textos.EntregaCPruRevertido.T(ctx))
@@ -682,6 +697,7 @@ templ relSummaryBox(sum releases.Summary, c SummaryCtx, title string) {
 							<li class="rel-revertido">
 								<a class="mono" href={ templ.SafeURL(RelTxHref(c.ProjBase, it.Trunk, it.Tx)) }>{ releases.TxRef(it.Trunk, it.Tx) }</a>
 								<span class="rel-motivo">{ it.Motive }</span>
+								@vbase.ProcedenciaDe(c.ProjBase, c.De[releases.TxRef(it.Trunk, it.Tx)])
 								@ui.Agent(it.Agent)
 								@relDeclared(it)
 								<span class="mut">{ textos.EntregaCVerDeshechoEn.T(ctx) } <a class="mono" href={ templ.SafeURL(RelTxHref(c.ProjBase, it.UndoneByTrunk, it.UndoneBy)) }>{ releases.TxRef(it.UndoneByTrunk, it.UndoneBy) }</a></span>
@@ -766,7 +782,7 @@ templ RelCompareView(vm RelCompareVM) {
 						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.EntregaCVerDiffCompleto.T(ctx), Href: vm.DiffHref, Icon: "git-compare", Small: true})
 					}
 				</p>
-				@relSummaryBox(vm.Sum, SummaryCtx{Base: vm.Base, ProjBase: vm.Proj.Base(), PrevTag: vm.From.Tag, PrevTx: vm.From.Tx, PrevTrunk: vm.From.Trunk, Others: SummaryOthers(vm.Sum)}, textos.EntregaCVerQueCambio.T(ctx))
+				@relSummaryBox(vm.Sum, SummaryCtx{Base: vm.Base, ProjBase: vm.Proj.Base(), PrevTag: vm.From.Tag, PrevTx: vm.From.Tx, PrevTrunk: vm.From.Trunk, Others: SummaryOthers(vm.Sum), De: vm.Procede}, textos.EntregaCVerQueCambio.T(ctx))
 			}
 		</div>
 	}
@@ -790,6 +806,7 @@ templ relScheduleForm(vm RelVM) {
 		</p>
 	}
 	<form method="post" action={ templ.SafeURL(vm.Base + "/" + vm.R.Tag + "/programar") }>
+		<button type="submit" disabled hidden></button>
 		<label for="e-hora">{ textos.EntregaCVerPublicarAEstaHora.T(ctx) }</label>
 		<input class="entrada" id="e-hora" type="datetime-local" name="hora" required/>
 		@relScheduleCloseMilestone(vm)
@@ -809,6 +826,7 @@ templ relWithdrawForm(vm RelVM) {
 		<details class="editor desc-editor">
 			<summary class="btn btn-fantasma btn-pequeno">{ textos.EntregaCVerRetirarEsta.T(ctx) }</summary>
 			<form class="form-com" method="post" action={ templ.SafeURL(vm.Base + "/" + vm.R.Tag + "/retirar") }>
+				<button type="submit" disabled hidden></button>
 				<p class="mut">{ textos.EntregaCVerNoSeBorra.T(ctx) }</p>
 				<div class="campo">
 					<label for="e-retirar">{ textos.EntregaCVerPorQue.T(ctx) }</label>

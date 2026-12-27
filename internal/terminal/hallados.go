@@ -44,7 +44,7 @@ func (p *peticion) tokensHallados() error {
 	for _, x := range res.Exposed {
 		quien := ""
 		if x.Account != "" {
-			quien = " de @" + x.Account
+			quien = p.tr(" de @") + x.Account
 		}
 		p.di("%s  %s «%s»%s, en %s", linea(x.ID), linea(x.Kind), linea(x.Name), linea(quien), linea(x.Where))
 	}

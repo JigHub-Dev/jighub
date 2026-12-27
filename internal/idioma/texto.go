@@ -41,6 +41,14 @@ func Nuevo1[A any](en, es string) Con1[A] {
 	return Con1[A]{en, es}
 }
 
+// En es el formato en un idioma, sin rellenar: para reconocer lo que se guardó ya escrito.
+func (t Con1[A]) En(l Lengua) string {
+	if l == ES {
+		return t.es
+	}
+	return t.en
+}
+
 // T es el texto en el idioma de ctx con su dato puesto.
 func (t Con1[A]) T(ctx context.Context, a A) string { return fmt.Sprintf(elegir(ctx, t.en, t.es), a) }
 
@@ -51,6 +59,14 @@ type Con2[A, B any] struct{ en, es string }
 func Nuevo2[A, B any](en, es string) Con2[A, B] {
 	anotar(2, en, es)
 	return Con2[A, B]{en, es}
+}
+
+// En es el formato en un idioma, sin rellenar: para reconocer lo que se guardó ya escrito.
+func (t Con2[A, B]) En(l Lengua) string {
+	if l == ES {
+		return t.es
+	}
+	return t.en
 }
 
 // T es el texto en el idioma de ctx con sus datos puestos.
@@ -65,6 +81,14 @@ type Con3[A, B, C any] struct{ en, es string }
 func Nuevo3[A, B, C any](en, es string) Con3[A, B, C] {
 	anotar(3, en, es)
 	return Con3[A, B, C]{en, es}
+}
+
+// En es el formato en un idioma, sin rellenar: para reconocer lo que se guardó ya escrito.
+func (t Con3[A, B, C]) En(l Lengua) string {
+	if l == ES {
+		return t.es
+	}
+	return t.en
 }
 
 // T es el texto en el idioma de ctx con sus datos puestos.
@@ -140,6 +164,15 @@ func marcas(s string) []string {
 		out = append(out, strconv.Itoa(n)+m[4])
 	}
 	slices.Sort(out)
+	return out
+}
+
+// Pares da el inglés y el español de todo lo declarado, para reconocer un texto que ya salió escrito en español.
+func Pares() [][2]string {
+	out := make([][2]string, len(declarados))
+	for i, d := range declarados {
+		out[i] = [2]string{d.en, d.es}
+	}
 	return out
 }
 

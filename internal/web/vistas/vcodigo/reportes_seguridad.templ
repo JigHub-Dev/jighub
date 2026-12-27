@@ -26,6 +26,8 @@ templ SecListView(vm SecListVM) {
 				</div>
 				if vm.CanReport {
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CodigoAnalisisReportarFallo.T(ctx), Href: vm.Base + "/nuevo"})
+				} else if vm.User == nil {
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoAnalisisEntraParaReportar.T(ctx), Href: vbase.LoginHref(vm.Base + "/nuevo"), Icon: "log-in"})
 				}
 			</header>
 			if len(vm.Rows) == 0 {
@@ -202,6 +204,7 @@ templ secManage(vm SecShowVM) {
 		}
 		if vm.Report.State == secreports.Accepted || vm.Report.State == secreports.Published {
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(action + "/publicar") }>
+				<button type="submit" disabled hidden></button>
 				<h3>{ textos.CodigoAnalisisAvisoPublico.T(ctx) }</h3>
 				<p class="campo-ayuda">{ textos.CodigoAnalisisLoLeera.T(ctx) }</p>
 				<div class="campo">

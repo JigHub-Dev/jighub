@@ -16,8 +16,11 @@ type NewProjectVM struct {
 	Templates    []onboarding.Template
 	Lic          []onboarding.License
 	Error        string
-	CanUpload    bool // jig está abierto por red: se ofrece «Voy a subir un repositorio que ya tengo»
+	Notice       string // el dueño elegido no es el que pedía la dirección
+	CanUpload    bool   // jig está abierto por red: se ofrece «Voy a subir un repositorio que ya tengo»
 	CanCreateOrg bool
+
+	Usage string // cuántos proyectos lleva hoy frente al tope
 }
 
 // FirstStepsVM es la página «Primeros pasos» de un proyecto.
@@ -34,6 +37,13 @@ type FirstStepsVM struct {
 	// Lo que quien mira puede hacer: los pasos solo ofrecen eso.
 	CanLand, CanAccess bool
 	Repo               RepoUpload // «Traer un repositorio que tienes en tu computadora» (subir_repo.go)
+	// NeedsFork: jig no le deja traer este proyecto a quien mira; en vez de las órdenes va «derívalo».
+	NeedsFork bool
+	// Es un derivado y se puede proponer a su original: nombre, formulario de la propuesta y si hay jh.
+	OriginName, OriginHref string
+	Jh                     bool
+	// PushCommand es la orden que repite la subida en un proyecto que solo recibe.
+	PushCommand string
 }
 
 // AdvancedVM es la pestaña «Avanzado» de los ajustes: archivar y borrar.

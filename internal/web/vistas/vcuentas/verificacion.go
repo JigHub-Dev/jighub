@@ -26,6 +26,8 @@ type IncidentVM struct {
 	Claimed   bool
 	// Stale: quien lo tiene lleva el plazo sin señales y se puede relevar.
 	Stale bool
+	// OwnerUnread: no se pudo leer quién lo lleva.
+	OwnerUnread bool
 }
 
 // RetenidoVM es un cambio retenido (jigd.Held): sospechoso sin confirmar, que el servidor no revierte.
@@ -94,6 +96,8 @@ type RunVM struct {
 	From, To uint64 // cambios que cubrió (los posteriores a la última corrida que pasó, hasta la suya)
 	Fail     int
 	Flaky    int
+	// Superseded: falló, pero @verde ya cubre su punta.
+	Superseded bool
 }
 
 // PastIncident es un incidente cerrado.
@@ -121,12 +125,14 @@ type VerifyVM struct {
 	Held      []RetenidoVM
 	Reverts   []vbase.RevertVM
 	Runs      []RunVM
-	Past      []PastIncident
-	Tests     []vbase.TestRow
-	BrokenTot string
-	Quality   string // «6 de 7 corridas en verde»
-	RunsKept  int
-	RunsOlder string // enlace a las corridas anteriores
+	// RunsUnread: no se pudieron leer las corridas.
+	RunsUnread bool
+	Past       []PastIncident
+	Tests      []vbase.TestRow
+	BrokenTot  string
+	Quality    string // «6 de 7 corridas en verde»
+	RunsKept   int
+	RunsOlder  string // enlace a las corridas anteriores
 }
 
 // reasonLabel dice en una frase por qué jig abrió el incidente.

@@ -117,7 +117,7 @@ var (
 // ---------- envío a un repositorio git ----------
 
 var (
-	EntregaBEnvioSinAbrir      = t("Pushing to an external repository isn’t open on this installation.", "El envío a un repositorio externo no está abierto en esta instalación.")
+	EntregaBEnvioSinAbrir      = t("Pushing to an external repository is turned off on this installation: whoever administers it turns it on with JIGHUB_GIT_PUSH_MIRROR.", "El envío a un repositorio externo está apagado en esta instalación: lo enciende quien la administra, con JIGHUB_GIT_PUSH_MIRROR.")
 	EntregaBEnvioNoAqui        = t("Pushing to an external repository isn’t available on this installation: it can’t prepare the project’s git history. Tell whoever administers it.", "El envío a un repositorio externo no está disponible en esta instalación: no puede preparar la historia git del proyecto. Avisa a quien la administra.")
 	EntregaBEnvioProhibido     = t("The organization’s rules don’t allow pushing code to external repositories.", "Las reglas de la organización no permiten enviar el código a repositorios externos.")
 	EntregaBEnvioSinEnlace     = t("This project isn’t linked to its jig project: nothing is pushed. Check the project’s jig link.", "Este proyecto no está enlazado con su proyecto de jig: no se envía nada. Mira el enlace con jig del proyecto.")
@@ -150,6 +150,13 @@ var (
 	EntregaBEnvioNoExisteRepo  = t("That repository doesn’t exist, or the credential can’t see it.", "No existe ese repositorio, o la credencial no lo puede ver.")
 	EntregaBEnvioGitFallo      = t("git couldn’t push to the destination. Check the address and the branch.", "git no pudo enviar al destino. Revisa la dirección y la rama.")
 
+	EntregaBEnvioDiscoServidor   = t("The jighub server ran out of disk space while preparing the push. It tries again by itself.", "El servidor de jighub se quedó sin espacio en disco al preparar el envío. Se vuelve a probar solo.")
+	EntregaBEnvioDestinoNoGuardo = t("The destination couldn’t store what was sent (it may be out of disk space). It tries again by itself.", "El destino no pudo guardar lo que se le envió (puede que no le quede espacio en disco). Se vuelve a probar solo.")
+	EntregaBEnvioDestinoOcupado  = t("The destination couldn’t update that branch: something else was changing it. It tries again by itself.", "El destino no pudo actualizar esa rama: otra cosa la estaba cambiando. Se vuelve a probar solo.")
+	EntregaBEnvioDestinoGrande   = t("The destination doesn’t accept files or pushes that big (GitHub, for example, stops at 100 MB per file). The whole history is pushed, so removing the file afterwards isn’t enough: raise the limit there or use a destination that accepts it, and retry.", "El destino no admite archivos o envíos tan grandes (GitHub, por ejemplo, no pasa de 100 MB por archivo). Se envía la historia entera, así que quitar el archivo después no basta: sube el límite allí o usa un destino que lo admita, y reintenta.")
+	EntregaBEnvioRedInterna      = t("That git server is in an internal network, or redirects to one. Whoever administers the installation can allow it with JIGHUB_WEBHOOKS_ALLOW_PRIVATE.", "Ese servidor de git está en una red interna, o redirige a ella. Quien administra la instalación lo puede permitir con JIGHUB_WEBHOOKS_ALLOW_PRIVATE.")
+	EntregaBEnvioSinCuenta       = t("The account that set up this push was deleted, and its credential with it. Retry to take it over (with a new token if it goes over https).", "Se borró la cuenta que configuró el envío, y con ella su credencial. Reintenta para hacerte cargo (con un token nuevo si va por https).")
+
 	entregaBTokenGuardado  = t("The saved token couldn’t be opened: paste a new one and retry.", "No se pudo abrir el token guardado: pega uno nuevo y reintenta.")
 	entregaBSinLlave       = t("This project has no key: turn the push off and set it up again.", "Este proyecto no tiene llave: apaga el envío y configúralo de nuevo.")
 	entregaBSinConexion    = t("The connection with the destination couldn’t be prepared.", "No se pudo preparar la conexión con el destino.")
@@ -175,6 +182,8 @@ var entregaBEnvioGuardables = []idioma.Texto{
 	EntregaBEnvioNoEscribe, EntregaBEnvioRechazado, EntregaBEnvioNoExisteRepo, EntregaBEnvioGitFallo, entregaBTokenGuardado, entregaBSinLlave,
 	entregaBSinConexion, entregaBSinHistoria, entregaBSinPreparar, entregaBRamaPesa, entregaBTardoContestar, entregaBSinLeerRama, entregaBTardoEnvio,
 	entregaBSshInstalar, entregaBSinLeerLlave, entregaBRedCortada, entregaBRedSinMaquina, entregaBRedLenta, entregaBRedRechazo, entregaBRedInsegura, EntregaBRepoMovido,
+	EntregaBEnvioDiscoServidor, EntregaBEnvioDestinoNoGuardo, EntregaBEnvioDestinoOcupado, EntregaBEnvioDestinoGrande, EntregaBEnvioRedInterna,
+	EntregaBEnvioSinCuenta,
 }
 
 // EntregaBEnvioGuardado es el motivo guardado de un envío en el idioma de ctx; el que no se conoce, como está.
@@ -214,16 +223,34 @@ var (
 	EntregaBAjustesDe           = idioma.Nuevo1[string]("%s settings", "Ajustes de %s")
 	EntregaBEnvioSubtitulo      = t("Push every trunk change to a git repository of yours.", "Envía cada cambio del tronco a un repositorio git tuyo.")
 	EntregaBEnvioTitulo         = t("Push to a git repository", "Envío a un repositorio git")
-	EntregaBEnvioSale           = t("This project’s code leaves this installation: the whole main trunk, with its history, is copied to the server you give, and whoever can read there will be able to read it.", "El código de este proyecto sale de esta instalación: el tronco principal entero, con su historia, se copia al servidor que indiques, y quien pueda leer allí podrá leerlo.")
+	EntregaBEnvioSale           = t("This project’s code leaves this installation: the whole main trunk, with its history and your release tags, is copied to the server you give, and whoever can read there will be able to read it.", "El código de este proyecto sale de esta instalación: el tronco principal entero, con su historia y las etiquetas de sus versiones, se copia al servidor que indiques, y quien pueda leer allí podrá leerlo.")
 	EntregaBNoEsPublico         = t("This project isn’t public", "Este proyecto no es público")
 	EntregaBEnvioAdemas         = t(": with the push, its code also lives somewhere else, where that place’s permissions rule, not this project’s.", ": con el envío, su código queda además en otro sitio, donde mandan los permisos de allí y no los de este proyecto.")
 	EntregaBEnvioExplica        = t("Every change that lands in the trunk (@N) reaches the destination by itself as a commit, so the deployments and integrations you already have on GitHub, GitLab or another git server keep working. It’s never forced: the destination has to be empty or contain only what this project sent. If someone commits there, the push stops and says so.", "Cada cambio que entra en el tronco (@N) llega solo al destino como una confirmación, para que sigan funcionando los despliegues y las integraciones que ya tienes en GitHub, GitLab u otro servidor de git. Nunca se fuerza: el destino tiene que estar vacío o contener solo lo que envió este proyecto. Si alguien confirma allí, el envío se para y lo dice.")
 	EntregaBEnvioSoloDuenoForm  = t("Only an owner of the project can set up the push.", "Solo un dueño del proyecto puede configurar el envío.")
 	EntregaBClaveDespliegue     = t("Deploy key", "Clave de despliegue")
-	EntregaBEnvioPorSsh         = idioma.Nuevo1[string]("The push signs in over ssh with this key. It has to be in %s, with write permission.", "El envío entra por ssh con esta clave. Tiene que estar en %s, con permiso de escritura.")
+	EntregaBEnvioPorSsh         = idioma.Nuevo1[string]("The push signs in over ssh with this key. Add it in %s.", "El envío entra por ssh con esta clave. Añádela en %s.")
 	EntregaBAbrirPantalla       = t("Open that screen", "Abrir esa pantalla")
 	EntregaBLaClavePublica      = t("the public key", "la clave pública")
 	EntregaBClaveCopiada        = t("Key copied", "Clave copiada")
+	EntregaBEnvioProximo        = idioma.Nuevo1[int]("The next automatic attempt is in %d min.", "El próximo intento automático es en %d min.")
+	EntregaBEnvioUltimoCommit   = t("The last commit jighub put on that branch is", "La última confirmación que jighub puso en esa rama es")
+	EntregaBEtiquetasSinPoner   = t("These published releases don’t have their tag at the destination. jighub never overwrites a tag.", "Estas versiones publicadas no tienen su etiqueta en el destino. jighub nunca pisa una etiqueta.")
+	EntregaBEtiquetaExiste      = idioma.Nuevo2[string, string]("the destination already has that tag on another commit (%s; here it’s %s). Delete it there and press “Retry” if you want the one from here.", "el destino ya tiene esa etiqueta en otra confirmación (%s; aquí es %s). Bórrala allí y pulsa «Reintentar» si quieres la de aquí.")
+	EntregaBEtiquetaYaExiste    = t("the destination already has a tag with that name.", "el destino ya tiene una etiqueta con ese nombre.")
+	EntregaBEtiquetaRechazada   = t("the destination didn’t accept it (it may protect its tags).", "el destino no la aceptó (puede que proteja sus etiquetas).")
+	EntregaBEtiquetaOtroTronco  = t("the release was cut from another trunk, which isn’t pushed.", "la versión se cortó en otro tronco, que no se envía.")
+	EntregaBEtiquetaSinCommit   = t("there’s no telling which commit at the destination is its @N.", "no se pudo saber qué confirmación del destino es su @N.")
+	EntregaBEtiquetaNombreGit   = t("git doesn’t allow that name.", "git no admite ese nombre.")
+	EntregaBEtiquetaNombreClave = t("the name looks like a secret key.", "el nombre parece una clave.")
+	EntregaBEtiquetaRama        = t("the destination branch no longer ends at what jighub pushed.", "la rama del destino ya no termina en lo que envió jighub.")
+	EntregaBEtiquetasMas        = idioma.Nuevo1[int]("And %d more.", "Y %d más.")
+	EntregaBEtiquetasDeVersion  = t("Release tags", "Etiquetas de versión")
+	EntregaBEtiquetasSoloNuevas = t("Only the releases you publish from now on", "Solo las versiones que publiques desde ahora")
+	EntregaBEtiquetasTambien    = idioma.Nuevo1[int]("Also the ones already published (%d)", "También las ya publicadas (%d)")
+	EntregaBEtiquetasDisparan   = t("Tagging old releases can trigger automations at the destination, such as publishing a package or deploying.", "Etiquetar versiones antiguas puede disparar automatizaciones en el destino, como publicar un paquete o desplegar.")
+	EntregaBEtiquetasAntes      = idioma.Nuevo1[int]("Releases published earlier that haven’t been tagged at the destination: %d.", "Versiones publicadas antes que no se han etiquetado en el destino: %d.")
+	EntregaBEtiquetarAntes      = t("Tag the earlier ones", "Etiquetar las anteriores")
 	EntregaBApagarExplica       = t("Turning the push off deletes the destination and the saved token. What was already sent stays at the destination.", "Apagar el envío borra el destino y el token guardado. Lo ya enviado sigue en el destino.")
 	EntregaBApagarEnvio         = t("Turn off push", "Apagar el envío")
 	EntregaBDireccionDestino    = t("Destination repository address", "Dirección del repositorio de destino")
@@ -249,7 +276,7 @@ var (
 	EntregaBRepoMovidoA      = idioma.Nuevo1[string]("The repository moved: the server redirects to “%s”. With a token, jighub doesn’t follow redirects. Check that this address is yours and set it up again with it.", "El repositorio se movió: el servidor redirige a «%s». Con un token, jighub no sigue redirecciones. Comprueba que esa dirección es la tuya y vuelve a configurarlo con ella.")
 	EntregaBServidorRedirige = idioma.Nuevo1[string]("The git server redirects to “%s”, which doesn’t look like a repository address. With a token, jighub doesn’t follow redirects: check the address and the token.", "El servidor de git redirige a «%s», que no parece la dirección de un repositorio. Con un token, jighub no sigue redirecciones: revisa la dirección y el token.")
 	EntregaBClaveServidor    = idioma.Nuevo1[string]("The key of server “%s” isn’t the one jighub knew, so it didn’t connect. Whoever administers jighub checks it.", "La clave del servidor «%s» no es la que jighub conocía, así que no se conectó. Lo revisa quien administra jighub.")
-	EntregaBNoEscribeLlave   = idioma.Nuevo1[string]("The destination doesn’t allow writing with the project’s key. Add it in %s with write permission and retry.", "El destino no deja escribir con la llave del proyecto. Añádela en %s con permiso de escritura y reintenta.")
+	EntregaBNoEscribeLlave   = idioma.Nuevo1[string]("The destination doesn’t allow writing with the project’s key. Add it in %s, and retry.", "El destino no deja escribir con la llave del proyecto. Añádela en %s, y reintenta.")
 )
 
 // entregaBConDato traduce un motivo guardado que lleva un dato dentro, reconociéndolo por lo que va antes y después.
@@ -367,6 +394,8 @@ var (
 	EntregaBDiscusionesApagada = t("The Discussions section is off: its discussions are included anyway.", "La sección Discusiones está apagada: sus discusiones van igual.")
 	EntregaBSoloDiscusiones    = idioma.Nuevo1[int]("Only the first %d discussions are included.", "Solo van las primeras %d discusiones.")
 	EntregaBDiscusionImagenes  = idioma.Nuevo2[int64, int]("Discussion images and files left out because together they are over %d MiB: %d.", "Imágenes y archivos de discusiones que no van porque entre todos pasan de %d MiB: %d.")
+	EntregaBLeemeSugerencias   = idioma.Nuevo1[int]("- `wiki/sugerencias.jsonl`: %d suggestions to the wiki from people who can’t edit it, with their answer.\n", "- `wiki/sugerencias.jsonl`: %d sugerencias a la wiki de quienes no la editan, con su respuesta.\n")
+	EntregaBCambiosImagenes    = idioma.Nuevo2[int64, int]("Images and files linked from comments on changes left out because together they are over %d MiB: %d.", "Imágenes y archivos enlazados en comentarios de cambios que no van porque entre todos pasan de %d MiB: %d.")
 	EntregaBDiscusionesOcultas = idioma.Nuevo1[int64]("Hidden discussions, which aren’t included: %d.", "Discusiones ocultas, que no van: %d.")
 	EntregaBComentariosOcultos = idioma.Nuevo1[int32]("Discussion comments hidden by moderation, included without text: %d.", "Comentarios de discusiones ocultos por moderación, que van sin texto: %d.")
 )
@@ -414,7 +443,7 @@ var (
 	EntregaBNota                = t("Note", "Nota")
 	EntregaBHasta500            = t("Up to 500 characters.", "Hasta 500 caracteres.")
 	EntregaBApuntarBoton        = t("Record deployment", "Apuntar despliegue")
-	EntregaBQueEsEntorno        = t("An environment is a place where the project runs, like produccion or pruebas. jighub doesn’t deploy: you or your script record, on the web or through the API, which @N went into each one, and here you see which one it has and what it’s missing.", "Un entorno es un sitio donde corre el proyecto, como produccion o pruebas. jighub no despliega: tu guion o tú apuntáis, por la web o por la API, qué @N se puso en cada uno, y aquí se ve cuál tiene y qué le falta.")
+	EntregaBQueEsEntorno        = t("An environment is a place where the project runs, like production or staging. jighub doesn’t deploy: you or your script record, on the web or through the API, which @N went into each one, and here you see which one it has and what it’s missing.", "Un entorno es un sitio donde corre el proyecto, como produccion o pruebas. jighub no despliega: tu guion o tú apuntáis, por la web o por la API, qué @N se puso en cada uno, y aquí se ve cuál tiene y qué le falta.")
 	EntregaBCrearPrimero        = t("Create the first environment", "Crear el primer entorno")
 	EntregaBVerEjemplo          = t("See the example script", "Ver el ejemplo de guion")
 	EntregaBProtegido           = t("Protected", "Protegido")
@@ -514,11 +543,11 @@ var (
 	EntregaBNuevoEntorno        = t("New environment", "Nuevo entorno")
 	EntregaBYaEstan             = idioma.Nuevo1[int]("All %d are in use. Remove one to create another.", "Ya están los %d. Quita uno para crear otro.")
 	EntregaBNombre              = t("Name", "Nombre")
-	EntregaBNombrePista         = t("Lowercase without accents, numbers and hyphens: produccion, pruebas.", "Minúsculas sin acentos, números y guiones: produccion, pruebas.")
+	EntregaBNombrePista         = t("Lowercase without accents, numbers and hyphens: production, staging.", "Minúsculas sin acentos, números y guiones: produccion, pruebas.")
 	EntregaBCrearEntorno        = t("Create environment", "Crear entorno")
 	EntregaBDireccion           = t("Address", "Dirección")
 	EntregaBOrdenCampo          = t("Order", "Orden")
-	EntregaBOrdenPista          = t("From lowest to highest, as a change moves forward: pruebas before produccion. Each one is compared with the previous one.", "De menor a mayor, como avanza un cambio: pruebas antes que produccion. Cada uno se compara con el anterior.")
+	EntregaBOrdenPista          = t("From lowest to highest, as a change moves forward: staging before production. Each one is compared with the previous one.", "De menor a mayor, como avanza un cambio: pruebas antes que produccion. Cada uno se compara con el anterior.")
 	EntregaBQuienDespliega      = t("Who deploys", "Quién despliega")
 	EntregaBQuienEntra          = t("Whoever can land changes", "Quien puede entrar cambios")
 	EntregaBTambienAgentes      = t("Their agents and tokens with permission to record deployments too.", "También sus agentes y tokens con el permiso de apuntar despliegues.")

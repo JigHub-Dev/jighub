@@ -22,6 +22,15 @@ func TestLoDejadoSeDescargaSinEjecutarse(t *testing.T) {
 	w.as(w.ana)
 	expect(t, w.cpost(t, issuesDeJig, url.Values{"titulo": {"Uno"}, "body": {"texto"}}), http.StatusSeeOther)
 	ana := mustUser(t, w.env, "ana")
+	linked := func() bool {
+		t.Helper()
+		res := w.get(t, issuesDeJig+"/1")
+		expect(t, res, http.StatusOK)
+		return strings.Contains(res.Body.String(), `href="/equipo/jig/pedido/1"`)
+	}
+	if linked() {
+		t.Error("sin nada dejado, la ficha ya enlaza el pedido")
+	}
 	leave := func(name string, data []byte) string {
 		t.Helper()
 		n := int32(1)
@@ -38,6 +47,9 @@ func TestLoDejadoSeDescargaSinEjecutarse(t *testing.T) {
 	}
 	picture := photo(t)
 	image := leave("captura.jpg", picture)
+	if !linked() {
+		t.Error("con un archivo dejado, la ficha no enlaza el pedido")
+	}
 	hostile := []byte(`<html><script>alert(1)</script></html>`)
 	downloads := map[string][]byte{
 		leave("pagina.html", hostile): hostile,
@@ -55,7 +67,7 @@ func TestLoDejadoSeDescargaSinEjecutarse(t *testing.T) {
 
 	res := w.get(t, image)
 	if res.Code != http.StatusOK || !bytes.Equal(res.Body.Bytes(), picture) || res.Header().Get("Content-Type") != "image/jpeg" ||
-		res.Header().Get("Content-Disposition") != "inline" {
+		!strings.HasPrefix(res.Header().Get("Content-Disposition"), "inline; filename=") {
 		t.Errorf("imagen: %d %v", res.Code, res.Header())
 	}
 	safe(image, res.Header())

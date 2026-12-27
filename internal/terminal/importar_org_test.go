@@ -56,6 +56,10 @@ func TestOrgImportar(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"no"}}`))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/wiki/pages"):
 			_, _ = w.Write([]byte(`{"data":[]}`))
+		case strings.HasSuffix(r.URL.Path, "/issue-imports"):
+			_, _ = w.Write([]byte(`{"id":"abc","state":"checked"}`))
+		case strings.Contains(r.URL.Path, "/issue-imports/abc"):
+			_, _ = w.Write([]byte(`{"id":"abc","state":"done","issues":1,"assigned":1,"left":[]}`))
 		case r.URL.Path == "/api/v1/orgs/nueva/projects/empty":
 			creado = true
 			_, _ = w.Write([]byte(`{}`))
@@ -72,9 +76,12 @@ func TestOrgImportar(t *testing.T) {
 	}
 	zipUno := mudanzaZipPrueba(t, map[string]string{
 		"codigo/main.go":    "package main\n",
-		"wiki/paginas.json": `[{"direccion":"inicio","titulo":"Inicio","ruta":"wiki/inicio.md"}]`,
+		"wiki/paginas.json": `[{"direccion":"inicio","titulo":"Inicio","ruta":"wiki/inicio.md"},{"direccion":"guia","titulo":"Guia","ruta":"wiki/guia.md"}]`,
 		"wiki/inicio.md":    "hola",
-		"indice.json":       `{"propuestas":[{}],"wiki":[{}]}`,
+		"wiki/guia.md":      "ahora",
+		"wiki/historial/guia.jsonl": `{"version":2,"autor":"ana","fecha":"2030-01-02T00:00:00Z","vigente":true,"con_texto":true,"texto":"ahora"}` + "\n" +
+			`{"version":1,"autor":"beto","fecha":"2030-01-01T00:00:00Z","motivo":"alta","con_texto":true,"texto":"antes"}` + "\n",
+		"indice.json": `{"propuestas":[{}],"wiki":[{}]}`,
 	})
 	if err := os.WriteFile(filepath.Join(carpeta, "proyecto-acme-uno.zip"), zipUno, 0o600); err != nil {
 		t.Fatal(err)
@@ -107,6 +114,11 @@ func TestOrgImportar(t *testing.T) {
 		if !slices.ContainsFunc(vistas, func(v string) bool { return strings.HasPrefix(v, quiero) }) {
 			t.Errorf("falta %q en %q", quiero, vistas)
 		}
+	}
+	historia := `POST /api/v1/projects/nueva/uno/wiki/import-page {"author":"ana","body":"ahora","note":"2030-01-02",` +
+		`"older":[{"author":"beto","body":"antes","note":"2030-01-01 · alta","title":""}],"title":"Guia"}`
+	if !slices.ContainsFunc(vistas, func(v string) bool { return strings.TrimSpace(v) == historia }) {
+		t.Errorf("la historia de la wiki: %q", vistas)
 	}
 	for _, quiero := range []string{"beto", "era public", "webhooks (1)", "1 propuestas"} {
 		if !strings.Contains(out, quiero) {

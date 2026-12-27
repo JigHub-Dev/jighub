@@ -1,7 +1,7 @@
 package api
 
 // GET /api/v1/user/red-projects: cuáles de los proyectos de quien llama (o, con `org`, los que puede ver de una organización)
-// están en rojo, según la última corrida del verificador que jighub observó (community.RedRuns). Sin archivados. Lo que no
+// están en rojo, según la última corrida del verificador que jighub observó y el @verde (community.RedRuns). Sin archivados. Lo que no
 // puede ver no se lee ni se cuenta.
 
 import (
@@ -41,6 +41,9 @@ func (a *API) redProjects(w http.ResponseWriter, r *http.Request, c caller) {
 	if want != "" {
 		var err error
 		if org, err = a.d.Q.GetOrgBySlug(ctx, want); err != nil {
+			if sinLeer(w, r, err) {
+				return
+			}
 			fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 			return
 		}
@@ -87,7 +90,7 @@ func (a *API) redProjects(w http.ResponseWriter, r *http.Request, c caller) {
 			orgs[p.OrgID] = slug
 		}
 		j := redProjectJSON{Project: slug + "/" + p.Slug, RedSince: x.Since, LastRunAt: x.At, Tip: x.Tip,
-			URL: a.webURL("/" + slug + "/" + p.Slug + "/verificacion")}
+			URL: a.webURL("/" + slug + "/" + p.Slug + "/incidentes")}
 		if x.HasOK {
 			at := x.OKAt
 			j.GreenTip, j.GreenAt = x.OKTip, &at

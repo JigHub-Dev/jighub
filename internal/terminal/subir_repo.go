@@ -88,6 +88,7 @@ type hallazgos struct {
 	archivos                    int64 // los de la confirmación que más tiene
 	grandes, secretos, generado rutasVistas
 	nombres                     nombresDelRepo
+	enlaces                     []enlaceQueSale
 }
 
 // esGenerado: jig no deja entrar lo que se regenera.
@@ -172,6 +173,8 @@ func recorrerHistoria(ctx context.Context, r repoLocal, t topesSubida, rango, ba
 	var hay int64
 	var confirmacion string
 	var puestas, quitadas []string
+	var enlaces [][2]string // blob y ruta de cada enlace simbólico que ha habido
+	vistos := map[[2]string]bool{}
 	// cerrar aplica los nombres de una confirmación: primero se quitan, que un nombre puede cambiar de forma en ella.
 	cerrar := func() {
 		for _, ruta := range quitadas {
@@ -212,6 +215,9 @@ func recorrerHistoria(ctx context.Context, r repoLocal, t topesSubida, rango, ba
 		if nombreBloqueado(ruta) {
 			h.secretos.anota(ruta)
 		}
+		if e := [2]string{f[3], ruta}; f[1] == "120000" && !vistos[e] && len(enlaces) < maxVistas && !(t.DejaFuera && esGenerado(ruta)) {
+			vistos[e], enlaces = true, append(enlaces, e)
+		}
 		if t.Archivo > 0 {
 			fmt.Fprintf(w, "%s %s\n", f[3], strings.ReplaceAll(ruta, "\n", " "))
 		}
@@ -221,7 +227,11 @@ func recorrerHistoria(ctx context.Context, r repoLocal, t topesSubida, rango, ba
 	_, _ = io.Copy(io.Discard, cambios)
 	errEscribir := errors.Join(w.Flush(), pedidos.Close())
 	h.grandes = <-hecho
-	return h, errors.Join(errLeer, errEscribir, log.Wait(), medir.Wait())
+	if err := errors.Join(errLeer, errEscribir, log.Wait(), medir.Wait()); err != nil {
+		return h, err
+	}
+	h.enlaces, err = enlacesQueSalen(ctx, r, enlaces)
+	return h, err
 }
 
 type contador int64
@@ -296,6 +306,9 @@ func revisarTopes(ctx context.Context, r repoLocal, t topesSubida, base string) 
 	}
 	if len(h.secretos.orden) > 0 { // no impiden nada; si entran o no lo deciden el jig de aquí y el [scan] del proyecto
 		avisos = append(avisos, "Archivos de claves en la historia: "+h.secretos.texto()+". "+puedenEntrar+" Si alguna clave estuvo en git, cámbiala.")
+	}
+	if len(h.enlaces) > 0 {
+		avisos = append(avisos, avisoDeEnlaces(r, h.enlaces))
 	}
 	return append(impide, h.nombres.problemas(ctx, r, t.DejaFuera)...), avisos, nil
 }
@@ -405,7 +418,7 @@ func (p *peticion) jigEn(dir string, args ...string) (json.RawMessage, error) {
 		Punta      []rutaDeLaPunta `json:"tip_review"`
 	}
 	if r.Error.Message == "" && json.Unmarshal(r.Result, &ensayo) == nil && ensayo.TipBlocked { // no trae mensaje: solo el informe
-		return nil, &errorDeJig{msg: "la punta tiene algo que no puede salir (tip_blocked)", codigo: jigPuntaTapada, motivo: jigPuntaTapada, punta: ensayo.Punta}
+		return nil, &errorDeJig{msg: p.tr("la punta tiene algo que no puede salir (tip_blocked)"), codigo: jigPuntaTapada, motivo: jigPuntaTapada, punta: ensayo.Punta}
 	}
 	msg := r.Error.Message
 	var sale *exec.ExitError
@@ -430,10 +443,57 @@ func (p *peticion) jigEn(dir string, args ...string) (json.RawMessage, error) {
 	return nil, &errorDeJig{msg: linea(msg), codigo: r.Error.Code, motivo: detalles.Reason, ruta: detalles.Path, causa: detalles.Cause}
 }
 
-// enlaceEnLaHistoria avisa de que un enlace que jig no admite está en una confirmación: borrarlo en otra nueva no basta.
-func enlaceEnLaHistoria(raiz, ruta string) string {
-	return "\nEstá en la historia: borrarlo en una confirmación nueva no basta. Quítalo de toda la historia y repite la orden:\n  git -C " +
-		citar(raiz) + " filter-repo --force --invert-paths --path " + citar(ruta) +
+// renglonDeSubidas es el formato del recuento, entero para que se traduzca y concuerde. proyectoVacio: es la primera subida.
+func renglonDeSubidas(n uint64, proyectoVacio bool) string {
+	switch {
+	case proyectoVacio && n == 1:
+		return "%d confirmación; el tronco llega a @%d."
+	case proyectoVacio:
+		return "%d confirmaciones; el tronco llega a @%d."
+	case n == 1:
+		return "%d confirmación nueva; el tronco llega a @%d."
+	}
+	return "%d confirmaciones nuevas; el tronco llega a @%d."
+}
+
+// esModoConCeros es el «no» de jig a una carpeta guardada como «040000»: git lo admite (solo avisa, zeroPaddedFilemode) y
+// lo llevan historias viejas.
+func esModoConCeros(msg string) bool {
+	return strings.Contains(msg, "modo Git 040000") || strings.Contains(msg, "Git mode 040000")
+}
+
+// recetaSinCeros reescribe las carpetas en una copia aparte: «fast-import» las guarda bien. La copia del usuario no se toca.
+func recetaSinCeros(r repoLocal, destino proyectoSubido) string {
+	x, copia := citar(r.raiz), citar(strings.TrimSuffix(r.raiz, ".git")+"-arreglado.git")
+	return "Tu historia tiene carpetas escritas en un formato antiguo que git admite y jig todavía no («git fsck» las llama zeroPaddedFilemode). " +
+		"Haz una copia arreglada, sin tocar la tuya, y súbela:\n  git init --bare -b " + citar(r.rama) + " " + copia +
+		"\n  git -C " + x + " fast-export --all --signed-tags=strip --tag-of-filtered-object=rewrite | git -C " + copia + " fast-import" +
+		"\n  jh subir " + copia + " --rama " + citar(r.rama) + " --dueno " + citar(destino.Org) + " --nombre " + citar(destino.Slug) +
+		"\nEn la copia cambian los identificadores de las confirmaciones desde la primera afectada: sigue trabajando en jighub o desde la copia."
+}
+
+// recetaDeEnlaceEnIngles traduce lo fijo de enlaceEnLaHistoria, que va detrás de lo que contesta jig.
+var recetaDeEnlaceEnIngles = strings.NewReplacer(
+	"Está en la historia: borrarlo en una confirmación nueva no basta.", "It is in the history: deleting it in a new commit isn’t enough.",
+	"Quita de toda la historia todos los que salen del proyecto (jig para en el primero)", "Remove from the whole history all that lead outside the project (jig stops at the first)",
+	"Quítalo de toda la historia", "Remove it from the whole history",
+	" y repite la orden:", " and repeat the command:",
+	"(filter-repo no viene con git, se instala aparte; reescribe la historia de esa carpeta: si la compartes, hazlo en una copia recién clonada).",
+	"(filter-repo doesn’t come with git, install it separately; it rewrites that folder’s history: if you share it, do it on a fresh clone).")
+
+// enlaceEnLaHistoria dice cómo quitar un enlace que jig no admite y está en una confirmación. Si ya se conocen todos los que
+// salen (avisoDeEnlaces), va esa orden: jig para en el primero y de uno en uno habría que repetir.
+func enlaceEnLaHistoria(raiz, ruta string, avisos []string) string {
+	orden, que := "git -C "+citar(raiz)+" filter-repo --force --invert-paths --path "+citar(ruta), "Quítalo de toda la historia"
+	for _, a := range avisos {
+		if _, todos, hay := strings.Cut(a, "repite: "); hay && strings.HasPrefix(a, cabezaDeEnlaces) {
+			orden, que = todos, "Quita de toda la historia todos los que salen del proyecto (jig para en el primero)"
+			if !strings.Contains(orden+" ", "--path "+citarExacto(ruta)+" ") {
+				orden += " --path " + citarExacto(ruta)
+			}
+		}
+	}
+	return "\nEstá en la historia: borrarlo en una confirmación nueva no basta. " + que + " y repite la orden:\n  " + orden +
 		"\n(filter-repo no viene con git, se instala aparte; reescribe la historia de esa carpeta: si la compartes, hazlo en una copia recién clonada)."
 }
 
@@ -445,6 +505,35 @@ type archivoFuera struct {
 	Commit  string `json:"commit"`
 	Size    int64  `json:"size"`
 	Exposed bool   `json:"exposed_in_git"`
+}
+
+// anotarFuera manda al servidor lo que la subida dejó fuera, para que también se vea en la pantalla de la migración. Lo
+// guarda solo de quien puede pedirla: a los demás, y a un servidor sin esa ruta, se les queda en lo que se escribe aquí, así
+// que un rechazo no es un fallo de la subida.
+func (p *peticion) anotarFuera(destino proyectoSubido, resultado []byte) {
+	var subido struct {
+		ExcludedCount int            `json:"excluded_count"`
+		Excluded      []archivoFuera `json:"excluded"`
+	}
+	if json.Unmarshal(resultado, &subido) != nil || subido.ExcludedCount <= 0 {
+		return
+	}
+	corto := func(s string, n int) string {
+		if r := []rune(s); len(r) > n {
+			return string(r[:n])
+		}
+		return s
+	}
+	type fuera struct {
+		Path string `json:"path"`
+		Why  string `json:"why"`
+	}
+	lista := []fuera{}
+	for _, x := range subido.Excluded[:min(len(subido.Excluded), 1000)] {
+		lista = append(lista, fuera{corto(x.Path, 500), corto(x.Why, 200)})
+	}
+	_, _ = p.api(http.MethodPost, "/api/v1/projects/"+url.PathEscape(destino.Org)+"/"+url.PathEscape(destino.Slug)+"/upload-excluded", nil,
+		map[string]any{"excluded_count": subido.ExcludedCount, "excluded": lista})
 }
 
 // lineasFuera es la lista tal como la da jig, entera (el servidor nombra hasta 1000), y el aviso de cada clave que cambiar.
@@ -520,10 +609,20 @@ func (p *peticion) dondeRecibe() (topesSubida, error) {
 }
 
 // sinEspacioPersonal es lo que se dice a quien no tiene dónde a su nombre: un agente, o una persona en una instalación
-// propia. Dice de dónde sacar el nombre de la organización: sin «org.read» jh no la puede listar.
-func sinEspacioPersonal(donde string) string {
-	return "No tienes espacio personal aquí: di " + donde +
-		" con --dueno <organización>. Su nombre sale en la web, al crear un proyecto («Dueño», en /nuevo)."
+// propia. Nombra las organizaciones de la cuenta; sin «org.read» no se pueden listar y dice dónde verlas.
+func (p *peticion) sinEspacioPersonal(donde string) error {
+	msg := "No tienes espacio personal aquí: di " + donde + " con --dueno <organización>."
+	var mias pagina[struct {
+		Slug string `json:"slug"`
+	}]
+	if datos, err := p.api(http.MethodGet, "/api/v1/orgs", nil, nil); err == nil && json.Unmarshal(datos, &mias) == nil && len(mias.Data) > 0 {
+		var nombres []string
+		for _, o := range mias.Data {
+			nombres = append(nombres, linea(o.Slug))
+		}
+		return uso(msg + " Estás en: " + strings.Join(nombres, ", ") + ".")
+	}
+	return uso(msg + " Su nombre sale en la web, al crear un proyecto («Dueño», en /nuevo).")
 }
 
 // destinoDe es el proyecto de esta copia: el que se diga, el de la última vez o tu espacio y el nombre del repositorio.
@@ -539,7 +638,7 @@ func (p *peticion) destinoDe(r repoLocal, t topesSubida) (org, nombre string, re
 		org = t.Personal
 	}
 	if org == "" {
-		return "", "", rec, uso(sinEspacioPersonal("dónde"))
+		return "", "", rec, p.sinEspacioPersonal(p.tr("dónde"))
 	}
 	if nombre == "" {
 		nombre = nombreDeRepo(r)
@@ -580,7 +679,7 @@ func (p *peticion) entraJig(t topesSubida) error {
 	} else if err != nil {
 		msg := "jig no pudo hablar con " + t.Remoto + ": " + err.Error()
 		if !strings.Contains(err.Error(), entra) { // jig ya suele decir cómo se entra: una vez basta
-			msg += "\nSi no has entrado con jig:\n  " + entra
+			msg += p.tr("\nSi no has entrado con jig:\n  ") + entra
 		}
 		return fallo(salidaSesion, msg)
 	}
@@ -650,8 +749,8 @@ func (p *peticion) comoPoderCrear(err error) error {
 	if errS != nil {
 		return err
 	}
-	f.msg += "\nEntra otra vez y, al aprobar, marca «Todos los que puedes ver» y «Crear proyectos nuevos vacíos»:\n  " +
-		terminalid.Nombre + " entrar " + s.Servidor + "\no crea el proyecto vacío en la web y repite con --dueno y --nombre."
+	f.msg += p.tr("\nEntra otra vez y, al aprobar, marca «Todos los que puedes ver» y «Crear proyectos nuevos vacíos»:\n  ") +
+		terminalid.Nombre + " entrar " + s.Servidor + p.tr("\no crea el proyecto vacío en la web y repite con --dueno y --nombre.")
 	return f
 }
 
@@ -737,7 +836,7 @@ func (p *peticion) subirRepo() error {
 	if err != nil {
 		return fallo(salidaOtro, "No se pudo leer el repositorio.")
 	}
-	delRepo := avisosDelRepo(p.ctx, repo, arbol)
+	delRepo := avisosDelRepo(p.ctx, repo, arbol, t.Archivo)
 	s := situacionGit{Estado: estadoSinSubir}
 	if !vacio {
 		if s, err = p.situacion(repo, t.Remoto, destino.JigProject); err != nil {
@@ -765,9 +864,9 @@ func (p *peticion) subirRepo() error {
 	}
 	// Sin decir cuál, solo se sube la rama de la última vez (o la principal): otra acabaría en el tronco sin querer. Si no
 	// hay ni una ni otra y el repositorio tiene varias, se pregunta.
-	esperada, porQue := repo.principal, "la principal es"
+	esperada, porQue := repo.principal, p.tr("la principal es")
 	if rec.Rama != "" && !vacio {
-		esperada, porQue = rec.Rama, "lo que subiste salió de"
+		esperada, porQue = rec.Rama, p.tr("lo que subiste salió de")
 	}
 	if p.valores["rama"] == "" && esperada != "" && repo.rama != esperada {
 		x := citar(repo.raiz)
@@ -783,10 +882,22 @@ func (p *peticion) subirRepo() error {
 		case estadoSinRelacion, estadoDivergido:
 			return p.choqueDeSubida(repo, destino, s)
 		case estadoAlDia, estadoJigAvanzo:
-			if !p.soloRevisar {
-				recordar(repo, t.Remoto, recuerdo{Org: org, Nombre: nombre, Rama: repo.rama})
+			if p.soloRevisar {
+				return p.diEstado(repo, ya, s, delRepo, nil)
 			}
-			return p.diEstado(repo, ya, s, delRepo, nil)
+			recordar(repo, t.Remoto, recuerdo{Org: org, Nombre: nombre, Rama: repo.rama})
+			// Lo que se quedó sin poner (una subida cortada, una etiqueta nueva) entra al repetir.
+			cuenta := p.ponerEtiquetas(repo, t.Remoto, destino).lineas(linea(destino.Org + "/" + destino.Slug))
+			if p.json() {
+				return p.diEstado(repo, ya, s, append(delRepo, cuenta...), nil)
+			}
+			if err := p.diEstado(repo, ya, s, delRepo, nil); err != nil {
+				return err
+			}
+			for _, l := range cuenta {
+				p.di("%s", p.enIdioma(l))
+			}
+			return nil
 		}
 	}
 
@@ -806,7 +917,7 @@ func (p *peticion) subirRepo() error {
 	}
 	if !p.json() {
 		for _, a := range avisos {
-			p.di("Aviso: %s", limpiar(a))
+			p.di("Aviso: %s", limpiar(p.enIdioma(a)))
 		}
 	}
 	creado := ya == nil
@@ -848,25 +959,36 @@ func (p *peticion) subirRepo() error {
 	if deRama != "" {
 		args = append(args, "--branch", deRama)
 	}
-	resultado, err := p.jigConAvance("subiendo la historia", args...)
+	p.calla = arbol.yaDicho()
+	resultado, err := p.jigConAvance(p.tr("subiendo la historia"), args...)
+	p.calla = nil
 	var no *errorDeJig
 	if errors.As(err, &no) && no.motivo == "linked_receive_only" {
 		return fallo(salidaRechazo, "No se subió: "+pushEnClaro[no.motivo])
 	}
 	if errors.As(err, &no) && no.motivo == "unsafe_symlink" && no.ruta != "" {
-		msg := "No se subió: " + no.msg + enlaceEnLaHistoria(repo.raiz, no.ruta)
+		receta := enlaceEnLaHistoria(repo.raiz, no.ruta, avisos)
+		if p.ingles {
+			receta = recetaDeEnlaceEnIngles.Replace(receta)
+		}
+		msg := "No se subió: " + no.msg + receta
 		if creado {
-			msg += "\nEl proyecto " + linea(destino.Org+"/"+destino.Slug) + " quedó creado y vacío: al repetir se sube ahí."
+			msg += "\n" + p.tr("El proyecto ") + linea(destino.Org+"/"+destino.Slug) + p.tr(" quedó creado y vacío: al repetir se sube ahí.")
 		}
 		return fallo(salidaRechazo, msg)
+	}
+	if errors.As(err, &no) && esModoConCeros(no.msg) {
+		return fallo(salidaRechazo, "No se subió: "+no.msg+"\n"+recetaSinCeros(repo, destino))
 	}
 	if err != nil {
 		return fallo(salidaRechazo, "No se subió: "+err.Error()+"\nEl proyecto "+linea(destino.Org+"/"+destino.Slug)+
 			" existe y nada entra a medias; lo ya enviado se guarda 24 h. Corrige y repite la misma orden (--estado dice cómo quedó). Si jig dice que el token no tiene el alcance, antes (al aprobar, «Todos en los que tengas un rol»):\n  "+entra)
 	}
 	recordar(repo, t.Remoto, recuerdo{Org: org, Nombre: nombre, Rama: repo.rama})
+	etiquetas := p.ponerEtiquetas(repo, t.Remoto, destino)
+	p.anotarFuera(destino, resultado)
 	if p.json() {
-		crudo, err := json.Marshal(map[string]any{"project": destino, "created": creado, "pending": s.Pendientes, "upload": resultado, "warnings": avisos})
+		crudo, err := json.Marshal(map[string]any{"project": destino, "created": creado, "pending": s.Pendientes, "upload": resultado, "warnings": avisos, "tags": etiquetas})
 		if err != nil {
 			return err
 		}
@@ -881,21 +1003,20 @@ func (p *peticion) subirRepo() error {
 	if json.Unmarshal(resultado, &subido) != nil {
 		return fallo(salidaOtro, "jig contestó algo que no se entiende: mira el proyecto antes de repetir.")
 	}
-	como := "ya existía"
+	como := p.tr("ya existía")
 	if creado {
-		como = "creado ahora"
+		como = p.tr("creado ahora")
 	}
-	nuevas := "confirmaciones"
-	if !vacio {
-		nuevas = "confirmaciones nuevas"
-	}
-	p.di("Subido %s/%s (%s, %s) %s", linea(destino.Org), linea(destino.Slug), enClaroVisibilidad(destino.Visibility), como, linea(destino.URL))
-	p.di("%d %s; el tronco llega a @%d.", subido.Commits, nuevas, subido.Tx)
+	p.di("Subido %s/%s (%s, %s) %s", linea(destino.Org), linea(destino.Slug), p.enClaroVisibilidad(destino.Visibility), como, linea(destino.URL))
+	p.di(renglonDeSubidas(subido.Commits, vacio), subido.Commits, subido.Tx)
 	if juntas > 1 {
 		p.di("Tus %d confirmaciones van en un solo cambio: se juntaron con lo de jighub y no encajan una a una.", juntas)
 	}
 	for _, l := range lineasFuera(subido.ExcludedCount, subido.Excluded) {
 		p.di("%s", l)
+	}
+	for _, l := range etiquetas.lineas(linea(destino.Org + "/" + destino.Slug)) {
+		p.di("%s", p.enIdioma(l))
 	}
 	if _, err := exec.LookPath("jig"); err != nil { // jh lo encuentra en ~/.jig/bin; al escribir «jig», la consola no
 		p.di("Primero, para escribir «jig»: export PATH=\"$HOME/.jig/bin:$PATH\" (añádelo a ~/.zshrc o ~/.bashrc).")

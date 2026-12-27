@@ -49,6 +49,7 @@ func TestPurgarCopiasDeUnTituloCorto(t *testing.T) {
 	notices := []struct{ old, stored, want string }{
 		{"1", "@ana comentó en tu propuesta #1 1", "@ana comentó en tu propuesta #1 (título eliminado)"},
 		{"1", "@ana propone: 1", "@ana propone: (título eliminado)"},
+		{"1", "@ana proposes: 1", "@ana proposes: (título eliminado)"},
 		{"#1", "@ana respondió en #1 #1", "@ana respondió en #1 (título eliminado)"},
 		{"1", "@ana comentó en tu propuesta #1 Paso #1 1", "@ana comentó en tu propuesta #1 Paso #1 1"},
 		{"1", "@ana propone: Paso #1 1", "@ana propone: Paso #1 1"},

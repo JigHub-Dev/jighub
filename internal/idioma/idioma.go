@@ -106,6 +106,15 @@ func Actual(ctx context.Context) Lengua {
 	return PorOmision()
 }
 
+// DeLaPeticion es Actual cuando ctx viene de una petición; fuera de una no hay nadie mirando y no hay idioma que guardar.
+func DeLaPeticion(ctx context.Context) (Lengua, bool) {
+	e, ok := ctx.Value(clave{}).(*eleccion)
+	if !ok {
+		return "", false
+	}
+	return e.lengua(), true
+}
+
 // DelNavegador elige entre la cookie y la cabecera Accept-Language.
 func DelNavegador(cookie, accept string) Lengua {
 	if l, ok := Leer(cookie); ok {

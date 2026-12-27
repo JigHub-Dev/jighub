@@ -3,7 +3,7 @@ package fuentes
 import "testing"
 
 func TestNombraRutaOSimboloEnteros(t *testing.T) {
-	m, err := nameMatcher(names(Objetivo{Path: "web/a.go", Symbol: "Server.fill"}))
+	m, err := nameMatcher(names(Objetivo{Path: "web/a.go", Symbol: "Server.fill"}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -12,6 +12,20 @@ func TestNombraRutaOSimboloEnteros(t *testing.T) {
 	}
 	if n, _ := lineWith(m, "está en web/a.go."); n != 1 {
 		t.Fatalf("ruta: %d", n)
+	}
+}
+
+// La función en la que caen unas líneas solo cuenta escrita como código: su nombre suelto puede ser una palabra cualquiera.
+func TestNombreDeLaFuncionDeUnasLineas(t *testing.T) {
+	m, err := nameMatcher([]string{"web/a.go"}, []string{"Total"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string]int{"Total a pagar": 0, "`Subtotal` y SubTotal()": 0, "ver `Total`": 1,
+		"ver `precios.Total()`": 1, "llama a Total(lineas)": 1, "en web/a.go": 1} {
+		if n, _ := lineWith(m, text); n != want {
+			t.Errorf("%q: %d", text, n)
+		}
 	}
 }
 

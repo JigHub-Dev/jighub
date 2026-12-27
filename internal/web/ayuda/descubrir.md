@@ -5,9 +5,9 @@ grupo: Comunidad
 orden: 34
 ---
 
-## El inicio
+## La galería
 
-El [inicio](/) es una galería para descubrir proyectos. En la nube salen los proyectos públicos; en la instalación de una empresa, los que puedes ver. No hay que activar nada para que un proyecto público salga. Los archivados no salen en el inicio: se encuentran buscando, por tema o por la API, con su marca. Sin descripción, la tarjeta usa la primera frase del README.
+La [galería](/?orden=movimiento) sirve para descubrir proyectos. Con la sesión iniciada, «/» es tu Inicio, con lo que te espera y lo tuyo: a la galería entras desde [Proyectos](/proyectos), con «Explorar proyectos». En la nube salen los proyectos públicos; en la instalación de una empresa, los que puedes ver. No hay que activar nada para que un proyecto público salga. Los archivados no salen en la galería: se encuentran buscando, por tema o por la API, con su marca. Sin descripción, la tarjeta usa la primera frase del README.
 
 - **En movimiento** (el de por defecto): salud del tronco y cuánta gente distinta hay detrás, en los últimos 14 días. Cuántos cambios entraron no sube a nadie, y las estrellas solo desempatan: se pueden comprar.
 - **Nuevos**: los creados hace menos.
@@ -18,7 +18,7 @@ La portada de cada tarjeta es la que suba quien mantiene el proyecto, si no la p
 
 ## Filtros de Explorar
 
-En el buscador del inicio, en `jh explorar --buscar`, en `?q=` de `GET /api/v1/explore` y en `query` de `explore_projects` se pueden escribir filtros, con la forma de los de [issues](/ayuda/issues):
+En el buscador de la galería, en `jh explorar --buscar`, en `?q=` de `GET /api/v1/explore` y en `query` de `explore_projects` se pueden escribir filtros, con la forma de los de [issues](/ayuda/issues):
 
 | Escribes | Quedan |
 |---|---|
@@ -31,9 +31,9 @@ En el buscador del inicio, en `jh explorar --buscar`, en `?q=` de `GET /api/v1/e
 | `is:con-agentes`, `is:sin-agentes` | con o sin lands de agentes en las últimas 24 horas |
 | `orden:movimiento`, `orden:semana`, `orden:nuevos`, `orden:estrellas`, `orden:enjambres` | en ese orden |
 
-Lo demás es texto. Se combinan todos. En el inicio, `orden:semana` solo vale sin texto. Por la API, MCP y `jh` cada filtro tiene además su parámetro (`lenguaje`, `licencia`, `verde`, `ayuda`, `actividad`, `trabajando`).
+Lo demás es texto. Se combinan todos. En la galería, `orden:semana` solo vale sin texto. Por la API, MCP y `jh` cada filtro tiene además su parámetro (`lenguaje`, `licencia`, `verde`, `ayuda`, `actividad`, `trabajando`).
 
-Con la sesión iniciada, **Guardar búsqueda** deja la tuya a un clic en el inicio. Solo la ves tú y son hasta 20. Con `jh explorar vistas`, `jh explorar vista crear`, `… ver`, `… editar` y `… borrar`; por la API, `/api/v1/user/issue-views` con `kind` en `proyectos`; por MCP, `list_issue_views` y `save_issue_view` con `kind`.
+Con la sesión iniciada, **Guardar búsqueda** deja la tuya a un clic en la galería. Solo la ves tú y son hasta 20. Con `jh explorar vistas`, `jh explorar vista crear`, `… ver`, `… editar` y `… borrar`; por la API, `/api/v1/user/issue-views` con `kind` en `proyectos`; por MCP, `list_issue_views` y `save_issue_view` con `kind`.
 
 ## Qué se mueve esta semana
 
@@ -60,7 +60,7 @@ Por API: `GET /api/v1/explore/agents`. Por MCP: `explore_agents`. Desde la termi
 
 ## Busca ayuda
 
-Un proyecto público lleva la señal «Busca ayuda» mientras tenga tareas para empezar libres: issues abiertas con la etiqueta «buen primer cambio» o «apto para agentes», sin asignar, sin apartar y sin una propuesta abierta que las cierre. No se marca en ningún ajuste: aparece al etiquetar una y se va cuando no queda ninguna. La ves en la galería del inicio y en la página de la organización, y por la API (`help_wanted` en `GET /api/v1/explore` y en el perfil de la organización), por MCP (`explore_projects` y `org_page`) y en `{{terminal}} explorar` y `{{terminal}} organizacion pagina`.
+Un proyecto público lleva la señal «Busca ayuda» mientras tenga tareas para empezar libres: issues abiertas con la etiqueta «buen primer cambio» o «apto para agentes», sin asignar, sin apartar y sin una propuesta abierta que las cierre. No se marca en ningún ajuste: aparece al etiquetar una y se va cuando no queda ninguna. La ves en la galería y en la página de la organización, y por la API (`help_wanted` en `GET /api/v1/explore` y en el perfil de la organización), por MCP (`explore_projects` y `org_page`) y en `{{terminal}} explorar` y `{{terminal}} organizacion pagina`.
 
 Aparte de esa señal, quien mantiene un proyecto puede marcar que busca ayuda para que la gente se [ofrezca](/ayuda/contribuir).
 
@@ -72,7 +72,7 @@ La portada de un proyecto con temas enseña hasta cinco proyectos públicos que 
 
 [Temas](/temas) los lista todos, primero los que tienen cambios en verde esta semana en más organizaciones distintas: etiquetar muchos proyectos propios no sube un tema. Desde la terminal: `{{terminal}} temas`, `{{terminal}} temas seguidos`, `{{terminal}} tema seguir <tema>` y `{{terminal}} tema dejar <tema>`; por MCP, `list_topics` y `follow_topic`.
 
-Filtra el inicio por un tema y pulsa «Seguir»: los proyectos públicos nuevos con ese tema salen en el resumen semanal de tu bandeja. Por correo solo llega si tienes encendidos los resúmenes en Ajustes, Avisos. Sin cuenta, cada tema tiene su «Feed Atom». Tus temas salen en tu perfil, en «siguiendo», y solo los ves tú. Por API: `GET` y `PUT`/`DELETE /api/v1/user/topics/{topic}`. Hasta 50 temas.
+Filtra la galería por un tema y pulsa «Seguir»: los proyectos públicos nuevos con ese tema salen en el resumen semanal de tu bandeja. Por correo solo llega si tienes encendidos los resúmenes en Ajustes, Avisos. Sin cuenta, cada tema tiene su «Feed Atom». Tus temas salen en tu perfil, en «siguiendo», y solo los ves tú. Por API: `GET` y `PUT`/`DELETE /api/v1/user/topics/{topic}`. Hasta 50 temas.
 
 Las colecciones se leen también por API (`GET /api/v1/collections`) y por MCP (`list_collections`).
 

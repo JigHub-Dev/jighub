@@ -26,6 +26,8 @@ const (
 	lineHistoryMemory = 32 << 20
 	// lineHistoryShown son las líneas actuales del tramo que se pintan arriba; el resto se ve en el archivo.
 	lineHistoryShown = 60
+	// antesPages son las tandas de historia que se miran como mucho para llegar al cambio de «ver antes».
+	antesPages = 5
 )
 
 func stepMotive(r *vcodigo.LineStepRow) *string { return &r.Motive }
@@ -122,16 +124,47 @@ func (s *Server) codeLineHistory(w http.ResponseWriter, r *http.Request, ref vba
 	shown := min(to, from+lineHistoryShown-1)
 	vm.Now, vm.NowMore = quoteRows(raw, s.highlighted(ctx, hash, rel, data).Lines, from, shown), to-shown
 
-	res, err := histlineas.Walk(ctx, histlineas.SavedWalk(ctx, s.q, s.jd, p), p.JigdProject, histlineas.Point{Tx: rf.Tx, Path: rel, From: from, To: to})
+	// Como en la API, lo que una reversión devolvió no nació en ella y se sigue por donde lo escribieron.
+	walk := func(at histlineas.Point) (histlineas.Result, uint64, error) {
+		res, err := histlineas.Walk(ctx, histlineas.SavedWalk(ctx, s.q, s.jd, p), p.JigdProject, at)
+		if err != nil {
+			return res, 0, err
+		}
+		return res, s.api.Restored(ctx, p, &res, lineHistoryMemory), nil
+	}
+	res, undid, err := walk(histlineas.Point{Tx: rf.Tx, Path: rel, From: from, To: to})
 	if err != nil {
 		s.jigdFail(w, r, err)
 		return
 	}
+	// `antes=N` (la columna de autoría): lleva al archivo justo antes de @N, con el nombre y la línea que tenía entonces. Si no
+	// se llega a ese cambio o fue el que creó el archivo, la historia de abajo lo explica.
+	if n, ok := parseJump(r.URL.Query().Get("antes")); ok && n > 1 {
+		// En un archivo con mucha historia el cambio puede estar más atrás de la primera tanda: se sigue hasta antesPages.
+		for page, more := 1, res; ; page++ {
+			for _, step := range more.Steps {
+				if step.Record.Tx == n && step.PriorPath != "" {
+					http.Redirect(w, r, l.CodeAt(n-1).File(step.PriorPath)+"#L"+strconv.Itoa(step.PriorFrom), http.StatusSeeOther)
+					return
+				}
+			}
+			if page == antesPages || more.Next == nil || more.Next.Tx < n {
+				break
+			}
+			if more, _, err = walk(*more.Next); err != nil {
+				s.jigdFail(w, r, err)
+				return
+			}
+		}
+	}
 	vm.Ran, vm.Note = true, res.WhyCtx(ctx)
+	if undid > 0 {
+		vm.Note = textos.CodigoVerTramoVolvio.T(ctx, res.Steps[len(res.Steps)-1].Record.Tx, undid)
+	}
 	for _, step := range res.Steps {
 		vm.Steps = append(vm.Steps, vcodigo.LineStepRow{Step: step, Motive: step.Record.ListedMotive(), State: pg.Status.StateOfCtx(ctx, step.Record)})
 	}
-	s.titleMotives(ctx, p.ID, motiveFields(vm.Steps, stepMotive)...)
+	vm.De = titleListed(ctx, s, p.ID, vm.Steps, func(r *vcodigo.LineStepRow) uint64 { return r.Record.Tx }, stepMotive)
 	if len(vm.Steps) > 0 { // sin la lista no se marca nada
 		if ignored, err := blame.ReadIgnored(ctx, s.jd, p.JigdProject, 0); err != nil {
 			s.logErr(r, err)

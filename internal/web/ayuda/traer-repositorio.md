@@ -53,7 +53,7 @@ Qué sube y qué no, y lo que te va a decir si algo no encaja:
 - **Una rama**, con su historia: la principal (`main` o `master`). Si estás en otra, pide que la nombres con `--rama`. Con HEAD suelto, o con un rebase a medias, no adivina. Las demás ramas con trabajo propio y las etiquetas se quedan; te las nombra.
 - **Solo lo confirmado.** Avisa de lo que tienes sin confirmar.
 - **Submódulos:** jighub no recibe su contenido; te dice cuáles son y cómo subir cada uno aparte.
-- **Git LFS:** llega el puntero, no el archivo. Te da las órdenes para meter el contenido en una confirmación nueva, sin reescribir historia.
+- **Git LFS:** llega el puntero, no el archivo. Te da las órdenes para meter el contenido en una confirmación nueva, sin reescribir historia; lo que pase del tamaño máximo por archivo no cabe y se queda como puntero.
 - **Nombres:** dos rutas que solo cambian en mayúsculas o en la forma Unicode (NFC y NFD), las que no son UTF-8 y las que pasan por `.git` o `.jig` no entran. Las nombra y te da las órdenes para subir una rama nueva ya arreglada, sin tocar la tuya.
 - **Repositorio vacío, o una carpeta que no es repositorio:** te dice cómo hacer la primera confirmación. Dentro de un repositorio que está más arriba, no lo sube sin que lo nombres.
 - **Copias de trabajo** (`git worktree`): se sube su rama, al proyecto con el nombre del repositorio.

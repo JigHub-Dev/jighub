@@ -1,9 +1,10 @@
 package vcodigo
 
 import (
+	"context"
 	"jighub/internal/releases"
+	"jighub/internal/textos"
 	"strconv"
-	"strings"
 )
 
 // staleTag dice si la etiqueta es la que propuso jighub para otro @N o para otro tronco.
@@ -12,10 +13,10 @@ func (vm RelFormVM) StaleTag(tx uint64) bool {
 }
 
 // nextRef es el @N de un cambio de los que deciden el número, con su propuesta si la tiene.
-func nextRef(c releases.NextChange) string {
+func nextRef(ctx context.Context, c releases.NextChange) string {
 	ref := releases.TxRef(c.Trunk, c.Tx)
 	if c.Proposal > 0 {
-		ref += " (propuesta #" + strconv.Itoa(c.Proposal) + ")"
+		ref += " (" + textos.RevisionUnionMarcaPropuesta.T(ctx, c.Proposal) + ")"
 	}
 	return ref
 }
@@ -31,9 +32,9 @@ func nextHref(base string, c releases.NextChange) string {
 	return base + "/cambio/" + strconv.FormatUint(c.Tx, 10)
 }
 
-func nextLabels(c releases.NextChange) string {
+func nextLabels(ctx context.Context, c releases.NextChange) string {
 	if len(c.Labels) == 0 {
 		return ""
 	}
-	return " (" + strings.Join(c.Labels, ", ") + ")"
+	return " (" + textos.NombresEtiquetas(ctx, c.Labels) + ")"
 }

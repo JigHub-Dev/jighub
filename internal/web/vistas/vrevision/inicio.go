@@ -1,6 +1,8 @@
 package vrevision
 
 import (
+	"net/url"
+	"strings"
 	"time"
 
 	"jighub/internal/web/vistas/vbase"
@@ -15,10 +17,14 @@ type InicioVM struct {
 	// Antiguos quedan plegados detrás de los primeros.
 	Antiguos  []InicioPedido
 	SinProbar bool // ninguno de sus proyectos ha pasado nunca las pruebas
-	Uniones   []InboxWaiting
-	Abiertas  []InicioAbierta // propuestas suyas y de sus agentes
-	DosPasos  []string
-	Welcome   *vcomunidad.WelcomeNotice
+	// SinProyectos: no es de ningún proyecto, así que el vacío ofrece crear o traer uno.
+	SinProyectos bool
+	Uniones      []InboxWaiting
+	SinLeer      bool            // algo de abajo no se pudo leer: no está vacío
+	Abiertas     []InicioAbierta // propuestas suyas y de sus agentes
+	Unidas       []InicioAbierta // las que ya le unieron, si no tiene cambios fuera de sus derivados
+	DosPasos     []string
+	Welcome      *vcomunidad.WelcomeNotice
 }
 
 // InicioAbierta es una propuesta sin cerrar.
@@ -39,6 +45,18 @@ type InicioArriba struct {
 	Incompleto       bool
 	Dejadas          []InicioCosa // lo dejado para después
 	NDejadas         int
+}
+
+// inicioAccion es a dónde se envía una respuesta: la que vuelve a Inicio lo dice en la dirección, que se lee sin leer el cuerpo.
+func inicioAccion(r InicioRespuesta, volver string) string {
+	if !r.Vuelve {
+		return r.Action
+	}
+	sep := "?"
+	if strings.Contains(r.Action, "?") {
+		sep = "&"
+	}
+	return r.Action + sep + "volver=" + url.QueryEscape(volver)
 }
 
 // inicioVolver es la dirección de Inicio que se está viendo.
@@ -66,6 +84,9 @@ type InicioCosa struct {
 	Desde                 time.Time
 	SiNo                  string
 	Respuestas            []InicioRespuesta
+	// Recado es en qué quedó lo último que se le mandó a un agente atascado, y RecadoEn, cuándo se mandó.
+	Recado   string
+	RecadoEn time.Time
 }
 
 // InicioRespuesta es un formulario que ya existe (Escribir, el campo que rellena quien contesta) o un enlace.
@@ -74,6 +95,8 @@ type InicioRespuesta struct {
 	Campos                        [][2]string
 	Plegada                       bool   // hay opciones: el texto libre se abre aparte
 	Abrir, Caja                   string // lo que dice el botón que la despliega y la caja vacía
+	Max                           int    // tope de la caja; 0, sin tope
+	Vuelve                        bool   // al enviar se vuelve a Inicio, no a una página del proyecto
 }
 
 // InicioPedido es un pedido en una línea.

@@ -10,7 +10,6 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -18,8 +17,8 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels[audit.OrgDutyGranted] = textos.CuentasEmpresaAuditCargoDado.En(idioma.ES)
-	vbase.AuditLabels[audit.OrgDutyRemoved] = textos.CuentasEmpresaAuditCargoQuito.En(idioma.ES)
+	vbase.AuditText(audit.OrgDutyGranted, textos.CuentasEmpresaAuditCargoDado)
+	vbase.AuditText(audit.OrgDutyRemoved, textos.CuentasEmpresaAuditCargoQuito)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET /orgs/{org}/cargos", s.acct(s.orgDutiesPage))
 		g.HandleFunc("POST /orgs/{org}/cargos", s.acct(s.fresh(s.orgDutiesSave)))

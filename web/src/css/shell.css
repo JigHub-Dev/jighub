@@ -79,6 +79,7 @@
 .conm-nota { padding: var(--e2) var(--e3); color: var(--texto-3); font-size: var(--t-pequeno) }
 
 .tema-modo { display: flex; padding: 2px; gap: 2px; border-radius: var(--r-control); background: var(--sup-hover) }
+.menu-mas-cuerpo form.tema-modo { display: flex } /* el selector de idioma es un formulario: dentro de un menú no se apila */
 .tema-modo button {
   flex: 1; display: grid; place-items: center; height: 28px; border: 0; border-radius: var(--r-fila); background: none; color: var(--texto-3);
   transition: background-color var(--dur-media) var(--ease), color var(--dur-media) var(--ease);
@@ -163,6 +164,7 @@
 @media (max-width: 700px) {
   .cab-fila { gap: var(--e1) }
   .cab-der { gap: 0 }
+  .cab-der > .btn { margin-left: var(--e1) } /* «Entrar» y «Buscar» tienen borde: sin aire parecen una sola caja */
   .migas :is(.miga-org, .miga-cola:not(:last-child)), .cab-atajos { display: none }
   .migas > ol > .miga-org + li::before { content: none }
   /* sin proyecto elegido y con algo detrás, el selector queda en su icono: el texto se montaba sobre la barra separadora */
@@ -173,7 +175,7 @@
   .miga-proy > .cab-conmutador:not(:has(.conm-vacio)) { flex: none }
   .cab-mirar { padding: 0 var(--e2); gap: var(--e1) }
   .cab-mirar-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  .conm-cuerpo, .cab-cuenta .menu-mas-cuerpo { position: fixed; top: 52px; left: var(--e2); right: var(--e2); width: auto; max-height: calc(100dvh - 64px) }
+  .cab-menu .conm-cuerpo, .cab-cuenta .menu-mas-cuerpo { position: fixed; top: 52px; left: var(--e2); right: var(--e2); width: auto; max-height: calc(100dvh - 64px) }
 }
 /* En un teléfono no caben el proyecto y la página: la página ya la dicen las pestañas y el título. */
 @media (max-width: 480px) { .miga-proy:not(:has(.conm-vacio)) ~ .miga-cola { display: none } }

@@ -62,7 +62,7 @@ func applyEditsIn(place editPlace, content string, edits []commitEdit, max int64
 		case found == 0:
 			return "", &editRefusal{"edit_no_match", n + ": ese texto no está en " + place.in + ". " + place.reread + " tal cual, con su sangría."}
 		case found > 1 && !e.All:
-			return "", &editRefusal{"edit_ambiguous", n + ": ese texto aparece " + strconv.Itoa(found) + " veces. Añade líneas de alrededor para que sea uno solo, o pon all: true."}
+			return "", &editRefusal{"edit_ambiguous", n + ": ese texto aparece " + strconv.Itoa(found) + " veces. Añade líneas de alrededor para que sea uno solo, o pon all: true (en jh, --todas)."}
 		}
 		if int64(len(content))+int64(found)*int64(len(repl)-len(old)) > max {
 			return "", &editRefusal{"too_large", n + " deja " + place.leaves + " en más de lo que se puede escribir de una vez (" + strconv.FormatInt(max>>10, 10) + " KiB)."}

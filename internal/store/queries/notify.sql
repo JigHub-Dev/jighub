@@ -76,11 +76,12 @@ RETURNING *;
 
 -- name: BumpRecentNotification :one
 -- Suma un aviso a uno abierto del mismo tipo y asunto de la última hora (sin crear otro): lo deja como nuevo y con el texto más reciente.
+-- A un veredicto («pide cambios», visto bueno) no se le suma nada: un comentario posterior lo taparía.
 UPDATE notifications SET count = count + 1, event_id = $5, title = $6, body = $7, href = $8, detail = $9, updated_at = now(),
     state = CASE WHEN state = 'vista' THEN 'nueva' ELSE state END, emailed_at = NULL
 WHERE id = (SELECT n.id FROM notifications n
             WHERE n.user_id = $1 AND n.project_id = $2 AND n.kind = $3 AND n.subject = $4 AND n.group_key = '' AND n.state <> 'hecha'
-              AND n.updated_at > now() - interval '1 hour'
+              AND n.updated_at > now() - interval '1 hour' AND n.detail->>'veredicto' IS NULL
             ORDER BY n.updated_at DESC LIMIT 1)
 RETURNING id;
 
@@ -141,17 +142,14 @@ SELECT n.*, p.slug AS project_slug, p.name AS project_name FROM notifications n
 LEFT JOIN projects p ON p.id = n.project_id
 WHERE n.id = $1 AND n.user_id = $2;
 
--- name: CountOpenNotifications :one
-SELECT count(*) FROM notifications
-WHERE user_id = $1 AND state = 'nueva' AND kind NOT IN ('resumen-tarea', 'digest-seguidos', 'resumen-dia') AND (snoozed_until IS NULL OR snoozed_until <= now())
-  AND jighub_enlace_abierto(project_id, href);
-
 -- name: PendingForBadge :many
--- Lo que cuenta CountOpenNotifications más los avisos de la conversación sin leer, por proyecto (NULL: de la cuenta), para el contador de la
+-- Los avisos de la bandeja sin ver más los de la conversación sin leer, por proyecto (NULL: de la cuenta), para el contador de la
 -- cabecera: quien llama suma solo lo de proyectos que la persona lee. Mira como mucho `tope` filas de cada fuente
 -- (`de_conv`): si una fuente llega al tope, hay más de lo que sale aquí. Los avisos de la conversación repiten la condición de
 -- jighub_asunto_abierto en vez de llamarla: la función no se integra en el plan y corre una vez por fila, en cada página.
-SELECT t.project_id, t.kind::text AS kind, t.de_conv::boolean AS de_conv, count(*) AS total
+-- `silenced` dice si el proyecto está en «Silenciado» (internal/callado), para no pedirlo aparte en cada página.
+SELECT t.project_id, t.kind::text AS kind, t.de_conv::boolean AS de_conv, count(*) AS total,
+    (EXISTS (SELECT 1 FROM project_subscriptions s WHERE s.user_id = sqlc.arg(user_id)::uuid AND s.project_id = t.project_id AND s.level = 'silencio'))::boolean AS silenced
 FROM (
     (SELECT n.project_id, n.kind, false AS de_conv FROM notifications n
      WHERE n.user_id = sqlc.arg(user_id)::uuid AND n.state = 'nueva' AND n.kind NOT IN ('resumen-tarea', 'digest-seguidos', 'resumen-dia')

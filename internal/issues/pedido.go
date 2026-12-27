@@ -38,6 +38,8 @@ const (
 	WhyNoAgent    = "no_agent"        // ningún agente de los que piden puede tomarla
 	WhyAwaiting   = "awaiting_tests"  // el cambio entró y falta que pasen las pruebas
 	WhyBlocked    = "blocked"         // espera a otra tarea del mismo pedido
+	WhyConcern    = "concern"         // cerrada, pero un cambio suyo puesto tiene un reparo abierto
+	WhyProposal   = "proposal"        // sin empezar, pero hay una propuesta sin unir que dice arreglarla
 )
 
 // PedidoTask es una tarea y en qué va. Agent y Line son de la cola y de lo que dicen los agentes: solo para miembros.
@@ -85,6 +87,7 @@ type Pedido struct {
 	Tasks     []PedidoTask
 	Working   []PedidoWorker
 	Questions []PedidoQuestion
+	Proposals []PedidoProposal // abiertas y sin unir (pedido_pendiente.go)
 	// Tokens es el gasto declarado con el @N de sus cambios, en los proyectos de los que quien mira es miembro;
 	// WithoutTokens, cuántos de esos cambios no declararon nada.
 	Tokens        int64
@@ -128,15 +131,20 @@ func (x Pedido) Unseen() int {
 	return n
 }
 
+// Concerned dice si algún cambio puesto tiene un reparo abierto.
+func (x Pedido) Concerned() bool {
+	return slices.ContainsFunc(x.Changes, func(c PedidoChange) bool { return c.Concern && c.Standing() })
+}
+
 // Status resume el pedido en una palabra: lo que pide a una persona va delante.
 func (x Pedido) Status() string {
 	c := x.Counts()
 	switch {
 	case !x.Root.Open() && (x.Root.CloseReason == NotPlanned || x.Root.CloseReason == Duplicate):
 		return StepDiscarded
-	case !x.Root.Open():
+	case !x.Root.Open() && !x.Concerned():
 		return StepDone
-	case c.Waiting > 0 || len(x.Questions) > 0:
+	case c.Waiting > 0 || len(x.Questions) > 0 || x.Concerned():
 		return StepWaiting
 	case c.Stuck > 0:
 		return StepStuck
@@ -310,6 +318,10 @@ func (s *Service) Pedido(ctx context.Context, p conv.Project, number int, viewer
 		mine[id] = m
 	}
 
+	if out.Proposals, err = s.pedidoPending(ctx, p, refs, projects, out.Changes); err != nil {
+		return out, err
+	}
+
 	for k, ref := range refs {
 		row := facts[ids[k]]
 		moved(row.UpdatedAt.Time)
@@ -325,8 +337,10 @@ func (s *Service) Pedido(ctx context.Context, p conv.Project, number int, viewer
 			}
 		}
 		at := issueKey{ref.ProjectID, ref.Number}
+		concern := false
 		for _, c := range out.Changes {
 			if c.Standing() {
+				concern = concern || c.Concern && slices.Contains(c.Issues, ref)
 				f.refused = f.refused || c.fixing[at] == fixRefused
 				f.awaiting = f.awaiting || c.fixing[at] == fixPending
 			}
@@ -374,6 +388,13 @@ func (s *Service) Pedido(ctx context.Context, p conv.Project, number int, viewer
 		default:
 			n.task.State = StepDone
 		}
+		// Ni se da por hecho lo que tiene un reparo abierto ni por sin empezar lo que ya se entregó como propuesta.
+		switch {
+		case concern && n.task.State == StepDone:
+			n.task.State, n.task.Why = StepWaiting, WhyConcern
+		case n.task.State == StepPending && slices.ContainsFunc(out.Proposals, func(o PedidoProposal) bool { return slices.Contains(o.Tasks, ref) }):
+			n.task.State, n.task.Why = StepWaiting, WhyProposal
+		}
 		out.nodes = append(out.nodes, n)
 	}
 	out.finish()
@@ -399,8 +420,9 @@ func (s *Service) pedidoChangeFacts(ctx context.Context, out *Pedido, viewer uui
 		return err
 	}
 	tokens := map[costChange]int64{}
+	member := map[uuid.UUID]bool{} // cada pregunta lee la base: una por proyecto, no una por cambio
 	for id, list := range byProject {
-		if !conv.IsMember(ctx, id) {
+		if member[id] = conv.IsMember(ctx, id); !member[id] {
 			continue
 		}
 		spent, err := s.q.CostSpend(ctx, store.CostSpendParams{ProjectID: id, Txs: list})
@@ -413,7 +435,7 @@ func (s *Service) pedidoChangeFacts(ctx context.Context, out *Pedido, viewer uui
 	}
 	for k := range out.Changes {
 		c := &out.Changes[k]
-		if !conv.IsMember(ctx, c.Project.ID) {
+		if !member[c.Project.ID] {
 			continue
 		}
 		if n := tokens[costChange{c.Project.ID, int64(c.Tx)}]; n > 0 {
@@ -444,7 +466,7 @@ func (x *Pedido) AddFolders(ctx context.Context, project uuid.UUID, slug string,
 				continue
 			}
 			x.Working = append(x.Working, PedidoWorker{PedidoRef: n.task.PedidoRef, Agent: w.Agent, Since: w.Since})
-			if n.task.State == StepPending {
+			if n.task.State == StepPending || n.task.Why == WhyProposal {
 				n.task.State, n.task.Why, n.task.Agent = StepDoing, "", w.Agent
 			}
 		}

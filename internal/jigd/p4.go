@@ -2,6 +2,7 @@ package jigd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -142,6 +143,22 @@ func (c *Client) Blame(ctx context.Context, project, path string, tx uint64) (Bl
 		return out, err
 	}
 	return out, c.dropBlameFiller(ctx, project, &out)
+}
+
+// BlameVersion es Blame del archivo como está en tx (0, la punta), pedido a jig en el último @N que lo cambió: desde ese @N
+// hasta tx el archivo, sus líneas, sus renombres y las fichas de quienes las escribieron son los mismos, así que jig lo calcula una
+// sola vez y lo seguido (internal/histlineas) tiene una sola llave aunque entren cambios de otros archivos. En el resultado, Tx es
+// ese último @N; at es el que se miró (tx, o la punta). Averiguarlo es un `log` de la ruta con tope 1. Si no se sabe, el archivo no
+// está o tx pasa de la punta, contesta `blame` sobre lo pedido, con sus errores.
+func (c *Client) BlameVersion(ctx context.Context, project, path string, tx uint64) (out BlameResult, at uint64, err error) {
+	last, err := c.LogQuery(ctx, project, LogQuery{Path: path, To: tx, Limit: 1})
+	if err == nil && len(last.Records) == 1 && tx <= last.Tip {
+		if out, err = c.Blame(ctx, project, path, last.Records[0].Tx); err == nil {
+			return out, cmp.Or(tx, last.Tip), nil
+		}
+	}
+	out, err = c.Blame(ctx, project, path, tx)
+	return out, out.Tx, err
 }
 
 // GitCommit es lo que el espejo Git dice de un @N: su confirmación, o ninguna si todavía no la exportó.

@@ -15,7 +15,7 @@ func (a *API) instanceAuditReader(w http.ResponseWriter, r *http.Request, c call
 		a.deny(w, r, c, authz.InstanceManage, "instance", "audit")
 		return false
 	}
-	if t := c.actor.Token; t != nil && (!t.Permissions[authz.OrgAudit] || t.ListsProjects()) {
+	if t := c.actor.Token; t != nil && !t.Permissions[authz.OrgAudit] {
 		a.deny(w, r, c, authz.OrgAudit, "instance", "audit")
 		return false
 	}

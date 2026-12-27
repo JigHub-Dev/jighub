@@ -68,11 +68,17 @@ func statsRows(t estadisticas.Tabla, runs, clashes bool) []statsRowJSON {
 
 func (a *API) stats(w http.ResponseWriter, r *http.Request, c caller) {
 	org, err := a.d.Q.GetOrgBySlug(r.Context(), r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto o no tienes acceso.")
 		return
 	}
 	p, err := a.d.Q.GetProject(r.Context(), store.GetProjectParams{OrgID: org.ID, Slug: r.PathValue("project")})
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil || !a.d.Authz.Can(r.Context(), c.actor, authz.ProjectRead, authz.ProjectRes(p)) {
 		fail(w, http.StatusNotFound, "not_found", "No existe ese proyecto o no tienes acceso.")
 		return

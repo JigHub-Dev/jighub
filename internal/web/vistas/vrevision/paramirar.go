@@ -1,17 +1,23 @@
 package vrevision
 
 import (
-	"github.com/a-h/templ"
-	"github.com/google/uuid"
-	"jighub/internal/conv"
-	"jighub/internal/jigd"
-	"jighub/internal/onboarding"
-	"jighub/internal/web/ui"
-	"jighub/internal/web/vistas/vbase"
+	"context"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/a-h/templ"
+	"github.com/google/uuid"
+
+	"jighub/internal/conv"
+	"jighub/internal/idioma"
+	"jighub/internal/jigd"
+	"jighub/internal/notify"
+	"jighub/internal/onboarding"
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
 )
 
 // InboxItem es una fila de «Avisos».
@@ -67,6 +73,7 @@ type InboxVM struct {
 	Empty     bool   // no hay nada en ningún filtro: ni pendientes ni pospuestos
 	PrevPage  string // páginas de «Guardados» (paramirar_guardados.go); vacíos si no hay
 	NextPage  string
+	Unchecked bool // algún aviso quedó fuera sin poder comprobar su permiso
 }
 
 // InboxTab es una pestaña de la lista: un tipo de aviso con su contador.
@@ -165,266 +172,275 @@ type InboxPreview struct {
 	PuedeConectar bool
 }
 
-func KindLabel(k string) (string, string) {
+// itemLabel es el tipo de la fila en el idioma de quien mira; de la tabla de abajo, solo las propuestas tienen los dos.
+func itemLabel(ctx context.Context, it InboxItem) string {
+	if it.Kind == "propuesta" {
+		return textos.ProyectoVariosPropuesta.T(ctx)
+	}
+	return it.Label
+}
+
+// KindLabel es el nombre de la clase de un aviso, en el idioma de ctx, y su icono.
+func KindLabel(ctx context.Context, k string) (string, string) {
 	switch k {
 	case "aprobacion":
-		return "Aprobación pendiente", "shield-check"
+		return textos.AvisosClaseAprobacion.T(ctx), "shield-check"
 	case "despliegue":
-		return "Despliegue", "globe"
+		return textos.AvisosClaseDespliegue.T(ctx), "globe"
 	case onboarding.KindImportRetired:
-		return "Importación cancelada", "folders"
+		return textos.AvisosClaseImportCancelada.T(ctx), "folders"
 	case "historia":
-		return "Historia de git subida", "activity"
+		return textos.AvisosClaseHistoria.T(ctx), "activity"
 	case "decision":
-		return "Decisión sobre lo tuyo", "gavel"
+		return textos.AvisosClaseDecision.T(ctx), "gavel"
 	case "incidente":
-		return "Incidente sin dueño", "triangle-alert"
+		return textos.AvisosClaseIncidente.T(ctx), "triangle-alert"
 	case "reversion":
-		return "Reversión de lo tuyo", "undo-2"
+		return textos.AvisosClaseReversion.T(ctx), "undo-2"
 	case "reparo":
-		return "Reparos de revisión", "message-square"
+		return textos.AvisosClaseReparos.T(ctx), "message-square"
 	case "reparacion":
-		return "Reparación pendiente", "undo-2"
+		return textos.AvisosClaseReparacion.T(ctx), "undo-2"
 	case "espacio":
-		return "Espacio casi lleno", "folders"
+		return textos.AvisosClaseEspacio.T(ctx), "folders"
 	case "clave":
-		return "Clave filtrada", "key-round"
+		return textos.AvisosClaseClave.T(ctx), "key-round"
 	case "caducidad":
-		return "Credencial que caduca", "key-round"
+		return textos.AvisosClaseCaducidad.T(ctx), "key-round"
 	case "repeticion":
-		return "Issue que se repite, apagado", "circle-pause"
+		return textos.AvisosClaseRepeticion.T(ctx), "circle-pause"
 	case "regla":
-		return "Automatización apagada", "circle-pause"
+		return textos.AvisosClaseRegla.T(ctx), "circle-pause"
 	case "cola-agentes":
-		return "Cola de agentes", "enjambre"
+		return textos.AvisosClaseColaAgentes.T(ctx), "enjambre"
 	case "apartada":
-		return "Tarea apartada", "circle-dot"
+		return textos.AvisosClaseApartada.T(ctx), "circle-dot"
 	case "wiki-sugerencia":
-		return "Sugerencia a la wiki", "git-compare"
+		return textos.AvisosClaseWiki.T(ctx), "git-compare"
 	case "ofrecimiento":
-		return "Ofrecimiento de ayuda", "users"
+		return textos.AvisosClaseOfrecimiento.T(ctx), "users"
 	case "reconocimiento":
-		return "Ayuda reconocida", "users"
+		return textos.AvisosClaseReconocimiento.T(ctx), "users"
 	case "primera-contribucion":
-		return "Textos en espera", "clock"
+		return textos.AvisosClaseEspera.T(ctx), "clock"
 	case "afecta-fuera":
-		return "Propuesta que afecta a lo tuyo", "git-compare"
+		return textos.AvisosClaseAfectaFuera.T(ctx), "git-compare"
 	case "filtro":
-		return "Nuevo en un filtro", "funnel"
+		return textos.AvisosClaseFiltro.T(ctx), "funnel"
 	case "vence":
-		return "Issue por vencer", "circle-dot"
+		return textos.AvisosClaseVence.T(ctx), "circle-dot"
 	case "pregunta":
-		return "Pregunta de un agente", "message-square"
+		return textos.AvisosClasePregunta.T(ctx), "message-square"
 	case "enjambre-atascado":
-		return "El enjambre se atasca", "triangle-alert"
+		return textos.AvisosClaseEnjambre.T(ctx), "triangle-alert"
 	case "recordatorio":
-		return "Recordatorio", "clock"
+		return textos.AvisosClaseRecordatorio.T(ctx), "clock"
 	case "agente-atascado":
-		return "Agente atascado", "circle-pause"
+		return textos.AvisosClaseAgenteAtascado.T(ctx), "circle-pause"
 	case "tope-agente": // el mismo tipo avisa de un tope, de una parada hecha por una persona y de una pausa
-		return "Parada de agentes", "circle-pause"
+		return textos.AvisosClaseTopeAgente.T(ctx), "circle-pause"
 	case "presupuesto":
-		return "Presupuesto de tokens", "chart-column"
+		return textos.AvisosClasePresupuesto.T(ctx), "chart-column"
 	case "version-nueva":
-		return "Versión nueva", "tag"
+		return textos.AvisosClaseVersionNueva.T(ctx), "tag"
 	case "marcador-movido":
-		return "Marcador movido", "bookmark"
+		return textos.AvisosClaseMarcador.T(ctx), "bookmark"
 	case "ruta-cambiada":
-		return "Cambió un archivo que sigues", "eye"
+		return textos.AvisosClaseRuta.T(ctx), "eye"
 	case "busqueda-nueva":
-		return "Nuevo en una búsqueda guardada", "search"
+		return textos.AvisosClaseBusqueda.T(ctx), "search"
 	case "reporte-seguridad":
-		return "Reporte de seguridad", "shield-check"
+		return textos.AvisosClaseReporteSeguridad.T(ctx), "shield-check"
 	case "webhook-pausado":
-		return "Webhook en pausa", "circle-pause"
+		return textos.AvisosClaseWebhook.T(ctx), "circle-pause"
 	case "espejo-fallido":
-		return "Falló el espejo saliente", "triangle-alert"
+		return textos.AvisosClaseEspejo.T(ctx), "triangle-alert"
 	case "mencion", "mention":
-		return "Mención", "message-square"
+		return textos.AvisosClaseMencion.T(ctx), "message-square"
 	case conv.NoticePurgeRequest:
-		return "Piden eliminar algo tuyo", "trash-2"
+		return textos.AvisosClasePidenEliminar.T(ctx), "trash-2"
 	case conv.NoticePurgeConfirm:
-		return "Eliminación por confirmar", "trash-2"
+		return textos.AvisosClasePorConfirmar.T(ctx), "trash-2"
 	case "reply":
-		return "Respuesta", "message-square"
+		return textos.AvisosClaseRespuesta.T(ctx), "message-square"
 	case conv.NoticeAnswerAccepted:
-		return "Aceptaron tu respuesta", "circle-check"
+		return textos.AvisosClaseAceptada.T(ctx), "circle-check"
 	case conv.NoticeAnnouncement:
-		return "Anuncio en un proyecto que observas", "message-square"
+		return textos.AvisosClaseAnuncio.T(ctx), "message-square"
 	case conv.NoticeWelcome:
-		return "Saludo de un proyecto", "message-square"
+		return textos.AvisosClaseSaludo.T(ctx), "message-square"
 	case "ref":
-		return "Referencia", "link"
+		return textos.AvisosClaseReferencia.T(ctx), "link"
 	case conv.NoticeDiscussionFollow:
-		return "Comentario en una discusión que sigues", "message-square"
+		return textos.AvisosClaseSigueDiscusion.T(ctx), "message-square"
 	case "review", "review_ok":
-		return "Revisión", "eye"
+		return textos.AvisosClaseRevision.T(ctx), "eye"
 	case "review_request":
-		return "Te pidieron revisar", "eye"
+		return textos.AvisosClasePidenRevisar.T(ctx), "eye"
 	case conv.NoticeFollowComment:
-		return "Comentario en algo que sigues", "message-square"
+		return textos.AvisosClaseSigueComentario.T(ctx), "message-square"
 	case conv.NoticeFollowVersion:
-		return "Versión nueva de algo que sigues", "git-compare"
+		return textos.AvisosClaseSigueVersion.T(ctx), "git-compare"
 	case conv.NoticeFollowMerged:
-		return "Unida una propuesta que sigues", "git-merge"
+		return textos.AvisosClaseSigueUnida.T(ctx), "git-merge"
 	case conv.NoticeFollowClosed:
-		return "Cerrada una propuesta que sigues", "circle-check"
+		return textos.AvisosClaseSigueCerrada.T(ctx), "circle-check"
 	case conv.NoticeFollowApproved:
-		return "Visto bueno en algo que sigues", "circle-check"
+		return textos.AvisosClaseSigueAprobada.T(ctx), "circle-check"
 	case conv.NoticeFollowChanges:
-		return "Piden cambios en algo que sigues", "eye"
+		return textos.AvisosClaseSigueCambios.T(ctx), "eye"
 	case "assigned":
-		return "Te asignaron un issue", "circle-dot"
+		return textos.AvisosClaseAsignado.T(ctx), "circle-dot"
 	case "stale":
-		return "Sin actividad", "circle-dot"
+		return textos.AvisosClaseSinActividad.T(ctx), "circle-dot"
 	case "closed":
-		return "Issue cerrado", "circle-check"
+		return textos.AvisosClaseCerrado.T(ctx), "circle-check"
 	case "reopened":
-		return "Issue reabierto", "refresh-cw"
+		return textos.AvisosClaseReabierto.T(ctx), "refresh-cw"
 	case "unblocked":
-		return "Issue desbloqueado", "circle-check"
+		return textos.AvisosClaseDesbloqueado.T(ctx), "circle-check"
 	case "subs_done":
-		return "Sub-issues cerrados", "circle-check"
+		return textos.AvisosClaseSubHechos.T(ctx), "circle-check"
 	case "sub_replaced":
-		return "Un sub-issue cambió de padre", "list-tree"
+		return textos.AvisosClaseSubMovido.T(ctx), "list-tree"
 	case "dep_removed":
-		return "Se quitó un bloqueo", "list-tree"
+		return textos.AvisosClaseSinBloqueo.T(ctx), "list-tree"
 	case "issue-abierto":
-		return "Issues nuevas", "circle-dot"
+		return textos.AvisosClaseIssuesNuevos.T(ctx), "circle-dot"
 	case "resumen-tarea":
-		return "Resumen de una tarea", "enjambre"
+		return textos.AvisosClaseResumenTarea.T(ctx), "enjambre"
 	case "digest-seguidos":
-		return "Resumen semanal de lo que sigues", "activity"
+		return textos.AvisosClaseResumenSeguidos.T(ctx), "activity"
 	case "resumen-dia":
-		return "Resumen del día", "activity"
+		return textos.AvisosClaseResumenDia.T(ctx), "activity"
 	case "propuesta":
-		return "Propuesta", "git-compare"
+		return textos.AvisosClasePropuesta.T(ctx), "git-compare"
 	case "parado":
-		return "Agente parado", "circle-pause"
+		return textos.AvisosClaseParado.T(ctx), "circle-pause"
 	case "atascado":
-		return "Cola de land atascada", "git-merge"
+		return textos.AvisosClaseAtascado.T(ctx), "git-merge"
 	case "tarea-espera":
-		return "Tarea y su aprobación", "circle-pause"
+		return textos.AvisosClaseTareaEspera.T(ctx), "circle-pause"
 	case "tarea-fallo":
-		return "Falló una tarea", "triangle-alert"
+		return textos.AvisosClaseTareaFallo.T(ctx), "triangle-alert"
 	case "dependencia":
-		return "Fallo en una dependencia", "shield-check"
+		return textos.AvisosClaseDependencia.T(ctx), "shield-check"
 	case "pase":
-		return "Pase de congelación", "circle-pause"
+		return textos.AvisosClasePase.T(ctx), "circle-pause"
 	case "regla-saltada":
-		return "Entró saltándose una regla", "triangle-alert"
+		return textos.AvisosClaseReglaSaltada.T(ctx), "triangle-alert"
 	case "analisis-grave":
-		return "Análisis de código", "shield-check"
+		return textos.AvisosClaseAnalisis.T(ctx), "shield-check"
 	case "reporte":
-		return "Reporte nuevo", "flag"
+		return textos.AvisosClaseReporte.T(ctx), "flag"
 	case "apelacion":
-		return "Apelación nueva", "gavel"
+		return textos.AvisosClaseApelacion.T(ctx), "gavel"
 	case "sancion":
-		return "Sanción en un proyecto", "gavel"
+		return textos.AvisosClaseSancion.T(ctx), "gavel"
 	case "retirada":
-		return "Algo tuyo se ocultó o retiró", "eye-off"
+		return textos.AvisosClaseRetirada.T(ctx), "eye-off"
 	case "retirada-resuelta":
-		return "Respuesta a tu apelación", "gavel"
+		return textos.AvisosClaseApelacionResuelta.T(ctx), "gavel"
 	case "reporte-revisado":
-		return "Reporte revisado", "flag"
+		return textos.AvisosClaseReporteRevisado.T(ctx), "flag"
 	case "apelacion-resuelta":
-		return "Respuesta a tu apelación", "gavel"
+		return textos.AvisosClaseApelacionResuelta.T(ctx), "gavel"
 	case "bloqueo-org":
-		return "Bloqueo en una organización", "ban"
+		return textos.AvisosClaseBloqueoOrg.T(ctx), "ban"
 	case "seguridad":
-		return "Seguridad de tu cuenta", "shield-check"
+		return textos.AvisosClaseSeguridad.T(ctx), "shield-check"
 	case "acceso":
-		return "Acceso nuevo", "shield-check"
+		return textos.AvisosClaseAcceso.T(ctx), "shield-check"
 	case "solicitud-app":
-		return "Solicitud de aplicación", "shield-check"
+		return textos.AvisosClaseSolicitudApp.T(ctx), "shield-check"
 	case "visibilidad":
-		return "Cambió quién puede verlo", "shield-check"
+		return textos.AvisosClaseVisibilidad.T(ctx), "shield-check"
 	case "auditoria-pausada":
-		return "Envío de auditoría en pausa", "circle-pause"
+		return textos.AvisosClaseAuditoriaPausada.T(ctx), "circle-pause"
 	case "auditoria-descartada":
-		return "Auditoría sin enviar descartada", "triangle-alert"
+		return textos.AvisosClaseAuditoriaDescartada.T(ctx), "triangle-alert"
 	case "auditoria-cambiada":
-		return "Cambio en el envío de auditoría", "shield-check"
+		return textos.AvisosClaseAuditoriaCambiada.T(ctx), "shield-check"
 	}
 	return k, "bell"
 }
 
-func NoticeVerb(kind string) string {
+// NoticeVerb es lo que hizo quien causó una mención, en el idioma de ctx.
+func NoticeVerb(ctx context.Context, kind string) string {
+	if verb, ok := notify.FollowVerb(kind); ok {
+		return verb.T(ctx)
+	}
 	switch kind {
 	case "mention":
-		return "te mencionó en"
+		return textos.EnjambreAgentesVerboMenciono.T(ctx)
 	case "reply":
-		return "te respondió en"
+		return textos.EnjambreAgentesVerboRespondio.T(ctx)
 	case conv.NoticeAnswerAccepted:
-		return "aceptó tu respuesta en"
+		return textos.EnjambreAgentesVerboAcepto.T(ctx)
 	case conv.NoticeAnnouncement:
-		return "anunció en"
+		return textos.EnjambreAgentesVerboAnuncio.T(ctx)
 	case conv.NoticeWelcome:
-		return "te saluda en"
+		return textos.EnjambreAgentesVerboSaluda.T(ctx)
 	case conv.NoticeDiscussionFollow:
-		return "comentó en"
+		return textos.EnjambreAccesoVerboComento.T(ctx)
 	case "review":
 		// Solo los reparos crean este aviso (review.go).
-		return "dejó un reparo en"
+		return textos.EnjambreAgentesVerboReparo.T(ctx)
 	case "review_ok":
-		return "revisó sin reparos"
+		return textos.EnjambreAgentesVerboRevisoOk.T(ctx)
 	case "review_request":
-		return "te pidió revisar"
-	case conv.NoticeFollowComment:
-		return "comentó en"
-	case conv.NoticeFollowVersion:
-		return "subió una versión de"
-	case conv.NoticeFollowMerged:
-		return "unió"
-	case conv.NoticeFollowClosed:
-		return "cerró"
-	case conv.NoticeFollowApproved:
-		return "dio el visto bueno a"
-	case conv.NoticeFollowChanges:
-		return "pidió cambios en"
+		return textos.EnjambreAgentesVerboPidioRevisar.T(ctx)
 	case "assigned":
-		return "te asignó"
+		return textos.AvisosVerboAsigno.T(ctx)
 	case "stale":
-		return "avisa: sin actividad en"
+		return textos.EnjambreAgentesVerboSinActividad.T(ctx)
 	case "closed":
-		return "cerró"
+		return textos.EnjambreAccesoVerboCerro.T(ctx)
 	case "reopened":
-		return "reabrió"
+		return textos.AvisosVerboReabrio.T(ctx)
 	case "unblocked":
-		return "desbloqueó"
+		return textos.AvisosVerboDesbloqueo.T(ctx)
 	case "subs_done":
-		return "cerró el último sub-issue de"
+		return textos.AvisosVerboCerroSub.T(ctx)
 	case "sub_replaced":
-		return "cambió el padre de un sub-issue de"
+		return textos.AvisosVerboCambioPadre.T(ctx)
 	case "dep_removed":
-		return "quitó un bloqueo de"
+		return textos.AvisosVerboQuitoBloqueo.T(ctx)
 	case conv.NoticePurgeRequest:
-		return "pidió eliminar para siempre un texto tuyo en"
+		return textos.EnjambreAgentesVerboPidioBorrar.T(ctx)
 	case conv.NoticePurgeConfirm:
-		return "pide que confirmes eliminar un texto en"
+		return textos.EnjambreAgentesVerboPideConfirma.T(ctx)
 	}
-	return "te citó en"
+	return textos.AvisosVerboCito.T(ctx)
 }
 
 var (
-	SnoozeDias  = [...]string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"}
-	SnoozeMeses = [...]string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"}
+	snoozeDias  = [...]string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"}
+	snoozeMeses = [...]string{"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"}
 )
 
+// SnoozeDay es el día de la semana y del mes: «lun 28 dic».
+func SnoozeDay(ctx context.Context, t time.Time) string {
+	if idioma.Actual(ctx) != idioma.ES {
+		return t.Format("Mon, Jan 2")
+	}
+	return snoozeDias[t.Weekday()] + " " + strconv.Itoa(t.Day()) + " " + snoozeMeses[t.Month()-1]
+}
+
 // snoozeLabel dice cuándo vuelve un aviso: «hoy 15:20», «mañana 9:00», «lun 28 dic 9:00».
-func snoozeLabel(t, now time.Time) string {
+func snoozeLabel(ctx context.Context, t, now time.Time) string {
 	t, now = t.Local(), now.Local()
 	clock := t.Format("15:04")
 	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	switch {
 	case day.Equal(today):
-		return "hoy " + clock
+		return textos.AvisosHoyHora.T(ctx, clock)
 	case day.Equal(today.AddDate(0, 0, 1)):
-		return "mañana " + clock
+		return textos.AvisosMananaHora.T(ctx, clock)
 	}
-	return SnoozeDias[t.Weekday()] + " " + strconv.Itoa(t.Day()) + " " + SnoozeMeses[t.Month()-1] + " " + clock
+	return SnoozeDay(ctx, t) + " " + clock
 }
 
 // SnoozeLabel es la hora a la que vuelve un aviso pospuesto, para la lista y la vista previa.
-func SnoozeLabel(t time.Time) string { return snoozeLabel(t, ui.Ahora()) }
+func SnoozeLabel(ctx context.Context, t time.Time) string { return snoozeLabel(ctx, t, ui.Ahora()) }

@@ -72,6 +72,11 @@ impl<P: HasStore> StoreSource<P> {
         Ok(())
     }
 
+    /// Asks the system to start reading these contents, without waiting for them.
+    pub fn prefetch<'a>(&self, hashes: impl Iterator<Item = &'a Hash>) {
+        self.packs().prefetch(hashes);
+    }
+
     /// Reads a content into `out`, reusing what `scratch` holds. Each thread brings its own.
     pub fn read_into(&self, hash: &Hash, out: &mut Vec<u8>, scratch: &mut ReaderScratch) -> Result<()> {
         let own = self.packs().read_into(hash, out, scratch);

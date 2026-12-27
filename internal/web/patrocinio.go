@@ -251,7 +251,10 @@ func (s *Server) sponsorPage(w http.ResponseWriter, r *http.Request, up *store.U
 	default:
 		vm.CanSponsor = true
 		if t.User != nil {
-			if blocked, _ := s.com.Blocked(ctx, *up, *t.User); blocked {
+			if blocked, err := s.com.Blocked(ctx, *up, *t.User); err != nil {
+				s.logErr(r, err)
+				vm.CanSponsor, vm.Why = false, textos.ErroresHPatrocinio.T(ctx)
+			} else if blocked {
 				vm.CanSponsor, vm.Why = false, textos.ComunidadGentePatBloqueo.T(ctx)
 			}
 		}
@@ -275,7 +278,11 @@ func (s *Server) sponsorUserPost(w http.ResponseWriter, r *http.Request, u store
 		s.finish(w, r, to, spErr(ctx, sponsors.ErrAgent), "")
 		return
 	}
-	if blocked, _ := s.com.Blocked(ctx, u, who); blocked {
+	if blocked, err := s.com.Blocked(ctx, u, who); err != nil {
+		s.logErr(r, err)
+		s.finish(w, r, to, errString(textos.ErroresHPatrocinio.T(ctx)), "")
+		return
+	} else if blocked {
 		s.finish(w, r, to, errString(textos.ComunidadGentePatBloqueo.T(ctx)), "")
 		return
 	}

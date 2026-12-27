@@ -8,7 +8,7 @@ import (
 
 // Los campos de una estructura embebida no exportada viajan en el JSON, así que tienen que estar en la especificación.
 func TestOpenAPICamposEmbebidos(t *testing.T) {
-	b := &builder{comps: map[string]*Schema{}}
+	b := newBuilder()
 	for typ, want := range map[reflect.Type][]string{
 		reflect.TypeOf(changeDetailJSON{}): {"tx", "motive", "changed_files"},
 		reflect.TypeOf(globalIssueJSON{}):  {"number", "org"},

@@ -50,6 +50,7 @@ type Gitea struct {
 
 	mu   sync.Mutex
 	info *issueimport.GiteaRepo
+	tags map[string]string
 }
 
 var (
@@ -58,6 +59,8 @@ var (
 	_ RepoRefer     = (*Gitea)(nil)
 	_ CustomServer  = (*Gitea)(nil)
 	_ FileFetcher   = (*Gitea)(nil)
+	_ TagLister     = (*Gitea)(nil)
+	_ HistoryReader = (*Gitea)(nil)
 )
 
 // BlockPrivate deja al origen hablar solo con direcciones públicas (Service.openProvider).
@@ -153,14 +156,19 @@ func (g *Gitea) Milestones(ctx context.Context, fn func(Milestone) error) error 
 		Description string     `json:"description"`
 		State       string     `json:"state"` // open | closed
 		DueOn       *time.Time `json:"due_on"`
+		CreatedAt   time.Time  `json:"created_at"`
+		ClosedAt    *time.Time `json:"closed_at"`
 	}
 	return gtEach(ctx, g, "/milestones", url.Values{"state": {"all"}}, func(x m) error {
-		return fn(Milestone{Title: x.Title, Description: g.gt.Project().Links(x.Description), Due: x.DueOn, Closed: x.State == "closed"})
+		return fn(Milestone{Title: x.Title, Description: g.gt.Project().Links(x.Description), Due: x.DueOn, Closed: x.State == "closed", CreatedAt: x.CreatedAt, ClosedAt: x.ClosedAt})
 	})
 }
 
 // tagCommits lee los tags con el commit al que apuntan. El `target_commitish` de una versión puede ser una rama: no sirve.
 func (g *Gitea) tagCommits(ctx context.Context) (map[string]string, error) {
+	if g.tags != nil {
+		return g.tags, nil
+	}
 	type t struct {
 		Name   string `json:"name"`
 		Commit *struct {
@@ -177,7 +185,50 @@ func (g *Gitea) tagCommits(ctx context.Context) (map[string]string, error) {
 		}
 		return nil
 	})
+	if err == nil {
+		g.tags = out
+	}
 	return out, err
+}
+
+// Tags implementa TagLister.
+func (g *Gitea) Tags(ctx context.Context) (map[string]string, error) {
+	tags, err := g.tagCommits(ctx)
+	if noRepository(err) {
+		return nil, nil
+	}
+	return tags, err
+}
+
+// History implementa HistoryReader con la lista de commits, sin pedir de cada uno sus archivos ni su firma.
+func (g *Gitea) History(ctx context.Context, tip string, fn func(sha string, parents []string)) error {
+	type c struct {
+		SHA     string `json:"sha"`
+		Parents []struct {
+			SHA string `json:"sha"`
+		} `json:"parents"`
+	}
+	most, n := maxHistoryAnonymous, 0
+	if g.gt.Authenticated() {
+		most = maxHistory
+	}
+	q := url.Values{"sha": {tip}, "stat": {"false"}, "verification": {"false"}, "files": {"false"}}
+	err := gtEach(ctx, g, "/commits", q, func(x c) error {
+		if n >= most {
+			return overLimit("se leyeron los %d commits más nuevos de la historia", n) // idioma: no (se guarda en la migración)
+		}
+		n++
+		parents := make([]string, 0, len(x.Parents))
+		for _, p := range x.Parents {
+			parents = append(parents, issueimport.Clip(p.SHA, 64))
+		}
+		fn(issueimport.Clip(x.SHA, 64), parents)
+		return nil
+	})
+	if noRepository(err) {
+		return nil
+	}
+	return err
 }
 
 func (g *Gitea) Releases(ctx context.Context, fn func(Release) error) error {
@@ -259,6 +310,11 @@ func (g *Gitea) pullURL(number int) string {
 }
 
 func (g *Gitea) PullRequests(ctx context.Context, fn func(PullRequest) error) error {
+	return g.pulls(ctx, "closed", fn)
+}
+
+// pulls entrega los pull requests cerrados («closed») o abiertos («open»).
+func (g *Gitea) pulls(ctx context.Context, state string, fn func(PullRequest) error) error {
 	in, err := g.repository(ctx)
 	if err != nil {
 		return err
@@ -268,6 +324,7 @@ func (g *Gitea) PullRequests(ctx context.Context, fn func(PullRequest) error) er
 	}
 	type ref struct {
 		Ref string `json:"ref"`
+		SHA string `json:"sha"`
 	}
 	type pr struct {
 		Number    int                          `json:"number"`
@@ -285,19 +342,22 @@ func (g *Gitea) PullRequests(ctx context.Context, fn func(PullRequest) error) er
 		Milestone *struct {
 			Title string `json:"title"`
 		} `json:"milestone"`
-		Head *ref `json:"head"`
-		Base *ref `json:"base"`
+		Head      *ref   `json:"head"`
+		Base      *ref   `json:"base"`
+		MergeBase string `json:"merge_base"`
+		Draft     bool   `json:"draft"`
 	}
-	q := url.Values{"state": {"closed"}, "sort": {"oldest"}}
+	q := url.Values{"state": {state}, "sort": {"oldest"}}
 	// Forgejo entrega como `null` el pull request que no pudo cargar.
 	return gtEach(ctx, g, "/pulls", q, func(x *pr) error {
-		if x == nil || x.State != "closed" {
+		if x == nil || x.State != state {
 			return nil
 		}
 		p := PullRequest{Number: x.Number, Title: x.Title, Body: g.gt.Project().Links(x.Body), Author: gtLogin(x.User), URL: g.pullURL(x.Number),
-			CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt, Merged: x.Merged}
+			CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt, Merged: x.Merged, Draft: x.Draft,
+			BaseSHA: issueimport.Clip(x.MergeBase, 64)}
 		if x.Head != nil {
-			p.HeadRef = x.Head.Ref
+			p.HeadRef, p.HeadSHA = x.Head.Ref, issueimport.Clip(x.Head.SHA, 64)
 		}
 		if x.Base != nil {
 			p.BaseRef = x.Base.Ref
@@ -345,18 +405,26 @@ func (g *Gitea) Conversation(ctx context.Context, number int) ([]Comment, error)
 		Path      string    `json:"path"`
 		Position  int       `json:"position"`
 		OrigPos   int       `json:"original_position"`
+		Hunk      string    `json:"diff_hunk"` // acaba en la línea comentada
+
+		Assets json.RawMessage `json:"assets"`
 	}
 	n := strconv.Itoa(number)
 	base := g.pullURL(number)
 	t := conversation{max: g.gt.Limits()}
 	add := func(kind, anchor string, x comment) error {
-		if strings.TrimSpace(x.Body) == "" {
+		// Con los adjuntos que el texto no nombra: un comentario puede ser solo eso.
+		body := g.gt.Project().WithAttachments(g.gt.Project().Links(x.Body), x.Assets)
+		if strings.TrimSpace(body) == "" {
 			return nil
 		}
-		c := Comment{Kind: kind, ID: x.ID, Author: gtLogin(x.User), Body: g.gt.Project().Links(x.Body), URL: base + "#" + anchor + strconv.FormatInt(x.ID, 10), Path: x.Path,
+		c := Comment{Kind: kind, ID: x.ID, Author: gtLogin(x.User), Body: body, URL: base + "#" + anchor + strconv.FormatInt(x.ID, 10), Path: x.Path,
 			Line: x.Position, CreatedAt: x.CreatedAt}
-		if c.Line == 0 {
-			c.Line = x.OrigPos
+		if c.Line == 0 && x.OrigPos > 0 { // sobre una línea de antes
+			c.Line, c.Side = x.OrigPos, "LEFT"
+		}
+		if kind == CommentLine {
+			c.Hunk, c.HunkLine = hunkTail(x.Hunk), c.Line
 		}
 		return t.add(c)
 	}
@@ -402,6 +470,19 @@ func (g *Gitea) Conversation(ctx context.Context, number int) ([]Comment, error)
 	}
 	out := t.all
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	// Como las enseña Gitea: los comentarios de una misma línea son una conversación, aunque vengan de reseñas distintas.
+	first := map[string]int64{}
+	for i, c := range out {
+		if c.Kind != CommentLine || c.Line == 0 {
+			continue
+		}
+		at := c.Path + "\x00" + c.Side + "\x00" + strconv.Itoa(c.Line)
+		if root, ok := first[at]; ok {
+			out[i].ReplyTo = root
+		} else {
+			first[at] = c.ID
+		}
+	}
 	return out, err
 }
 

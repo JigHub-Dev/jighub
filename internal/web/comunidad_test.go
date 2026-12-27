@@ -182,7 +182,7 @@ func TestComunidadDiscusionesModeracionYDerivados(t *testing.T) {
 		t.Errorf("un nombre que jig ya usa no pide la copia: %s %v", w.Header().Get("Location"), lastJigd.copies)
 	}
 	d := e.cpost(t, "/equipo/jig/derivar", url.Values{"org": {"equipo"}, "nombre": {"jig-ana"}, "titulo": {"jig de Ana"}, "corte": {"2"}})
-	if d.Code != 303 || d.Header().Get("Location") != "/equipo/jig-ana/derivados" {
+	if d.Code != 303 || d.Header().Get("Location") != "/equipo/jig-ana/primeros-pasos" {
 		t.Fatalf("derivar: %d %s", d.Code, d.Header().Get("Location"))
 	}
 	// jig hizo la copia de verdad (project_copy) con el corte pedido; no hay rodeo ni estado pendiente.

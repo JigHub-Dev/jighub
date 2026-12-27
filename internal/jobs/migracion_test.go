@@ -21,7 +21,7 @@ func TestMigrateArgsPideColaPropiaYNoSeDuplica(t *testing.T) {
 		t.Errorf("tipos de trabajo: %q, %q", a.Kind(), SweepMigrationsArgs{}.Kind())
 	}
 	o := a.InsertOpts()
-	if o.Queue != QueueMigrate || o.MaxAttempts != 4 || !o.UniqueOpts.ByArgs || len(o.UniqueOpts.ByState) == 0 {
+	if o.Queue != QueueMigrate || o.MaxAttempts != 8 || !o.UniqueOpts.ByArgs || len(o.UniqueOpts.ByState) == 0 {
 		t.Errorf("opciones = %+v", o)
 	}
 	// Un trabajo en espera (límite de peticiones, importación del código en marcha) sigue vivo: no se puede encolar otro encima.
@@ -36,6 +36,20 @@ func TestMigrateArgsPideColaPropiaYNoSeDuplica(t *testing.T) {
 	}
 	if d := (&migrateWorker{}).Timeout(nil); d < time.Hour {
 		t.Errorf("una migración grande tarda horas: plazo %v", d)
+	}
+	// Los intentos aguantan un origen caído unas dos horas, cada vez esperando más.
+	var total, last time.Duration
+	for failed := 1; failed < o.MaxAttempts; failed++ {
+		job := migrationJob(a.MigrationID, failed)
+		job.Errors = make([]rivertype.AttemptError, failed)
+		wait := time.Until((&migrateWorker{}).NextRetry(job)).Round(time.Second)
+		if wait < last {
+			t.Errorf("tras el intento %d se espera menos que antes: %v", failed, wait)
+		}
+		total, last = total+wait, wait
+	}
+	if total < 110*time.Minute || total > 150*time.Minute {
+		t.Errorf("entre todos los intentos esperan %v, se quieren unas dos horas", total)
 	}
 }
 
@@ -71,7 +85,7 @@ func legacyMigration(t *testing.T, q *store.Queries) store.Migration {
 }
 
 func migrationJob(id uuid.UUID, attempt int) *river.Job[MigrateArgs] {
-	return &river.Job[MigrateArgs]{JobRow: &rivertype.JobRow{Attempt: attempt, MaxAttempts: 4}, Args: MigrateArgs{MigrationID: id}}
+	return &river.Job[MigrateArgs]{JobRow: &rivertype.JobRow{Attempt: attempt, MaxAttempts: 8}, Args: MigrateArgs{MigrationID: id}}
 }
 
 func TestTrabajoDeMigracion(t *testing.T) {

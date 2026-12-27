@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -13,6 +14,7 @@ import (
 func servidorDeEstado(t *testing.T, estados map[string]int) (string, *[]string) {
 	t.Helper()
 	pedido := &[]string{}
+	var mu sync.Mutex // llegan a la vez
 	hostilJSON, err := json.Marshal(hostil)
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +27,9 @@ func servidorDeEstado(t *testing.T, estados map[string]int) (string, *[]string) 
 		"/api/v1/search/issues":      `{"data":[{"type":"issue","org":"o","project":"q","issue":{"number":7,"title":"Arreglar la guía"}}]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		*pedido = append(*pedido, r.Method+" "+r.URL.RequestURI())
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if estado := estados[r.URL.Path]; estado != 0 {
 			w.WriteHeader(estado)

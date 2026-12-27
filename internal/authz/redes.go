@@ -86,6 +86,34 @@ func originOf(ctx context.Context) *origin {
 // HasOrigin dice si el contexto ya lleva el origen de una petición.
 func HasOrigin(ctx context.Context) bool { return originOf(ctx) != nil }
 
+// Aparte es ctx con el mismo origen pero anotando sus rechazos en otra lista: para calcular antes de tiempo algo que no
+// puede cambiar todavía la respuesta (quien mira Rejections es «no existe»). pasar los anota en el contexto que se le dé.
+func Aparte(ctx context.Context) (context.Context, func(to context.Context)) {
+	o := originOf(ctx)
+	if o == nil {
+		return ctx, func(context.Context) {}
+	}
+	o.mu.Lock()
+	a := &origin{addr: o.addr, who: slices.Clone(o.who)}
+	o.mu.Unlock()
+	return context.WithValue(ctx, originKey{}, a), func(to context.Context) {
+		t := originOf(to)
+		if t == nil {
+			return
+		}
+		a.mu.Lock()
+		found := slices.Clone(a.rejected)
+		a.mu.Unlock()
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		for _, r := range found {
+			if !slices.ContainsFunc(t.rejected, func(x Rejection) bool { return x.Org == r.Org && x.Account == r.Account }) {
+				t.rejected = append(t.rejected, r)
+			}
+		}
+	}
+}
+
 // Identify anota de quién es la credencial con la que viene la petición. Hay que llamarlo donde se comprueba una.
 func Identify(ctx context.Context, account uuid.UUID) {
 	o := originOf(ctx)
@@ -208,6 +236,21 @@ func (a *Authorizer) fromNetwork(ctx context.Context, actor Actor, org uuid.UUID
 		o.rejected = append(o.rejected, r)
 	}
 	return Anonymous(), true, nil
+}
+
+// unreadNetworks dice si fromNetwork iría a la base por las redes de org: con las mismas condiciones que él.
+func unreadNetworks(ctx context.Context, actor Actor, org uuid.UUID) bool {
+	o := originOf(ctx)
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.who) > 0 && !slices.Contains(o.who, actor.ID) {
+		return false
+	}
+	got, known := o.seen[netKey{org, actor.ID}]
+	return !known || time.Since(got.at) >= originCacheTTL
 }
 
 // readNetworks son las redes de la organización y lo que actor es en ella. Las reglas de otra organización no se pueden quedar

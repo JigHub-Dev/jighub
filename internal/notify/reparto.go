@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"jighub/internal/db"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 )
 
@@ -34,6 +35,8 @@ type Fanout struct {
 	Except    []uuid.UUID `json:"except,omitempty"`
 	Coalesce  bool        `json:"coalesce,omitempty"`
 	Resolves  Kind        `json:"resolves,omitempty"`
+	// Wordings es Event.Wordings.
+	Wordings map[idioma.Lengua]Wording `json:"wordings,omitempty"`
 }
 
 // DurableSink es un Sink que puede anotar su trabajo dentro de la transacción del reparto (ctx la lleva): si falla, no queda
@@ -90,7 +93,7 @@ func (h *Hub) RunFanout(ctx context.Context, f Fanout) error {
 		return err
 	}
 	ev := Event{Kind: Kind(row.Kind), Actor: row.Actor, Task: row.Task, Subject: row.Subject, Title: row.Title, Body: row.Body,
-		Key: row.DedupeKey, Href: f.Href, Targets: f.Targets, Except: f.Except, Coalesce: f.Coalesce, Resolves: f.Resolves}
+		Key: row.DedupeKey, Href: f.Href, Targets: f.Targets, Except: f.Except, Coalesce: f.Coalesce, Resolves: f.Resolves, Wordings: f.Wordings}
 	if row.Tx != nil {
 		ev.Tx = uint64(*row.Tx)
 	}

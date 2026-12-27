@@ -26,7 +26,7 @@ templ ReportPage(vm ReportFormVM) {
 					for _, rs := range vm.Reasons {
 						<label class="opcion">
 							<input type="radio" name="motivo" value={ rs.Key } checked?={ rs.Key == vm.Reason }/>
-							<span>{ rs.Label }<small>{ rs.Help }</small></span>
+							<span>{ rs.LabelIn(ctx) }<small>{ rs.HelpIn(ctx) }</small></span>
 						</label>
 					}
 				</fieldset>
@@ -97,6 +97,7 @@ templ reportCard(vm vbase.ModerationVM, r vbase.ReportRow) {
 		</div>
 		if r.Open {
 			<form class="reporte-resolver" method="post" action={ templ.SafeURL(vm.Action + "/" + r.ID + "/resolver") }>
+				<button type="submit" disabled hidden></button>
 				<label class="campo">
 					<span class="campo-etiqueta">{ textos.OrgDYourAction.T(ctx) }</span>
 					<select class="entrada" name="resolucion">
@@ -142,6 +143,8 @@ func resolutionLabel(ctx context.Context, r string) string {
 		return textos.OrgDAccountWarned.T(ctx)
 	case "bloqueo":
 		return textos.OrgDAccountBlocked.T(ctx)
+	case community.ResLimit:
+		return textos.OrgDAccountLimited.T(ctx)
 	}
 	return textos.OrgDNoActionNeeded.T(ctx)
 }
@@ -241,6 +244,7 @@ templ ModerationPage(vm vbase.ModerationVM) {
 					<details class="editor">
 						<summary class="btn btn-fantasma btn-pequeno">@ui.Icon("gavel")<span>{ textos.OrgDSanctionAccount.T(ctx) }</span></summary>
 						<form class="mod-form" method="post" action={ templ.SafeURL(vm.Action + "/bloqueos") }>
+							<button type="submit" disabled hidden></button>
 							@ui.TextInput(ui.FieldProps{ID: "bl-cuenta", Name: "cuenta", Label: textos.ComunCuenta.T(ctx), Placeholder: textos.OrgDUsernameHint.T(ctx), Required: true})
 							<div class="en-linea">
 								<label class="campo campo-corto">
@@ -248,7 +252,7 @@ templ ModerationPage(vm vbase.ModerationVM) {
 									<select class="entrada" name="nivel">
 										for _, st := range vm.Adv.Steps {
 											if vm.Adv.Conduct.Has(st.Key) {
-												<option value={ st.Key } selected?={ st.Key == "bloqueo" }>{ st.Label }</option>
+												<option value={ st.Key } selected?={ st.Key == "bloqueo" }>{ st.LabelIn(ctx) }</option>
 											}
 										}
 									</select>

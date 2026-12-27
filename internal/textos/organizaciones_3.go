@@ -119,7 +119,7 @@ var (
 	OrgCProyectoTextoFuera = idioma.Nuevo1[int]("This project reached the maximum amount of text from people without a role in it (%d MiB): only people with a role can write.", "Este proyecto llegó al máximo de texto de gente sin rol en él (%d MiB): solo puede escribir quien tiene un rol.")
 	OrgCDuenoSinEspacio    = t("This project’s owner has no free storage, so no new text gets in. Make room in Settings → Your work → Storage; in a couple of minutes you’ll be able to write again.", "El dueño de este proyecto no tiene espacio libre, así que no entra texto nuevo. Haz sitio en Ajustes → Tu trabajo → Espacio; en un par de minutos se podrá volver a escribir.")
 
-	OrgCEspacioDePersonas = t("Storage belongs to people: an agent uses its responsible’s.", "El espacio es de las personas: un agente usa el de su responsable.")
+	OrgCEspacioDePersonas = t("Storage belongs to people: an agent uses the storage of the person responsible for it.", "El espacio es de las personas: un agente usa el de su responsable.")
 	OrgCSinTopeEspacio    = t("This installation has no storage limit: there’s nothing to raise.", "Esta instalación no tiene tope de espacio: no hay nada que subir.")
 	OrgCYaTopeInstalacion = t("It already has the installation’s limit.", "Ya tiene el tope de la instalación.")
 	OrgCTopeMayor         = idioma.Nuevo1[string]("The new limit has to be higher than the installation’s (%s).", "El tope nuevo tiene que ser mayor que el de la instalación (%s).")
@@ -160,7 +160,7 @@ var (
 	OrgCRazonAgenteConToken     = t("an agent creates with a token that allows it", "un agente crea con un token que lo permita")
 	OrgCRazonOrgVeto            = t("the organization banned this account", "la organización vetó a esta cuenta")
 	OrgCRazonResponsableNoCrea  = t("this agent’s responsible can’t create here", "quien responde por este agente no puede crear aquí")
-	OrgCRazonPuedeElResponsable = t("its responsible can", "puede quien responde por él")
+	OrgCRazonPuedeElResponsable = t("the person responsible for it can", "puede quien responde por él")
 	OrgCRazonLoConcedioSuOrg    = t("its organization granted it", "lo concedió su organización")
 	OrgCRazonAgenteDeOrg        = t("an organization’s agent only creates in its own", "un agente de organización solo crea en la suya")
 	OrgCRazonSesionVieja        = t("the organization asks you to confirm it’s you: your session is older than it allows", "la organización pide confirmar quién eres: tu sesión supera la duración que admite")
@@ -208,8 +208,8 @@ var (
 	OrgCSinResumen            = t("We couldn’t build the summary", "No pudimos armar el resumen")
 	OrgCFalloRegistro         = t("It’s our fault; check the server log.", "Es un fallo nuestro; mira el registro del servidor.")
 	OrgCResumenSeguridad      = t("Security summary", "Resumen de seguridad")
-	OrgCResponsableApagado    = idioma.Nuevo1[string]("Their responsible, @%s, is deactivated.", "Su responsable, @%s, está desactivado.")
-	OrgCResponsableFuera      = idioma.Nuevo1[string]("Their responsible, @%s, is no longer in the organization.", "Su responsable, @%s, ya no es de la organización.")
+	OrgCResponsableApagado    = idioma.Nuevo1[string]("The person responsible for it, @%s, is deactivated.", "Su responsable, @%s, está desactivado.")
+	OrgCResponsableFuera      = idioma.Nuevo1[string]("The person responsible for it, @%s, is no longer in the organization.", "Su responsable, @%s, ya no es de la organización.")
 	OrgCSinResponsable        = t("No one is responsible for it.", "No tiene responsable.")
 	OrgCAplicacionX           = idioma.Nuevo1[string]("App %s", "Aplicación %s")
 	OrgCCuentaTokenX          = idioma.Nuevo2[string, string]("@%s, token “%s”", "@%s, token «%s»")
@@ -225,7 +225,7 @@ var (
 	OrgCAccesosTodo           = t("Access that writes to everything", "Accesos que escriben en todo")
 	OrgCTokensSinLista        = t("Tokens and apps without a list of projects that can change things. For each person’s, you see how many there are, not their names.", "Tokens y aplicaciones sin lista de proyectos que pueden cambiar cosas. De los de cada persona se ve cuántos son, no sus nombres.")
 	OrgCNingunoPunto          = t("None.", "Ninguno.")
-	OrgCAgentesSinResponsable = t("Agents without an active responsible", "Agentes sin responsable activo")
+	OrgCAgentesSinResponsable = t("Agents with no active person responsible", "Agentes sin responsable activo")
 )
 
 // /reportar.

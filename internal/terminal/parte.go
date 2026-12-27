@@ -166,7 +166,7 @@ func (p *peticion) pintarParte(x parteDelEnjambre) {
 			}
 		}
 	}
-	lista("Espera a una persona", x.Needs)
+	lista(p.tr("Espera a una persona"), x.Needs)
 	lista("Atascado ahora", x.Stuck)
 	for _, r := range x.Projects {
 		p.di("\n%s: entraron %d, reversiones %d", linea(r.Project), r.Lands, r.Reverts)
@@ -180,7 +180,7 @@ func (p *peticion) pintarParte(x parteDelEnjambre) {
 			}
 		}
 		for _, v := range r.Red {
-			estado := "sigue en rojo"
+			estado := p.tr("sigue en rojo")
 			switch {
 			case !v.Open && v.ClosedAt.IsZero():
 				estado = "cerrado"
@@ -193,16 +193,16 @@ func (p *peticion) pintarParte(x parteDelEnjambre) {
 			p.di("  Revertido @%d con @%d: %s", v.RevertedChange, v.Change, partes(arroba(v.Agent), linea(v.Why), linea(strings.Join(v.Tests, ", "))))
 		}
 		for _, c := range r.Clashes {
-			p.di("  No entró (%s): %s", enClaro(c.Outcome), partes(arroba(c.Agent), linea(c.Task)))
+			p.di("  No entró (%s): %s", p.enClaro(c.Outcome), partes(arroba(c.Agent), linea(c.Task)))
 		}
 		for _, t := range r.QueueFailed {
-			p.di("  Tarea sin salir #%d (%s): %s", t.Number, enClaraF(t.Outcome), partes(arroba(t.Agent), linea(t.Title), linea(t.Why)))
+			p.di("  Tarea sin salir #%d (%s): %s", t.Number, p.enClaraF(t.Outcome), partes(arroba(t.Agent), linea(t.Title), linea(t.Why)))
 		}
 		for _, t := range r.QueueDone {
 			p.di("  Tarea terminada #%d: %s", t.Number, partes(arroba(t.Agent), linea(t.Title)))
 		}
 		for _, c := range r.Landed {
-			p.di("  @%d %s", c.Change, partes(arroba(c.Agent), linea(c.Motive)))
+			p.di("  @%d %s", c.Change, partes(arroba(c.Agent), p.motivoCorto(c.Motive)))
 		}
 		if mas := r.Lands - len(r.Landed); mas > 0 {
 			p.di("  Y %d cambios más.", mas)
@@ -359,12 +359,12 @@ func (p *peticion) pintarInforme(x informeDeAgente) {
 		for _, v := range r.Red {
 			estado := "recuperado"
 			if v.Open {
-				estado = "sigue en rojo"
+				estado = p.tr("sigue en rojo")
 			}
 			p.di("  Rojo %s: %s", desde(v.OpenedAt), partes(linea(v.Summary), estado, quienRojo(v.Owner, v.Open), notaRojo(v.Note, v.NoteBy)))
 		}
 		for _, c := range r.Held {
-			p.di("  A medias, %s: %s", enClaro(c.State), partes(linea(c.Ref), linea(c.Title)))
+			p.di("  A medias, %s: %s", p.enClaro(c.State), partes(linea(c.Ref), linea(c.Title)))
 		}
 		for _, c := range r.Folders {
 			p.di("  A medias, carpeta %s: %d archivos sin entrar, %s", linea(c.Folder), c.Drafts, linea(c.Task))
@@ -386,7 +386,7 @@ func (p *peticion) pintarInforme(x informeDeAgente) {
 			p.di("  A medias, propuesta #%d abierta: %s", v.Number, linea(v.Title))
 		}
 		for _, e := range r.TaskRuns {
-			p.di("  A medias, ejecución %s: %s", enClaraF(e.State), linea(e.Task))
+			p.di("  A medias, ejecución %s: %s", p.enClaraF(e.State), linea(e.Task))
 		}
 		for _, n := range r.Notes {
 			p.di("  Nota que se sigue entregando: %s", partes(linea(n.Path), linea(n.Text)))
@@ -395,16 +395,16 @@ func (p *peticion) pintarInforme(x informeDeAgente) {
 			p.di("  Aviso de intención vivo: %s", linea(a.Path))
 		}
 		for _, t := range r.QueueFailed {
-			p.di("  Tarea sin salir #%d (%s): %s", t.Number, enClaraF(t.Outcome), partes(linea(t.Title), linea(t.Why)))
+			p.di("  Tarea sin salir #%d (%s): %s", t.Number, p.enClaraF(t.Outcome), partes(linea(t.Title), linea(t.Why)))
 		}
 		for _, c := range r.Clashes {
-			p.di("  No entró (%s): %s", enClaro(c.Outcome), linea(c.Task))
+			p.di("  No entró (%s): %s", p.enClaro(c.Outcome), linea(c.Task))
 		}
 		for _, t := range r.QueueDone {
 			p.di("  Tarea terminada #%d: %s", t.Number, linea(t.Title))
 		}
 		for _, c := range r.Landed {
-			p.di("  @%d %s", c.Change, linea(c.Motive))
+			p.di("  @%d %s", c.Change, p.motivoCorto(c.Motive))
 		}
 		if mas := r.Lands - len(r.Landed); mas > 0 {
 			p.di("  Y %d cambios más.", mas)
@@ -419,7 +419,7 @@ func (p *peticion) pintarInforme(x informeDeAgente) {
 		for _, d := range x.Said {
 			estado := ""
 			if d.State != "" {
-				estado = "(" + enClaro(d.State) + ")"
+				estado = "(" + p.enClaro(d.State) + ")"
 			}
 			p.di("  %s", partes(linea(d.Kind), linea(d.Project), linea(d.Ref), linea(d.Title), estado, linea(d.URL)))
 		}
@@ -502,7 +502,7 @@ func (p *peticion) pintarRevertibles(x revertiblesDeAgente) {
 	for _, r := range x.Projects {
 		p.di("\n%s: %d en pie", linea(r.Project), len(r.Changes)+r.Older)
 		for _, c := range r.Changes {
-			p.di("  @%d %s", c.Change, linea(c.Motive))
+			p.di("  @%d %s", c.Change, p.motivoCorto(c.Motive))
 		}
 		if r.Older > 0 {
 			p.di("  Hay %d más viejos sin listar: revierte estas tandas y vuelve a pedir la lista.", r.Older)

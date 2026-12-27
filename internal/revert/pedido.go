@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,9 +26,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"jighub/internal/conv"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 const (
@@ -69,9 +72,9 @@ const (
 
 var (
 	// ErrUndoRunning: ya hay un deshacer en marcha en el proyecto.
-	ErrUndoRunning = &Error{Status: http.StatusConflict, Code: "undo_running", Msg: "Ya hay un deshacer en marcha en este proyecto. No se escribió nada: espera a que termine y vuelve a mirar."}
+	ErrUndoRunning = says(http.StatusConflict, "undo_running", textos.PedidoErrEnMarcha.T)
 	// ErrUndoChanged: entró algo que no se había enseñado.
-	ErrUndoChanged = &Error{Status: http.StatusConflict, Code: "preview_changed", Msg: "Entró algo que no estaba en lo que confirmaste. No se siguió: pide otra vista previa y confírmala."}
+	ErrUndoChanged = says(http.StatusConflict, "preview_changed", textos.PedidoErrCambio.T)
 )
 
 // Source dice qué pedido es.
@@ -149,19 +152,117 @@ func (v Survey) Seen() string {
 	return v.Batch.Seen() + fmt.Sprintf("-%d-%d", len(v.Why), len(v.Omitted))
 }
 
-// Blocker dice por qué no se puede confirmar; vacío si se puede. Que no quede nada no lo es si hay uno abierto que cerrar.
-func (v Survey) Blocker() string {
-	if v.Open != nil && v.Batch.Ready() == 0 && v.Batch.Count(StepPending) == 0 && v.Batch.Count(StepRefused) == 0 {
-		return ""
+// Blocker dice por qué no se puede confirmar; vacío si se puede.
+func (v Survey) Blocker() string { return v.BlockerIn(idioma.Con(context.Background(), "es")) }
+
+// BlockerIn es Blocker en el idioma de ctx, dicho para un pedido: aquí no hay selección que cambiar, se deja fuera un cambio.
+// Que no quede nada no lo es si hay uno abierto que cerrar.
+func (v Survey) BlockerIn(ctx context.Context) string {
+	if st, ok := v.Stuck(); ok {
+		alone := !v.CanLeave(st.Tx)
+		if st.State == StepRefused {
+			said := textos.PedidoNoDesdeAqui.T(ctx, st.Tx)
+			if alone {
+				said = textos.PedidoSoloNoSePuede.T(ctx, st.Tx)
+			}
+			if why := st.NoteIn(ctx); why != "" {
+				said += " " + why
+			}
+			return said
+		}
+		later := st.clashingWith()
+		with := FormatSelection(later)
+		if len(later) == 0 {
+			with = textos.PedidoLoPosterior.T(ctx)
+		}
+		if alone {
+			return textos.PedidoChocaSolo.T(ctx, st.Tx, with)
+		}
+		return textos.PedidoChoca.T(ctx, st.Tx, with, st.Tx)
 	}
-	return v.Batch.Blocker()
+	switch {
+	case v.Batch.Ready() > 0:
+		return ""
+	case v.Batch.Count(StepPending) > 0:
+		return textos.PedidoNadaEspera.T(ctx)
+	case v.Open != nil:
+		return ""
+	case len(v.Omitted) > 0:
+		return textos.PedidoNadaFuera.T(ctx)
+	}
+	return textos.PedidoNadaQueDeshacer.T(ctx)
 }
+
+// CanLeave dice si dejando tx como está queda algo que deshacer: sin eso, dejarlo no lleva a nada.
+func (v Survey) CanLeave(tx uint64) bool {
+	return slices.ContainsFunc(v.Batch.Steps, func(st Step) bool { return st.Tx != tx && st.State == StepRevert })
+}
+
+// Stuck es el primer cambio que no deja confirmar: uno que desde aquí no se revierte o uno que choca.
+func (v Survey) Stuck() (Step, bool) {
+	for _, state := range []string{StepRefused, StepRevert} {
+		for _, st := range v.Batch.Steps {
+			if st.State == state && (state == StepRefused || len(st.Clashes) > 0) {
+				return st, true
+			}
+		}
+	}
+	return Step{}, false
+}
+
+// clashingWith son los cambios posteriores que tocaron lo que choca.
+func (s Step) clashingWith() []uint64 {
+	var out []uint64
+	for _, c := range s.Clashes {
+		out = append(out, c.Txs...)
+		for _, l := range s.Later {
+			if slices.Contains(l.Paths, c.Path) {
+				out = append(out, l.Tx)
+			}
+		}
+	}
+	out = slices.DeleteFunc(out, func(tx uint64) bool { return tx <= s.Tx })
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+var stoppedClash = regexp.MustCompile(`^@([0-9]+) no se puede revertir solo sobre @[0-9]+: choca en (.+)\. No se guardó nada\.`)
+
+// StopReasonIn dice en el idioma de ctx por qué se paró un deshacer: lo apuntado (stopped_why) está en español.
+func StopReasonIn(ctx context.Context, tx uint64, why string) string {
+	if why == "" {
+		return textos.PedidoAvanceCortado.T(ctx)
+	}
+	for _, t := range []idioma.Texto{textos.PedidoParoTiempo, textos.PedidoParoMuchos, textos.PedidoParoAprobar, textos.PedidoParoSinVer,
+		textos.RevisionPropuestasTroncoCambioAlRevertir, textos.RevisionPropuestasTroncoCerrado, textos.RevisionPropuestasJigOcupado,
+		textos.RevisionTroncoReversionSinRespuesta} {
+		if why == t.En(idioma.ES) {
+			return t.T(ctx)
+		}
+	}
+	if why == jigd.ReviewMessage {
+		return textos.EntregaEExigeRevision.T(ctx)
+	}
+	if m := stoppedClash.FindStringSubmatch(why); m != nil {
+		n, _ := strconv.ParseUint(m[1], 10, 64)
+		return textos.PedidoParoChoca.T(ctx, n, m[2])
+	}
+	if idioma.Actual(ctx) == idioma.ES {
+		return why
+	}
+	if fresh := newLanded.FindStringSubmatch(why); fresh != nil {
+		return textos.PedidoParoNuevos.T(ctx, fresh[1])
+	}
+	return textos.PedidoParoOtro.T(ctx, tx, why)
+}
+
+var newLanded = regexp.MustCompile(`^Entraron cambios nuevos del pedido mientras se deshacía: ([@0-9 ]+)\.`)
 
 // Get lee un deshacer del proyecto.
 func (s Service) Get(ctx context.Context, p store.Project, id uuid.UUID) (Undo, error) {
 	row, err := s.Q.GetRequestUndo(ctx, store.GetRequestUndoParams{ProjectID: p.ID, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Undo{}, failf(http.StatusNotFound, "not_found", "No hay un deshacer con ese id en este proyecto.")
+		return Undo{}, failf(http.StatusNotFound, "not_found", "No hay un deshacer con ese id en este proyecto.") // idioma: no (la web da su 404)
 	} else if err != nil {
 		return Undo{}, err
 	}
@@ -203,7 +304,7 @@ func (s Service) members(ctx context.Context, p store.Project, src Source, share
 		// La misma lista que su página (internal/issues, pedido_auto.go). Solo lo que jighub ya leyó: es lo que se enseña.
 		first, err := strconv.ParseUint(src.Ref, 10, 64)
 		if err != nil {
-			return nil, nil, failf(http.StatusUnprocessableEntity, "invalid", "El pedido automático es el @N de su primer cambio.")
+			return nil, nil, failf(http.StatusUnprocessableEntity, "invalid", "El pedido automático es el @N de su primer cambio.") // idioma: no (API y jh)
 		}
 		got, err := src.Issues.AutoRequests(ctx, src.Project, uuid.Nil)
 		if err != nil {
@@ -224,7 +325,7 @@ func (s Service) members(ctx context.Context, p store.Project, src Source, share
 		// La misma lista que la página del pedido (internal/issues, pedido_cambios.go).
 		number, err := strconv.Atoi(src.Ref)
 		if err != nil {
-			return nil, nil, failf(http.StatusUnprocessableEntity, "invalid", "El pedido es el número de su issue.")
+			return nil, nil, failf(http.StatusUnprocessableEntity, "invalid", "El pedido es el número de su issue.") // idioma: no (API y jh)
 		}
 		list, err := src.Issues.PedidoChanges(ctx, src.Project, number)
 		if err != nil {
@@ -265,7 +366,7 @@ func (s Service) members(ctx context.Context, p store.Project, src Source, share
 			return nil, nil, err
 		}
 	default:
-		return nil, nil, failf(http.StatusUnprocessableEntity, "invalid", "Ese origen no se conoce.")
+		return nil, nil, failf(http.StatusUnprocessableEntity, "invalid", "Ese origen no se conoce.") // idioma: no (API y jh)
 	}
 	if src.Kind != SourceAuto {
 		if err := s.tail(ctx, p, src, numbers, read, unread, add); err != nil {
@@ -334,7 +435,7 @@ func (s Service) tail(ctx context.Context, p store.Project, src Source, numbers 
 		from = head.Tip - maxTail + 1
 	}
 	if head.Tip-from+1 > maxTail {
-		return failf(http.StatusConflict, "index_behind", "jighub todavía está leyendo lo que entró (va por @%d de @%d) y no puede asegurar cuál es del pedido. Inténtalo en un rato.", read, head.Tip)
+		return says(http.StatusConflict, "index_behind", func(ctx context.Context) string { return textos.PedidoErrLeyendo.T(ctx, read, head.Tip) })
 	}
 	log, err := s.JD.Log(ctx, p.JigdProject, from, head.Tip, maxTail)
 	if err != nil {
@@ -366,7 +467,7 @@ func (s Service) tail(ctx context.Context, p store.Project, src Source, numbers 
 }
 
 func tooMany() *Error {
-	return failf(http.StatusUnprocessableEntity, "too_many", "El pedido tiene más de %d cambios: no se deshace de una vez.", MaxRequest)
+	return says(http.StatusUnprocessableEntity, "too_many", func(ctx context.Context) string { return textos.PedidoErrMuchos.T(ctx, MaxRequest) })
 }
 
 // Survey dice qué pasaría, sin escribir nada. omit son cambios que se dejan como están, además de los que ya se dejaron.
@@ -388,14 +489,14 @@ func (s Service) Survey(ctx context.Context, p store.Project, u store.User, src 
 	if src.Kind == SourceRedo {
 		id, err := uuid.Parse(src.Ref)
 		if err != nil {
-			return v, failf(http.StatusUnprocessableEntity, "invalid", "Ese id no vale.")
+			return v, failf(http.StatusUnprocessableEntity, "invalid", "Ese id no vale.") // idioma: no (API y jh)
 		}
 		orig, err := s.Get(ctx, p, id)
 		if err != nil {
 			return v, err
 		}
 		if orig.Row.SourceKind == SourceRedo {
-			return v, failf(http.StatusConflict, "conflict", "Eso ya es un rehacer: para volver a quitarlo, deshaz el pedido otra vez.")
+			return v, failf(http.StatusConflict, "conflict", "Eso ya es un rehacer: para volver a quitarlo, deshaz el pedido otra vez.") // idioma: no (API y jh)
 		}
 		if orig.State(time.Now()) == UndoRunning {
 			return v, ErrUndoRunning
@@ -406,7 +507,7 @@ func (s Service) Survey(ctx context.Context, p store.Project, u store.User, src 
 			}
 		}
 		if len(why) == 0 {
-			return v, failf(http.StatusConflict, CodeNothing, "Ese deshacer no llegó a revertir nada: no hay qué rehacer.")
+			return v, failf(http.StatusConflict, CodeNothing, "Ese deshacer no llegó a revertir nada: no hay qué rehacer.") // idioma: no (API y jh)
 		}
 	} else {
 		shared := map[uint64]bool{}
@@ -457,7 +558,7 @@ func (s Service) Survey(ctx context.Context, p store.Project, u store.User, src 
 	case len(txs) > MaxRequest:
 		return v, tooMany()
 	case len(txs) == 0:
-		return v, failf(http.StatusConflict, CodeNothing, "No hay cambios de ese pedido que deshacer.")
+		return v, says(http.StatusConflict, CodeNothing, textos.PedidoErrNada.T)
 	}
 	if v.Batch, err = s.PreviewMany(ctx, p, txs, u); err != nil {
 		return v, err
@@ -517,12 +618,14 @@ func (s Service) Run(ctx context.Context, p store.Project, u store.User, v Surve
 	case in.Confirm && in.Seen != v.Seen():
 		return Ran{}, ErrChanged
 	case !in.Confirm && v.Open == nil:
-		return Ran{}, failf(http.StatusConflict, "conflict", "No hay un deshacer a medias de ese pedido.")
+		return Ran{}, says(http.StatusConflict, "conflict", textos.PedidoErrSinMedias.T)
 	case !in.Confirm && (len(v.Fresh) > 0 || slices.ContainsFunc(v.Others, func(l jigd.LaterChange) bool { return !slices.Contains(v.Open.Row.AcceptedLater, int64(l.Tx)) })):
 		return Ran{}, ErrUndoChanged
 	}
-	if msg := v.Blocker(); msg != "" {
-		return Ran{}, failf(http.StatusConflict, CodeBlocked, "%s No se revirtió nada.", msg)
+	if v.Blocker() != "" {
+		return Ran{}, says(http.StatusConflict, CodeBlocked, func(ctx context.Context) string {
+			return textos.RevisionTroncoLoteNoSeRevirtio.T(ctx, v.BlockerIn(ctx))
+		})
 	}
 	if mass := v.Batch.Braked(); mass != nil && !allow {
 		return Ran{}, mass
@@ -684,12 +787,12 @@ func (s Service) recover(ctx context.Context, p store.Project, u store.User, v S
 func (s Service) outcome(ctx context.Context, p store.Project, src Source, b Batch, omitted []uint64) (string, uint64, string) {
 	for _, st := range b.Steps {
 		if st.State == StepFailed || st.State == StepNotTried {
-			return "open", st.Tx, st.Note
+			return "open", st.Tx, stopNote(st.Note)
 		}
 	}
 	for _, st := range b.Steps {
 		if st.State == StepPending || st.State == StepWaiting {
-			return "open", st.Tx, "Espera una aprobación. Cuando se apruebe o se rechace, pide seguir."
+			return "open", st.Tx, textos.PedidoParoAprobar.En(idioma.ES)
 		}
 	}
 	for _, st := range b.Steps {
@@ -704,7 +807,7 @@ func (s Service) outcome(ctx context.Context, p store.Project, src Source, b Bat
 	why, _, err := s.members(ctx, p, src, map[uint64]bool{})
 	if err != nil {
 		slog.ErrorContext(ctx, "no se pudo comprobar el pedido al terminar", "error", err)
-		return "open", 0, "Se revirtió lo confirmado, pero no se pudo comprobar que no entrara nada más del pedido. Pide una vista previa."
+		return "open", 0, textos.PedidoParoSinVer.En(idioma.ES)
 	}
 	var fresh []uint64
 	for tx := range why {
@@ -714,9 +817,23 @@ func (s Service) outcome(ctx context.Context, p store.Project, src Source, b Bat
 	}
 	if len(fresh) > 0 {
 		slices.Sort(fresh)
-		return "open", fresh[0], "Entraron cambios nuevos del pedido mientras se deshacía: " + FormatSelection(fresh) + ". Pide una vista previa y confírmala."
+		return "open", fresh[0], textos.PedidoParoNuevos.T(idioma.Con(ctx, "es"), FormatSelection(fresh))
 	}
 	return "done", 0, ""
+}
+
+// TimedOut dice si why es que solo faltó tiempo: seguir basta.
+func TimedOut(why string) bool { return why == textos.PedidoParoTiempo.En(idioma.ES) }
+
+// stopNote cambia lo que un lote dice de repetir la misma selección por lo que se hace con un pedido: seguir.
+func stopNote(note string) string {
+	switch note {
+	case OutOfTime:
+		return textos.PedidoParoTiempo.En(idioma.ES)
+	case textos.RevisionTroncoLoteDemasiados.En(idioma.ES):
+		return textos.PedidoParoMuchos.En(idioma.ES)
+	}
+	return note
 }
 
 func isUnique(err error) bool {

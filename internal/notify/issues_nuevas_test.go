@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/dbtest"
 	"jighub/internal/notify"
 	"jighub/internal/store"
 )
@@ -38,7 +39,7 @@ func TestIssuesNuevasEnUnaFilaAlDiaYSinQuienLaAbrio(t *testing.T) {
 		}
 	}
 	open(1, users[0].ID)
-	if n, _ := q.CountOpenNotifications(ctx, users[0].ID); n != 0 {
+	if n := dbtest.Avisos(t, q, users[0].ID); n != 0 {
 		t.Fatalf("quien la abrió no recibe aviso, tiene %d", n)
 	}
 	open(2)
@@ -52,7 +53,7 @@ func TestIssuesNuevasEnUnaFilaAlDiaYSinQuienLaAbrio(t *testing.T) {
 		t.Fatalf("un resumen por proyecto y día: %+v", inbox)
 	}
 	for _, u := range users[1:] {
-		if n, _ := q.CountOpenNotifications(ctx, u.ID); n != 0 {
+		if n := dbtest.Avisos(t, q, u.ID); n != 0 {
 			t.Fatalf("%s no mantiene el proyecto y recibió %d", u.Handle, n)
 		}
 	}

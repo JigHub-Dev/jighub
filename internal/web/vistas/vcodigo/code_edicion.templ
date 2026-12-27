@@ -109,7 +109,7 @@ templ EditorPage(vm EditVM) {
 					data-sin-editorconfig={ templ.JSONString(none) }
 				}
 			>
-				<button class="sr" type="submit" name="accion" value="guardar" tabindex="-1" aria-hidden="true">{ vm.SaveLabel(ctx) }</button>
+				<button type="submit" disabled hidden></button>
 				@editHidden(vm)
 				<div class="campo ed-ruta">
 					<label for="ed-ruta">{ textos.CodigoEditarRutaArchivo.T(ctx) }</label>
@@ -216,6 +216,9 @@ templ EditorPage(vm EditVM) {
 						}
 						<a class="btn btn-fantasma" href={ templ.SafeURL(vm.CancelHref) }>{ textos.ComunCancelar.T(ctx) }</a>
 					</div>
+					if vm.ProposeTo != "" {
+						<p class="campo-ayuda">{ textos.CodigoEditarEnDerivado.T(ctx, vm.ProposeTo) }</p>
+					}
 				</fieldset>
 				<span data-island="edicion" hidden></span>
 			</form>

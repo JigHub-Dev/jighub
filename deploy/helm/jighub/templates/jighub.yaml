@@ -93,8 +93,13 @@ spec:
             {{- if kindIs "float64" $valor }}{{ $valor = int64 $valor }}{{ end }}
             - { name: {{ $nombre | quote }}, value: {{ $valor | toString | quote }} }
             {{- end }}
+          # jighub abre el puerto cuando termina de migrar la base. Hasta entonces (una hora como mucho) solo corre esta sonda, así que
+          # la de vida no lo reinicia a media migración (docs/ACTUALIZAR.md «Mientras migra»).
+          startupProbe: { tcpSocket: { port: http }, periodSeconds: 10, failureThreshold: 360 }
           readinessProbe: { httpGet: { path: /listo, port: http }, periodSeconds: 10 }
-          livenessProbe: { httpGet: { path: /salud, port: http }, periodSeconds: 20, failureThreshold: 6 }
+          # La de vida pide algo que contesta mientras el proceso atiende, y no /salud: ese da 503 con la base o jigd caídos (un
+          # disco lleno acaba así) y reiniciar jighub no los arregla.
+          livenessProbe: { httpGet: { path: /salud/vivo, port: http }, periodSeconds: 20, failureThreshold: 6 }
           resources: {{ toYaml .Values.resources.jighub | nindent 12 }}
           securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, runAsNonRoot: true, runAsUser: 10001 }
           volumeMounts:

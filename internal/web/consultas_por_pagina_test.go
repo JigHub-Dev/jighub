@@ -27,13 +27,33 @@ type contador struct {
 	pgxpool.AcquireTracer
 	mu   sync.Mutex
 	seen map[string]int
+	idas []string // una por viaje a la base: el nombre de lo que fue en él
 }
 
-func (c *contador) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
-	line, _, _ := strings.Cut(strings.TrimSpace(d.SQL), "\n")
+// nombre es el de sqlc, o la primera línea de la sentencia.
+func nombre(sql string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(sql), "\n")
 	if name, ok := strings.CutPrefix(line, "-- name: "); ok {
 		line, _, _ = strings.Cut(name, " ")
 	}
+	return line
+}
+
+func (c *contador) viaje(que string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.seen != nil {
+		c.idas = append(c.idas, que)
+	}
+}
+
+func (c *contador) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	c.viaje(nombre(d.SQL))
+	return c.anota(ctx, conn, d)
+}
+
+func (c *contador) anota(ctx context.Context, conn *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	line := nombre(d.SQL)
 	c.mu.Lock()
 	if c.seen != nil {
 		c.seen[line+" "+fmt.Sprint(d.Args)]++
@@ -44,9 +64,12 @@ func (c *contador) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.Tr
 
 // Lo que va en un lote (db.Juntas) se cuenta igual.
 func (c *contador) TraceBatchStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceBatchStartData) context.Context {
+	var juntas []string
 	for _, q := range d.Batch.QueuedQueries {
-		c.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: q.SQL, Args: q.Arguments})
+		c.anota(ctx, conn, pgx.TraceQueryStartData{SQL: q.SQL, Args: q.Arguments})
+		juntas = append(juntas, nombre(q.SQL))
 	}
+	c.viaje(strings.Join(juntas, " + "))
 	return ctx
 }
 func (*contador) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
@@ -55,7 +78,7 @@ func (*contador) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData
 // medir devuelve cuántas consultas hizo f, cuántas repiten nombre y argumentos, y el detalle.
 func (c *contador) medir(f func()) (total, repeated int, detail []string) {
 	c.mu.Lock()
-	c.seen = map[string]int{}
+	c.seen, c.idas = map[string]int{}, nil
 	c.mu.Unlock()
 	f()
 	c.mu.Lock()
@@ -77,17 +100,20 @@ func (c *contador) medir(f func()) (total, repeated int, detail []string) {
 // La portada del proyecto lleva una de más: las páginas de la wiki para la fila de documentos (portada_docs.go).
 // La página de una organización lleva dos para sus proyectos (los suyos y cuáles ve quien mira): así no carga la lista
 // entera de la instalación.
+// La ficha de un issue lleva una para saber si en su pedido hay algo dejado y enlazarlo.
+// Las que cuentan o listan avisos llevan una para saber qué proyectos tiene en silencio quien mira (internal/callado).
 var topeConsultas = map[string]int{
-	"/": 53, "/equipo": 45, "/equipo/jig/": 46, "/equipo/jig/arbol/": 24, "/equipo/jig/historia": 28, "/equipo/jig/cambio/1": 71,
-	"/equipo/jig/issues": 43, "/equipo/jig/issues?q=Una": 44, "/equipo/jig/issues/1": 98, "/equipo/jig/discusiones": 31,
-	"/avisos": 20, "/u/ana": 37, "/buscar?q=Una": 17,
+	"/": 52, "/equipo": 45, "/equipo/jig/": 42, "/equipo/jig/arbol/": 25, "/equipo/jig/historia": 29, "/equipo/jig/cambio/1": 71,
+	"/equipo/jig/issues": 43, "/equipo/jig/issues?q=Una": 44, "/equipo/jig/issues/1": 100, "/equipo/jig/discusiones": 32,
+	"/avisos": 19, "/u/ana": 37, "/buscar?q=Una": 18,
 	"/api/v1/projects/equipo/jig": 12, "/api/v1/projects/equipo/jig/issues": 15, "MCP list_issues": 14,
 }
 
 // creceHoy son las consultas de más que hoy hace cada página con 39 proyectos, avisos, issues y comentarios más. Lo que no está
-// no puede crecer. Quien mejore una página baja sus dos números; ninguno sube.
+// no puede crecer. Quien mejore una página baja sus dos números; ninguno sube. El de "/" pasó de 9 a 10 porque con pocas filas
+// pide una consulta menos (53 a 52) y con muchas, las mismas 62.
 var creceHoy = map[string]int{
-	"/": 9, "/equipo": 2, "/equipo/jig/": 2, "/equipo/jig/arbol/": 2, "/equipo/jig/historia": 2, "/equipo/jig/cambio/1": 2,
+	"/": 10, "/equipo": 2, "/equipo/jig/": 2, "/equipo/jig/arbol/": 2, "/equipo/jig/historia": 2, "/equipo/jig/cambio/1": 2,
 	"/equipo/jig/issues": 2, "/equipo/jig/issues?q=Una": 2, "/equipo/jig/issues/1": 2, "/equipo/jig/discusiones": 2,
 	"/avisos": 4, "/u/ana": 1, "/buscar?q=Una": 2, "/api/v1/projects/equipo/jig/issues": 1,
 	"MCP list_issues": 1,

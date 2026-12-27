@@ -31,6 +31,32 @@ func SinLeer(t testing.TB, q store.Querier, user uuid.UUID) int64 {
 	return n
 }
 
+// Avisos es cuántos avisos de la bandeja (no de la conversación) tiene la cuenta sin ver ni posponer, como los cuenta la cabecera.
+func Avisos(t testing.TB, q store.Querier, user uuid.UUID) int64 {
+	t.Helper()
+	rows, err := q.PendingForBadge(context.Background(), store.PendingForBadgeParams{UserID: user, Tope: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	for _, r := range rows {
+		if !r.DeConv {
+			n += r.Total
+		}
+	}
+	return n
+}
+
+// PatrociniosVivos es cuántos compromisos en pie tiene el perfil.
+func PatrociniosVivos(t testing.TB, pool *pgxpool.Pool, profile uuid.UUID) int64 {
+	t.Helper()
+	var n int64
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM sponsorships WHERE profile_id = $1 AND state = 'simulado'`, profile).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // AvisoDeAgente es un aviso guardado a nombre de un agente de jig.
 type AvisoDeAgente struct {
 	Kind, SubjectKey, Excerpt string

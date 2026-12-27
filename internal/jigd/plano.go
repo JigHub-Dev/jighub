@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"jighub/internal/authz"
 	"jighub/internal/textos"
 )
 
@@ -39,6 +40,12 @@ func PlainIn(ctx context.Context, err error) string {
 	}
 	if je.Limited {
 		return textos.EntregaEDemasiadas.T(ctx)
+	}
+	if errors.Is(je, authz.ErrDiskFull) {
+		return textos.OrgCDiscoLleno.T(ctx)
+	}
+	if IsDamaged(je) {
+		return textos.EntregaEDanado.T(ctx)
 	}
 	switch je.Code {
 	case "Forbidden", "Unauthorized":

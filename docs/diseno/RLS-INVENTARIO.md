@@ -6,7 +6,7 @@ arranque del modo cloud (`db.VerifyCloud`) exigen que toda tabla de la base est�
 tengan `org_id`, RLS activada y forzada y una política. `TestInventarioDocumentado` compara los recuentos y las filas de este documento con esas dos listas. El mecanismo está en
 `internal/rls`.
 
-## Tablas de organización (337)
+## Tablas de organización (338)
 
 Las anteriores a las que llevan `20261231000100` entraron con la migración `20261231000000`; esas 20 con `20261231000100_rls_tablas_posteriores.sql`: eran de áreas que
 landaron después de escribir la primera. Las tablas nuevas de ahora en adelante traen su propia llamada a `jighub_rls_aplicar`. Todas con `ENABLE` y `FORCE ROW LEVEL SECURITY` y la política `aislada_por_org` (`jighub_rls_ok(org_id)`; `audit_events` tiene
@@ -331,6 +331,7 @@ colecciones de la instalación).
 | `code_search_counts` | copiada de `projects` por `project_id` | estricta | 20261239530000 |
 | `trunk_notes` | copiada de `projects` por `project_id` | estricta | 20261231600801 |
 | `agent_token_usage` | copiada de `projects` por `project_id` | estricta | 20261231625000 |
+| `project_upload_excluded` | copiada de `projects` por `project_id` | estricta | 20261251000330 |
 | `project_usage_badge` | copiada de `projects` por `project_id` | estricta | 20261231625100 |
 | `token_budgets` | copiada de `projects` por `project_id` | estricta | 20261231627500 |
 | `analysis_proposal_report` | copiada de `projects` por `project_id` | estricta | 20261231940000 |
@@ -356,7 +357,7 @@ colecciones de la instalación).
 | `test_report` | copiada de `projects` por `project_id` | estricta | 20261238000000 |
 | `test_case` | copiada de `projects` por `project_id` | estricta | 20261238000000 |
 
-## Tablas globales (98)
+## Tablas globales (100)
 
 Sin `org_id` ni política. Cada una es de la instalación, de una persona, o de varias organizaciones a la vez; ninguna se lee por
 organización. `TestInventarioCompleto` falla si una de estas gana una columna `org_id` (señal de que debería estar arriba).
@@ -420,6 +421,7 @@ organización. `TestInventarioCompleto` falla si una de estas gana una columna `
 | `renamed_names` | Nombres de antes de organizaciones, cuentas y proyectos renombrados: la reserva vale en toda la instalación y se consulta antes de saber de qué organización es una dirección. No lleva `org_id`. |
 | `user_issue_views` | Búsquedas de issues que una cuenta guardó en `/issues`: son suyas y miran proyectos de varias organizaciones. |
 | `user_handles`, `email_authorship_optouts` | Quién tuvo cada nombre de usuario y «los cambios de este correo no son míos»: de la cuenta, como `users`. |
+| `gallery_order`, `gallery_topics` | El orden y los temas de la galería pública, que mira a la vez lo de todas las organizaciones. Los escribe la base desde cualquiera (disparadores de `projects` y `project_gallery`). No deciden quién ve qué: la galería vuelve a mirar `projects` en cada petición. |
 | `topic_info` | Descripción de un tema (etiqueta de proyectos) para toda la instalación. |
 | `profile_designs`, `profile_design_images` | El diseño propio del perfil de una persona y sus imágenes: son de su cuenta, no de una organización. |
 | `profile_links`, `profile_status`, `project_list_items` | La ficha de una persona (enlaces, estado) y los elementos de las listas: una lista de persona mezcla proyectos de varias organizaciones. Quien lee una lista pasa por `project_lists` (aislada si es de una organización) y por `projects`, que sí está aislada. |

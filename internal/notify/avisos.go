@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/avisoref"
+	"jighub/internal/callado"
 	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -32,6 +33,9 @@ type entry struct {
 	// kind y subject son los de notifications: con ellos se mira al enviar si lo que dice sigue siendo cierto (vigencia.go).
 	kind, subject string
 	detail        []byte // solo de los resúmenes
+	// de y tipo son el proyecto y la clase del aviso: con ellos se mira si la persona silenció el proyecto.
+	de   *uuid.UUID
+	tipo string
 
 	category string
 	project  string // «organización/proyecto»; vacío si el aviso no es de un proyecto
@@ -55,6 +59,8 @@ type entry struct {
 	// by es el agente que causó el aviso, si lo dice; count, cuántos avisos junta esta entrada (agrupar.go).
 	by    string
 	count int
+	// repeats es el enlace de la propuesta cuyo texto te menciona: la mención sobra si va el aviso de esa propuesta.
+	repeats string
 	// lands y reverted son lo que un resumen de tarea llevaba al leerlo.
 	lands, reverted int32
 	// same marca dos avisos que cuentan lo mismo (el mismo comentario, o el mismo reparo): se escribe uno.
@@ -86,8 +92,12 @@ func (q *mailQueue) add(r recipient, e entry) {
 }
 
 func entryOfRow(ctx context.Context, base string, r store.ListPendingEmailRow) entry {
-	e := entry{id: r.ID, kind: r.Kind, subject: r.Subject, category: r.Category, title: sinEnlaces(r.Title), body: sinEnlaces(r.Body), since: r.UpdatedAt.Time}
+	e := entry{id: r.ID, kind: r.Kind, subject: r.Subject, category: r.Category, title: sinEnlaces(textos.AvisoGuardado(ctx, r.Kind, r.Title)), body: sinEnlaces(textos.AvisoGuardado(ctx, r.Kind, r.Body)), since: r.UpdatedAt.Time}
 	e.informa, e.by = Informational(r.Kind, r.Urgency), NoticeAgent(r.Detail)
+	if e.body != "" && strings.HasSuffix(e.title, ": "+e.body) { // una pregunta corta ya va entera en el título
+		e.body = ""
+	}
+	e.de, e.tipo = r.ProjectID, r.Kind
 	if r.Href != "" {
 		e.link = base + r.Href
 	}
@@ -186,23 +196,47 @@ func noticeVerb(ctx context.Context, kind string) string {
 	return textos.EnjambreAgentesVerboPidioRevisar.T(ctx)
 }
 
+// SubjectName nombra en el idioma de ctx el asunto de un aviso de la conversación: «la propuesta #1». named es el nombre que
+// da quien solo lo sabe en español (la web); vale para lo que no tiene otra forma.
+func SubjectName(ctx context.Context, kind, key, named string) string {
+	switch {
+	case kind == "proposal":
+		return textos.EnjambreAgentesWhLaPropuesta.T(ctx, key)
+	case kind == "discussion":
+		return textos.EnjambreAgentesWhLaDiscusion.T(ctx, key)
+	case kind == "issue" && idioma.Actual(ctx) == idioma.EN:
+		return "issue #" + key
+	}
+	return named
+}
+
+// NoticePhrase es lo que dice un aviso de la conversación, en el idioma de ctx: «@ana te respondió en la propuesta #1».
+func NoticePhrase(ctx context.Context, from, kind, subject string) string {
+	return from + " " + noticeVerb(ctx, kind) + " " + subject
+}
+
 func (m *Mailer) entryOfNotice(ctx context.Context, n store.ListPendingNoticeMailRow) entry {
 	project := n.OrgSlug + "/" + n.ProjectSlug
 	ref, link := n.SubjectKind+" "+n.SubjectKey, m.Cfg.BaseURL+"/avisos"
 	if m.Subject != nil {
-		if r, path := m.Subject(n.SubjectKind, n.SubjectKey); r != "" {
+		if r, path := m.Subject(ctx, n.SubjectKind, n.SubjectKey); r != "" {
 			ref, link = r, m.Cfg.BaseURL+"/"+project+path
 			if n.CommentID != nil {
 				link += "#c-" + n.CommentID.String()
 			}
 		}
 	}
+	ref = SubjectName(ctx, n.SubjectKind, n.SubjectKey, ref)
 	if n.Kind == "purge_request" || n.Kind == "purge_confirm" { // se ven y se reportan en la página de eliminaciones
 		link = m.Cfg.BaseURL + "/" + project + "/eliminaciones"
 	}
 	e := entry{noticeID: n.ID, category: n.Category, project: project, needs: []uuid.UUID{n.ProjectID}, account: n.Kind == "purge_request",
+		de: &n.ProjectID, tipo: n.Kind,
 		informa: Informational(n.Kind, ""),
-		title:   sinEnlaces(n.FromName + " " + noticeVerb(ctx, n.Kind) + " " + ref), body: sinEnlaces(n.Excerpt), link: link, since: n.CreatedAt.Time}
+		title:   sinEnlaces(NoticePhrase(ctx, n.FromName, n.Kind, ref)), body: sinEnlaces(n.Excerpt), link: link, since: n.CreatedAt.Time}
+	if n.Kind == "mention" && n.SubjectKind == "proposal" && n.CommentID == nil {
+		e.repeats = link
+	}
 	switch {
 	case n.CommentID != nil:
 		e.same = "comentario:" + n.CommentID.String()
@@ -247,6 +281,7 @@ func (m *Mailer) flushNotices(ctx context.Context, rows []store.ListPendingEmail
 		queue.add(recipient{user: r.UserID, handle: r.Handle, name: r.DisplayName, email: r.Email, last: r.LastNoticeAt}, entryOfRow(in(r.UserID), m.Cfg.BaseURL, r))
 	}
 	readers := NewReader(m.Q)
+	muted := map[uuid.UUID]callado.Set{}
 	sent, deferred, held := 0, 0, 0
 	for _, id := range queue.order {
 		if err := ctx.Err(); err != nil {
@@ -259,8 +294,21 @@ func (m *Mailer) flushNotices(ctx context.Context, rows []store.ListPendingEmail
 			slog.Warn("correo: no se pudo comprobar los dominios; los avisos esperan", "usuario", r.handle, "error", err)
 			continue
 		}
+		quiet, ok := muted[r.user]
+		if !ok {
+			if quiet, err = callado.Projects(ctx, m.Q, r.user); err != nil {
+				slog.Warn("correo: no se pudo leer lo silenciado; los avisos esperan", "usuario", r.handle, "error", err)
+				continue
+			}
+			muted[r.user] = quiet
+		}
 	entries:
 		for _, e := range r.list {
+			// Lo de un proyecto silenciado no saldrá: se da por cerrado, como lo que ya no puede leer.
+			if quiet.Mutes(e.de, e.tipo) {
+				gone = append(gone, e)
+				continue
+			}
 			if e.unchecked {
 				gone = append(gone, e)
 				continue
@@ -493,9 +541,18 @@ func (m *Mailer) compose(ctx context.Context, r *recipient, list []entry) (subje
 	var shown []entry
 	seen := map[string]bool{}
 	var cats []string
+	proposals := map[string]bool{} // las propuestas que ya traen su aviso
+	for _, e := range list {
+		if e.tipo == string(KindProposal) {
+			proposals[e.link] = true
+		}
+	}
 	for _, e := range list {
 		if !slices.Contains(cats, e.category) {
 			cats = append(cats, e.category)
+		}
+		if e.repeats != "" && proposals[e.repeats] {
+			continue
 		}
 		if e.same != "" {
 			if seen[e.same] {
@@ -534,7 +591,7 @@ func (m *Mailer) compose(ctx context.Context, r *recipient, list []entry) (subje
 		return mailSubject(ctx, titled), b.String(), ""
 	}
 	switch {
-	case len(cats) == 1 && cats[0] == CatToday:
+	case slices.Contains(cats, CatToday) && !slices.ContainsFunc(cats, func(c string) bool { return c != CatToday && c != CatDigest }):
 		b.WriteString(textos.EnjambreAgentesPorHoy.T(ctx) + "\n")
 	case len(cats) == 1 && cats[0] == CatInvite:
 		b.WriteString(textos.EnjambreAgentesPorInvitacion.T(ctx) + "\n")

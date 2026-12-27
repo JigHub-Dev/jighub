@@ -23,7 +23,7 @@ templ DosPasosPage(vm DosPasosVM) {
 			</header>
 			@vbase.SettingsTabs("dos-pasos")
 			if len(vm.Codes) > 0 {
-				@recoveryCodes(vm.Codes, vm.CodesTitle)
+				@recoveryCodes(vm.Codes, vm.CodesTitle, vm.Seguir)
 			}
 			if vm.Status.Enabled {
 				@dosPasosActiva(vm)
@@ -36,7 +36,7 @@ templ DosPasosPage(vm DosPasosVM) {
 	}
 }
 
-templ recoveryCodes(codes []string, title string) {
+templ recoveryCodes(codes []string, title, seguir string) {
 	<section class="seccion" aria-labelledby="codigos-t" data-secreto>
 		@ui.Flash("aviso", textos.CuentasEntrarGuardaCodigos.T(ctx))
 		<h2 id="codigos-t" class="aviso-bloque">{ title }</h2>
@@ -48,6 +48,11 @@ templ recoveryCodes(codes []string, title string) {
 		<p>
 			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarCopiarCodigos.T(ctx), Icon: "copy", Small: true, Attrs: templ.Attributes{"data-copiar-lista": true, "data-copiado": textos.CuentasEntrarCodigosCopiados.T(ctx)}})
 		</p>
+		if seguir != "" {
+			<p>
+				@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.CuentasLlaveSeguir.T(ctx), Href: seguir})
+			</p>
+		}
 	</section>
 }
 
@@ -243,7 +248,11 @@ templ OrgSecurityPage(vm OrgSecurityVM) {
 			<section class="seccion" aria-labelledby="sso-t">
 				<h2 id="sso-t">{ textos.CuentasEntrarSSO.T(ctx) }</h2>
 				<p class="mut">{ textos.CuentasEntrarSSOExplica.T(ctx) }</p>
-				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarConfigurarSSO.T(ctx), Icon: "key-round", Href: "/orgs/" + vm.Org.Slug + "/seguridad/sso"})
+				if vm.EnterpriseClosed != "" {
+					<p class="mut">{ vm.EnterpriseClosed }</p>
+				} else {
+					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarConfigurarSSO.T(ctx), Icon: "key-round", Href: "/orgs/" + vm.Org.Slug + "/seguridad/sso"})
+				}
 			</section>
 			<section class="seccion" aria-labelledby="cumplimiento-t">
 				<h2 id="cumplimiento-t">{ textos.CuentasEntrarQuienCumple.T(ctx) }</h2>
@@ -310,7 +319,9 @@ templ OrgSecurityPage(vm OrgSecurityVM) {
 					}
 				</ul>
 			</section>
-			@scimLink(vm.Org.Slug)
+			if vm.EnterpriseClosed == "" {
+				@scimLink(vm.Org.Slug)
+			}
 		</div>
 	}
 }

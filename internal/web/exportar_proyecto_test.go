@@ -536,3 +536,52 @@ func TestExportarProyectoLaHistoriaSePideAparte(t *testing.T) {
 		t.Errorf("el índice no dice que no se pidió:\n%s", files["LEEME.md"])
 	}
 }
+
+// Lo que cuelga de un cambio ya dentro va entero: los archivos de sus textos (los de un pull request importado) y sus
+// etiquetas.
+func TestExportarProyectoLoDeLosCambios(t *testing.T) {
+	e := exportEnv(t)
+	ana := mustUser(t, e, "ana")
+	e.sql(t, `INSERT INTO trunk_index (project_id, tx, parent, kind, agent, motive, task, folder, files, has_notes, landed_at)
+		SELECT id, 4001, 4000, 'land', 'agente', 'motivo-del-cambio', 'tarea', 'c', 1, false, now() FROM projects WHERE slug = 'jig'`)
+	e.sql(t, `INSERT INTO labels (org_id, project_id, name, color) SELECT org_id, id, 'etiqueta-del-cambio', 'aabbcc' FROM projects WHERE slug = 'jig'`)
+	e.sql(t, `INSERT INTO label_applications (label_id, project_id, subject_kind, subject_key, applied_by)
+		SELECT id, project_id, 'land', '4001', 'ana' FROM labels WHERE name = 'etiqueta-del-cambio'`)
+	const image = "33333333-3333-3333-3333-333333333333"
+	e.sql(t, `INSERT INTO conv_comments (project_id, subject_kind, subject_key, author_kind, author_name, body)
+		SELECT id, 'land', '4001', 'system', 'ana', 'comentario-del-cambio ![a](/equipo/jig/issues/-/imagen/`+image+`)' FROM projects WHERE slug = 'jig'`)
+	e.sql(t, `INSERT INTO issue_images (id, project_id, comment_id, uploader_id, mime, data)
+		SELECT $1::uuid, c.project_id, c.id, $2, 'image/png', 'bytes'::bytea FROM conv_comments c WHERE c.subject_kind = 'land'`, image, ana.ID)
+	e.sql(t, `INSERT INTO wiki_suggestions (project_id, number, title, body, owner_id, author_id, author_kind, author_name)
+		SELECT id, 1, 'Página sugerida', 'texto-sugerido', $1, $1, 'user', 'ana' FROM projects WHERE slug = 'jig'`, ana.ID)
+	// El autor de git de lo subido sale sin su correo; uno que solo sea un correo no sale.
+	e.sql(t, `UPDATE trunk_index SET git_author = 'Autora de Git <autora@correo-privado.test>' WHERE tx = 4001`)
+	e.sql(t, `INSERT INTO trunk_index (project_id, tx, parent, kind, agent, motive, task, folder, files, has_notes, landed_at, git_author)
+		SELECT id, 4002, 4001, 'land', 'agente', 'otro-cambio', 'tarea', 'c', 1, false, now(), 'solo@correo-privado.test' FROM projects WHERE slug = 'jig'`)
+	e.sql(t, `INSERT INTO project_card_data (project_id) SELECT id FROM projects WHERE slug = 'jig'`)
+	e.sql(t, `INSERT INTO project_upload_excluded (project_id, total, files)
+		SELECT id, 3, '[{"path":"video/enorme.mp4","why":"demasiado grande"}]' FROM projects WHERE slug = 'jig'`)
+
+	files := e.bajarExportacion(t, e.pedirExportacion(t))
+	if got := files["codigo-excluido.json"]; !strings.Contains(got, "video/enorme.mp4") || !strings.Contains(got, "demasiado grande") || !strings.Contains(got, `"total": 3`) {
+		t.Errorf("lo que no subió: %q", got)
+	}
+	if _, ok := files["cambios/-/imagen/"+image]; !ok {
+		t.Error("falta la imagen del comentario del cambio")
+	}
+	if got := files["cambios/4001/comentarios.jsonl"]; !strings.Contains(got, "comentario-del-cambio") {
+		t.Errorf("comentarios del cambio: %s", got)
+	}
+	if got := files["cambios/registro.jsonl"]; !strings.Contains(got, "etiqueta-del-cambio") {
+		t.Errorf("registro sin la etiqueta: %s", got)
+	}
+	if got := files["cambios/registro.jsonl"]; !strings.Contains(got, `"autor_git":"Autora de Git"`) || strings.Contains(got, "correo-privado") {
+		t.Errorf("autor de git: %s", got)
+	}
+	if got := files["ajustes.json"]; !strings.Contains(got, `"al_compartir_sale_la_tarjeta_de_datos": true`) {
+		t.Errorf("ajustes sin la tarjeta elegida: %s", got)
+	}
+	if got := files["wiki/sugerencias.jsonl"]; !strings.Contains(got, "texto-sugerido") {
+		t.Errorf("sugerencias a la wiki: %q", got)
+	}
+}

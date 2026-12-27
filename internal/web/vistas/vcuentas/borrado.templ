@@ -44,14 +44,14 @@ templ OldTitlesView(vm OldTitlesVM) {
 							} else if p, ok := vm.Pending[conv.TitleTarget(vm.Kind, vm.Number, t.Event, t.Field)]; ok && vm.Second {
 								@vbase.PendingNote(p)
 								if p.Ready() {
-									@vbase.PurgeForm(vm.Href+"/titulos/borrar", p.ConfirmLabel(), p.ConfirmLabel()) {
+									@vbase.PurgeForm(vm.Href+"/titulos/borrar", p.ConfirmLabelIn(ctx), p.ConfirmLabelIn(ctx)) {
 										<input type="hidden" name="cambio" value={ strconv.FormatInt(t.Event, 10) }/>
 										<input type="hidden" name="campo" value={ t.Field }/>
 										@titleInJigNote(vm.Ref.Base(), vm.InJig)
 									}
 								}
 							} else {
-								@vbase.PurgeForm(vm.Href+"/titulos/borrar", vbase.PurgeSummary(vm.Second, textos.CuentasDatosEliminarEsteTitulo.T(ctx)), vbase.PurgeSummary(vm.Second, textos.CuentasDatosEliminarElTitulo.T(ctx))) {
+								@vbase.PurgeForm(vm.Href+"/titulos/borrar", vbase.PurgeSummaryIn(ctx, vm.Second, textos.CuentasDatosEliminarEsteTitulo.T(ctx)), vbase.PurgeSummaryIn(ctx, vm.Second, textos.CuentasDatosEliminarElTitulo.T(ctx))) {
 									<input type="hidden" name="cambio" value={ strconv.FormatInt(t.Event, 10) }/>
 									<input type="hidden" name="campo" value={ t.Field }/>
 									@titleInJigNote(vm.Ref.Base(), vm.InJig)
@@ -150,12 +150,12 @@ templ TrashView(vm TrashVM) {
 									if row.Pending != nil && row.Second {
 										@vbase.PendingNote(*row.Pending)
 										if row.Pending.Ready() {
-											@vbase.PurgeForm(vm.Ref.Base()+"/ajustes/borrado/eliminar", row.Pending.ConfirmLabel(), row.Pending.ConfirmLabel()) {
+											@vbase.PurgeForm(vm.Ref.Base()+"/ajustes/borrado/eliminar", row.Pending.ConfirmLabelIn(ctx), row.Pending.ConfirmLabelIn(ctx)) {
 												<input type="hidden" name="id" value={ row.ID.String() }/>
 											}
 										}
 									} else {
-										@vbase.PurgeForm(vm.Ref.Base()+"/ajustes/borrado/eliminar", vbase.PurgeSummary(row.Second, textos.CuentasDatosEliminarYa.T(ctx)), vbase.PurgeSummary(row.Second, textos.ComunEliminar.T(ctx))) {
+										@vbase.PurgeForm(vm.Ref.Base()+"/ajustes/borrado/eliminar", vbase.PurgeSummaryIn(ctx, row.Second, textos.CuentasDatosEliminarYa.T(ctx)), vbase.PurgeSummaryIn(ctx, row.Second, textos.ComunEliminar.T(ctx))) {
 											<input type="hidden" name="id" value={ row.ID.String() }/>
 										}
 									}
@@ -198,7 +198,7 @@ templ PurgeRequestsView(vm PurgeReqVM) {
 										<span class="mut">{ textos.CuentasDatosNoMientrasAbrto.T(ctx) }</span>
 									</p>
 								} else if row.ReportHref == "" {
-									<p class="mut">{ row.Pending.Note() }</p>
+									<p class="mut">{ row.Pending.NoteIn(ctx) }</p>
 								} else if !row.Pending.AloneFrom.IsZero() {
 									<p class="mut">
 										{ textos.CuentasDatosSinReporteDesde.T(ctx, row.Pending.AloneFrom.UTC().Format("2006-01-02 15:04")) }
@@ -211,7 +211,7 @@ templ PurgeRequestsView(vm PurgeReqVM) {
 									<a href={ templ.SafeURL(row.ReadHref) }>{ textos.CuentasDatosVerSeEliminaria.T(ctx) }</a>
 								}
 								if row.Action != "" {
-									@vbase.PurgeForm(row.Action, row.Pending.ConfirmLabel(), row.Pending.ConfirmLabel()) {
+									@vbase.PurgeForm(row.Action, row.Pending.ConfirmLabelIn(ctx), row.Pending.ConfirmLabelIn(ctx)) {
 										for _, f := range row.Fields {
 											<input type="hidden" name={ f[0] } value={ f[1] }/>
 										}

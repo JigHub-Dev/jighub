@@ -44,7 +44,7 @@ type depReviewJSON struct {
 	Changes  []depBumpJSON `json:"changes"`
 	Faults   bool          `json:"faults"`  // se miraron fallos: falso si no puedes ver los avisos
 	Unread   []string      `json:"unread"`  // archivos que no se leyeron, o solo en parte
-	NoBase   []string      `json:"no_base"` // ecosistemas sin base de fallos
+	NoBase   []string      `json:"no_base"` // ecosistemas sin una base de fallos de menos de 48 h
 	Omitted  int           `json:"omitted,omitempty"`
 }
 

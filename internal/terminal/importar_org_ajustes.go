@@ -90,7 +90,7 @@ func mudanzaSinMontar(z *zip.Reader) (nombres []string, hay bool) {
 func (m *mudanza) ajusteNo(que string, err error) {
 	var f *falla
 	if errors.As(err, &f) && (f.estado == http.StatusForbidden || f.estado == http.StatusConflict || f.estado == http.StatusUnprocessableEntity) {
-		m.aMano("%s: ponlo tú (%s).", que, f.msg)
+		m.aMano(m.p.tr("%s: ponlo tú (%s)."), que, f.msg)
 		return
 	}
 	m.fallo(que, err)
@@ -119,7 +119,7 @@ func (m *mudanza) leerAjuste(que, ruta string, v any) bool {
 
 func (m *mudanza) dejado(ref string, que []string) {
 	if len(que) > 0 {
-		m.aMano("%s: aquí se deja como está, para no aflojar ni pisar nada: %s.", ref, strings.Join(que, ", "))
+		m.aMano(m.p.tr("%s: aquí se deja como está, para no aflojar ni pisar nada: %s."), ref, strings.Join(que, ", "))
 	}
 }
 
@@ -139,7 +139,7 @@ func (m *mudanza) ajustesRevision(ref, ruta string, a mudanzaAjustes) {
 		Resolved   bool   `json:"require_resolved"`
 		Stale      bool   `json:"stale_enabled"`
 	}
-	if !m.leerAjuste(ref+": las reglas de revisión", ruta, &hay) {
+	if !m.leerAjuste(ref+m.p.tr(": las reglas de revisión"), ruta, &hay) {
 		return
 	}
 	var flojo []string
@@ -153,33 +153,33 @@ func (m *mudanza) ajustesRevision(ref, ruta string, a mudanzaAjustes) {
 			flojo = append(flojo, que)
 		}
 	}
-	regla("exigir revisión", "review_required", src.Revision, hay.Required)
-	regla("retirar el visto bueno al cambiar", "review_dismiss_on_push", src.Retira, hay.Dismiss)
-	regla("exigir las conversaciones resueltas", "require_resolved", src.Resueltas, hay.Resolved)
-	regla("pedir revisión a los responsables", "review_ask_owners", src.Pide, hay.AskOwners)
+	regla(m.p.tr("exigir revisión"), "review_required", src.Revision, hay.Required)
+	regla(m.p.tr("retirar el visto bueno al cambiar"), "review_dismiss_on_push", src.Retira, hay.Dismiss)
+	regla(m.p.tr("exigir las conversaciones resueltas"), "require_resolved", src.Resueltas, hay.Resolved)
+	regla(m.p.tr("pedir revisión a los responsables"), "review_ask_owners", src.Pide, hay.AskOwners)
 	switch {
 	case src.Vistos > max(hay.Min, 1):
-		poner("vistos buenos mínimos", map[string]any{"review_min": src.Vistos})
+		poner(m.p.tr("vistos buenos mínimos"), map[string]any{"review_min": src.Vistos})
 	case max(src.Vistos, 1) < hay.Min:
-		flojo = append(flojo, "vistos buenos mínimos")
+		flojo = append(flojo, m.p.tr("vistos buenos mínimos"))
 	}
 	switch {
 	case src.Etiquetas == "" || src.Etiquetas == hay.LabelRules:
 	case hay.LabelRules == "":
-		poner("etiquetas automáticas por ruta", map[string]any{"label_rules": src.Etiquetas})
+		poner(m.p.tr("etiquetas automáticas por ruta"), map[string]any{"label_rules": src.Etiquetas})
 	default:
-		flojo = append(flojo, "etiquetas automáticas por ruta")
+		flojo = append(flojo, m.p.tr("etiquetas automáticas por ruta"))
 	}
 	switch {
 	case src.Recordar <= 0 || src.Recordar == hay.Reminder:
 	case hay.Reminder == 0:
-		poner("recordar las revisiones pendientes", map[string]any{"review_reminder_days": src.Recordar})
+		poner(m.p.tr("recordar las revisiones pendientes"), map[string]any{"review_reminder_days": src.Recordar})
 	default:
-		flojo = append(flojo, "recordar las revisiones pendientes")
+		flojo = append(flojo, m.p.tr("recordar las revisiones pendientes"))
 	}
 	// Cerrar lo que no se mueve solo se enciende donde no lo está: sus plazos no se pisan.
 	if src.Avisa && !hay.Stale {
-		poner("cerrar propuestas sin movimiento", map[string]any{"stale_enabled": true, "stale_days": src.Dias, "stale_close_days": src.DiasCierre})
+		poner(m.p.tr("cerrar propuestas sin movimiento"), map[string]any{"stale_enabled": true, "stale_days": src.Dias, "stale_close_days": src.DiasCierre})
 	}
 	m.dejado(ref, flojo)
 }
@@ -193,24 +193,24 @@ func (m *mudanza) ajustesTroncos(ref, ruta string, a mudanzaAjustes) {
 		PerOwner int    `json:"per_owner"`
 		Purpose  string `json:"principal_purpose"`
 	}
-	if m.leerAjuste(ref+": los ajustes de troncos", ruta+"/trunk-settings", &hay) {
+	if m.leerAjuste(ref+m.p.tr(": los ajustes de troncos"), ruta+"/trunk-settings", &hay) {
 		cuerpo := map[string]any{}
 		var flojo []string
 		switch {
 		case src.PorResponsable > 0 && src.PorResponsable < hay.PerOwner:
 			cuerpo["per_owner"] = src.PorResponsable
 		case src.PorResponsable > hay.PerOwner:
-			flojo = append(flojo, "el cupo de troncos por responsable")
+			flojo = append(flojo, m.p.tr("el cupo de troncos por responsable"))
 		}
 		switch {
 		case src.Proposito == "" || src.Proposito == hay.Purpose:
 		case hay.Purpose == "":
 			cuerpo["principal_purpose"] = src.Proposito
 		default:
-			flojo = append(flojo, "el propósito de principal")
+			flojo = append(flojo, m.p.tr("el propósito de principal"))
 		}
 		if len(cuerpo) > 0 {
-			m.ajuste(ref+": ajustes de troncos", http.MethodPatch, ruta+"/trunk-settings", cuerpo)
+			m.ajuste(ref+m.p.tr(": ajustes de troncos"), http.MethodPatch, ruta+"/trunk-settings", cuerpo)
 		}
 		m.dejado(ref, flojo)
 	}
@@ -220,7 +220,7 @@ func (m *mudanza) ajustesTroncos(ref, ruta string, a mudanzaAjustes) {
 	var marcadores struct {
 		Patterns []string `json:"patterns"`
 	}
-	if !m.leerAjuste(ref+": los marcadores protegidos", ruta+"/protected-markers", &marcadores) {
+	if !m.leerAjuste(ref+m.p.tr(": los marcadores protegidos"), ruta+"/protected-markers", &marcadores) {
 		return
 	}
 	// Se suman a los que haya: la lista que se envía nunca quita ninguno.
@@ -245,7 +245,7 @@ func (m *mudanza) ajustesReferencias(ref, ruta string, a mudanzaAjustes) {
 		Template string `json:"url_template"`
 	}](m.p, ruta)
 	if err != nil {
-		m.ajusteNo(ref+": las referencias automáticas", err)
+		m.ajusteNo(ref+m.p.tr(": las referencias automáticas"), err)
 		return
 	}
 	ya := map[string]string{}
@@ -256,9 +256,9 @@ func (m *mudanza) ajustesReferencias(ref, ruta string, a mudanzaAjustes) {
 	for _, x := range a.Referencias {
 		switch direccion, esta := ya[strings.ToLower(x.Prefijo)]; {
 		case !esta:
-			m.ajuste(ref+": la referencia "+x.Prefijo, http.MethodPost, ruta, map[string]string{"prefix": x.Prefijo, "url_template": x.Direccion})
+			m.ajuste(ref+m.p.tr(": la referencia ")+x.Prefijo, http.MethodPost, ruta, map[string]string{"prefix": x.Prefijo, "url_template": x.Direccion})
 		case direccion != x.Direccion:
-			distintas = append(distintas, "la referencia "+x.Prefijo)
+			distintas = append(distintas, m.p.tr("la referencia ")+x.Prefijo)
 		}
 	}
 	m.dejado(ref, distintas)

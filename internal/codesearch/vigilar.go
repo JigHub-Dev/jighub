@@ -82,7 +82,7 @@ func lookIn(ctx context.Context, db DB, jd TreeReader, t Target, tx uint64, inde
 		}
 	}
 	r, err := Search(pctx, db, Request{Project: p.ID, Files: files, Matcher: m, MaxMatches: maxLines, Limit: limit, Has: f.Has, HasNot: f.HasNot,
-		Second: SecondFor(jd, p.JigdProject, tx, trunk, f)})
+		Second: SecondFor(jd, p.JigdProject, tx, trunk, f, len(snap.Files))})
 	if err != nil {
 		return Watched{}, err
 	}

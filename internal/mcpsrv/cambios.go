@@ -116,6 +116,8 @@ func (s *session) listChanges(ctx context.Context, in listChangesInput) (string,
 	}
 	if d.Next != "" {
 		t.line("Quedan más: repite con after=%q.", d.Next)
+	} else if in.Trunk == "" {
+		s.formerName(ctx, t, base, strings.TrimSpace(in.Path))
 	}
 	return t.finish(), nil
 }

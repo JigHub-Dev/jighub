@@ -187,7 +187,7 @@ func (s *Server) cargoCrate(w http.ResponseWriter, c regCall, at cargoAt, segs [
 	}
 	v, ok := packages.Find(vs, version)
 	if !ok || !v.Retracted.IsZero() {
-		regError(w, packages.ErrNotFound)
+		regError(w, packages.NoVersion(name, version))
 		return
 	}
 	switch {

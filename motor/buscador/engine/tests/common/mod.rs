@@ -2,13 +2,13 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
 use find_engine::{Answer, Contents, Engine, Limits, Query, Scope, SymbolDefinitions};
 use find_index::{BuildOptions, Index, build};
 use find_source::{ChangeInfo, FileChange, HasStore, Hash, Source, StoreSource};
-use jig_store::Store;
+use jig_store::{Store, TrunkMeta};
 use jig_types::{Author, Change, ChangeOp, Dossier, Entry, EntryKind, Manifest, RelPath, TxId, TxKind, TxRecord};
 
 pub struct Open(Arc<Store>);
@@ -20,7 +20,7 @@ impl HasStore for Open {
 }
 
 pub struct Project {
-    home: tempfile::TempDir,
+    home: Arc<tempfile::TempDir>,
     store: Arc<Store>,
     tree: BTreeMap<RelPath, Entry>,
 }
@@ -30,7 +30,7 @@ impl Project {
         let home = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::create(home.path(), "p").unwrap());
         Project {
-            home,
+            home: Arc::new(home),
             store,
             tree: BTreeMap::new(),
         }
@@ -38,6 +38,34 @@ impl Project {
 
     pub fn tip(&self) -> u32 {
         self.store.tip().0 as u32
+    }
+
+    /// Another trunk, born from the tip.
+    pub fn branch(&self, name: &str) -> Project {
+        let meta = TrunkMeta {
+            name: name.to_string(),
+            purpose: "test".to_string(),
+            origin_trunk: "principal".to_string(),
+            origin_tx: self.store.tip().0,
+            created_by: None,
+            created_unix_ms: 0,
+            keep: false,
+            closed_unix_ms: None,
+            closed_reason: None,
+            grafted_to: None,
+            warned_unix_ms: None,
+        };
+        let changes = self.tree.iter().map(|(path, entry)| Change {
+            path: path.clone(),
+            op: ChangeOp::Add(entry.clone()),
+        });
+        let first = record(&self.store, 0, self.tree.clone(), changes.collect());
+        self.store.sync_blobs().unwrap();
+        Project {
+            home: self.home.clone(),
+            store: Arc::new(self.store.create_trunk(&meta, &first).unwrap()),
+            tree: self.tree.clone(),
+        }
     }
 
     /// One change; `None` removes a path.
@@ -63,27 +91,7 @@ impl Project {
             };
             changes.push(Change { path, op });
         }
-        let tip = self.store.tip().0;
-        let manifest = Manifest::from_entries(self.tree.clone()).unwrap();
-        let record = TxRecord {
-            id: TxId(tip + 1),
-            parent: TxId(tip),
-            manifest: self.store.put_manifest(&manifest).unwrap(),
-            changes,
-            kind: TxKind::Land,
-            motive: "why".to_string(),
-            task: "task".to_string(),
-            author: Author {
-                agent: "agent".to_string(),
-                model: None,
-                human: None,
-                responsible: None,
-            },
-            folder: None,
-            time_unix_ms: 1_000 + tip,
-            dossier: Dossier::default(),
-            by_verifier: false,
-        };
+        let record = record(&self.store, self.store.tip().0, self.tree.clone(), changes);
         self.store.sync_blobs().unwrap();
         self.store.append(&record).unwrap();
     }
@@ -92,6 +100,7 @@ impl Project {
         Failing {
             inner: StoreSource::new(Open(self.store.clone())).unwrap(),
             bad: HashSet::new(),
+            asked: Default::default(),
         }
     }
 
@@ -116,10 +125,36 @@ impl Project {
     }
 }
 
+/// The change after `tip`.
+fn record(store: &Store, tip: u64, tree: BTreeMap<RelPath, Entry>, changes: Vec<Change>) -> TxRecord {
+    let manifest = Manifest::from_entries(tree).unwrap();
+    TxRecord {
+        id: TxId(tip + 1),
+        parent: TxId(tip),
+        manifest: store.put_manifest(&manifest).unwrap(),
+        changes,
+        kind: TxKind::Land,
+        motive: "why".to_string(),
+        task: "task".to_string(),
+        author: Author {
+            agent: "agent".to_string(),
+            model: None,
+            human: None,
+            responsible: None,
+        },
+        folder: None,
+        time_unix_ms: 1_000 + tip,
+        dossier: Dossier::default(),
+        by_verifier: false,
+    }
+}
+
 /// The source, but some contents cannot be read.
 pub struct Failing {
     inner: StoreSource<Open>,
     pub bad: HashSet<Hash>,
+    /// What was asked ahead of being read.
+    pub asked: Arc<Mutex<HashSet<Hash>>>,
 }
 
 impl Source for Failing {
@@ -146,7 +181,11 @@ impl Source for Failing {
     }
 }
 
-impl Contents for Failing {}
+impl Contents for Failing {
+    fn prefetch(&self, hashes: &mut dyn Iterator<Item = &Hash>) {
+        self.asked.lock().unwrap().extend(hashes);
+    }
+}
 
 pub fn ask(engine: &Engine<Failing>, query: &Query, limits: &Limits, hides: Option<&dyn Fn(&str) -> bool>) -> Result<Answer> {
     engine.search(query, limits, &Scope { hides }, &|| false)

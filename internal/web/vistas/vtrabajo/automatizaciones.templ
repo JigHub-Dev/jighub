@@ -15,7 +15,7 @@ templ AutomationsSettingsPage(vm AutomationsVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ textos.IssuesTSettingsTitle.T(ctx, vm.PS.Ref.Project.Name) }</h1>
-					<p>{ textos.IssuesTYourRole.T(ctx, vm.PS.MyRole.Label()) }</p>
+					<p>{ textos.IssuesTYourRole.T(ctx, vm.PS.MyRole.LabelIn(ctx)) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.PS)
@@ -178,7 +178,7 @@ templ automationForm(vm AutomationsVM) {
 								<label for="au-etiqueta">{ textos.IssuesTWhenLabelAdded.T(ctx) }</label>
 								<select class="entrada" id="au-etiqueta" name="etiqueta" aria-describedby="au-etiqueta-ayuda">
 									for _, l := range vm.Labels {
-										<option value={ l } selected?={ vm.Form.Label == l }>{ l }</option>
+										<option value={ l } selected?={ vm.Form.Label == l }>{ textos.NombreEtiqueta(ctx, l) }</option>
 									}
 								</select>
 								<p class="campo-ayuda" id="au-etiqueta-ayuda">{ textos.IssuesTOnlyIfLabeled.T(ctx) }</p>
@@ -199,7 +199,7 @@ templ automationForm(vm AutomationsVM) {
 									<label for="au-plazo-etiqueta">{ textos.IssuesTWhenLabelAdded.T(ctx) }</label>
 									<select class="entrada" id="au-plazo-etiqueta" name="etiqueta" aria-describedby="au-plazo-ayuda">
 										for _, l := range vm.Labels {
-											<option value={ l } selected?={ vm.Form.Label == l }>{ l }</option>
+											<option value={ l } selected?={ vm.Form.Label == l }>{ textos.NombreEtiqueta(ctx, l) }</option>
 										}
 									</select>
 									<p class="campo-ayuda" id="au-plazo-ayuda">{ textos.IssuesTOnlyIfLabeled.T(ctx) }</p>
@@ -215,7 +215,7 @@ templ automationForm(vm AutomationsVM) {
 								<label for="au-cola-etiqueta">{ textos.IssuesTWhenLabelAdded.T(ctx) }</label>
 								<select class="entrada" id="au-cola-etiqueta" name="etiqueta" aria-describedby="au-cola-ayuda">
 									for _, l := range vm.Labels {
-										<option value={ l } selected?={ vm.Form.Label == l }>{ l }</option>
+										<option value={ l } selected?={ vm.Form.Label == l }>{ textos.NombreEtiqueta(ctx, l) }</option>
 									}
 								</select>
 								<p class="campo-ayuda" id="au-cola-ayuda">{ textos.IssuesTQueueHelp.T(ctx) }</p>
@@ -233,7 +233,7 @@ templ automationForm(vm AutomationsVM) {
 								<label for="au-poner">{ textos.IssuesTAddTheLabel.T(ctx) }</label>
 								<select class="entrada" id="au-poner" name="poner" aria-describedby="au-poner-ayuda">
 									for _, l := range vm.Labels {
-										<option value={ l } selected?={ vm.Form.AddLabel == l }>{ l }</option>
+										<option value={ l } selected?={ vm.Form.AddLabel == l }>{ textos.NombreEtiqueta(ctx, l) }</option>
 									}
 								</select>
 								<p class="campo-ayuda" id="au-poner-ayuda">{ textos.IssuesTAddLabelHelp.T(ctx) }</p>

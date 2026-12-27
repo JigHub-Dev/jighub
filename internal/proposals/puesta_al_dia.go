@@ -20,7 +20,6 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/db"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 )
@@ -189,7 +188,13 @@ func (s *Service) restack(ctx context.Context, p store.Project, number int, last
 		return nil
 	}
 	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), systemActor, "proposal_restack_failed", map[string]any{"below": low.Number, "reason": why})
-	s.notifyAuthor(ctx, p, row, nil, systemActor.Name, textos.RevisionPropuestasNoPudoPonerAlDia.T(idioma.Con(ctx, "es"), low.Number, verb), "cadena-"+key)
+	s.notifyAuthorIn(ctx, p, row, nil, systemActor.Name, func(ctx context.Context) string {
+		what := textos.RevisionAvisoAbajoCambio
+		if low.State == StateMerged {
+			what = textos.RevisionAvisoAbajoEntro
+		}
+		return textos.RevisionPropuestasNoPudoPonerAlDia.T(ctx, low.Number, what.T(ctx))
+	}, "cadena-"+key)
 	s.changed(p, number)
 	return nil
 }

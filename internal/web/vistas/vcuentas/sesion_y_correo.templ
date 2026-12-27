@@ -59,7 +59,12 @@ templ accessPolicySections(vm OrgSecurityVM) {
 		</h2>
 		<p class="mut">{ textos.CuentasEntrarCorreoExplica.T(ctx) }</p>
 		if len(vm.Domain.Domains) == 0 {
-			<p class="mut">{ textos.CuentasEntrarSinDominios.T(ctx) } <a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/sso") }>{ textos.CuentasEntrarVerificaUno.T(ctx) }</a>.</p>
+			<p class="mut">
+				{ textos.CuentasEntrarSinDominios.T(ctx) }
+				if vm.EnterpriseClosed == "" {
+					<a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/seguridad/sso") }>{ textos.CuentasEntrarVerificaUno.T(ctx) }</a>.
+				}
+			</p>
 		}
 		if vm.Org.MailVerifiedDomainsOnly || len(vm.Domain.Domains) > 0 {
 			@ui.Form(ui.FormProps{Action: "/orgs/" + vm.Org.Slug + "/seguridad/correo-dominio"}) {

@@ -10,15 +10,15 @@
 //! threads glibc keeps what they freed in one arena each: a server does well to run with
 //! `MALLOC_ARENA_MAX=2`, which cost no time in the measures.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, bail, ensure};
 
@@ -42,6 +42,19 @@ pub const DEFAULT_BASE_CACHE: usize = 1 << 20;
 
 /// A buffer that grew past this is given back instead of being kept for the next read.
 const KEEP: usize = 1 << 20;
+
+/// Records closer than this are asked for in one go: at most the rest of a page lies between.
+const GAP: usize = 4 << 10;
+/// The system reads no more than its readahead of each request, 128 KB by default.
+const REQUEST: usize = 128 << 10;
+/// Contents looked at to tell whether a set of contents is in memory already.
+const SAMPLE: usize = 8;
+
+fn page_size() -> usize {
+    static SIZE: OnceLock<usize> = OnceLock::new();
+    // SAFETY: asks for a constant of the system.
+    *SIZE.get_or_init(|| usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096))
+}
 
 /// A whole file mapped read only.
 #[derive(Debug)]
@@ -68,6 +81,32 @@ impl Map {
     fn bytes(&self) -> &[u8] {
         // SAFETY: `ptr` maps `len` readable bytes until drop.
         unsafe { std::slice::from_raw_parts(self.ptr.cast(), self.len) }
+    }
+
+    /// Asks the system to start reading `from..to`, without waiting for it.
+    fn want(&self, from: usize, to: usize) {
+        let to = to.min(self.len);
+        let mut at = from - from % page_size();
+        while at < to {
+            let len = REQUEST.min(to - at);
+            // SAFETY: the range is within the mapping and starts on a page; the advice changes no byte. It is
+            // only a hint, so a failure is of no account.
+            unsafe { libc::madvise(self.ptr.byte_add(at), len, libc::MADV_WILLNEED) };
+            at += len;
+        }
+    }
+
+    /// Whether the page of `at` is in memory.
+    fn holds(&self, at: usize) -> bool {
+        if at >= self.len {
+            return false;
+        }
+        let mut state = [0u8; 1];
+        // SAFETY: one page of the mapping, from its start, and a byte of room for the one page.
+        let done = unsafe {
+            libc::mincore(self.ptr.byte_add(at - at % page_size()), 1, state.as_mut_ptr().cast())
+        };
+        done == 0 && state[0] & 1 != 0
     }
 }
 
@@ -165,6 +204,13 @@ impl Pack {
             }
         }
         Ok(None)
+    }
+
+    /// The bytes of the record of `entry` in the pack.
+    fn span(&self, entry: &Entry) -> (usize, usize) {
+        let header: u64 = if entry.depth > 0 { 49 } else { 17 };
+        let end = entry.offset.saturating_add(header).saturating_add(entry.stored).min(self.pack.len as u64);
+        (entry.offset as usize, end as usize)
     }
 
     /// The first byte of the record of `entry`.
@@ -344,6 +390,75 @@ impl PackReader {
         Ok(None)
     }
 
+    /// Asks the system to start reading what these contents take from disk, in the order it is there: their records
+    /// and those of the bases of their deltas, and their loose files. It does not wait for that, and does nothing
+    /// if what it samples is in memory already. What cannot be found is left for the read to tell.
+    pub fn prefetch<'a>(&self, hashes: impl Iterator<Item = &'a Hash>) {
+        let places: Vec<_> = hashes.map(|hash| (hash, self.find(hash).ok().flatten())).collect();
+        let step = places.len().div_ceil(SAMPLE).max(1);
+        let in_memory = |(hash, place): &(&Hash, Option<Place>)| match place {
+            Some(p) => self.packs[p.0].1.pack.holds(p.1.offset as usize),
+            None => self.loose_in_memory(hash),
+        };
+        if places.iter().step_by(step).all(in_memory) {
+            return;
+        }
+        let mut spans: Vec<(usize, usize, usize)> = Vec::new();
+        let mut seen = HashSet::new();
+        for (hash, place) in places {
+            let Some(mut at) = place else {
+                self.prefetch_loose(hash);
+                continue;
+            };
+            // A base that was walked before has its own bases already listed.
+            while seen.insert((at.0, at.1.offset)) {
+                let (from, to) = self.packs[at.0].1.span(&at.1);
+                spans.push((at.0, from, to));
+                let base = if at.1.depth > 0 { self.find(&at.1.base).ok().flatten() } else { None };
+                let Some(base) = base else { break };
+                at = base;
+            }
+        }
+        spans.sort_unstable();
+        let mut spans = spans.into_iter();
+        let Some(mut run) = spans.next() else { return };
+        for (pack, from, to) in spans {
+            if pack == run.0 && from <= run.2 + GAP {
+                run.2 = run.2.max(to);
+            } else {
+                self.packs[run.0].1.pack.want(run.1, run.2);
+                run = (pack, from, to);
+            }
+        }
+        self.packs[run.0].1.pack.want(run.1, run.2);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn prefetch_loose(&self, hash: &Hash) {
+        if let Ok(file) = self.open_loose(hash) {
+            // SAFETY: an open file; the advice changes no byte and is only a hint.
+            unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_WILLNEED) };
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn prefetch_loose(&self, _: &Hash) {}
+
+    /// Whether the start of a loose file is in memory; also if there is no file, as there is nothing to ask for.
+    #[cfg(target_os = "linux")]
+    fn loose_in_memory(&self, hash: &Hash) -> bool {
+        let Ok(file) = self.open_loose(hash) else { return true };
+        let mut byte = 0u8;
+        let into = libc::iovec { iov_base: (&raw mut byte).cast(), iov_len: 1 };
+        // SAFETY: an open file and one buffer of one byte, which outlives the call.
+        unsafe { libc::preadv2(file.as_raw_fd(), &into, 1, 0, libc::RWF_NOWAIT) != -1 }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn loose_in_memory(&self, _: &Hash) -> bool {
+        true
+    }
+
     /// Reads a content into `out`, which is given back first if an earlier, bigger content left it
     /// much larger than this one needs; nothing else big is kept after the read. `false` if this
     /// reader does not have it (absent, packed since it was opened, a loose file that is not what
@@ -363,7 +478,7 @@ impl PackReader {
         Ok(true)
     }
 
-    fn loose(&self, hash: &Hash, out: &mut Vec<u8>) -> Result<bool> {
+    fn open_loose(&self, hash: &Hash) -> std::io::Result<File> {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut name = Vec::with_capacity(65);
         for (i, byte) in hash.iter().enumerate() {
@@ -373,7 +488,11 @@ impl PackReader {
             }
         }
         let path = self.root.join(std::ffi::OsString::from_vec(name));
-        match File::options().read(true).custom_flags(libc::O_NOFOLLOW).open(path) {
+        File::options().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
+    }
+
+    fn loose(&self, hash: &Hash, out: &mut Vec<u8>) -> Result<bool> {
+        match self.open_loose(hash) {
             Ok(mut file) => {
                 fit(out, usize::try_from(file.metadata()?.len())?);
                 file.read_to_end(out)?;

@@ -34,6 +34,14 @@ type IssueImageTools struct {
 	Add func(ctx context.Context, actor conv.Actor, project uuid.UUID, uploader store.User, pic gallery.Picture) (uuid.UUID, error)
 }
 
+// SetNoIssueImages contesta la subida de imágenes en una instalación que no la tiene. No va en Routes: no sale en la
+// especificación.
+func (a *API) SetNoIssueImages() {
+	a.mux.HandleFunc("POST /api/v1/projects/{org}/{project}/issue-images", a.need(func(w http.ResponseWriter, _ *http.Request, _ caller) {
+		fail(w, http.StatusNotFound, "not_found", "Esta instalación no admite subir imágenes a los issues: las activa quien la administra, con JIGHUB_ISSUE_IMAGES.")
+	}))
+}
+
 // SetIssueImages registra la subida de imágenes de issues. SetIssues tiene que haberse llamado antes.
 func (a *API) SetIssueImages(t IssueImageTools) {
 	a.images = t

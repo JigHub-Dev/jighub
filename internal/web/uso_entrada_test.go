@@ -64,6 +64,60 @@ func TestInvitacionOfreceEntrarYVolver(t *testing.T) {
 	if p, c := w.Header().Get("Referrer-Policy"), w.Header().Get("Cache-Control"); p != "strict-origin" || c != "no-store" {
 		t.Fatalf("cabeceras: Referrer-Policy %q, Cache-Control %q", p, c)
 	}
+
+	// «Entrar» deja la galleta como está y, ya dentro, se vuelve a la invitación.
+	back := cookieOf(w, "jighub_volver")
+	r := httptest.NewRequest(http.MethodGet, origin+"/entrar", nil)
+	r.Header.Set("Referer", origin+"/")
+	r.AddCookie(back)
+	login := httptest.NewRecorder()
+	e.h.ServeHTTP(login, r)
+	if login.Code != http.StatusOK || cookieOf(login, "jighub_volver") != nil {
+		t.Fatalf("entrar: %d, galleta %v", login.Code, cookieOf(login, "jighub_volver"))
+	}
+	r = httptest.NewRequest(http.MethodGet, origin+"/proyectos", nil)
+	r.AddCookie(e.loginAs(t, "ana"))
+	r.AddCookie(back)
+	in := httptest.NewRecorder()
+	e.h.ServeHTTP(in, r)
+	if in.Code != http.StatusSeeOther || in.Header().Get("Location") != "/invitacion/"+tok {
+		t.Fatalf("al entrar no vuelve a la invitación: %d %q", in.Code, in.Header().Get("Location"))
+	}
+}
+
+// En un enlace para una sola persona, la página de error ofrece las salidas de siempre.
+func TestPaginaDeErrorEnEnlacesPersonales(t *testing.T) {
+	e := newEnv(t)
+	const valor = "valorDePrueba123"
+	for _, path := range []string{
+		"/invitacion/" + valor,
+		"/recuperar/otra?t=" + valor,
+		"/avisos/baja?t=" + valor,
+		"/estado-del-servicio/correo/confirmar?t=" + valor,
+		"/estado-del-servicio/correo/baja?t=" + valor,
+		"/equipo/no-existe/?t=" + valor,
+		"/equipo/no-existe/?clave=" + valor,
+		"/equipo/no-existe/?code=" + valor + "&state=x",
+		"/equipo/no-existe/?pase=" + valor,
+		"/equipo/no-existe/?user_code=" + valor,
+		"/equipo/no-existe/?k=" + valor,
+		"/equipo/no-existe/jh_inv_" + valor,
+	} {
+		if b := expect(t, e.get(t, path), http.StatusNotFound); strings.Contains(b, valor) {
+			t.Errorf("%s: la página no es la de siempre", path)
+		}
+	}
+	// El resto de las direcciones sigue volviendo adonde se iba.
+	expect(t, e.get(t, "/equipo/no-existe/?q=uno"), http.StatusNotFound, `href="/entrar?volver=%2Fequipo%2Fno-existe%2F%3Fq%3Duno"`)
+	// Lo mismo con el «Volver» de un envío rechazado antes de leer la sesión.
+	r := httptest.NewRequest(http.MethodPost, origin+"/idioma", strings.NewReader(""))
+	r.Header.Set("Origin", "http://otro.example")
+	r.Header.Set("Referer", origin+"/avisos/baja?t="+valor)
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	if b := expect(t, w, http.StatusForbidden); strings.Contains(b, valor) {
+		t.Error("el envío rechazado no ofrece la salida de siempre")
+	}
 }
 
 var invitationRe = regexp.MustCompile(`jh_inv_[0-9A-Za-z_-]+`)

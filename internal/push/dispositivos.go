@@ -39,7 +39,7 @@ type Service struct {
 	// Cloud: instalación de varios clientes, donde una sesión de SSO nunca abre la cuenta entera.
 	Cloud bool
 	// Subject nombra el asunto de una conversación y da su ruta dentro del proyecto, como para el correo.
-	Subject func(kind, key string) (ref, path string)
+	Subject func(ctx context.Context, kind, key string) (ref, path string)
 	// Now y Margin los cambian las pruebas.
 	Now    func() time.Time
 	Margin time.Duration

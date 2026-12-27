@@ -132,22 +132,54 @@ func (s *Runs) Clearance(ctx context.Context, p store.Project, d Definition, tx 
 	if err != nil || !gated {
 		return Hold{}, err
 	}
-	h := Hold{Watches: d.Paths}
 	row, err := s.q.GetTaskAccept(ctx, store.GetTaskAcceptParams{ProjectID: p.ID, Task: d.Name})
 	if errors.Is(err, pgx.ErrNoRows) {
-		h.waits(func(ctx context.Context) string { return textos.EntregaANadieAprobo.T(ctx, d.Name) })
-		return h, nil
+		return s.judge(ctx, p, d, tx, nil)
 	}
 	if err != nil {
 		return Hold{}, err
 	}
-	since := uint64(row.AcceptedTx)
+	return s.judge(ctx, p, d, tx, &Acceptance{Fingerprint: row.Fingerprint, Tx: uint64(row.AcceptedTx)})
+}
+
+// Clearances es Clearance para enseñar muchas tareas de p: con las aprobaciones ya leídas (Secrets.Acceptances) y preguntando
+// por la máquina una sola vez. Lo que ejecuta una tarea usa Clearance, que lee en el momento.
+func (s *Runs) Clearances(p store.Project, tx uint64, accepts map[string]Acceptance) func(context.Context, Definition) (Hold, error) {
+	var runner *bool
+	return func(ctx context.Context, d Definition) (Hold, error) {
+		if !d.HasSecrets() {
+			if runner == nil {
+				uses, err := s.gated(ctx, p, d)
+				if err != nil {
+					return Hold{}, err
+				}
+				runner = &uses
+			}
+			if !*runner {
+				return Hold{}, nil
+			}
+		}
+		if a, ok := accepts[d.Name]; ok {
+			return s.judge(ctx, p, d, tx, &a)
+		}
+		return s.judge(ctx, p, d, tx, nil)
+	}
+}
+
+// judge es lo que le falta a una tarea que pide aprobación, dada la que tiene (nil: ninguna).
+func (s *Runs) judge(ctx context.Context, p store.Project, d Definition, tx uint64, a *Acceptance) (Hold, error) {
+	h := Hold{Watches: d.Paths}
+	if a == nil {
+		h.waits(func(ctx context.Context) string { return textos.EntregaANadieAprobo.T(ctx, d.Name) })
+		return h, nil
+	}
+	since := a.Tx
 	changed, err := s.changedBetween(ctx, p, d.Paths, since, tx)
 	if err != nil {
 		return Hold{}, err
 	}
 	switch {
-	case row.Fingerprint != d.Fingerprint():
+	case a.Fingerprint != d.Fingerprint():
 		h.waits(func(ctx context.Context) string { return textos.EntregaADefinicionNo.T(ctx, d.Name, since) })
 	case len(changed) > 0:
 		h.waits(func(ctx context.Context) string { return textos.EntregaACodigoNo.T(ctx, d.Name, tx, since) })

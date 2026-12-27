@@ -94,7 +94,7 @@ func (s *session) offerHelp(ctx context.Context, in offerHelpInput) (string, err
 		if err := s.call(ctx, http.MethodDelete, base+"/help-offers", nil, nil); err != nil {
 			return "", err
 		}
-		return "Ofrecimiento retirado.", nil
+		return s.dice("Ofrecimiento retirado."), nil
 	}
 	if strings.TrimSpace(in.Text) == "" {
 		return "", errors.New("«text» cuenta en qué quieres ayudar")
@@ -110,7 +110,7 @@ func (s *session) offerHelp(ctx context.Context, in offerHelpInput) (string, err
 	if err := s.call(ctx, http.MethodPost, base+"/help-offers", body, &o); err != nil {
 		return "", err
 	}
-	return "Enviado a quien mantiene. No tienes ningún permiso nuevo; la respuesta se ve con list_help_offers." + undoHint("offer_help con withdraw=true lo retira"), nil
+	return s.dice("Enviado a quien mantiene. No tienes ningún permiso nuevo; la respuesta se ve con list_help_offers.") + s.deshacer(s.dice("offer_help con withdraw=true lo retira")), nil
 }
 
 func (s *session) listHelpOffers(ctx context.Context, in listHelpOffersInput) (string, error) {
@@ -173,9 +173,9 @@ func (s *session) answerHelpOffer(ctx context.Context, in answerHelpOfferInput) 
 		return "", err
 	}
 	if in.Decision == "aceptar" {
-		return "Aceptado. No le da acceso: si lo necesita, una persona lo invita desde los ajustes de acceso del proyecto.", nil
+		return s.dice("Aceptado. No le da acceso: si lo necesita, una persona lo invita desde los ajustes de acceso del proyecto."), nil
 	}
-	return "Guardado.", nil
+	return s.dice("Guardado."), nil
 }
 
 func (s *session) setHelpWanted(ctx context.Context, in helpWantedInput) (string, error) {
@@ -187,7 +187,7 @@ func (s *session) setHelpWanted(ctx context.Context, in helpWantedInput) (string
 		return "", err
 	}
 	if in.Wanted {
-		return "El proyecto busca ayuda.", nil
+		return s.dice("El proyecto busca ayuda."), nil
 	}
-	return "El proyecto ya no busca ayuda.", nil
+	return s.dice("El proyecto ya no busca ayuda."), nil
 }

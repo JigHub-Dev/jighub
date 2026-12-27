@@ -42,9 +42,9 @@ func (s *session) cancelVerification(ctx context.Context, in cancelVerificationI
 	}
 	t := &text{}
 	if out.Cancelled {
-		t.line("Cancelada la corrida sobre @%d.", out.Tip)
+		t.line(s.dice("Cancelada la corrida sobre @%d."), out.Tip)
 	} else {
-		t.line("No había ninguna corrida en marcha.")
+		t.line("%s", s.dice("No había ninguna corrida en marcha."))
 	}
 	return t.finish(), nil
 }

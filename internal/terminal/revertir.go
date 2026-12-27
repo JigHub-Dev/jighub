@@ -44,14 +44,14 @@ type pasoReversion struct {
 }
 
 func (p *peticion) pintaPaso(c pasoReversion) {
-	estado := estadoReversion[c.State]
+	estado := p.tr(estadoReversion[c.State])
 	switch {
 	case c.State == "revert" && len(c.Conflicts) > 0:
 		estado = "CHOCA"
 	case c.State == "revert" && c.WaitsFor != 0:
-		estado = "esperaría a @" + n10(c.WaitsFor)
+		estado = p.tr("esperaría a @") + n10(c.WaitsFor)
 	}
-	p.di("@%d [%s] %s", c.Tx, estado, linea(c.Motive))
+	p.di("@%d [%s] %s", c.Tx, estado, p.motivoCorto(c.Motive))
 	if c.NewTx != 0 {
 		p.di("  entró como @%d", c.NewTx)
 	}
@@ -88,7 +88,7 @@ func (p *peticion) pintaPaso(c pasoReversion) {
 	}
 	if c.State == "revert" {
 		for _, l := range c.Later {
-			p.di("  posterior sin elegir: @%d %s (%s)", l.Tx, linea(l.Motive), linea(strings.Join(l.Paths, ", ")))
+			p.di("  posterior sin elegir: @%d %s (%s)", l.Tx, p.motivoCorto(l.Motive), linea(strings.Join(l.Paths, ", ")))
 		}
 	}
 }

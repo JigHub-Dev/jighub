@@ -93,6 +93,7 @@ templ SwarmLive(vm SwarmVM) {
 			if len(vm.Hot) > 0 {
 				@swarmHot(vm)
 			}
+			@swarmShared(vm.Cards)
 			if len(vm.Cards) == 0 {
 				@ui.EmptyState(textos.RevisionUnionEnjNadie.T(ctx), emptySwarm(ctx, vbase.JigUnreachable(ctx), vbase.NoJigAddress(ctx, vm.User)), nil)
 			} else if len(vm.Cards) >= compactFrom {
@@ -146,7 +147,7 @@ templ swarmRows(vm SwarmVM) {
 						@ui.Agent(c.Agent)
 						<span class="fila-tarea">
 							if c.Task != "" {
-								{ ui.NombreVisible(c.Task) }
+								{ ui.NombreVisible(textos.TareaGuardada(ctx, c.Task)) }
 							} else {
 								<span class="mut">{ textos.RevisionUnionEnjSinTarea.T(ctx) }</span>
 							}
@@ -322,6 +323,32 @@ templ swarmHot(vm SwarmVM) {
 	</div>
 }
 
+// sharedShown es cuántos archivos repetidos se nombran; del resto se dice cuántos son.
+const sharedShown = 8
+
+// swarmShared es qué carpetas abiertas tienen el mismo archivo en su borrador. Solo para mirar: no se actúa desde aquí.
+templ swarmShared(cards []SwarmCard) {
+	if list, partial := SharedFiles(cards); len(list) > 0 {
+		<div class="aviso-zonas" role="status">
+			@ui.Icon("triangle-alert")
+			<div>
+				<b>{ textos.RevisionUnionEnjMismos.T(ctx) }</b> { textos.RevisionUnionEnjMismosTexto.T(ctx) }
+				<ul>
+					for _, f := range list[:min(len(list), sharedShown)] {
+						<li><code>{ ui.NombreVisible(f.Path) }</code> <span class="mut">{ ui.NombreVisible(strings.Join(f.Folders, ", ")) }</span></li>
+					}
+					if more := len(list) - sharedShown; more > 0 {
+						<li class="mut">{ textos.RevisionUnionEnjMismosMas.T(ctx, more) }</li>
+					}
+				</ul>
+				if partial {
+					<p class="mut">{ textos.RevisionUnionEnjMismosParcial.T(ctx) }</p>
+				}
+			</div>
+		</div>
+	}
+}
+
 // hotNames dice quién toca una zona caliente (el agente, o la carpeta si no lo declaró), con un tope para que no sea un muro.
 func HotNames(ctx context.Context, folders []jigd.HotFolder) string {
 	names := make([]string, len(folders))
@@ -362,7 +389,7 @@ templ swarmCard(c SwarmCard, vm SwarmVM) {
 		</header>
 		<p class="tarjeta-tarea">
 			if c.Task != "" {
-				{ ui.NombreVisible(c.Task) }
+				{ ui.NombreVisible(textos.TareaGuardada(ctx, c.Task)) }
 			} else {
 				<span class="mut">{ textos.RevisionUnionEnjSinTarea.T(ctx) }</span>
 			}

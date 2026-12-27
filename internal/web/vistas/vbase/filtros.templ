@@ -16,7 +16,7 @@ templ SavedFilterBar(vm IssueListVM) {
 				<ul role="list">
 					for _, f := range shownFilters(vm.Saved, vm.QText) {
 						<li>
-							<a class="chip-filtro" href={ templ.SafeURL(IssuesHref(vm.Base, f.Search)) } title={ f.Search } aria-current={ BoolStr(f.Search == vm.QText) }>
+							<a class="chip-filtro" href={ templ.SafeURL(IssuesHref(vm.Base, f.Search)) } title={ QueryShown(ctx, f.Search) } aria-current={ BoolStr(f.Search == vm.QText) }>
 								if f.Shared {
 									@ui.Icon("users")
 								}
@@ -41,7 +41,7 @@ templ SavedFilterBar(vm IssueListVM) {
 					<form class="iss-guardar-form" method="post" action={ templ.SafeURL(vm.FiltersBase) }>
 						<input type="hidden" name="q" value={ vm.QText }/>
 						<input type="hidden" name="volver" value={ IssuesHref(vm.Base, vm.QText) }/>
-						<p class="campo-ayuda">{ textos.IssuesIFiltroSeGuarda.T(ctx) } <code>{ vm.QText }</code></p>
+						<p class="campo-ayuda">{ textos.IssuesIFiltroSeGuarda.T(ctx) } <code>{ QueryShown(ctx, vm.QText) }</code></p>
 						<div class="campo">
 							<label for="filtro-nombre">{ textos.ComunNombre.T(ctx) }</label>
 							<input class="entrada" id="filtro-nombre" name="nombre" required maxlength="60" autocomplete="off"/>
@@ -120,7 +120,7 @@ templ filterRow(vm FiltersVM, f issues.SavedFilter) {
 	<li class="filtros-fila-item" id={ "filtro-" + f.ID.String() }>
 		<div class="filtros-datos">
 			<h3><a href={ templ.SafeURL(IssuesHref(vm.IssuesBase, f.Search)) }>{ f.Name }</a></h3>
-			<p><code>{ f.Search }</code></p>
+			<p><code>{ QueryShown(ctx, f.Search) }</code></p>
 			if f.Alert && f.TooBroad {
 				<p class="filtros-nota">{ textos.IssuesIFiltroAvisoPausa.T(ctx) }</p>
 			} else if f.Alert {

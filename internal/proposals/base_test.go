@@ -60,3 +60,13 @@ func TestArchivosSinBaseNoPisanElTronco(t *testing.T) {
 		t.Fatalf("cambiar diciendo la base: %v", err)
 	}
 }
+
+// Un @N mayor que la punta no abre una propuesta: saldría «chocando» sin que nada hubiera cambiado.
+func TestBaseQueNoExisteNoEntra(t *testing.T) {
+	ctx, svc, p, _, ana, _, _ := newEnv(t)
+	in := readme("de más")
+	in.BaseTx = 1 << 30
+	if _, err := svc.Create(ctx, p, ana, in); !proposals.IsUserError(err) || !strings.Contains(err.Error(), "No existe @") {
+		t.Fatalf("base más allá de la punta: %v", err)
+	}
+}

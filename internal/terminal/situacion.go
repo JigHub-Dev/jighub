@@ -43,8 +43,8 @@ func (p *peticion) moderarSituacion() error {
 		if b := v.OrgBlock; b != nil {
 			p.di("La organización te bloqueó el %s: %s", b.At.UTC().Format("2006-01-02"), linea(b.Reason))
 		}
-		pasos := map[string]string{"warning": "aviso", "limit": "límite", "block": "bloqueo"}
-		estados := map[string]string{"active": "vigente", "warning": "no corta nada", "expired": "vencida", "lifted": "levantada"}
+		pasos := map[string]string{"warning": "aviso", "limit": p.tr("límite"), "block": "bloqueo"}
+		estados := map[string]string{"active": "vigente", "warning": p.tr("no corta nada"), "expired": "vencida", "lifted": "levantada"}
 		apelaciones := map[string]string{"open": "pendiente", "accepted": "aceptada", "rejected": "rechazada"}
 		apelable := false
 		for _, x := range v.Sanctions {

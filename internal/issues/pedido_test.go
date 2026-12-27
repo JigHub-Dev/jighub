@@ -7,6 +7,7 @@ import (
 
 	"jighub/internal/conv"
 	"jighub/internal/issues"
+	"jighub/internal/store"
 )
 
 func (e env) pedido(t *testing.T, ctx context.Context, number int) issues.Pedido {
@@ -92,7 +93,7 @@ func TestPedidoDarPorVisto(t *testing.T) {
 		t.Fatalf("de salida: %+v", first.Changes)
 	}
 	for range 2 { // repetirlo no falla
-		if err := e.svc.MarkChangesSeen(ctx, e.ana.ID, first.Changes); err != nil {
+		if _, err := e.svc.MarkChangesSeen(viewer, e.cp.ID, e.ana.ID, first.Changes); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -118,5 +119,24 @@ func TestPedidoDarPorVisto(t *testing.T) {
 	}
 	if !slices.Equal(unseen, []uint64{1, 4}) {
 		t.Fatalf("por ver: %v", unseen)
+	}
+}
+
+// Un cambio de un proyecto que quien pide no lee ni se marca ni se cuenta, aunque venga en la selección.
+func TestDarPorVistoSoloLoQueSeLee(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	other, err := e.q.EnsureProject(ctx, store.EnsureProjectParams{OrgID: e.cp.OrgID, Slug: "otro", Name: "otro", JigdProject: "otro", Visibility: "private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := conv.Project{ID: other.ID, OrgID: e.cp.OrgID, OrgSlug: e.cp.OrgSlug, Slug: other.Slug}
+	changes := []issues.PedidoChange{{Project: e.cp, Tx: 1}, {Project: hidden, Tx: 1}}
+	if n, err := e.svc.MarkChangesSeen(sees(true, e.proj.ID), e.cp.ID, e.ana.ID, changes); err != nil || n != 1 {
+		t.Fatalf("sin leer el otro proyecto: %d marcados, %v", n, err)
+	}
+	// Leyendo ya los dos, el que no se leía sigue por ver.
+	if left, err := e.svc.CountUnseen(sees(true, e.proj.ID, other.ID), e.ana.ID, changes); err != nil || left != 1 {
+		t.Fatalf("quedan por ver: %d, %v", left, err)
 	}
 }

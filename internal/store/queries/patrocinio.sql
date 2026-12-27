@@ -62,6 +62,3 @@ FROM sponsorships s JOIN users u ON u.id = s.sponsor_id
 WHERE s.profile_id = $1 AND s.state = 'simulado' AND u.disabled_at IS NULL
 ORDER BY s.created_at DESC
 LIMIT $2;
-
--- name: CountLiveSponsorships :one
-SELECT count(*) FROM sponsorships WHERE profile_id = $1 AND state = 'simulado';

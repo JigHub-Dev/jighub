@@ -5,12 +5,10 @@ package community
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/antes"
 	"jighub/internal/authz"
@@ -69,15 +67,13 @@ func (s *Service) AreaOwners(ctx context.Context, actor authz.Actor, p store.Pro
 	if !s.authorizer().Member(ctx, actor, authz.ProjectRes(p)) {
 		return out, nil
 	}
+	users, err := s.accountsByID(ctx, maintainers)
+	if err != nil {
+		return out, err
+	}
 	for _, id := range maintainers {
-		u, err := s.q.GetUser(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return out, err
-		}
-		if u.DisabledAt.Valid || u.QuarantinedAt.Valid {
+		u, found := users[id]
+		if !found || u.DisabledAt.Valid || u.QuarantinedAt.Valid {
 			continue
 		}
 		out.Maintainers = append(out.Maintainers, Maintainer{Handle: u.Handle, DisplayName: u.DisplayName, Profile: s.CanSeeProfile(ctx, actor, u)})
@@ -100,6 +96,21 @@ func (s *Service) fillAreas(ctx context.Context, actor authz.Actor, p store.Proj
 	if err != nil {
 		return err
 	}
+	// Las cuentas que nombran las reglas, en una lectura (dos si alguna se llamaba de otra forma).
+	var names []string
+	named := map[string]bool{}
+	for _, rule := range rules {
+		for _, name := range rule.Owners {
+			if key := strings.ToLower(name); !strings.Contains(name, "/") && !named[key] {
+				named[key] = true
+				names = append(names, key)
+			}
+		}
+	}
+	users, err := antes.Users(ctx, s.q, names)
+	if err != nil {
+		return err
+	}
 	seen := map[string]AreaOwner{}
 	for _, rule := range rules {
 		area := Area{Pattern: rule.Pattern, Line: rule.Line, Owners: []AreaOwner{}}
@@ -113,15 +124,8 @@ func (s *Service) fillAreas(ctx context.Context, actor authz.Actor, p store.Proj
 					if slices.Contains(oldSlugs, strings.ToLower(slug)) {
 						o.User = org.Slug + "/" + team
 					}
-				} else {
-					u, err := antes.User(ctx, s.q, name)
-					switch {
-					case errors.Is(err, pgx.ErrNoRows):
-					case err != nil:
-						return err
-					default:
-						o.User, o.Profile = u.Handle, s.CanSeeProfile(ctx, actor, u)
-					}
+				} else if u, found := users[key]; found {
+					o.User, o.Profile = u.Handle, s.CanSeeProfile(ctx, actor, u)
 				}
 				seen[key] = o
 			}

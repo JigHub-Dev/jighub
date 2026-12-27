@@ -12,8 +12,10 @@ import (
 
 	"jighub/internal/blame"
 	"jighub/internal/histlineas"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/mensaje"
+	"jighub/internal/textos"
 )
 
 // GET …/line-history: por qué cambios pasó un tramo de un archivo (internal/histlineas; docs/diseno/HISTORIA-DE-LINEAS.md). Es lo
@@ -44,6 +46,8 @@ type lineChangeJSON struct {
 	Added     int        `json:"added"`
 	Removed   int        `json:"removed"`
 	Born      bool       `json:"born"`
+	// RevertedChange: el cambio es una reversión y estas líneas volvieron al deshacer ese; no las escribió.
+	RevertedChange *uint64 `json:"reverted_change,omitempty"`
 	// MovedFrom: el cambio trajo estas líneas tal cual de aquí; lo anterior es la historia de ese sitio.
 	MovedFrom *lineMovedJSON `json:"moved_from,omitempty"`
 	// FormatOnly: el proyecto lo lista como cambio de solo formato (.jighub/autoria-ignorar).
@@ -136,6 +140,7 @@ func (a *API) lineHistory(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failJD(w, err)
 		return
 	}
+	undid := a.Restored(r.Context(), p, &res, lineHistoryMemory) // lineas_devueltas.go
 	out := lineHistoryJSON{Path: path, Tx: info.Tx, From: from, To: to, Changes: make([]lineChangeJSON, 0, len(res.Steps)), Stop: string(res.Stop), Why: res.Why()}
 	var ignored map[uint64]bool
 	if len(res.Steps) > 0 { // sin la lista no se marca nada
@@ -164,7 +169,12 @@ func (a *API) lineHistory(w http.ResponseWriter, r *http.Request, c caller) {
 	if n := res.Next; n != nil {
 		out.Next = &lineNextJSON{Ref: n.Tx, Path: n.Path, Lines: strconv.Itoa(n.From) + "-" + strconv.Itoa(n.To)}
 	}
-	if fixed && res.Next == nil {
+	if undid > 0 {
+		last := &out.Changes[len(out.Changes)-1]
+		last.RevertedChange = &undid
+		out.Why = textos.CodigoVerTramoVolvio.T(idioma.Con(r.Context(), string(idioma.ES)), last.Tx, undid)
+	}
+	if fixed && res.Next == nil && undid == 0 {
 		immutable(w, p)
 	}
 	ok(w, out)

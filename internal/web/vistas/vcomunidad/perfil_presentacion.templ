@@ -79,9 +79,11 @@ templ PresentationEditPage(vm ProfileEditVM) {
 			// Sin hx-boost: un rechazo responde 422 con el motivo y lo escrito, y htmx no pinta un 4xx.
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Action) } hx-boost="false" data-conserva novalidate>
 				@PresentationFields(vm)
-				<div class="form-acciones">
-					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunidadGentePresentacionGuardar.T(ctx), Type: "submit"})
-				</div>
+				if !vm.Unread {
+					<div class="form-acciones">
+						@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunidadGentePresentacionGuardar.T(ctx), Type: "submit"})
+					</div>
+				}
 			</form>
 			if vm.Image != nil {
 				@vbase.OrgImageSection(*vm.Image)
@@ -101,6 +103,14 @@ templ PresentationEditPage(vm ProfileEditVM) {
 
 // presentationFields son el estado, los enlaces, el README y lo fijado de un perfil.
 templ PresentationFields(vm ProfileEditVM) {
+	if vm.Unread {
+		<p class="aviso-bloque" role="alert">{ textos.ErroresHPresentacion.T(ctx) }</p>
+	} else {
+		@presentationInputs(vm)
+	}
+}
+
+templ presentationInputs(vm ProfileEditVM) {
 	if vm.About != nil {
 		@vbase.OrgAboutFields(*vm.About)
 	}

@@ -126,7 +126,7 @@ func (p *peticion) proyectoComparar() error {
 				if f.Note != "" {
 					p.di("%s", linea(f.Note))
 				}
-				if nota := notaEspacios(f.Hidden, f.Only); nota != "" {
+				if nota := p.notaEspacios(f.Hidden, f.Only); nota != "" {
 					p.di("%s", nota)
 				}
 				if f.Diff != "" {

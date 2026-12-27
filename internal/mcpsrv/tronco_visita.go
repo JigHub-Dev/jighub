@@ -56,15 +56,15 @@ func (s *session) trunkNews(ctx context.Context, in trunkNewsInput) (string, err
 	t := newText(ctx, in.textInput)
 	switch {
 	case d.LastSeenAt == nil:
-		t.line("Todavía no diste este tronco por visto: con mark=true se empieza a contar desde ahora.")
+		t.line("%s", s.dice("Todavía no diste este tronco por visto: con mark=true se empieza a contar desde ahora."))
 	case d.NewChanges == 0:
-		t.line("Nada nuevo desde %s.", d.LastSeenAt.UTC().Format(time.RFC3339))
+		t.line(s.dice("Nada nuevo desde %s."), d.LastSeenAt.UTC().Format(time.RFC3339))
 	default:
 		more := ""
 		if d.More {
 			more = " o más"
 		}
-		t.line("%d cambio(s)%s desde %s. Diff de todo junto: %s", d.NewChanges, more, d.LastSeenAt.UTC().Format(time.RFC3339), d.CompareURL)
+		t.line(s.dice("%d cambio(s)%s desde %s. Diff de todo junto: %s"), d.NewChanges, more, d.LastSeenAt.UTC().Format(time.RFC3339), d.CompareURL)
 		t.open()
 		for _, c := range d.Changes {
 			kind := ""
@@ -76,7 +76,7 @@ func (s *session) trunkNews(ctx context.Context, in trunkNewsInput) (string, err
 		}
 		t.close()
 		if rest := d.NewChanges - len(d.Changes); rest > 0 {
-			t.line("Y %d más antiguos: list_changes.", rest)
+			t.line(s.dice("Y %d más antiguos: list_changes."), rest)
 		}
 	}
 	return t.finish(), nil

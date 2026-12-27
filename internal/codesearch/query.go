@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 
 	"jighub/internal/idioma"
+	"jighub/internal/jigd"
 	"jighub/internal/textos"
 )
 
@@ -32,8 +33,9 @@ type Matcher struct {
 	Need *Need // lo que todo archivo con coincidencias contiene; nil si no se pudo deducir nada
 	// Literal es el texto buscado tal cual cuando no es regex; sirve para resaltar sin pasar por el motor.
 	Literal string
-	cost    int     // instrucciones del programa: lo que cuesta cada byte que mira el motor
-	opts    Options // lo pedido, para preguntar al segundo motor
+	cost    int // instrucciones del programa: lo que cuesta cada byte que mira el motor
+	// engine es lo que se pregunta al segundo motor (re2.go); sin Query, no se le pregunta.
+	engine jigd.CodeSearchArgs
 }
 
 // ErrEmpty es la consulta sin patrón.
@@ -119,7 +121,7 @@ func Compile(o Options) (*Matcher, error) {
 		return nil, explain(p, err)
 	}
 	// El motor es lineal en el texto y en el tamaño del programa: `(a{100}){10}` multiplica por mil cada byte del árbol.
-	m := &Matcher{cost: programSize(tree), opts: o}
+	m := &Matcher{cost: programSize(tree)}
 	if o.Regex && m.cost > maxProgram {
 		return nil, tooBig
 	}
@@ -132,6 +134,9 @@ func Compile(o Options) (*Matcher, error) {
 		m.Literal = p
 	}
 	m.Need = needOf(tree.Simplify())
+	if secondMode.Load() != secondOff {
+		m.engine = engineQuery(o, tree)
+	}
 	return m, nil
 }
 

@@ -170,5 +170,6 @@ func (s *session) canLand(ctx context.Context, in canLandInput) (string, error) 
 	if got.Until != nil {
 		out += "\nComo pronto, a partir del " + got.Until.Format(time.RFC3339) + "."
 	}
+	out += "\nSi es por permisos, tu cambio va como propuesta: write_files o propose_change (contributing dice si puedes). Si es pasajero (parada, presupuesto, horario, congelación), guarda o suelta lo tomado y aguarda con wait_for for=turn."
 	return out + got.text() + under, nil
 }

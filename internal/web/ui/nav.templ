@@ -196,7 +196,7 @@ templ switcher(p ShellProps, current string) {
 }
 
 templ menuItem(it NavItem, active string) {
-	<a class="cab-op" href={ templ.SafeURL(it.Href) } { actual(it.Key == active)... }>
+	<a class="cab-op" href={ templ.SafeURL(it.Href) } { actual(active != "" && it.Key == active)... }>
 		@Icon(it.Icon)
 		<span>{ it.Label.T(ctx) }</span>
 		if it.Badge != "" {
@@ -232,7 +232,12 @@ templ accountMenu(p ShellProps) {
 				<p class="conm-titulo">{ p.User.Name }</p>
 				@menuItem(NavItem{Label: textos.BarraTuPerfil, Icon: "users", Href: "/u/" + p.User.Handle}, "")
 				for _, it := range PersonalNav() {
-					@menuItem(it, p.Active)
+					// Dentro de un proyecto, «inicio» es su portada: el Inicio de la cuenta no es la página actual.
+					if p.Project != nil {
+						@menuItem(it, "")
+					} else {
+						@menuItem(it, p.Active)
+					}
 				}
 				<hr/>
 			}
@@ -276,7 +281,7 @@ templ tabs(p ShellProps, cur navCurrent) {
 									case "propuestas":
 										@Counter("propuestas", p.Project.Data["propuestas"], textos.BarraAbiertas.T(ctx))
 									case "enjambre":
-										@Counter("enjambre", p.Project.Data["enjambre"], textos.BarraAgentesTrabajando.T(ctx))
+										@Counter("enjambre", p.Project.Data["enjambre"], textos.BarraEnLaCifra(ctx, p.Project.Data["enjambre"]))
 								}
 								if s.Badge != "" {
 									<span class="cifra cifra-aviso">{ s.Badge }<span class="sr">{ " " + textos.BarraPorModerar.T(ctx) }</span></span>

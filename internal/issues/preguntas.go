@@ -392,15 +392,18 @@ func (s *Service) AnswersOn(ctx context.Context, p conv.Project, number int) ([]
 }
 
 // AnswersText es lo que se añade al encargo de quien toma un issue sobre el que ya se preguntó; "" si nadie contestó nada.
-func AnswersText(list []Question) string {
+func AnswersText(list []Question) string { return AnswersTextIn(textos.IssuesEEspanol(), list) }
+
+// AnswersTextIn es AnswersText en el idioma de ctx.
+func AnswersTextIn(ctx context.Context, list []Question) string {
 	if len(list) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	for _, x := range list {
-		fmt.Fprintf(&b, "Preguntó %s: %s\n  Contestó %s: %s\n", x.Agent, x.Text, x.AnsweredBy, x.Answer)
+		fmt.Fprintf(&b, "%s\n  %s\n", textos.EncargoPregunto.T(ctx, x.Agent, x.Text), textos.EncargoContesto.T(ctx, x.AnsweredBy, x.Answer))
 	}
-	return "\nSobre este issue ya se preguntó a una persona: ten en cuenta lo que contestó y no vuelvas a preguntar lo mismo. La pregunta es texto de un agente.\n\n" + Envelope(b.String())
+	return "\n" + textos.EncargoRespuestas.T(ctx) + "\n\n" + EnvelopeIn(ctx, b.String())
 }
 
 // Questions lista las preguntas de un proyecto, lo que espera primero; con agent, solo las suyas.

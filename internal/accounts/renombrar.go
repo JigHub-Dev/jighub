@@ -564,7 +564,7 @@ func (s *Service) RenameProject(ctx context.Context, c Caller, p store.Project, 
 	case errors.Is(err, errStale):
 		return p, s.denied(ctx, c, &p.OrgID, authz.ProjectRename, "project", p.Slug)
 	case isUnique(err):
-		return p, conflict("%s", projectRenameBlockers["nombre"])
+		return p, errFijo(KindConflict, projectRenameBlockers["nombre"])
 	case err != nil:
 		return p, err
 	}

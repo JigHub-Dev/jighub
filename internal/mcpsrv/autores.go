@@ -63,22 +63,24 @@ func (s *session) pathIntent(ctx context.Context, in pathIntentInput) (string, e
 		if err := s.call(ctx, http.MethodDelete, base+"/path-intents?"+q.Encode(), nil, nil); err != nil {
 			return "", err
 		}
-		return "Retirado: ya no figura tu aviso en esa ruta.", nil
+		return s.dice("Retirado: ya no figura tu aviso en esa ruta."), nil
 	}
 	var d struct {
 		Intent    pathIntentView   `json:"intent"`
 		Others    []pathIntentView `json:"others"`
 		Notes     []swarmNoteOut   `json:"notes"`
 		MoreNotes int              `json:"more_notes"`
+		// Incomplete: lo que no se pudo leer de los demás.
+		Incomplete []string `json:"incomplete"`
 	}
 	body := map[string]any{"path": in.Path, "agent": in.Agent, "minutes": in.Minutes, "note": in.Note}
 	if err := s.post(ctx, base+"/path-intents", body, &d); err != nil {
 		return "", err
 	}
 	t := newText(ctx, in.textInput)
-	t.line("Avisado hasta %s UTC. No bloquea a nadie; repítelo para renovarlo y retíralo con «release» al terminar.", day(d.Intent.ExpiresAt))
+	t.line(s.dice("Avisado hasta %s UTC. No bloquea a nadie; repítelo para renovarlo y retíralo con «release» al terminar."), day(d.Intent.ExpiresAt))
 	if len(d.Others) > 0 {
-		t.line("Otros avisaron antes en esa ruta. Coordina o empieza por otra cosa:")
+		t.line("%s", s.dice("Otros avisaron antes en esa ruta. Coordina o empieza por otra cosa:"))
 		t.open()
 		for _, o := range d.Others {
 			intentLine(t, o)
@@ -86,6 +88,7 @@ func (s *session) pathIntent(ctx context.Context, in pathIntentInput) (string, e
 		t.close()
 	}
 	pathNoteLines(t, d.Notes, d.MoreNotes)
+	t.unread(d.Incomplete)
 	return t.finish(), nil
 }
 

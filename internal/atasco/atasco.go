@@ -175,9 +175,9 @@ func Judge(now time.Time, set Settings, f Facts, open map[string]bool) []Finding
 		if s := visible(in.Summary); s != "" {
 			detail += ": " + s
 		}
-		out = append(out, Finding{Kind: Red, Since: in.Since, Path: "/verificacion",
+		out = append(out, Finding{Kind: Red, Since: in.Since, Path: "/incidentes/" + strconv.FormatInt(in.ID, 10),
 			Title:  "El tronco lleva en rojo " + Span(now.Sub(in.Since)),                           // idioma: no
-			Detail: detail + ". Mira en Verificación los sospechosos y si el cambio se revirtió."}) // idioma: no
+			Detail: detail + ". Mira en el incidente los sospechosos y si el cambio se revirtió."}) // idioma: no
 	}
 
 	if h := f.Hour; set.RevertPercent > 0 && known(Reverts) && h.Reverts > 0 && (h.Reverts >= minReverts || open[Reverts]) {

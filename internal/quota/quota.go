@@ -168,7 +168,9 @@ func (e *Exceeded) Error() string { return e.Mensaje(textos.ProyectoBaseBEnEspan
 func (e *Exceeded) Mensaje(ctx context.Context) string {
 	limit := e.noun(ctx, e.Limit)
 	admin := func() string { return textos.ProyectoBaseBAdminFijo.T(ctx, limit) }
-	plan := func() string { return textos.ProyectoBaseBPlanPermite.T(ctx, e.PlanName, limit) }
+	plan := func() string {
+		return textos.ProyectoBaseBPlanPermite.T(ctx, textos.PlanNombre(ctx, e.PlanKey, e.PlanName), limit)
+	}
 	switch {
 	case e.Installation:
 		return textos.ProyectoBaseBInstalacionLlena.T(ctx)

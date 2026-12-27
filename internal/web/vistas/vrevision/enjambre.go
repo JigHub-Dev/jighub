@@ -1,14 +1,17 @@
 package vrevision
 
 import (
+	"cmp"
+	"maps"
+	"slices"
+	"time"
+
 	"jighub/internal/autoria"
 	"jighub/internal/issues"
 	"jighub/internal/jigd"
 	"jighub/internal/prevision"
 	"jighub/internal/vistazo"
 	"jighub/internal/web/vistas/vbase"
-	"slices"
-	"time"
 )
 
 // Los mismos plazos de parada que el vistazo (internal/vistazo), que usan la API y /mcp.
@@ -137,4 +140,45 @@ func (c SwarmCard) StalledAfter() time.Duration {
 		return childStalledAfter
 	}
 	return stalledAfter
+}
+
+// SharedFile es un archivo que está en el borrador de dos o más carpetas ocupadas; Folders, quién lo tiene en cada una (el
+// agente, o la carpeta si no lo declaró).
+type SharedFile struct {
+	Path    string
+	Folders []string
+}
+
+// SharedFiles cruza las rutas de las carpetas ocupadas, subagentes incluidos, con lo que la pantalla ya ha leído. Primero los
+// que están en más carpetas. partial dice que de alguna carpeta no llegaron todas sus rutas: puede haber más repetidos.
+func SharedFiles(cards []SwarmCard) (list []SharedFile, partial bool) {
+	by := map[string]map[string]string{} // ruta → carpeta → quién
+	var walk func([]SwarmCard)
+	walk = func(cards []SwarmCard) {
+		for _, c := range cards {
+			partial = partial || c.PathsMore > 0 || c.Draft > len(c.Paths)
+			for _, path := range c.Paths {
+				if by[path] == nil {
+					by[path] = map[string]string{}
+				}
+				by[path][c.Folder] = cmp.Or(c.Agent, c.Folder)
+			}
+			walk(c.Children)
+		}
+	}
+	walk(cards)
+	for path, folders := range by {
+		if len(folders) < 2 {
+			continue
+		}
+		f := SharedFile{Path: path}
+		for _, folder := range slices.Sorted(maps.Keys(folders)) {
+			f.Folders = append(f.Folders, folders[folder])
+		}
+		list = append(list, f)
+	}
+	slices.SortFunc(list, func(a, b SharedFile) int {
+		return cmp.Or(cmp.Compare(len(b.Folders), len(a.Folders)), cmp.Compare(a.Path, b.Path))
+	})
+	return list, partial
 }

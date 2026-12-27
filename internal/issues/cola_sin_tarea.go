@@ -80,7 +80,7 @@ var blockMany = map[blockKind]string{
 	blockTaken:      "ya los tiene un agente",
 	blockPaused:     "el reparto de la cola está pausado",
 	blockPlanPaused: "son de un plan en pausa",
-	blockChanged:    "cambió su texto: hay que volver a ponerlos",
+	blockChanged:    "cambió su texto: una persona que gestiona issues (no un agente) tiene que releerlos y volver a ponerlos, en la ficha de cada uno o con «jh cola poner <org/proyecto> <número>»",
 	blockExhausted:  "agotaron sus intentos: esperan a una persona",
 	blockCapped:     "pasaron su tope de tokens o de tiempo",
 	blockAwaiting:   "entregados, esperando las pruebas",

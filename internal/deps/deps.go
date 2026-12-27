@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -117,12 +118,34 @@ type Status struct {
 	// AlertsOmitted es cuántos fallos menos graves no caben en MaxAlerts. Solo para quien puede ver los avisos.
 	AlertsOmitted int
 	Files         []LockFile
-	Database      map[string]time.Time // ecosistema → última descarga; vacía, no hay base
-	Missing       []string             // ecosistemas que el proyecto usa y todavía no se han revisado
+	// Archived: ya no se recalcula. Database es entonces la descarga con la que se comparó cada ecosistema que usa, no la que
+	// haya hoy.
+	Archived bool
+	Database map[string]time.Time // ecosistema → última descarga; vacía, no hay base
+	Missing  []string             // ecosistemas que el proyecto usa sin revisar (reviewed)
 }
 
-// checked dice si un proyecto calculado con esa marca (syncMark) se cruzó con la base de ecosystem.
-func checked(mark, ecosystem string) bool { return strings.Contains(";"+mark, ";"+ecosystem+"=") }
+// reviewed es la única regla de si no tener avisos de ecosystem quiere decir algo, y da la descarga con la que se cruzó el
+// proyecto (mark, ver syncMark). Vivo: hay base y esa descarga todavía vale; con una vieja se enseña lo que encontró, pero
+// cuenta como sin revisar hasta recalcular. Archivado: ya no se recalcula, así que vale lo que se comparó, que se enseña con su
+// fecha y sin darlo por al día; no depende de la base que haya hoy.
+func reviewed(mark, ecosystem string, synced map[string]time.Time, archived bool) (time.Time, bool) {
+	for part := range strings.SplitSeq(mark, ";") {
+		if unix, ok := strings.CutPrefix(part, ecosystem+"="); ok {
+			n, err := strconv.ParseInt(unix, 10, 64)
+			if err != nil {
+				break
+			}
+			at := time.Unix(n, 0)
+			if archived {
+				return at, true
+			}
+			_, have := synced[ecosystem]
+			return at, have && osv.Current(at)
+		}
+	}
+	return time.Time{}, false
+}
 
 // Total es cuántos paquetes hay entre todos los archivos.
 func (s Status) Total() int {
@@ -168,14 +191,27 @@ func (s *Service) Status(ctx context.Context, p store.Project) (Status, error) {
 	if err != nil {
 		return out, err
 	}
-	if out.Database, err = s.base(s.Q).Synced(ctx); err != nil {
+	synced, err := s.base(s.Q).Synced(ctx)
+	if err != nil {
 		return out, err
+	}
+	out.Archived, out.Database = p.ArchivedAt.Valid, synced
+	if out.Archived {
+		out.Database = map[string]time.Time{}
 	}
 	for _, f := range files {
 		out.Files = append(out.Files, LockFile{Path: f.Path, Ecosystem: f.Ecosystem, Tx: uint64(f.Tx), Packages: int(f.Packages),
 			Truncated: f.Truncated, Error: f.Error, KnowsDirect: f.KnowsDirect, KnowsDev: f.KnowsDev})
-		if _, ok := out.Database[f.Ecosystem]; (!ok || !checked(mark, f.Ecosystem)) && f.Packages > 0 && !slices.Contains(out.Missing, f.Ecosystem) {
-			out.Missing = append(out.Missing, f.Ecosystem)
+		if f.Packages == 0 {
+			continue
+		}
+		switch at, ok := reviewed(mark, f.Ecosystem, synced, out.Archived); {
+		case !ok:
+			if !slices.Contains(out.Missing, f.Ecosystem) {
+				out.Missing = append(out.Missing, f.Ecosystem)
+			}
+		case out.Archived:
+			out.Database[f.Ecosystem] = at
 		}
 	}
 	slices.Sort(out.Missing)

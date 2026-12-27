@@ -35,11 +35,11 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels["site.enable"] = "Encendió el sitio web del proyecto"
-	vbase.AuditLabels["site.update"] = "Cambió el sitio web del proyecto"
-	vbase.AuditLabels["site.disable"] = "Apagó el sitio web del proyecto"
-	vbase.AuditLabels["site.block"] = "Apagó un sitio por administración"
-	vbase.AuditLabels["site.unblock"] = "Volvió a permitir un sitio"
+	vbase.AuditText("site.enable", textos.CuentasRegistroAudSiteEnable)
+	vbase.AuditText("site.update", textos.CuentasRegistroAudSiteUpdate)
+	vbase.AuditText("site.disable", textos.CuentasRegistroAudSiteDisable)
+	vbase.AuditText("site.block", textos.CuentasRegistroAudSiteBlock)
+	vbase.AuditText("site.unblock", textos.CuentasRegistroAudSiteUnblock)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, p *http.ServeMux) {
 		if s.sites == nil {
 			return

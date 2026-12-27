@@ -44,3 +44,35 @@ func TestPropuestaArchivo(t *testing.T) {
 		t.Fatalf("guardado: %q %v", got, err)
 	}
 }
+
+// Con --mezclado se pide lo juntado con la punta y se dice la orden que lo sube; --mantener conserva lo que no se nombra.
+func TestPropuestaArchivoMezcladoYSubirlo(t *testing.T) {
+	var pedido, enviado string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			b, _ := io.ReadAll(r.Body)
+			enviado = string(b)
+			_, _ = io.WriteString(w, `{"number":3,"version":3}`)
+			return
+		}
+		pedido = r.URL.RawQuery
+		_, _ = io.WriteString(w, `{"number":3,"version":2,"base_tx":9,"path":"b.txt","op":"modify","encoding":"utf-8","content":"a\nb\n","marked":true,"moved_from":"a.txt"}`)
+	}))
+	defer srv.Close()
+	dir := conSesion(t, srv.URL)
+	destino := filepath.Join(t.TempDir(), "mi copia.txt")
+
+	code, out, errs := correr(dir, "propuesta", "archivo", "o/p", "3", "a.txt", "--mezclado", "--a", destino)
+	orden := "propuesta version o/p 3 --de 2 --base @9 --poner 'b.txt=" + destino + "' --mantener"
+	if code != salidaBien || pedido != "on_tip=true&path=a.txt" || !strings.Contains(errs, orden) || !strings.Contains(errs, "marcas") {
+		t.Fatalf("mezclado: %d %q %q %s", code, out, pedido, errs)
+	}
+	if got, err := os.ReadFile(destino); err != nil || string(got) != "a\nb\n" {
+		t.Fatalf("guardado: %q %v", got, err)
+	}
+	code, _, errs = correr(dir, "propuesta", "version", "o/p", "3", "--de", "2", "--base", "@9", "--poner", "b.txt="+destino, "--mantener")
+	if code != salidaBien || !strings.Contains(enviado, `"keep_rest":true`) {
+		t.Fatalf("subir: %d %s %s", code, enviado, errs)
+	}
+}

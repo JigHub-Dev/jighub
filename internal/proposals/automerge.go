@@ -184,6 +184,11 @@ func (s *Service) AutoMergeOf(ctx context.Context, pr Proposal) (*AutoMerge, err
 // AutoMergesOf dice cuáles de list están esperando para unirse solas. Solo eso, sin quién lo pidió: para las listas, con una
 // consulta. list tiene que ser lo que quien mira ya puede ver.
 func (s *Service) AutoMergesOf(ctx context.Context, p store.Project, list []Proposal) (map[uuid.UUID]bool, error) {
+	return s.autoMerges(ctx, []uuid.UUID{p.ID}, list)
+}
+
+// autoMerges es AutoMergesOf con propuestas de esos proyectos, en una consulta.
+func (s *Service) autoMerges(ctx context.Context, projects []uuid.UUID, list []Proposal) (map[uuid.UUID]bool, error) {
 	ids := make([]uuid.UUID, 0, len(list))
 	for _, pr := range list {
 		if pr.State == StateOpen {
@@ -194,7 +199,7 @@ func (s *Service) AutoMergesOf(ctx context.Context, p store.Project, list []Prop
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.q.ListProposalAutoMergesAmong(ctx, store.ListProposalAutoMergesAmongParams{ProjectID: p.ID, Ids: ids})
+	rows, err := s.q.ListProposalAutoMergesAmong(ctx, store.ListProposalAutoMergesAmongParams{ProjectIds: projects, Ids: ids})
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +326,7 @@ func (s *Service) RequestAutoMerge(ctx context.Context, p store.Project, merger 
 	// Con el cerrojo de versión: ni otra versión ni otro título entran entre la comprobación y la anotación.
 	ver := s.versionLock(pr.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return AutoMerge{}, diTexto(textos.RevisionAgentesAutoOcupada)
+		return AutoMerge{}, ver.ocupada(diTexto(textos.RevisionAgentesAutoOcupada))
 	}
 	defer ver.Unlock()
 	if pr, err = s.Get(ctx, p, number); err != nil {
@@ -391,7 +396,7 @@ func (s *Service) CancelAutoMerge(ctx context.Context, p store.Project, account 
 	// Con el cerrojo de versión: no se cancela por debajo de una unión en marcha.
 	ver := s.versionLock(pr.ID)
 	if !ver.LockWithin(2 * time.Second) {
-		return diTexto(textos.RevisionAgentesAutoOcupada)
+		return ver.ocupada(diTexto(textos.RevisionAgentesAutoOcupada))
 	}
 	defer ver.Unlock()
 	n, err := s.q.DeleteProposalAutoMerge(ctx, pr.ID)
@@ -407,11 +412,11 @@ func (s *Service) CancelAutoMerge(ctx context.Context, p store.Project, account 
 	if row.RequestedBy != account.ID {
 		asker := s.answersFor(ctx, row.RequestedBy)
 		s.tellAutoOff(ctx, p, row, pr.Title, []uuid.UUID{asker}, &account.ID, "@"+account.Handle,
-			fmt.Sprintf("@%s canceló la unión automática de #%d", account.Handle, number), "unir-cancelada") // idioma: no (se guarda con la petición)
+			says2(textos.UnionAutoAvisoCancelo, account.Handle, number), "unir-cancelada")
 		// A quien propuso, sin decir quién: en la conversación ese nombre es de los miembros.
 		if to, ok := s.autoProposer(ctx, p, row, &account.ID); ok && to != asker {
 			s.tellAutoOff(ctx, p, row, pr.Title, []uuid.UUID{to}, &account.ID, systemActor.Name,
-				fmt.Sprintf("Se canceló la unión automática de #%d", number), "unir-cancelada-propuesta") // idioma: no (se guarda con la petición)
+				says1(textos.UnionAutoAvisoSeCancelo, number), "unir-cancelada-propuesta")
 		}
 	}
 	return nil
@@ -420,8 +425,9 @@ func (s *Service) CancelAutoMerge(ctx context.Context, p store.Project, account 
 // dropAuto quita una petición que ya no puede cumplirse y se lo dice a quien la pidió y a quien propuso. by es la cuenta cuyo
 // cambio la dejó sin efecto (nil: nadie con cuenta): a quien propuso no se le cuenta lo que hizo ella misma. Si entretanto se
 // quitó o se volvió a pedir, no hace nada.
-func (s *Service) dropAuto(ctx context.Context, p store.Project, row store.GetProposalAutoMergeRow, why string, by *uuid.UUID) {
+func (s *Service) dropAuto(ctx context.Context, p store.Project, row store.GetProposalAutoMergeRow, why saying, by *uuid.UUID) {
 	number := int(row.Number)
+	reason := saidES(why)
 	n, err := s.q.DeleteProposalAutoMergeAt(ctx, store.DeleteProposalAutoMergeAtParams{ProposalID: row.ProposalID, CreatedAt: row.CreatedAt})
 	if err != nil {
 		slog.Error("propuestas: no se pudo quitar la unión pedida", "proyecto", p.Slug, "propuesta", number, "error", err)
@@ -431,8 +437,8 @@ func (s *Service) dropAuto(ctx context.Context, p store.Project, row store.GetPr
 		return
 	}
 	audit.New(s.q).Log(ctx, audit.Event{OrgID: &p.OrgID, ActorKind: "system", OnBehalfOf: &row.RequestedBy, Action: audit.ProposalAutoMergeOff,
-		ResourceKind: "project", ResourceID: p.Slug, Detail: map[string]any{"proyecto": p.Slug, "propuesta": number, "motivo": why}})
-	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), systemActor, "proposal_automerge_off", map[string]any{"reason": why})
+		ResourceKind: "project", ResourceID: p.Slug, Detail: map[string]any{"proyecto": p.Slug, "propuesta": number, "motivo": reason}})
+	_ = s.conv.RecordEvent(ctx, Subject(s.cp(ctx, p), number), systemActor, "proposal_automerge_off", map[string]any{"reason": reason})
 	title := ""
 	if pr, err := s.Get(ctx, p, number); err == nil {
 		title = pr.Title
@@ -442,12 +448,14 @@ func (s *Service) dropAuto(ctx context.Context, p store.Project, row store.GetPr
 	if to, ok := s.autoProposer(ctx, p, row, by); ok && to != targets[0] {
 		targets = append(targets, to)
 	}
-	s.tellAutoOff(ctx, p, row, title, targets, nil, systemActor.Name, fmt.Sprintf("#%d no se unió sola: %s", number, why), "unir-desactivada") // idioma: no (se guarda con la petición)
+	s.tellAutoOff(ctx, p, row, title, targets, nil, systemActor.Name, func(c context.Context) string {
+		return textos.UnionAutoAvisoNoSola.T(c, number, why(c))
+	}, "unir-desactivada")
 	s.changed(p, number)
 }
 
 // autoOff es dropAuto para quien solo sabe qué le pasó a la propuesta (versión nueva, borrador, cierre) y quién lo hizo.
-func (s *Service) autoOff(ctx context.Context, p store.Project, proposal uuid.UUID, why string, by *uuid.UUID) {
+func (s *Service) autoOff(ctx context.Context, p store.Project, proposal uuid.UUID, why saying, by *uuid.UUID) {
 	row, err := s.q.GetProposalAutoMerge(ctx, proposal)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -488,21 +496,25 @@ func (s *Service) autoProposer(ctx context.Context, p store.Project, row store.G
 }
 
 // tellRequester avisa a quien pidió la unión.
-func (s *Service) tellRequester(ctx context.Context, p store.Project, row store.GetProposalAutoMergeRow, title string, by *uuid.UUID, who, what, kind string) {
+func (s *Service) tellRequester(ctx context.Context, p store.Project, row store.GetProposalAutoMergeRow, title string, by *uuid.UUID, who string, what saying, kind string) {
 	s.tellAutoOff(ctx, p, row, title, []uuid.UUID{s.answersFor(ctx, row.RequestedBy)}, by, who, what, kind)
 }
 
 // tellAutoOff deja en «Avisos» de targets lo que pasó con una unión pedida. Quien ya no puede leer el proyecto no lo recibe
 // (notify).
-func (s *Service) tellAutoOff(ctx context.Context, p store.Project, row store.GetProposalAutoMergeRow, title string, targets []uuid.UUID, by *uuid.UUID, who, what, kind string) {
+func (s *Service) tellAutoOff(ctx context.Context, p store.Project, row store.GetProposalAutoMergeRow, title string, targets []uuid.UUID, by *uuid.UUID, who string, what saying, kind string) {
 	if s.hub == nil {
 		return
 	}
-	if title != "" {
-		what += " (" + title + ")"
-	}
+	say := wordings(ctx, func(c context.Context) notify.Wording {
+		text := what(c)
+		if title != "" {
+			text += " (" + title + ")"
+		}
+		return notify.Wording{Title: text}
+	})
 	s.publish(ctx, by, notify.Event{
-		Project: p, Kind: notify.KindProposal, Targets: targets, Actor: who, Subject: subjectOf(row.Number), Title: what,
+		Project: p, Kind: notify.KindProposal, Targets: targets, Actor: who, Subject: subjectOf(row.Number), Title: say[idioma.ES].Title, Wordings: say,
 		Href: s.Href(ctx, p, int(row.Number)), Key: fmt.Sprintf("propuesta:%s:%d:%s:%d", p.ID, row.Number, kind, row.CreatedAt.Time.UnixNano()),
 		Data: map[string]any{"number": row.Number}, Mail: notify.CatReview,
 	})
@@ -636,33 +648,34 @@ func (s *Service) requesterSay(ctx context.Context, p store.Project, account uui
 }
 
 // autoReady dice si la versión de pr ya está en verde (green) o ya no lo va a estar (why).
-func (s *Service) autoReady(ctx context.Context, p store.Project, pr Proposal) (green bool, why string, err error) {
+func (s *Service) autoReady(ctx context.Context, p store.Project, pr Proposal) (green bool, why saying, err error) {
 	if c := s.lastCheck(ctx, pr, "aplica"); c != nil && c.State == "fail" {
-		return false, "choca con cambios que ya están en el tronco: hay que ponerla al día", nil // idioma: no (se guarda con la petición)
+		return false, says(textos.UnionAutoMotivoChoca), nil
 	}
 	row, have, err := s.trunkRowOf(ctx, pr.ID)
 	if err != nil {
-		return false, "", err
+		return false, nil, err
 	}
 	if !have || row.ClosedAt.Valid || int(row.Rev) != pr.Rev { // la versión todavía no está en su tronco
 		a := s.lastCheck(ctx, pr, checkSync)
 		if a != nil && (a.State == "fail" || a.State == "info" && !s.NeedsRunApproval(ctx, p, pr)) {
-			return false, "esta versión no tiene verificación previa. " + a.Detail, nil // idioma: no (se guarda con la petición)
+			detail := storedSaid(a.Detail)
+			return false, func(c context.Context) string { return textos.UnionAutoMotivoSinVerificacion.T(c, detail(c)) }, nil
 		}
-		return false, "", nil
+		return false, nil, nil
 	}
 	det, err := s.trunkDetail(ctx, p.JigdProject, row.Name)
 	switch {
 	case jigd.IsNotFound(err):
-		return false, "", nil
+		return false, nil, nil
 	case err != nil:
-		return false, "", err
+		return false, nil, err
 	case det.IsClosed():
-		return false, "", nil
+		return false, nil, nil
 	case det.HasIncident():
-		return false, "la verificación previa falló", nil // idioma: no (se guarda con la petición)
+		return false, says(textos.UnionAutoMotivoFallo), nil
 	}
-	return verified(det, row), "", nil
+	return verified(det, row), nil, nil
 }
 
 // stillAuto, ya con los cerrojos de la unión puestos, repite lo que la unión sola añade a «Unir»: la petición sigue viva, quien
@@ -682,19 +695,19 @@ func (s *Service) stillAuto(ctx context.Context, p store.Project, pr Proposal) e
 	if !row.CreatedAt.Time.Equal(want.CreatedAt.Time) {
 		return errAutoGone
 	}
-	_, _, lost, err := s.autoRequester(ctx, p, row.RequestedBy, credOf(row))
+	_, _, lost, err := s.autoRequesterSay(ctx, p, row.RequestedBy, credOf(row))
 	if err != nil {
 		return err
 	}
-	if lost != "" {
-		return fail("%s", lost)
+	if lost != nil {
+		return decir(lost)
 	}
 	green, why, err := s.autoReady(ctx, p, pr)
 	switch {
 	case err != nil:
 		return err
-	case why != "":
-		return fail("%s", why)
+	case why != nil:
+		return decir(why)
 	case !green:
 		return pasajero{fail("La verificación previa todavía no está en verde.")} // idioma: no (se guarda con la petición)
 	}
@@ -720,57 +733,57 @@ func (s *Service) RunAutoMerge(ctx context.Context, p store.Project, base string
 			return err
 		}
 		slog.Error("propuestas: la unión pedida se abandona", "proyecto", p.Slug, "propuesta", row.Number, "error", err)
-		why = "no se pudo comprobar o unir después de varios intentos" // idioma: no (se guarda con la petición)
+		why = says(textos.UnionAutoMotivoIntentos)
 	}
-	if why != "" {
+	if why != nil {
 		s.dropAuto(ctx, p, row, why, nil)
 	}
 	return nil
 }
 
-func (s *Service) tryAutoMerge(ctx context.Context, p store.Project, base string, row store.GetProposalAutoMergeRow) (string, error) {
+func (s *Service) tryAutoMerge(ctx context.Context, p store.Project, base string, row store.GetProposalAutoMergeRow) (saying, error) {
 	pr, err := s.Get(ctx, p, int(row.Number))
 	if errors.Is(err, ErrNotFound) {
-		return "", nil
+		return nil, nil
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	switch {
 	case pr.State == StateMerged:
 		s.forgetAuto(ctx, pr.ID)
-		return "", nil
+		return nil, nil
 	case pr.State != StateOpen:
-		return "se cerró", nil // idioma: no (se guarda con la petición)
+		return says(textos.UnionAutoMotivoSeCerro), nil
 	case pr.Rev != int(row.Rev):
-		return fmt.Sprintf("hay una versión nueva, la %d", pr.Rev), nil // idioma: no (se guarda con la petición)
+		return says1(textos.UnionAutoMotivoVersionNuevaN, pr.Rev), nil
 	case pr.Draft:
-		return "pasó a borrador", nil // idioma: no (se guarda con la petición)
+		return says(textos.UnionAutoMotivoBorrador), nil
 	case pr.PendingApproval != "":
-		return "ya está en jig esperando la aprobación de una zona protegida: entrará al aprobarse", nil // idioma: no (se guarda con la petición)
+		return says(textos.UnionAutoMotivoYaEsperaZona), nil
 	case p.ArchivedAt.Valid:
-		return "el proyecto está archivado", nil // idioma: no (se guarda con la petición)
+		return says(textos.UnionAutoMotivoArchivado), nil
 	}
-	act, u, lost, err := s.autoRequester(ctx, p, row.RequestedBy, credOf(row))
-	if err != nil || lost != "" {
+	act, u, lost, err := s.autoRequesterSay(ctx, p, row.RequestedBy, credOf(row))
+	if err != nil || lost != nil {
 		return lost, err
 	}
 	if titleHash(pr.Title) != row.TitleHash {
-		return "el título cambió desde que se pidió", nil // idioma: no (se guarda con la petición)
+		return says(textos.UnionAutoMotivoTitulo), nil
 	}
 	green, why, err := s.autoReady(act, p, pr)
-	if err != nil || why != "" || !green {
+	if err != nil || why != nil || !green {
 		return why, err
 	}
 	review, err := s.ReviewState(act, p, pr)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if review.AwaitsApproval() { // en verde, pero aún sin los vistos buenos: la petición se queda
-		return "", nil
+		return nil, nil
 	}
 	if held, err := s.analysisHeld(act, p, pr); err != nil || held != "" { // un umbral que bloquea: se espera igual
-		return "", err
+		return nil, err
 	}
 	var closes []issues.Confirmado
 	if s.auto.closes != nil && len(row.CloseNumbers) > 0 {
@@ -779,7 +792,7 @@ func (s *Service) tryAutoMerge(ctx context.Context, p store.Project, base string
 			asked = append(asked, issues.Confirmado{Project: row.CloseProjects[i], Number: int(n)})
 		}
 		if closes, err = s.auto.closes(act, p, u, pr, asked); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	res, err := s.MergeSeen(context.WithValue(act, autoKey{}, row), p, base, u, pr.Number, pr.Rev, pr.Title, closes...)
@@ -787,35 +800,38 @@ func (s *Service) tryAutoMerge(ctx context.Context, p store.Project, base string
 	var need *ErrNeedsUpdate
 	switch {
 	case errors.Is(err, errAutoGone):
-		return "", nil
+		return nil, nil
 	case res.Tx != 0: // entró, aunque jighub no haya podido anotarlo: no se repite
 		s.forgetAuto(ctx, pr.ID)
-		s.tellRequester(ctx, p, row, pr.Title, nil, systemActor.Name, fmt.Sprintf("#%d se unió sola como @%d", pr.Number, res.Tx), "unida-sola") // idioma: no (se guarda con la petición)
+		s.tellRequester(ctx, p, row, pr.Title, nil, systemActor.Name, says2(textos.UnionAutoAvisoSola, pr.Number, res.Tx), "unida-sola")
 		s.changed(p, pr.Number)
-		return "", nil
+		return nil, nil
 	case res.Pending:
-		return "una zona protegida retuvo la unión: entrará cuando se apruebe", nil // idioma: no (se guarda con la petición)
+		return says(textos.UnionAutoMotivoZonaRetuvo), nil
 	case err == nil:
-		return "", nil
+		return nil, nil
 	case errors.Is(err, ErrNotFound):
-		return "", nil
+		return nil, nil
 	case errors.Is(err, ErrTitleChanged):
-		return "el título cambió desde que se pidió", nil // idioma: no (se guarda con la petición)
+		return says(textos.UnionAutoMotivoTitulo), nil
 	case errors.As(err, &moved):
-		return "hay una versión nueva", nil // idioma: no (se guarda con la petición)
+		return says(textos.UnionAutoMotivoVersionNueva), nil
 	case errors.As(err, &need):
-		return "choca con cambios que ya están en el tronco: hay que ponerla al día", nil // idioma: no (se guarda con la petición)
+		return says(textos.UnionAutoMotivoChoca), nil
 	case errors.As(err, new(*jigd.ClosedGate)): // congelado o fuera de horario: sigue pedida y entra cuando se abra
-		return "", nil
+		return nil, nil
 	case transient(err):
-		return "", err
+		return nil, err
 	case jigd.MaybeDone(err):
-		return "jig no contestó y no se sabe si llegó a entrar: míralo en el tronco antes de unirla", nil // idioma: no (se guarda con la petición)
+		return says(textos.UnionAutoMotivoSinRespuesta), nil
 	case IsUserError(err):
-		return err.Error(), nil
+		return saidError(err), nil
 	}
-	return "", err
+	return nil, err
 }
+
+// saidError es el motivo de una negativa, en el idioma que se pida.
+func saidError(err error) saying { return func(c context.Context) string { return Mensaje(c, err) } }
 
 // queueAutoMerge encola la evaluación. Si la cola falla no se pierde: el vigilante vuelve a preguntar (KickAutoMerges).
 func (s *Service) queueAutoMerge(ctx context.Context, project, proposal uuid.UUID) {

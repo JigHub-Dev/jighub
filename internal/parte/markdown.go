@@ -251,7 +251,7 @@ func attemptLines(ctx context.Context, items []Attempt) []string {
 			tried = textos.EnjambreParteProbo.T(ctx, x.Tried)
 		}
 		if x.Why != "" {
-			why = textos.EnjambrePartePorQue.T(ctx, x.Why)
+			why = textos.EnjambrePartePorQue.T(ctx, textos.AvisoGuardado(ctx, "cola-agentes", x.Why))
 		}
 		out = append(out, "- "+Join("#"+strconv.Itoa(x.Number)+" "+x.Title, x.Agent, x.Outcome, tried, why))
 	}

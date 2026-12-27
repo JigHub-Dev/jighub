@@ -70,7 +70,7 @@ func (p *peticion) archivoBajar() error {
 			return err
 		}
 		q.Set("path", ruta) // no es una carpeta: o es un archivo o no está
-		return conPista(p.archivoGuardar(base, destino, q), pistaRuta(p.args[0], ruta))
+		return conPista(p.archivoGuardar(base, destino, q), p.pistaRuta(p.args[0], ruta))
 	}
 	var arbol struct {
 		Tx uint64 `json:"tx"`

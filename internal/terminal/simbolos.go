@@ -87,7 +87,7 @@ func (p *peticion) cobertura(c coberturaJSON, incompleto bool) {
 	for _, x := range []struct {
 		n   int
 		que string
-	}{{c.Pending, "sin indexar todavía"}, {c.Over, "fuera por el tope del proyecto"}, {c.Skipped, "que no se indexan"}, {c.Truncated, "indexados solo en parte"}} {
+	}{{c.Pending, p.tr("sin indexar todavía")}, {c.Over, p.tr("fuera por el tope del proyecto")}, {c.Skipped, p.tr("que no se indexan")}, {c.Truncated, p.tr("indexados solo en parte")}} {
 		if x.n > 0 {
 			faltan = append(faltan, strconv.Itoa(x.n)+" "+x.que)
 		}
@@ -179,7 +179,7 @@ func (p *peticion) esquema() error {
 		if x.Truncated {
 			p.di("El archivo se indexó en parte: puede faltar alguno.")
 		}
-		titulo := "\nImporta de este proyecto (línea, importación, adónde lleva):"
+		titulo := p.tr("\nImporta de este proyecto (línea, importación, adónde lleva):")
 		for _, im := range x.Imports {
 			if im.Path == "" {
 				continue
@@ -194,7 +194,7 @@ func (p *peticion) esquema() error {
 			}
 			p.di("%s", partes(strconv.Itoa(im.Line), linea(im.Name), destino))
 		}
-	}), pistaRuta(p.args[0], p.args[1]))
+	}), p.pistaRuta(p.args[0], p.args[1]))
 }
 
 type cambioDeSimbolo struct {
@@ -206,12 +206,12 @@ type cambioDeSimbolo struct {
 	firmado.Otros
 }
 
-func (c cambioDeSimbolo) texto() string {
+func (c cambioDeSimbolo) texto(p *peticion) string {
 	quien := c.Junto(arroba(c.Agent))
 	if c.Human != "" && c.Human != c.Agent {
 		quien += " (de " + linea(c.Human) + ")"
 	}
-	return partes("@"+n10(c.Tx), quien, linea(c.Motive))
+	return partes("@"+n10(c.Tx), quien, p.motivoCorto(c.Motive))
 }
 
 func (p *peticion) simbolo() error {
@@ -275,18 +275,18 @@ func (p *peticion) simbolo() error {
 		for _, c := range x.Candidates {
 			p.di("%s", partes(linea(c.Path)+":"+strconv.Itoa(c.Line), linea(c.Kind), c.nombre(), linea(c.Sig)))
 			if x.Receiver != nil && c.Match != "" {
-				como := "por el tipo de "
+				como := p.tr("por el tipo de ")
 				if c.Match != "sure" {
-					como = "posible, por el tipo de "
+					como = p.tr("posible, por el tipo de ")
 				}
 				p.di("  %s%s (%s)", como, linea(x.Receiver.Value), linea(x.Receiver.Type))
 			}
 			if c.LastChange != nil {
-				que := "cambiada en"
+				que := p.tr("cambiada en")
 				if c.LastChange.WholeFile {
-					que = "archivo cambiado en"
+					que = p.tr("archivo cambiado en")
 				}
-				p.di("  %s %s", que, c.LastChange.texto())
+				p.di("  %s %s", que, c.LastChange.texto(p))
 			}
 		}
 		if x.More {
@@ -489,7 +489,7 @@ func (p *peticion) definicion() error {
 				p.di("  importa %d: %s", l.Line, linea(l.Text))
 			}
 			if d.LastChange != nil {
-				p.di("  último cambio %s", d.LastChange.texto())
+				p.di("  último cambio %s", d.LastChange.texto(p))
 			}
 		}
 		if len(x.Unsearched) > 0 {

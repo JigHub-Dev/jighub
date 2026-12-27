@@ -251,6 +251,7 @@ type resumeRun struct {
 	a     *API
 	c     caller
 	me    resumeMe
+	say   context.Context // en qué idioma van el encargo y lo que se le parece
 	since time.Time
 	by    map[uuid.UUID]resumeProject
 	out   resumeJSON
@@ -295,7 +296,7 @@ func (a *API) resume(w http.ResponseWriter, req *http.Request, c caller) {
 		return
 	}
 	now := time.Now()
-	r := &resumeRun{a: a, c: c, since: now.Add(-resumeWindow), by: map[uuid.UUID]resumeProject{},
+	r := &resumeRun{a: a, c: c, say: a.inAccountLanguage(ctx, req, c), since: now.Add(-resumeWindow), by: map[uuid.UUID]resumeProject{},
 		me: resumeMe{name: t.Agent, account: t.Assignee, owner: t.Owner}}
 	if c.actor.Kind != "agent" {
 		r.me.person = &c.actor.ID
@@ -443,7 +444,7 @@ func (r *resumeRun) queue(ctx context.Context, all []uuid.UUID, now time.Time) e
 			TextChanged: news.TextChanged, Blocked: news.Blocked,
 			Priority: issues.PriorityLabel(int(x.Priority)), TakenAt: resumeTime(x.TakenAt), ExpiresAt: resumeTime(x.ExpiresAt),
 			Expired: x.ExpiresAt.Valid && !x.ExpiresAt.Time.After(now) && !x.Awaiting, Awaiting: x.Awaiting, URL: p.url + "/issues/" + strconv.Itoa(n),
-			Saved: issues.SavedText(x.ProgressDone, x.ProgressRemaining, x.ProgressWhere)})
+			Saved: issues.SavedTextIn(r.say, x.ProgressDone, x.ProgressRemaining, x.ProgressWhere)})
 	}
 	// El historial de la cola no guarda quién responde: solo el nombre de una cuenta de agente es de una sola.
 	if r.me.account == nil {
@@ -547,7 +548,7 @@ func (r *resumeRun) retries(ctx context.Context) {
 		asked := reverted[:min(len(reverted), budget)]
 		r.a.retryEvidence(ctx, p.p, asked)
 		budget -= len(asked)
-		x.Previous = issues.AttemptsText(attempts) + issues.RevertedText(reverted, total)
+		x.Previous = issues.AttemptsTextIn(r.say, attempts) + issues.RevertedTextIn(r.say, reverted, total)
 	}
 	slices.SortStableFunc(r.out.Reverted, func(x, y resumeRevertJSON) int { return y.At.Compare(x.At) })
 	for k := range r.out.Reverted[:min(len(r.out.Reverted), budget)] {
@@ -558,7 +559,7 @@ func (r *resumeRun) retries(ctx context.Context) {
 		}
 		one := []issues.RevertedTry{{Tx: uint64(x.OfTx), RevertTx: uint64(x.Tx), Motive: x.Motive, Why: x.Why, At: x.At}}
 		r.a.retryEvidence(ctx, p.p, one)
-		x.Detail = issues.RevertedText(one, 1)
+		x.Detail = issues.RevertedTextIn(r.say, one, 1)
 	}
 }
 

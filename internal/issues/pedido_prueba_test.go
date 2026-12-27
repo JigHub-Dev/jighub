@@ -437,3 +437,39 @@ func TestPruebaTapadaAQuienNoEsMiembro(t *testing.T) {
 		}
 	}
 }
+
+// Quitar lo dejado o su prueba deja sin efecto el archivo del proyecto ya preparado, que lo lleva.
+func TestQuitarLoDejadoCaducaLoExportado(t *testing.T) {
+	e := withRequest(t)
+	ctx := context.Background()
+	ready := func() {
+		t.Helper()
+		if _, err := e.pool.Exec(ctx, `INSERT INTO project_exports (project_id, requested_by, state, expires_at)
+			VALUES ($1, $2, 'ready', now() + interval '1 day')`, e.cp.ID, e.ana.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := func() (n int) {
+		t.Helper()
+		if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM project_exports WHERE state = 'ready'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	f := e.leave(t, onIssue, "informe.txt", []byte("uno"))
+	e.prove(t, onIssue, issues.ProofIn{What: "queda"})
+	ready()
+	if _, err := e.svc.Unleave(ctx, e.cp, e.person(), f.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := left(); n != 0 {
+		t.Errorf("tras quitar el archivo quedan %d exportaciones listas", n)
+	}
+	ready()
+	if err := e.svc.Unprove(ctx, e.cp, e.person(), onIssue, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := left(); n != 0 {
+		t.Errorf("tras quitar la prueba quedan %d exportaciones listas", n)
+	}
+}

@@ -57,7 +57,7 @@ func (s *session) setProjectAnnouncement(ctx context.Context, in setProjectAnnou
 			return "", err
 		}
 		t := newText(ctx, textInput{})
-		t.line("Anuncio quitado.")
+		t.line("%s", s.dice("Anuncio quitado."))
 		return t.finish(), nil
 	}
 	var out struct {
@@ -67,6 +67,6 @@ func (s *session) setProjectAnnouncement(ctx context.Context, in setProjectAnnou
 		return "", err
 	}
 	t := newText(ctx, textInput{})
-	t.line("Anuncio publicado, hasta %s.", t.inline(out.Ends, 40))
+	t.line(s.dice("Anuncio publicado, hasta %s."), t.inline(out.Ends, 40))
 	return t.finish(), nil
 }

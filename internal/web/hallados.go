@@ -10,7 +10,6 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/tokens"
@@ -22,9 +21,9 @@ func init() {
 		g.HandleFunc("GET "+vbase.ExposedPath, s.acct(s.exposedView))
 		g.HandleFunc("POST "+vbase.ExposedPath+"/{id}/anular", s.acct(s.exposedRevoke))
 	})
-	vbase.AuditLabels[audit.CredentialRevokedByHolder] = textos.ProyectoVariosAudSecretoPresentado.En(idioma.ES)
-	vbase.AuditLabels[audit.CredentialExposed] = textos.ProyectoVariosAudSecretoVisto.En(idioma.ES)
-	vbase.AuditLabels[audit.CredentialRevokedExposed] = textos.ProyectoVariosAudSecretoRevocado.En(idioma.ES)
+	vbase.AuditText(audit.CredentialRevokedByHolder, textos.ProyectoVariosAudSecretoPresentado)
+	vbase.AuditText(audit.CredentialExposed, textos.ProyectoVariosAudSecretoVisto)
+	vbase.AuditText(audit.CredentialRevokedExposed, textos.ProyectoVariosAudSecretoRevocado)
 }
 
 func (s *Server) exposedView(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

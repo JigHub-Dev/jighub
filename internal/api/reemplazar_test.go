@@ -16,6 +16,8 @@ func replaceJig(t *testing.T, sent *[]map[string]any) *jigd.Client {
 	return fakeJigd(t, func(op string, args map[string]any) (any, string) {
 		path, _ := args["path"].(string)
 		switch op {
+		case "tree_files": // un jig que no la conoce: se piden las carpetas una a una
+			return jigDetails{"reason": jigd.ReasonUnknownOp}, "InvalidArgument"
 		case "ping":
 			return map[string]any{"capabilities": []string{"land_files_base"}}, ""
 		case "log":

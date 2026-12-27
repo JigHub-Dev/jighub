@@ -3,16 +3,19 @@ package web
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"jighub/internal/accounts"
+	"jighub/internal/aparatos"
 	"jighub/internal/auth"
 	"jighub/internal/authz"
 	"jighub/internal/store"
 	"jighub/internal/textos"
+	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcuentas"
 )
@@ -68,6 +71,10 @@ func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.Us
 		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerMaqTokens.T(ctx), auth.Mensaje(ctx, err))
 		return
 	}
+	if err := s.sessionsExtras(r, c, u, &vm); err != nil {
+		s.fail(w, r, http.StatusInternalServerError, textos.CuentasEntrarSinLeerMaqTokens.T(ctx), auth.Mensaje(ctx, err))
+		return
+	}
 	// Al abrir esta pantalla desde jighub los accesos nuevos quedan vistos y el aviso del shell deja de salir. Por un enlace de
 	// fuera, no: ese aviso es de seguridad.
 	if clickedInside(r) {
@@ -78,6 +85,30 @@ func (s *Server) sessionsView(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	noStore(w)
 	s.render(w, r, http.StatusOK, vcuentas.SessionsPage(vm))
+}
+
+// sessionsExtras es lo que se puede quitar además de las sesiones y lo cerrado hace poco.
+func (s *Server) sessionsExtras(r *http.Request, c accounts.Caller, u store.User, vm *vcuentas.SessionsVM) error {
+	ctx := r.Context()
+	creds, err := s.q.ListCredentials(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	ids, err := s.q.ListIdentities(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	if len(creds) > 0 && len(creds)+len(ids) > 1 {
+		for _, cr := range creds {
+			vm.Passkeys = append(vm.Passkeys, vcuentas.PasskeyRow{ID: base64.RawURLEncoding.EncodeToString(cr.CredentialID), Name: cr.Name, Created: cr.CreatedAt.Time, LastUsed: cr.LastUsedAt.Time})
+		}
+	}
+	vm.OnlyPasskey = len(creds) == 1 && len(ids) == 0
+	vm.Closed, err = aparatos.New(s.pool, s.authz).Past(ctx, s.devicesViewer(r, c), nil)
+	if errors.Is(err, aparatos.ErrForbidden) {
+		return nil
+	}
+	return err
 }
 
 func (s *Server) sessionRevoke(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {
@@ -103,7 +134,12 @@ func (s *Server) sessionsRevokeOthers(w http.ResponseWriter, r *http.Request, u 
 	if !s.formOrFail(w, r) {
 		return
 	}
-	s.secureAccountAndReport(w, r, u, c, "/ajustes/sesiones", nil)
+	passkey, ok := s.passkeyToRemove(w, r)
+	// Quitar una forma de entrar pide confirmar la identidad, como en Ajustes → Seguridad; solo cerrar, no.
+	if !ok || passkey != nil && !s.requireConfirmed(w, r, u) {
+		return
+	}
+	s.secureAccountAndReport(w, r, u, c, "/ajustes/sesiones", passkey)
 }
 
 // secureAccount es «Asegurar la cuenta» de Ajustes → Seguridad: lo de cerrar las demás sesiones y, si se elige, quitar una passkey.
@@ -111,16 +147,25 @@ func (s *Server) secureAccount(w http.ResponseWriter, r *http.Request, u store.U
 	if !s.formOrFail(w, r) {
 		return
 	}
-	var passkey []byte
-	if v := formVal(r, "passkey"); v != "" {
-		raw, err := base64.RawURLEncoding.DecodeString(v)
-		if err != nil {
-			s.notFound(w, r)
-			return
-		}
-		passkey = raw
+	passkey, ok := s.passkeyToRemove(w, r)
+	if !ok {
+		return
 	}
 	s.secureAccountAndReport(w, r, u, c, "/ajustes/seguridad", passkey)
+}
+
+// passkeyToRemove lee la passkey elegida en el formulario; nil, ninguna. false: ya respondió.
+func (s *Server) passkeyToRemove(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	v := formVal(r, "passkey")
+	if v == "" {
+		return nil, true
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(v)
+	if err != nil {
+		s.notFound(w, r)
+		return nil, false
+	}
+	return raw, true
 }
 
 func (s *Server) secureAccountAndReport(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller, back string, passkey []byte) {
@@ -129,7 +174,7 @@ func (s *Server) secureAccountAndReport(w http.ResponseWriter, r *http.Request, 
 	if err == nil {
 		s.accounts.NotifyRevokedRunners(r.Context(), res.Gone, "revocado en jighub por su dueña") // idioma: no
 	}
-	s.finish(w, r, back, err, securedText(r.Context(), res, revoke, passkey != nil))
+	s.finish(w, r, back, err, securedText(r.Context(), res, revoke, passkey != nil)+ui.FlashLinkSep+"/ajustes/registro")
 }
 
 // securedText dice qué se cortó.
@@ -146,6 +191,7 @@ func securedText(ctx context.Context, res auth.Secured, revoke, passkey bool) st
 	}
 	switch {
 	case !revoke:
+		parts = append(parts, textos.CuentasCortarSigueAbierto.T(ctx))
 	case res.Total() == 0:
 		parts = append(parts, textos.CuentasEntrarNadaQueRevocar.T(ctx))
 	default:

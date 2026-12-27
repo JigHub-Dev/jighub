@@ -21,8 +21,8 @@ func (p *peticion) orgVisibilidad() error {
 	}
 	private := false
 	switch strings.ToLower(p.args[1]) {
-	case "publica", "pública":
-	case "privada":
+	case "publica", "pública", "public":
+	case "privada", "private":
 		private = true
 	default:
 		return uso("Di «publica» o «privada».")

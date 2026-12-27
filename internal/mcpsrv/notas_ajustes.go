@@ -87,16 +87,16 @@ func (s *session) releaseNoteSettings(ctx context.Context, in noteSettingsInput)
 		t.line("etag: %s", read)
 	}
 	if d.Default {
-		t.line("Secciones de fábrica:")
+		t.line("%s", s.dice("Secciones de fábrica:"))
 	} else {
-		t.line("Secciones:")
+		t.line("%s", s.dice("Secciones:"))
 	}
 	t.open()
 	for _, x := range d.Sections {
 		t.line("- %s: %s", t.inline(x.Title, 200), t.inline(strings.Join(x.Labels, ", "), 500))
 	}
 	if len(d.Exclude) > 0 {
-		t.line("Fuera de las notas: %s", t.inline(strings.Join(d.Exclude, ", "), 1000))
+		t.line(s.dice("Fuera de las notas: %s"), t.inline(strings.Join(d.Exclude, ", "), 1000))
 	}
 	t.close()
 	return t.finish(), nil

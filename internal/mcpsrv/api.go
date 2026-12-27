@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,8 +16,10 @@ import (
 
 	"jighub/internal/averia"
 	"jighub/internal/campoerr"
+	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/obs"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -34,6 +37,10 @@ type session struct {
 	errands    []errandOut
 	// orgOnce marca las llamadas internas de este mensaje para el cupo de organización (Deps.OncePerOrg).
 	orgOnce func(context.Context) context.Context
+	// accept es el Accept-Language de la petición; language, el idioma en que se le escriben los errores (idioma.go).
+	accept   string
+	langOnce sync.Once
+	language idioma.Lengua
 }
 
 type apiError struct {
@@ -212,6 +219,9 @@ func (s *session) send(ctx context.Context, method, path string, in any, max int
 	if in != nil {
 		req.Header.Set("Content-Type", ctype)
 	}
+	if s.accept != "" { // los errores de dentro salen en el mismo idioma que los de fuera
+		req.Header.Set("Accept-Language", s.accept)
+	}
 	if s.agent != "" {
 		req.Header.Set(agentHeader, s.agent)
 	}
@@ -244,27 +254,32 @@ func (s *session) send(ctx context.Context, method, path string, in any, max int
 			} `json:"error"`
 		}
 		if json.Unmarshal(rec.body.Bytes(), &e) != nil || e.Error.Message == "" {
-			e.Error.Code, e.Error.Message = "error", "jighub contestó "+http.StatusText(rec.status)+"."
+			e.Error.Code, e.Error.Message = "error", fmt.Sprintf(textos.MCPContesto.En(s.lang()), http.StatusText(rec.status))
 		}
 		// Un error puede citar una ruta o un nombre que puso otra persona: en una línea y sin lo que no se ve.
 		msg, _ := issues.VisibleLine(e.Error.Message)
 		retry, _ := strconv.Atoi(rec.h.Get("Retry-After"))
-		msg += setHint(e.Error.Details) // confirmar.go
+		if hint := setHint(e.Error.Details); hint != "" { // confirmar.go
+			msg += " " + textos.ErrorDeMCP(s.lang(), strings.TrimPrefix(hint, " "))
+		}
 		// Un 429 a mitad de una herramienta dice siempre cuándo volver, también si el mensaje de la ruta no lo traía.
-		if rec.status == http.StatusTooManyRequests && retry > 0 && !strings.Contains(strings.ToLower(msg), "espera") {
-			msg += " Espera " + strconv.Itoa(retry) + " s."
+		if low := strings.ToLower(msg); rec.status == http.StatusTooManyRequests && retry > 0 && !strings.Contains(low, "espera") && !strings.Contains(low, "wait") {
+			msg += " " + fmt.Sprintf(textos.MCPEspera.En(s.lang()), retry)
 		}
 		if nota := campoerr.Nota(msg, e.Error.Details); nota != "" {
-			msg += " " + nota
+			if !strings.HasSuffix(msg, ".") {
+				msg += "."
+			}
+			msg += " " + textos.ErrorDeMCP(s.lang(), nota)
 		}
 		fault := ""
 		if rec.status >= http.StatusInternalServerError {
 			if n := averia.Nota(e.Error.Applied, e.Error.Retry); n != "" {
-				n, _ = issues.VisibleLine(n)
+				n, _ = issues.VisibleLine(textos.ErrorDeMCP(s.lang(), n))
 				fault = " " + n
 			}
 			if id, _ := issues.VisibleLine(e.Error.RequestID); id != "" {
-				fault += " (petición " + id + ")"
+				fault += " " + fmt.Sprintf(textos.MCPPeticion.En(s.lang()), id)
 			}
 		}
 		return nil, &apiError{Status: rec.status, Code: e.Error.Code, Message: msg, Details: e.Error.Details, RetryAfter: retry, fault: fault}
@@ -281,6 +296,38 @@ func (s *session) held(ctx context.Context) context.Context {
 
 func (s *session) get(ctx context.Context, path string, out any) error {
 	return s.call(ctx, http.MethodGet, path, nil, out)
+}
+
+// pending son las organizaciones propias que faltan en una lista (cabeceras de la API).
+type pending struct{ sso, strong []string }
+
+// getMine es get para las listas que pueden venir sin alguna organización propia: devuelve además cuáles y por qué.
+func (s *session) getMine(ctx context.Context, path string, out any) (p pending, err error) {
+	rec, err := s.send(ctx, http.MethodGet, path, nil, 0)
+	if err != nil {
+		return p, err
+	}
+	if h := rec.h.Get("X-Jighub-SSO-Pendiente"); h != "" {
+		p.sso = strings.Split(h, ",")
+	}
+	if h := rec.h.Get("X-Jighub-Dos-Pasos-Pendiente"); h != "" {
+		p.strong = strings.Split(h, ",")
+	}
+	if rec.body.Len() == 0 {
+		return p, nil
+	}
+	return p, json.Unmarshal(rec.body.Bytes(), out)
+}
+
+// pending dice qué falta para ver esas organizaciones.
+func (t *text) pending(p pending) {
+	for _, org := range p.sso {
+		o := t.inline(org, 80)
+		t.line("Falta lo privado de %s: exige inicio de sesión único (SSO) y este token no está autorizado. Se autoriza en la web, en /orgs/%s/autorizaciones (el de un agente, quien responde por él: díselo).", o, o)
+	}
+	for _, org := range p.strong {
+		t.line("Falta lo de %s: exige verificación en dos pasos o una passkey y la cuenta no tiene ninguna. Se activa en la web, en /ajustes/seguridad (la de quien responde por ti, si eres un agente: díselo).", t.inline(org, 80))
+	}
 }
 
 func (s *session) post(ctx context.Context, path string, in, out any) error {

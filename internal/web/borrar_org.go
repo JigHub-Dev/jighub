@@ -8,7 +8,6 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -20,7 +19,7 @@ func init() {
 		g.HandleFunc("GET /orgs/{org}/borrar", s.acct(s.orgDeletion))
 		g.HandleFunc("POST /orgs/{org}/borrar", s.acct(s.fresh(s.orgDeletePost)))
 	})
-	vbase.AuditLabels[audit.OrgDeleted] = textos.CuentasEmpresaAuditOrgBorrada.En(idioma.ES)
+	vbase.AuditText(audit.OrgDeleted, textos.CuentasEmpresaAuditOrgBorrada)
 }
 
 func (s *Server) orgDeletion(w http.ResponseWriter, r *http.Request, u store.User, c accounts.Caller) {

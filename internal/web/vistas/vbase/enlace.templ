@@ -39,6 +39,8 @@ templ JigLinkPage(vm JigLinkVM) {
 				<h2 id="mismo-t">{ textos.CuentasConectarVolverAEnlazar.T(ctx) }</h2>
 				if !vm.CanRelink {
 					<p>{ textos.CuentasConectarSoloAdminEnlaza.T(ctx) }</p>
+				} else if vm.Unread {
+					@ui.Flash("aviso", textos.ErrAEnlaceSinMirar.T(ctx))
 				} else if vm.Seen == 0 {
 					<p>{ textos.CuentasConectarSinProyectoEnJig.T(ctx) }</p>
 				} else if !vm.Same {

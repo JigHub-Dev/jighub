@@ -47,10 +47,14 @@ func snapshot(t *testing.T, w *wikiEnv, dir string, last map[string]int) map[str
 			where = fmt.Sprintf(` WHERE id <= %d`, id)
 		}
 		// La marca de cuarentena es lo único que puede cambiar en una fila. En la cola de lo que jig tiene que cerrar, además,
-		// si el apunte es un cierre de verdad y su versión: la prueba lo exige aparte.
+		// si el apunte es un cierre de verdad y su versión, y en el orden de la galería si el proyecto se enseña (lo saca la
+		// base de esa marca): la prueba los exige aparte.
 		row := `(to_jsonb(fila) - 'quarantined_at')::text`
 		if name == "jig_pending_closes" {
 			row = `(to_jsonb(fila) - 'confirm_only' - 'version')::text`
+		}
+		if name == "gallery_order" {
+			row = `(to_jsonb(fila) - 'listed')::text`
 		}
 		out["tabla "+name] = w.text(t, `SELECT count(*)::text || ' ' || coalesce(md5(string_agg(`+row+`, E'\n' ORDER BY `+row+`)), '') FROM `+
 			pgx.Identifier{name}.Sanitize()+` fila`+where)
@@ -159,6 +163,12 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 	if len(after) != len(before) {
 		t.Errorf("con contar aparecieron o faltan tablas o archivos: %d → %d", len(before), len(after))
 	}
+	listed := func() int {
+		return w.count(t, `SELECT count(*) FROM gallery_order WHERE project_id = $1 AND listed`, w.project.ID)
+	}
+	if n := listed(); n != 0 {
+		t.Errorf("el proyecto apartado sigue en la galería: %d", n)
+	}
 	// Apartar un proyecto público lo cierra también en jig: el apunte que lo pide se escribe contando, o lo eliminado que
 	// volvió se seguiría leyendo por jig sin cuenta. No borra nada y al soltar jig vuelve a lo que diga el proyecto.
 	if n := w.count(t, `SELECT count(*) FROM jig_pending_closes WHERE jigd_project = $1 AND NOT confirm_only`, w.project.JigdProject); n != 1 {
@@ -201,6 +211,9 @@ func TestConContarArrancarNoBorraNada(t *testing.T) {
 	writeList("")
 	if n := found(); n != 1 {
 		t.Errorf("al soltar, el comentario se encuentra %d veces, se esperaba 1", n)
+	}
+	if n := listed(); n != 1 {
+		t.Errorf("al soltar, el proyecto está %d veces en la galería, se esperaba 1", n)
 	}
 	released := snapshot(t, w, dir, last)
 	for what, was := range before {

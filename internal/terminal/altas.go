@@ -65,8 +65,8 @@ func (p *peticion) pedirRegistro(method string, body any) error {
 		for _, d := range []struct {
 			titulo string
 			lista  []string
-		}{{"Solo estos dominios (configuración)", x.ConfigDomains}, {"Solo estos dominios (administración)", x.AdminDomains},
-			{"Dominios bloqueados (configuración)", x.ConfigBlocked}, {"Dominios bloqueados (administración)", x.AdminBlocked}} {
+		}{{p.tr("Solo estos dominios (configuración)"), x.ConfigDomains}, {p.tr("Solo estos dominios (administración)"), x.AdminDomains},
+			{p.tr("Dominios bloqueados (configuración)"), x.ConfigBlocked}, {p.tr("Dominios bloqueados (administración)"), x.AdminBlocked}} {
 			if len(d.lista) > 0 {
 				p.di("%s: %s", d.titulo, linea(strings.Join(d.lista, ", ")))
 			}

@@ -67,6 +67,9 @@ func (a *API) settingsCopy(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	org, err := a.d.Q.GetOrgBySlug(r.Context(), r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return

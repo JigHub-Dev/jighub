@@ -30,6 +30,7 @@ import (
 	"jighub/internal/diferido"
 	"jighub/internal/idioma"
 	"jighub/internal/quota"
+	"jighub/internal/recuerdo"
 	"jighub/internal/rls"
 	"jighub/internal/secret"
 	"jighub/internal/store"
@@ -514,7 +515,7 @@ func ownPersonal(c accounts.Caller, owner store.User, perms []string) error {
 			}
 			if !theirs || !c.Actor.IsHuman() || c.Actor.Token != nil {
 				return refuseWith(accounts.KindForbidden, func(ctx context.Context) string {
-					return textos.CuentasTokensSoloResponsable.T(ctx, authz.ActionLabel(a))
+					return textos.CuentasTokensSoloResponsable.T(ctx, authz.ActionLabelIn(ctx, a))
 				})
 			}
 		}
@@ -595,7 +596,8 @@ func (s *Service) authenticate(ctx context.Context, raw, ip string) (Principal, 
 		ProjectIds: row.ProjectIds, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt, LastUsedAt: row.LastUsedAt, DeployEnvironments: row.DeployEnvironments}
 	scope := ScopeOf(tok)
 	if row.OwnerKind == "agent" {
-		owner, err := s.q.GetUser(ctx, row.UserID)
+		// Recordada: es la misma cuenta que miran después los permisos y el cupo.
+		owner, err := recuerdo.Queries{Queries: s.q}.GetUser(ctx, row.UserID)
 		if err != nil {
 			return Principal{}, err
 		}

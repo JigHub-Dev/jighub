@@ -76,6 +76,10 @@ type Fuente struct {
 	From     int       `json:"from_line,omitempty"` // líneas del archivo que explica
 	To       int       `json:"to_line,omitempty"`
 	URL      string    `json:"url"` // del sitio, sin el host
+	// Deshace es el «@N» que deshizo este cambio, si es una reversión: la vista no cuenta dos veces lo mismo.
+	Deshace string `json:"-"`
+	// Tramo dice que este cambio pasó por las líneas preguntadas, aunque ya no quede nada suyo en ellas.
+	Tramo bool `json:"-"`
 }
 
 // Objetivo es por lo que se pregunta, ya resuelto: la función convertida en sus líneas y el @N que se mira.
@@ -94,6 +98,8 @@ type Consulta struct {
 	Viewer    authz.Actor
 	Objetivo  Objetivo
 	Former    []string // nombres anteriores del archivo, del más reciente al más viejo
+	// Dentro son las funciones y los tipos en los que caen las líneas preguntadas, para buscar quién los nombra.
+	Dentro []string
 }
 
 // Paths son el nombre de ahora y los de antes.
@@ -141,7 +147,8 @@ func Reunir(ctx context.Context, c Consulta, providers ...Proveedor) (Respuesta,
 		found = append(found, got...)
 	}
 	slices.SortStableFunc(found, func(a, b Fuente) int {
-		return cmp.Or(cmp.Compare(a.Relacion, b.Relacion), b.Fecha.Compare(a.Fecha))
+		// A igual relación, antes lo que pasó por las líneas preguntadas.
+		return cmp.Or(cmp.Compare(a.Relacion, b.Relacion), cmp.Compare(flag(b.Tramo), flag(a.Tramo)), b.Fecha.Compare(a.Fecha))
 	})
 	seen := map[[2]string]bool{}
 	for _, f := range found {
@@ -157,6 +164,13 @@ func Reunir(ctx context.Context, c Consulta, providers ...Proveedor) (Respuesta,
 		res.Fuentes = append(res.Fuentes, hide(ctx, c.Project.ID, f))
 	}
 	return res, nil
+}
+
+func flag(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // hide tapa en f todo lo que alguien escribió y recorta lo largo. Va después de quitar repetidos, que se miran por la Ref de

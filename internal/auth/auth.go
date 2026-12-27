@@ -30,6 +30,7 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
+	"jighub/internal/config"
 	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -86,7 +87,7 @@ type Service struct {
 func New(pool *pgxpool.Pool, q store.Querier, baseURL string, secure bool) (*Service, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Hostname() == "" {
-		return nil, fmt.Errorf("JIGHUB_BASE_URL inválida: %q", baseURL) // idioma: no
+		return nil, fmt.Errorf("JIGHUB_BASE_URL inválida: %q; se espera la dirección pública, como https://jighub.example.com", config.SinClave(baseURL)) // idioma: no
 	}
 	var wa relyingParty = sinPasskeys{}
 	if !IPAddress(baseURL) {
@@ -128,7 +129,7 @@ func insertOwner(ctx context.Context, tx pgx.Tx, qtx *store.Queries, id uuid.UUI
 		return store.User{}, err
 	}
 	user.IsInstanceAdmin = true
-	return user, nil
+	return user, recordarIdioma(ctx, qtx, &user)
 }
 
 // waUser adapta un usuario de la base a webauthn.User.

@@ -294,6 +294,9 @@ func (s *Service) readableProject(ctx context.Context, c Consulta, id uuid.UUID)
 
 // linked son los issues, propuestas y discusiones enlazados con los cambios ya encontrados.
 func (s *Service) linked(ctx context.Context, c Consulta, found []Fuente) (out []Fuente, more bool, err error) {
+	if c.Objetivo.From > 0 { // lo enlazado con un cambio que no pasó por las líneas preguntadas no las explica
+		found = slices.DeleteFunc(slices.Clone(found), func(f Fuente) bool { return !f.Tramo })
+	}
 	keys, txs := foundTxs(found)
 	if len(txs) == 0 || c.Objetivo.Trunk != "" { // en otro tronco esos números son otros cambios
 		return nil, false, nil

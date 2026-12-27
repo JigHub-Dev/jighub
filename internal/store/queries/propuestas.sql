@@ -11,6 +11,12 @@ UPDATE proposals SET split_group = sqlc.narg(split_group) WHERE id = sqlc.arg(id
 -- name: GetProposal :one
 SELECT * FROM proposals WHERE project_id = $1 AND number = $2;
 
+-- name: ListProposalsByNumber :many
+-- Varias de un proyecto de una vez, con las cifras de su versión actual.
+SELECT sqlc.embed(p), r.files, r.added, r.removed FROM proposals p
+JOIN proposal_revisions r ON r.proposal_id = p.id AND r.rev = p.rev
+WHERE p.project_id = sqlc.arg(project_id)::uuid AND p.number = ANY(sqlc.arg(numbers)::integer[]);
+
 -- name: GetProposalForUpdate :one
 SELECT * FROM proposals WHERE project_id = $1 AND number = $2 FOR UPDATE;
 
@@ -102,7 +108,7 @@ FROM (
             AND la.label_id = ANY(sqlc.arg(not_label_ids)::uuid[])))
     -- `asignado:`: la tiene asignada («ninguno»: no tiene a nadie).
     AND (sqlc.arg(assignee)::text = '' OR (sqlc.arg(assignee) = 'ninguno' AND NOT EXISTS (SELECT 1 FROM proposal_assignees pa WHERE pa.project_id = p.project_id AND pa.number = p.number))
-         OR EXISTS (SELECT 1 FROM proposal_assignees pa WHERE pa.project_id = p.project_id AND pa.number = p.number AND lower(pa.name) = lower(sqlc.arg(assignee))))
+         OR EXISTS (SELECT 1 FROM proposal_assignees pa WHERE pa.project_id = p.project_id AND pa.number = p.number AND pa.name_key = lower(sqlc.arg(assignee))))
     -- `revisor:`: se le pidió y no ha comentado desde entonces (como en ListProposalReviewsAskedOf).
     AND (sqlc.arg(reviewer)::text = '' OR EXISTS (
           SELECT 1 FROM proposal_review_requests a JOIN users u ON u.id = a.user_id

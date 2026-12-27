@@ -83,7 +83,7 @@ func TestDerivarAOtraOrganizacionConRLS(t *testing.T) {
 	e := newDeriveEnv(t)
 	ctx := context.Background()
 	expect(t, e.get(t, "/equipo/jig/derivar"), 200, `value="acme"`)
-	if to := e.derive(t, "acme", "jig-bea"); to != "/acme/jig-bea/derivados" {
+	if to := e.derive(t, "acme", "jig-bea"); to != "/acme/jig-bea/primeros-pasos" {
 		t.Fatalf("derivar a acme: %s", to)
 	}
 	// En la nube el nombre en jig lleva la organización destino.
@@ -134,7 +134,7 @@ func TestDerivarSiJigFallaNoDejaResto(t *testing.T) {
 	}
 	e.nothingLeft(t)
 	lastJigd.copyFail = nil
-	if to := e.derive(t, "acme", "jig-bea"); to != "/acme/jig-bea/derivados" {
+	if to := e.derive(t, "acme", "jig-bea"); to != "/acme/jig-bea/primeros-pasos" {
 		t.Errorf("el nombre queda libre: %s", to)
 	}
 }
@@ -143,7 +143,7 @@ func TestDerivarSiJigFallaNoDejaResto(t *testing.T) {
 func TestDerivarConRespuestaPerdida(t *testing.T) {
 	e := newDeriveEnv(t)
 	lastJigd.copyLost = true
-	if to := e.derive(t, "acme", "jig-bea"); to != "/acme/jig-bea/derivados" {
+	if to := e.derive(t, "acme", "jig-bea"); to != "/acme/jig-bea/primeros-pasos" {
 		t.Fatalf("derivar: %s", to)
 	}
 	if n := e.count(t, "projects", e.acme.ID); n != 1 {
@@ -162,7 +162,7 @@ func TestDerivarTrasUnIntentoAMedias(t *testing.T) {
 	}
 	lastJigd.copies = append(lastJigd.copies, "acme.jig-bea")
 	lastJigd.origins["acme.jig-bea"] = map[string]any{"project": "jig", "trunk": "principal", "cut_tx": 3, "share_store": "clone", "notes_copied": true}
-	if to := e.derive(t, "acme", "jig-bea"); to != "/acme/jig-bea/derivados" {
+	if to := e.derive(t, "acme", "jig-bea"); to != "/acme/jig-bea/primeros-pasos" {
 		t.Fatalf("reintento: %s", to)
 	}
 	if len(lastJigd.copies) != 1 {

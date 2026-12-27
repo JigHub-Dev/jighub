@@ -114,7 +114,7 @@ var CuentasConectarHerramientas = map[string]idioma.Texto{
 	"leave_request_proof":          t("Leaves the proof of a request: what changes, before and after screenshots, a link and the changes it shows.", "Deja la prueba de un pedido: qué cambia, capturas de antes y después, un enlace y los cambios que demuestra."),
 	"read_request_proof":           t("The proof of a request and whether it is still up to date.", "La prueba de un pedido y si sigue al día."),
 	"remove_request_proof":         t("Removes the proof of a request; the screenshots stay.", "Quita la prueba de un pedido; las capturas siguen."),
-	"what_was_tried":               t("What was tried and did not work: reverted, held and rejected, by file or topic.", "Qué se intentó y no funcionó: lo revertido, retenido y rechazado, por archivo o tema."),
+	"what_was_tried":               t("What was tried and did not work: reverted, held, rejected and given back, by file or topic.", "Qué se intentó y no funcionó: lo revertido, retenido, rechazado y devuelto, por archivo o tema."),
 	"undo_request":                 t("Undoes a whole request, with a preview; a person confirms it.", "Deshace un pedido entero, con vista previa; confirmarlo lo hace una persona."),
 	"issue_map":                    t("Open dependencies of a project or a milestone, by steps.", "Dependencias abiertas de un proyecto o un hito, por pasos."),
 	"issue_templates":              t("Lists a project’s issue templates.", "Lista las plantillas de issue de un proyecto."),

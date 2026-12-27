@@ -33,7 +33,7 @@ func (p *peticion) paraEscribir() string {
 	if v := p.valores["tronco"]; v != "" && v != "principal" {
 		return ""
 	}
-	return " (es el --base de «escribir»)"
+	return p.tr(" (es el --base de «escribir»)")
 }
 
 // refCambio pone --cambio en la consulta; sin él, la punta.
@@ -121,7 +121,7 @@ func (p *peticion) archivos() error {
 			}
 			who, why := "", ""
 			if e.Why != nil {
-				who, why = linea(e.Why.Junto(e.Why.Agent)), linea(e.Why.Motive)
+				who, why = linea(e.Why.Junto(e.Why.Agent)), p.motivoCorto(e.Why.Motive)
 			}
 			p.di("%s", partes(nombre, tamano, "@"+n10(e.Last), who, why))
 		}
@@ -130,7 +130,7 @@ func (p *peticion) archivos() error {
 		}
 	})
 	if ruta := strings.Trim(p.valores["ruta"], "/"); ruta != "" {
-		return conPista(err, pistaRuta(p.args[0], ruta))
+		return conPista(err, p.pistaRuta(p.args[0], ruta))
 	}
 	return err
 }
@@ -163,7 +163,7 @@ func (p *peticion) borrados() error {
 		if f.MovedTo != "" {
 			moved = "movido a " + linea(f.MovedTo)
 		}
-		p.di("%s", partes(linea(f.Path), "borrado en @"+n10(f.Tx), moved, "estaba en @"+n10(f.LastRef), linea(f.Junto(f.Agent)), linea(f.Motive)))
+		p.di("%s", partes(linea(f.Path), p.tr("borrado en @")+n10(f.Tx), moved, p.tr("estaba en @")+n10(f.LastRef), linea(f.Junto(f.Agent)), p.motivoCorto(f.Motive)))
 	})
 }
 
@@ -258,9 +258,9 @@ func (p *peticion) masCambiados() error {
 			p.di("%s", partes(linea(f.Path), strconv.Itoa(f.Changes)+" cambios", strconv.Itoa(f.Agents)+" agentes", revertidos))
 		}
 		if t.Truncated {
-			como := "Con --limite N ves hasta 100"
+			como := p.tr("Con --limite N ves hasta 100")
 			if len(t.Files) >= 100 {
-				como = "Acota con --ruta CARPETA"
+				como = p.tr("Acota con --ruta CARPETA")
 			}
 			p.di("Hay más: salen los %d que más cambian. %s.", len(t.Files), como)
 		}
@@ -412,7 +412,7 @@ func (p *peticion) archivoVer() error {
 			}
 			if igual && !p.json() {
 				// Por la salida de errores: la salida es el archivo, y aquí no hay nada que escribir en él.
-				fmt.Fprintf(p.err, "Sin cambios desde @%s: no se repite (ahora va en @%s).\n", linea(strings.TrimPrefix(desdeCambio, "@")), n10(f.Tx))
+				fmt.Fprintf(p.err, p.tr("Sin cambios desde @%s: no se repite (ahora va en @%s).\n"), linea(strings.TrimPrefix(desdeCambio, "@")), n10(f.Tx))
 				return nil
 			}
 			if igual {
@@ -426,7 +426,7 @@ func (p *peticion) archivoVer() error {
 		}
 		// Va por la salida de errores: la salida es el archivo y puede ir a parar a otro.
 		if f.Tx > 0 && !p.json() {
-			fmt.Fprintf(p.err, "Leído en @%s%s.\n", n10(f.Tx), p.paraEscribir())
+			fmt.Fprintf(p.err, p.tr("Leído en @%s%s.\n"), n10(f.Tx), p.paraEscribir())
 		}
 		return nil
 	}
@@ -488,9 +488,9 @@ func (p *peticion) archivosVer(base string, q url.Values, pedidos []archivoPedid
 		if p.json() {
 			continue
 		}
-		cuanto := strconv.Itoa(len(lineasDe(f.Content))) + " líneas"
+		cuanto := strconv.Itoa(len(lineasDe(f.Content))) + p.tr(" líneas")
 		if f.Desde > 0 {
-			cuanto = "líneas " + strconv.Itoa(f.Desde) + "-" + strconv.Itoa(f.Hasta) + " de " + strconv.Itoa(f.Total)
+			cuanto = p.tr("líneas ") + strconv.Itoa(f.Desde) + "-" + strconv.Itoa(f.Hasta) + " de " + strconv.Itoa(f.Total)
 		}
 		if f.Target != "" || f.Encoding != "utf-8" {
 			cuanto = ""
@@ -507,7 +507,7 @@ func (p *peticion) archivosVer(base string, q url.Values, pedidos []archivoPedid
 			return err
 		}
 	} else if tx > 0 {
-		fmt.Fprintf(p.err, "Leído en @%s%s.\n", n10(tx), p.paraEscribir())
+		fmt.Fprintf(p.err, p.tr("Leído en @%s%s.\n"), n10(tx), p.paraEscribir())
 	}
 	if len(fallidos) > 0 {
 		return fallo(salidaNoExiste, fmt.Sprintf("No se pudieron leer %d de %d archivos (arriba dice por qué).", len(fallidos), len(pedidos)))
@@ -526,7 +526,7 @@ func (p *peticion) pedirTramo(base string, q url.Values, a archivoPedido) (f arc
 		q.Del("lines")
 	}
 	if err != nil {
-		return f, nil, conPista(err, pistaRuta(p.args[0], a.ruta))
+		return f, nil, conPista(err, p.pistaRuta(p.args[0], a.ruta))
 	}
 	entendido := func() error {
 		if json.Unmarshal(datos, &f) != nil {
@@ -545,7 +545,7 @@ func (p *peticion) pedirTramo(base string, q url.Values, a archivoPedido) (f arc
 			return f, nil, fallo(salidaNoExiste, fmt.Sprintf("%s tiene %d líneas: no hay línea %d.", linea(a.ruta), f.Total, a.desde))
 		}
 		if f.Hasta < min(a.hasta, f.Total) {
-			fmt.Fprintf(p.err, "%s llega hasta la línea %d: sigue desde la %d.\n", linea(a.ruta), f.Hasta, f.Hasta+1)
+			fmt.Fprintf(p.err, p.tr("%s llega hasta la línea %d: sigue desde la %d.\n"), linea(a.ruta), f.Hasta, f.Hasta+1)
 		}
 		return f, datos, nil
 	}
@@ -643,7 +643,7 @@ func (p *peticion) archivoGuardar(base, destino string, q url.Values) error {
 	}
 	leido := ""
 	if tx, err := strconv.ParseUint(res.Header.Get("X-Jig-Tx"), 10, 64); err == nil {
-		leido = ", leído en @" + n10(tx) + p.paraEscribir()
+		leido = p.tr(", leído en @") + n10(tx) + p.paraEscribir()
 	}
 	p.di("Guardado en %s (%d B)%s.", linea(destino), n, leido)
 	fmt.Fprintf(p.err, "SHA-256: %s\n", huella)
@@ -655,12 +655,10 @@ func (p *peticion) autoria() error {
 	if err != nil {
 		return err
 	}
+	p.tramoDeLaRuta()
 	q := url.Values{"path": {p.args[1]}}
 	if p.marcas["sin-formato"] {
 		q.Set("skip_formatting", "true")
-	}
-	if p.marcas["movidas"] {
-		q.Set("follow_moves", "true")
 	}
 	p.troncoLeido(q)
 	if err := p.refCambio(q); err != nil {
@@ -680,13 +678,17 @@ func (p *peticion) autoria() error {
 			To        int     `json:"to"`
 			Tx        *uint64 `json:"tx"`
 			Agent     string  `json:"agent"`
+			GitAuthor string  `json:"git_author"`
 			Human     *string `json:"human"`
 			Motive    string  `json:"motive"`
 			MovedIn   *uint64 `json:"moved_in"`
 			MovedFrom string  `json:"moved_from"`
+			Back      *uint64 `json:"restored_in"`
+			Undid     uint64  `json:"reverted_change"`
 			firmado.Otros
 		} `json:"ranges"`
 		Truncated bool `json:"truncated"`
+		Partial   bool `json:"partial"`
 		Authors   []struct {
 			Agent string `json:"agent"`
 			Lines int    `json:"lines"`
@@ -709,7 +711,7 @@ func (p *peticion) autoria() error {
 			if r.To != r.From {
 				tramo += "-" + strconv.Itoa(r.To)
 			}
-			cambio, persona := "sin cambio conocido", ""
+			cambio, persona := p.tr("sin cambio conocido"), ""
 			if r.Tx != nil {
 				cambio = "@" + n10(*r.Tx)
 			}
@@ -718,17 +720,24 @@ func (p *peticion) autoria() error {
 			}
 			movido := ""
 			if r.MovedIn != nil {
-				movido = "movido en @" + n10(*r.MovedIn) + " desde " + linea(r.MovedFrom)
+				movido = p.tr("movido en @") + n10(*r.MovedIn) + " desde " + linea(r.MovedFrom)
+			}
+			if r.Back != nil {
+				movido = p.tr("volvió con la reversión @") + n10(*r.Back) + " (deshizo @" + n10(r.Undid) + ")"
+			}
+			quien := linea(r.Junto(r.Agent))
+			if r.GitAuthor != "" { // subido desde git: quien lo escribió, no quien lo subió
+				quien = fmt.Sprintf(p.tr("autor en git: %s"), linea(r.GitAuthor))
 			}
 			if !p.marcas["breve"] {
-				p.di("%s", partes(tramo, cambio, linea(r.Junto(r.Agent)), persona, linea(r.Motive), movido))
+				p.di("%s", partes(tramo, cambio, quien, persona, p.motivoCorto(r.Motive), movido))
 				continue
 			}
 			// Cada cambio se cuenta una vez, al final: un archivo repite los mismos en muchos tramos.
 			p.di("%s", partes(tramo, cambio, movido))
 			if r.Tx != nil && !vistos[*r.Tx] {
 				vistos[*r.Tx] = true
-				motivos = append(motivos, partes(cambio, linea(r.Junto(r.Agent)), persona, linea(r.Motive)))
+				motivos = append(motivos, partes(cambio, quien, persona, p.motivoCorto(r.Motive)))
 			}
 		}
 		if len(motivos) > 0 {
@@ -737,7 +746,10 @@ func (p *peticion) autoria() error {
 		if b.Truncated {
 			p.di("Falta parte: el archivo tiene demasiada historia para darla entera.")
 		}
-	}), pistaRuta(p.args[0], p.args[1]))
+		if b.Partial {
+			p.di("No se terminó de seguir lo movido y lo revertido: algunas líneas pueden salir a nombre de quien las movió o revirtió. Repite en unos segundos.")
+		}
+	}), p.pistaRuta(p.args[0], p.args[1]))
 }
 
 // recortaAutoria deja los tramos de las líneas pedidas. El reparto por agente es del archivo entero: se quita.
@@ -852,7 +864,7 @@ func (p *peticion) comparar() error {
 			if f.OldPath != "" {
 				ruta += " (antes " + linea(f.OldPath) + ")"
 			}
-			p.di("%s", partes(linea(f.Op), ruta, "+"+strconv.Itoa(f.Added)+" -"+strconv.Itoa(f.Removed), linea(f.Note), notaEspacios(f.Hidden, f.Only)))
+			p.di("%s", partes(linea(f.Op), ruta, "+"+strconv.Itoa(f.Added)+" -"+strconv.Itoa(f.Removed), linea(f.Note), p.notaEspacios(f.Hidden, f.Only)))
 			p.cuerpo(f.Diff)
 		}
 		if solo == "" {
@@ -886,9 +898,9 @@ func (p *peticion) cambiosDeLinea(lado string, cambios []cambioDeLinea, total in
 	for _, c := range cambios {
 		igual := ""
 		if c.SameAs != "" {
-			igual = "lo mismo que " + linea(c.SameAs)
+			igual = p.tr("lo mismo que ") + linea(c.SameAs)
 		}
-		p.di("  %s", partes(linea(c.Trunk)+"@"+strconv.FormatUint(c.Tx, 10), linea(c.Agent), linea(c.Motive), igual))
+		p.di("  %s", partes(linea(c.Trunk)+"@"+strconv.FormatUint(c.Tx, 10), linea(c.Agent), p.motivoCorto(c.Motive), igual))
 	}
 	if total > len(cambios) {
 		p.di("  y %d más.", total-len(cambios))

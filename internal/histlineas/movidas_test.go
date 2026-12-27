@@ -72,6 +72,38 @@ func TestUnTramoCortoNoSeDaPorMovido(t *testing.T) {
 	}
 }
 
+// Lo que devuelve una reversión es de quien lo había escrito antes de lo revertido, también una sola línea corta.
+func TestLoQueDevuelveUnaReversionEsDeQuienLoTeniaAntes(t *testing.T) {
+	two, three := uint64(2), uint64(3)
+	src := movedRepo{
+		// @4 cambió dos líneas de «a»; @5 lo revirtió.
+		diffs: map[uint64][]jigd.FileDiff{4: {mod("--- a/a\n+++ b/a\n@@ -1,4 +1,4 @@\n uno\n-iva = 19\n+iva = 5\n tres\n-}\n+} // x\n")}},
+		blames: map[string][]jigd.BlameRange{"a": {
+			{From: 1, To: 1, Tx: &two, Agent: "ana"}, {From: 2, To: 2, Tx: &three, Agent: "leo"}, {From: 3, To: 4, Tx: &two, Agent: "ana"},
+		}},
+	}
+	in := histlineas.MoveInput{Path: "a", Lines: []string{"uno", "iva = 19", "tres", "}"}, LineTx: []uint64{2, 5, 2, 5},
+		Reverted: func(_ context.Context, tx uint64) (uint64, error) {
+			if tx == 5 {
+				return 4, nil
+			}
+			return 0, nil
+		}}
+	res, err := histlineas.FollowMoves(context.Background(), src, "p", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []uint64{2, 3, 2, 2}; !slices.Equal(res.LineTx, want) {
+		t.Fatalf("autoría: %v", res.LineTx)
+	}
+	if o := res.From[1]; o.By != 5 || o.Undid != 4 {
+		t.Errorf("la línea no dice que volvió con la reversión: %+v", o)
+	}
+	if res.From[0].By != 0 {
+		t.Errorf("lo que la reversión no tocó no lleva marca: %+v", res.From[0])
+	}
+}
+
 // slowRepo no contesta hasta que se acaba el plazo.
 type slowRepo struct{ movedRepo }
 

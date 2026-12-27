@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/accounts"
+	"jighub/internal/aparatos"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/idioma"
@@ -46,18 +48,18 @@ func init() {
 		g.HandleFunc("POST "+vbase.MachinesPath+"/runners/{id}/proyectos/{project}/quitar", s.acct(s.runnerUnassign))
 		g.HandleFunc("POST "+vbase.MachinesPath+"/runners/{id}/revocar", s.acct(s.runnerRevoke))
 	})
-	for k, v := range map[string]string{
-		audit.DeviceApproved:       "Conectó una máquina",
-		audit.DeviceDenied:         "Rechazó conectar una máquina",
-		audit.DeviceRevoked:        "Cerró la sesión de una máquina",
-		audit.DeviceReuse:          "Se cerró una máquina por usar un token ya usado",
-		audit.DeviceRejected:       "Se rechazó una petición de una máquina",
-		audit.RunnerRegistered:     "Registró un runner",
-		audit.RunnerProjectAdded:   "Asignó un proyecto a un runner",
-		audit.RunnerProjectRemoved: "Quitó un proyecto a un runner",
-		audit.RunnerRevoked:        "Revocó un runner",
+	for k, v := range map[string]idioma.Texto{
+		audit.DeviceApproved:       textos.CuentasRegistroAudDeviceApproved,
+		audit.DeviceDenied:         textos.CuentasRegistroAudDeviceDenied,
+		audit.DeviceRevoked:        textos.CuentasRegistroAudDeviceRevoked,
+		audit.DeviceReuse:          textos.CuentasRegistroAudDeviceReuse,
+		audit.DeviceRejected:       textos.CuentasRegistroAudDeviceRejected,
+		audit.RunnerRegistered:     textos.CuentasRegistroAudRunnerRegistered,
+		audit.RunnerProjectAdded:   textos.CuentasRegistroAudRunnerProjectAdded,
+		audit.RunnerProjectRemoved: textos.CuentasRegistroAudRunnerProjectRemoved,
+		audit.RunnerRevoked:        textos.CuentasRegistroAudRunnerRevoked,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 
@@ -133,7 +135,14 @@ func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User,
 		projects, err = s.authz.VisibleProjects(ctx, c.Actor)
 		vm.Marked = r.PostForm["permiso"]
 		vm.First = !s.hasOwnProject(ctx, c.Actor, projects)
+		vm.Wanted = formVal(r, "proyecto_nombre")
+		shortcut, pressed := terminalShortcuts[formVal(r, "marcar")]
 		switch vm.MarkedAll = formVal(r, "marcar") == "todo"; {
+		case pressed: // marca exactamente lo del atajo; aprobar sigue siendo otro paso
+			vm.Shortcut, vm.All, vm.Marked = formVal(r, "marcar"), shortcut.all, nil
+			for _, p := range shortcut.perms {
+				vm.Marked = append(vm.Marked, string(p))
+			}
 		case vm.MarkedAll: // vuelve a la pantalla con todo marcado; aprobar sigue siendo otro paso
 			vm.Marked = nil
 			for _, p := range oauthsrv.TerminalPermissions {
@@ -163,11 +172,20 @@ func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User,
 		s.fail(w, r, http.StatusInternalServerError, textos.CuentasConectarNoPudimosProyectos.T(ctx), textos.CuentasConectarFalloNuestro.T(ctx))
 		return
 	}
+	if !req.Runner && !req.Terminal {
+		s.markWithoutRole(ctx, u, c.Actor, projects, vm.Projects)
+	}
 	// Con uno solo no hay nada que elegir: la primera vez sale marcado, si tienes rol en él. Con varios no se marca ninguno. A un
 	// runner no se le marca ninguno nunca: ejecuta código, y ese único proyecto puede ser uno al que otra persona acaba de sumarte.
 	// «Todos» no viene marcado en ningún caso: alcanza también los de organizaciones que te den después.
-	if msg == "" && !req.Runner && len(vm.Projects) == 1 && s.hasOwnProject(ctx, c.Actor, projects) {
+	if msg == "" && formVal(r, "marcar") == "" && !req.Runner && len(vm.Projects) == 1 && s.hasOwnProject(ctx, c.Actor, projects) {
 		vm.Projects[0].Checked = true
+	}
+	if req.Terminal {
+		if vm.Shortcut != "" && vm.Wanted != "" {
+			vm.Unknown = !markTyped(vm.Wanted, vm.Projects)
+		}
+		checkedFirst(vm.Projects)
 	}
 	if !req.Runner {
 		vm.SSOOrgs = s.ssoPending(ctx, u.ID)
@@ -177,6 +195,26 @@ func (s *Server) deviceAsk(w http.ResponseWriter, r *http.Request, u store.User,
 		return
 	}
 	s.render(w, r, status, vcuentas.DeviceApprovePage(vm))
+}
+
+// markWithoutRole señala los públicos en los que no hay rol: se ven, pero el token de la máquina no los lleva.
+func (s *Server) markWithoutRole(ctx context.Context, u store.User, actor authz.Actor, projects []store.Project, options []vcuentas.ProjectOption) {
+	public := slices.DeleteFunc(slices.Clone(projects), func(p store.Project) bool { return p.Visibility != authz.VisPublic })
+	if len(public) == 0 {
+		return
+	}
+	roles, err := s.authz.Tanda(ctx, u.ID, public)
+	if err != nil {
+		slog.WarnContext(ctx, "dispositivo: papeles", "error", err)
+		return
+	}
+	for _, p := range public {
+		if ok, err := roles.HasRole(ctx, actor, authz.ProjectRes(p)); err == nil && !ok {
+			if i := slices.IndexFunc(options, func(o vcuentas.ProjectOption) bool { return o.ID == p.ID }); i >= 0 {
+				options[i].NoRole, options[i].Checked = true, false
+			}
+		}
+	}
 }
 
 // projectOptions son los proyectos con su organización, en orden.
@@ -327,6 +365,7 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 		}
 		for _, g := range grants {
 			row := vcuentas.MachineRow{ID: g.ID, Terminal: g.ClientID == oauthsrv.ClientTerminal, Name: g.Machine, OS: g.MachineOs, As: g.Handle, Created: g.CreatedAt.Time, LastUsed: g.LastUsedAt.Time}
+			row.Expired = aparatos.GrantExpired(row.Created, row.LastUsed, g.TokensUntil.Time)
 			if g.ApproverHandle != g.Handle {
 				row.ApprovedBy = g.ApproverHandle
 			}
@@ -360,6 +399,7 @@ func (s *Server) machinesView(w http.ResponseWriter, r *http.Request, u store.Us
 			}
 			vm.Sessions = append(vm.Sessions, row)
 		}
+		slices.SortStableFunc(vm.Sessions, func(a, b vcuentas.MachineRow) int { return expiredLast(a.Expired, b.Expired) })
 		s.syncRunners(ctx, u.ID) // lo que jig haya revocado sale ya como «Revocado»
 		mine, err := s.q.ListRunnersOfOwner(ctx, u.ID)
 		if err != nil {

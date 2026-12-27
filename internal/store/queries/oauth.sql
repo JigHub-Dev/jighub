@@ -101,7 +101,8 @@ INSERT INTO oauth_grants (app_id, user_id, scopes, org_ids, project_ids, resourc
 SELECT * FROM oauth_grants WHERE id = $1;
 
 -- name: ListOAuthGrantsOfUser :many
-SELECT g.*, a.name AS app_name, a.client_id AS app_client_id, a.homepage_url AS app_homepage_url, a.dynamic AS app_dynamic,
+SELECT g.*, (SELECT max(k.expires_at) FROM oauth_tokens k WHERE k.grant_id = g.id AND k.revoked_at IS NULL)::timestamptz AS tokens_until,
+       a.name AS app_name, a.client_id AS app_client_id, a.homepage_url AS app_homepage_url, a.dynamic AS app_dynamic,
        a.owner_user_id AS app_owner_user_id, a.owner_org_id AS app_owner_org_id,
        (a.logo IS NOT NULL)::boolean AS app_has_logo
 FROM oauth_grants g JOIN oauth_apps a ON a.id = g.app_id

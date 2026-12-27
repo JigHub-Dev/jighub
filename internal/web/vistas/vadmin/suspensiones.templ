@@ -39,6 +39,7 @@ templ suspensionSection(vm vbase.ModerationVM) {
 				<span>{ textos.OrgHSuspUna.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/suspender">
+				<button type="submit" disabled hidden></button>
 				@ui.TextInput(ui.FieldProps{ID: "su-cuenta", Name: "cuenta", Label: textos.ComunCuenta.T(ctx), Value: vm.Suspend, Placeholder: textos.OrgHSuspUsuario.T(ctx), Required: true})
 				@ui.TextArea(ui.FieldProps{ID: "su-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgHSuspNoSeEnvia.T(ctx)})
 				<p class="mut">{ textos.OrgHSuspWebhooks.T(ctx) }</p>

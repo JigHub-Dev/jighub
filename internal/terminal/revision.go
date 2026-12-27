@@ -12,7 +12,6 @@ import (
 
 	"jighub/internal/avisoref"
 	"jighub/internal/declarado"
-	"jighub/internal/enclaro"
 	"jighub/internal/firmado"
 	"jighub/internal/terminalid"
 )
@@ -72,17 +71,18 @@ func (p *peticion) quienEnEste() error {
 		if r := u.Responsible; r != nil && r.Handle != "" { // a quién pedir un permiso, un rol o un token nuevo
 			quien := "@" + linea(r.Handle)
 			if r.Kind == "org" {
-				quien = "la organización " + linea(r.Handle)
+				quien = p.tr("la organización ") + linea(r.Handle)
 			}
 			p.di("Responde por ti: %s. A quien responde por ti se le pide un rol, un permiso o un token nuevo.", quien)
 		}
 		if len(u.Orgs) > 0 { // es donde se crea un proyecto: «proyecto crear ORG/NOMBRE»
 			var orgs []string
 			for _, o := range u.Orgs {
-				orgs = append(orgs, o.Slug+" ("+enClaroRol(o.Role)+")")
+				orgs = append(orgs, o.Slug+" ("+p.enClaroRol(o.Role)+")")
 			}
 			p.di("Organizaciones: %s", linea(strings.Join(orgs, ", ")))
 		}
+		p.loNoLeido(u.Incomplete)
 		if u.Token == nil {
 			return
 		}
@@ -139,9 +139,9 @@ func (p *peticion) avisos() error {
 		// SnoozedUntil solo viene en los pospuestos.
 		SnoozedUntil *time.Time `json:"snoozed_until"`
 	}
-	vacio := "No tienes avisos sin atender."
+	vacio := p.tr("No tienes avisos sin atender.")
 	if p.marcas["no-leidos"] || p.marcas["guardados"] || p.valores["tipo"] != "" || p.valores["proyecto"] != "" {
-		vacio = "No hay avisos con ese filtro."
+		vacio = p.tr("No hay avisos con ese filtro.")
 	}
 	return lista(p, "/api/v1/user/notifications", q, vacio, func(a aviso) {
 		veces := ""
@@ -150,12 +150,12 @@ func (p *peticion) avisos() error {
 		}
 		marcas := ""
 		if a.Saved {
-			marcas = "(guardado)"
+			marcas = p.tr("(guardado)")
 		}
 		if a.SnoozedUntil != nil {
-			marcas = partes(marcas, "(pospuesto hasta "+fecha(*a.SnoozedUntil)+")")
+			marcas = partes(marcas, p.tr("(pospuesto hasta ")+fecha(*a.SnoozedUntil)+")")
 		}
-		p.di("[%s] %s", linea(a.ID), partes(linea(a.Urgency), linea(enclaro.Aviso(a.Kind)), enClaro(a.State), linea(a.Project), linea(a.Title), veces, marcas))
+		p.di("[%s] %s", linea(a.ID), partes(p.enClaro(a.Urgency), linea(p.claseDeAviso(a.Kind)), p.enClaro(a.State), linea(a.Project), linea(a.Title), veces, marcas))
 		// El texto es lo que dice de qué va (una mención solo lo lleva aquí): su primera parte, para filtrar sin abrir.
 		if t := []rune(linea(a.Body)); len(t) > 200 {
 			p.di("  %s…", string(t[:200]))
@@ -189,7 +189,7 @@ func (p *peticion) avisoMarca(estado string) error {
 		func(r struct {
 			State string `json:"state"`
 		}) {
-			p.di("Aviso %s: %s.", n, enClaro(r.State))
+			p.di("Aviso %s: %s.", n, p.enClaro(r.State))
 		})
 }
 
@@ -252,12 +252,12 @@ func (p *peticion) cambios() error {
 	if p.marcas["archivos"] {
 		q.Set("paths", "true")
 	}
-	vacio := "No hay cambios."
+	vacio := p.tr("No hay cambios.")
 	if ruta := p.valores["ruta"]; ruta != "" { // una ruta mal escrita no da error: solo no tiene historia
-		vacio += "\n" + pistaRuta(p.args[0], ruta)
+		vacio += "\n" + p.pistaRuta(p.args[0], ruta)
 	}
-	return lista(p, base+"/changes", q, vacio, func(c cambio) {
-		p.di("%s", partes("@"+n10(c.Tx), fecha(c.CreatedAt), linea(c.Junto(c.Agent)), linea(c.Motive), enClaraF(c.Review), deQueEs(c.Area), strings.TrimSpace(c.Marcas())))
+	err = lista(p, base+"/changes", q, vacio, func(c cambio) {
+		p.di("%s", partes("@"+n10(c.Tx), fecha(c.CreatedAt), linea(c.Junto(c.Agent)), p.motivoCorto(c.Motive), p.enClaraF(c.Review), p.deQueEs(c.Area), strings.TrimSpace(c.Marcas())))
 		for _, f := range c.Paths {
 			p.di("  %s", partes(linea(f.Op), linea(f.Path)))
 		}
@@ -265,17 +265,21 @@ func (p *peticion) cambios() error {
 			p.di("  y %d archivo(s) más", more)
 		}
 	})
+	if err == nil && p.valores["tronco"] == "" && !p.json() {
+		p.nombreDeAntes(base, p.valores["ruta"])
+	}
+	return err
 }
 
 // deQueEs dice en palabras el `area` de un cambio que le falta a un tronco.
-func deQueEs(area string) string {
+func (p *peticion) deQueEs(area string) string {
 	switch area {
 	case "program":
-		return "toca el programa"
+		return p.tr("toca el programa")
 	case "tests":
-		return "solo pruebas"
+		return p.tr("solo pruebas")
 	case "docs":
-		return "solo documentación"
+		return p.tr("solo documentación")
 	}
 	return ""
 }
@@ -312,7 +316,7 @@ func (p *peticion) cambioVer() error {
 				p.di("%s no está entre los archivos que cambió.", linea(archivo))
 			}
 			for _, f := range d.Files {
-				p.di("%s", partes(linea(f.Op), linea(f.Path), linea(f.Note), notaEspacios(f.Hidden, f.Only)))
+				p.di("%s", partes(linea(f.Op), linea(f.Path), linea(f.Note), p.notaEspacios(f.Hidden, f.Only)))
 				p.diff(f.Diff)
 			}
 		})
@@ -362,15 +366,15 @@ func (p *peticion) revisiones() error {
 		Resolution  string    `json:"resolution"`
 		WithdrawnAt string    `json:"withdrawn_at"`
 	}
-	return lista(p, ruta+"/reviews", q, "Ese cambio no tiene revisiones.", func(r revision) {
+	return lista(p, ruta+"/reviews", q, p.tr("Ese cambio no tiene revisiones."), func(r revision) {
 		abierta := ""
 		if r.Open {
-			abierta = "abierto"
+			abierta = p.tr("abierto")
 		}
 		if r.WithdrawnAt != "" {
-			abierta = "retirado, no cuenta"
+			abierta = p.tr("retirado, no cuenta")
 		}
-		p.di("%s", partes(enClaro(r.State), arroba(r.Reviewer), deAgente(r.Kind, r.Responsible), fecha(r.CreatedAt), abierta, linea(r.ID)))
+		p.di("%s", partes(p.enClaro(r.State), arroba(r.Reviewer), p.deAgente(r.Kind, r.Responsible), fecha(r.CreatedAt), abierta, linea(r.ID)))
 		p.cuerpo(r.Body)
 		if r.Resolution != "" {
 			p.di("  Resuelto: %s", linea(r.Resolution))
@@ -407,7 +411,7 @@ func (p *peticion) revisar() error {
 		ID    string `json:"id"`
 		State string `json:"state"`
 	}
-	return hecho(p, http.MethodPost, ruta+"/reviews", nil, in, func(h hecha) { p.di("Revisión guardada (%s): %s", enClaraF(h.State), linea(h.ID)) })
+	return hecho(p, http.MethodPost, ruta+"/reviews", nil, in, func(h hecha) { p.di("Revisión guardada (%s): %s", p.enClaraF(h.State), linea(h.ID)) })
 }
 
 func (p *peticion) revisionResolver() error {
@@ -460,24 +464,24 @@ func (p *peticion) aprobaciones() error {
 	if v := p.valores["tronco"]; v != "" {
 		q.Set("trunk", v)
 	}
-	vacio := "No hay nada esperando aprobación."
+	vacio := p.tr("No hay nada esperando aprobación.")
 	switch estado := p.valores["estado"]; estado {
 	case "":
 		q.Set("state", "pending") // las decididas no esperan nada
 	case "pending", "approved", "landed", "rejected", "blocked":
 		q.Set("state", estado)
-		vacio = "No hay cambios retenidos con ese estado."
+		vacio = p.tr("No hay cambios retenidos con ese estado.")
 	case "todas":
-		vacio = "Ningún cambio ha quedado retenido."
+		vacio = p.tr("Ningún cambio ha quedado retenido.")
 	default:
 		return uso("--estado es pending, approved, landed, rejected, blocked o todas.")
 	}
 	return lista(p, base+"/approvals", q, vacio, func(a aprobacion) {
-		p.di("%s", partes(linea(a.ID), enClaro(a.State), linea(a.Agent), linea(a.Motive), "sobre @"+n10(a.BaseTx), "zonas: "+linea(strings.Join(a.Zones, " "))))
+		p.di("%s", partes(linea(a.ID), p.enClaro(a.State), linea(a.Agent), p.motivoCorto(a.Motive), p.tr("sobre @")+n10(a.BaseTx), p.tr("zonas: ")+linea(strings.Join(a.Zones, " "))))
 		for _, f := range a.Paths {
 			secreto := ""
 			if f.Secret {
-				secreto = "(parece un secreto)"
+				secreto = p.tr("(parece un secreto)")
 			}
 			p.di("  %s", partes(linea(f.Op), linea(f.Path), secreto))
 		}
@@ -576,17 +580,17 @@ type version struct {
 func (p *peticion) versionLinea(v version) {
 	previa := ""
 	if v.Prerelease {
-		previa = "previa"
+		previa = p.tr("previa")
 	}
 	fijada := ""
 	if v.Marked {
-		fijada = "fijada como última"
+		fijada = p.tr("fijada como última")
 	}
 	retirada := ""
 	if v.Withdrawn != "" {
-		retirada = "retirada"
+		retirada = p.tr("retirada")
 	}
-	p.di("%s", partes(linea(v.Tag), enClaraF(v.State), previa, fijada, retirada, v.en(), fecha(v.Published), linea(v.Title)))
+	p.di("%s", partes(linea(v.Tag), p.enClaraF(v.State), previa, fijada, retirada, v.en(), fecha(v.Published), linea(v.Title)))
 }
 
 // en escribe el @N de la versión: `@12` en principal y `v1@3` en el tronco de una versión.
@@ -606,7 +610,7 @@ func (p *peticion) versiones() error {
 	if err != nil {
 		return err
 	}
-	return lista(p, base+"/releases", q, "No hay versiones.", p.versionLinea)
+	return lista(p, base+"/releases", q, p.tr("No hay versiones."), p.versionLinea)
 }
 
 // etiquetaRuta es /releases/<etiqueta>; la etiqueta puede ser cualquier cosa que jighub acepte, así que va escapada.
@@ -666,11 +670,11 @@ func (p *peticion) versionVer() error {
 			p.di("Discusión %d: %s", d.Number, linea(d.URL))
 		}
 		for _, a := range v.Assets {
-			p.di("%s", partes(linea(a.Name), enClaro(a.State), strconv.FormatInt(a.Size, 10)+" bytes", strconv.FormatInt(a.Downloads, 10)+" descargas", linea(a.SHA256)))
+			p.di("%s", partes(linea(a.Name), p.enClaro(a.State), strconv.FormatInt(a.Size, 10)+p.tr(" bytes"), strconv.FormatInt(a.Downloads, 10)+p.tr(" descargas"), linea(a.SHA256)))
 			p.di("  %s", linea(a.DownloadURL))
-			de := "generado de " + v.en()
+			de := p.tr("generado de ") + v.en()
 			if a.UploadedBy != "" {
-				de = "subido por " + linea(a.UploadedBy) + " para " + v.en()
+				de = p.tr("subido por ") + linea(a.UploadedBy) + p.tr(" para ") + v.en()
 			}
 			p.di("  %s", partes(de, fecha(a.BuiltAt)))
 		}
@@ -723,7 +727,7 @@ func (p *peticion) versionCrear() error {
 		return uso("--desde va con --generar-notas.")
 	}
 	return hecho(p, http.MethodPost, ruta[:strings.LastIndex(ruta, "/")], nil, in, func(v version) {
-		p.di("Creada la versión %s (%s) en %s: %s", linea(v.Tag), enClaraF(v.State), v.en(), linea(v.URL))
+		p.di("Creada la versión %s (%s) en %s: %s", linea(v.Tag), p.enClaraF(v.State), v.en(), linea(v.URL))
 		if v.State == "draft" {
 			p.paraDeshacer("version borrar", p.args[0], v.Tag)
 		} else {
@@ -857,12 +861,12 @@ func (p *peticion) versionRestaurar() error {
 }
 
 // deAgente marca lo que hizo un agente y quién responde por él; de una persona, nada.
-func deAgente(kind, responsible string) string {
+func (p *peticion) deAgente(kind, responsible string) string {
 	switch {
 	case kind != "agent":
 		return ""
 	case responsible == "":
-		return "agente"
+		return p.tr("agente")
 	}
-	return "agente de " + arroba(responsible)
+	return p.tr("agente de ") + arroba(responsible)
 }

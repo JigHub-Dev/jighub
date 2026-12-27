@@ -42,7 +42,15 @@ impl<'a> Reader<'a> {
         self.buf.is_empty()
     }
 
+    #[inline]
     pub fn varint(&mut self) -> Result<u64> {
+        // Most are one byte.
+        if let Some((&b, rest)) = self.buf.split_first()
+            && b < 0x80
+        {
+            self.buf = rest;
+            return Ok(u64::from(b));
+        }
         let mut v = 0u64;
         for (i, &b) in self.buf.iter().take(10).enumerate() {
             v |= u64::from(b & 0x7f) << (7 * i);
@@ -101,6 +109,12 @@ pub fn put_runs(out: &mut Vec<u8>, base: u32, runs: &[Run]) {
 
 /// Decodes runs, refusing anything that leaves `base..limit`.
 pub fn get_runs(buf: &[u8], base: u32, limit: u32, out: &mut Vec<Run>) -> Result<()> {
+    each_run(buf, base, limit, |run| push_run(out, run))
+}
+
+/// Calls `f` with every run as written, in order: one may start where the last ended.
+#[inline]
+pub fn each_run(buf: &[u8], base: u32, limit: u32, mut f: impl FnMut(Run)) -> Result<()> {
     let mut r = Reader::new(buf);
     let mut prev = u64::from(base);
     while !r.is_empty() {
@@ -111,7 +125,7 @@ pub fn get_runs(buf: &[u8], base: u32, limit: u32, out: &mut Vec<Run>) -> Result
         if e > u64::from(limit) {
             return Err(damaged());
         }
-        push_run(out, (s as u32, e as u32));
+        f((s as u32, e as u32));
         prev = e;
     }
     Ok(())

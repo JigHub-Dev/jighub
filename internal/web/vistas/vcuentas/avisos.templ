@@ -98,6 +98,9 @@ templ AvisosPage(vm AvisosVM) {
 				</fieldset>
 				<fieldset>
 					<legend>{ textos.CuentasDatosSilenciados.T(ctx) }</legend>
+					if vm.MutedUnread {
+						@ui.Flash("aviso", textos.ErrASilenciadosSinLeer.T(ctx))
+					}
 					for _, a := range vm.Muted {
 						<label class="marca-fila"><input type="checkbox" name="desilenciar" value={ a }/> <span>{ textos.CuentasDatosDejarSilenciar.T(ctx) } <b>{ a }</b></span></label>
 					}
@@ -138,7 +141,7 @@ templ resumenCorreo(vm AvisosVM) {
 			</label>
 			<label class="campo-fila">
 				<span>{ textos.ResumenCorreoZona.T(ctx) }</span>
-				<input type="text" name="zona" value={ vm.Zone } maxlength="64" placeholder="America/Bogota"/>
+				<input class="entrada" type="text" name="zona" value={ vm.Zone } maxlength="64" placeholder="America/Bogota"/>
 			</label>
 			if len(vm.Choices) > 0 {
 				<fieldset>

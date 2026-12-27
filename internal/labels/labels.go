@@ -68,6 +68,13 @@ const (
 
 // Default es el juego que recibe una organización la primera vez. Los colores se eligen para que el punto se vea
 // bien sobre claro y oscuro; el texto de la etiqueta nunca depende del color.
+// DescriptionIn es la descripción de una etiqueta como se enseña (textos.DescripcionEtiqueta).
+func DescriptionIn(ctx context.Context, desc string) string {
+	return textos.DescripcionEtiqueta(ctx, desc)
+}
+
+// Default es el juego que recibe una organización la primera vez. Los colores se eligen para que el punto se vea
+// bien sobre claro y oscuro; el texto de la etiqueta nunca depende del color.
 var Default = []struct{ Name, Color, Desc string }{
 	{"bug", "dc2626", "Algo no funciona como debería"},
 	{"mejora", "2563eb", "Hace algo existente mejor"},
@@ -441,34 +448,91 @@ func (s *Service) Apply(ctx context.Context, sub conv.Subject, id uuid.UUID, act
 	if err != nil {
 		return false, err
 	}
-	data := map[string]any{"label": l.Name, "color": l.Color}
-	apply := func(ctx context.Context, q *store.Queries) (int64, error) {
-		return q.ApplyLabel(ctx, store.ApplyLabelParams{LabelID: l.ID, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, AppliedBy: actor.Name})
-	}
 	if Group(l.Name) == "" {
-		return s.conv.LabelChange(ctx, sub, actor, "labeled", data, apply)
+		return s.conv.LabelChange(ctx, sub, actor, "labeled", map[string]any{"label": l.Name, "color": l.Color}, func(ctx context.Context, q *store.Queries) (int64, error) {
+			return q.ApplyLabel(ctx, store.ApplyLabelParams{LabelID: l.ID, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, AppliedBy: actor.Name})
+		})
 	}
-	return s.conv.LabelSwap(ctx, sub, actor, data, func(ctx context.Context, q *store.Queries) (int64, []map[string]any, error) {
+	return s.conv.LabelSteps(ctx, sub, actor, func(ctx context.Context, q *store.Queries) (int, []conv.LabelStep, error) {
+		steps, err := applyIn(ctx, q, sub, l, actor)
+		return min(len(steps), 1), steps, err
+	})
+}
+
+// applyIn pone l dentro de la transacción de q, quitando las otras de su grupo, y devuelve lo que cambió.
+func applyIn(ctx context.Context, q *store.Queries, sub conv.Subject, l store.Label, actor conv.Actor) ([]conv.LabelStep, error) {
+	var steps []conv.LabelStep
+	if Group(l.Name) != "" {
 		rows, err := q.LabelsForSubjects(ctx, store.LabelsForSubjectsParams{ProjectID: sub.Project.ID, SubjectKind: sub.Kind, Column3: []string{sub.Key}})
 		if err != nil {
-			return 0, nil, err
+			return nil, err
 		}
-		var removed []map[string]any
 		for _, o := range rows {
 			if o.ID == l.ID || !SameGroup(o.Name, l.Name) {
 				continue
 			}
 			n, err := q.RemoveLabel(ctx, store.RemoveLabelParams{LabelID: o.ID, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
 			if err != nil {
+				return nil, err
+			}
+			if n > 0 {
+				steps = append(steps, conv.LabelStep{Kind: "unlabeled", Data: map[string]any{"label": o.Name, "color": o.Color}})
+			}
+		}
+	}
+	n, err := q.ApplyLabel(ctx, store.ApplyLabelParams{LabelID: l.ID, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key, AppliedBy: actor.Name})
+	if n > 0 {
+		steps = append(steps, conv.LabelStep{Kind: "labeled", Data: map[string]any{"label": l.Name, "color": l.Color}})
+	}
+	return steps, err
+}
+
+// Change quita remove y pone add en una sola transacción: entran todas o ninguna. Cada etiqueta que cambia algo cuenta una
+// escritura en el cupo de actor, como de una en una.
+func (s *Service) Change(ctx context.Context, sub conv.Subject, add, remove []uuid.UUID, actor conv.Actor) error {
+	// Se leen antes de abrir la transacción: con ella abierta no se pide otra conexión.
+	out := make([]store.Label, len(remove))
+	for i, id := range remove {
+		l, err := s.q.GetLabel(ctx, id)
+		if err != nil {
+			return ErrNotFound
+		}
+		out[i] = l
+	}
+	in := make([]store.Label, len(add))
+	for i, id := range add {
+		l, err := s.visible(ctx, sub.Project, id)
+		if err != nil {
+			return err
+		}
+		in[i] = l
+	}
+	_, err := s.conv.LabelSteps(ctx, sub, actor, func(ctx context.Context, q *store.Queries) (int, []conv.LabelStep, error) {
+		writes := 0
+		var steps []conv.LabelStep
+		for _, l := range out {
+			n, err := q.RemoveLabel(ctx, store.RemoveLabelParams{LabelID: l.ID, ProjectID: sub.Project.ID, SubjectKind: sub.Kind, SubjectKey: sub.Key})
+			if err != nil {
 				return 0, nil, err
 			}
 			if n > 0 {
-				removed = append(removed, map[string]any{"label": o.Name, "color": o.Color})
+				writes++
+				steps = append(steps, conv.LabelStep{Kind: "unlabeled", Data: map[string]any{"label": l.Name, "color": l.Color}})
 			}
 		}
-		n, err := apply(ctx, q)
-		return n, removed, err
+		for _, l := range in {
+			changed, err := applyIn(ctx, q, sub, l, actor)
+			if err != nil {
+				return 0, nil, err
+			}
+			if len(changed) > 0 {
+				writes++
+				steps = append(steps, changed...)
+			}
+		}
+		return writes, steps, nil
 	})
+	return err
 }
 
 // Remove quita una etiqueta de un sujeto.
@@ -531,6 +595,43 @@ func (s *Service) ForSubjects(ctx context.Context, p conv.Project, kind string, 
 	}
 	for _, r := range rows {
 		out[r.SubjectKey] = append(out[r.SubjectKey], Label{ID: r.ID, Name: r.Name, Color: r.Color, Description: r.Description, Inherited: r.ProjectID == nil, Formerly: former[r.ID]})
+	}
+	return out, nil
+}
+
+// ForSubjectsAcross es ForSubjects para una lista que junta varios proyectos, de una vez: keys son las claves de cada uno.
+func (s *Service) ForSubjectsAcross(ctx context.Context, kind string, keys map[uuid.UUID][]string) (map[uuid.UUID]map[string][]Label, error) {
+	out := map[uuid.UUID]map[string][]Label{}
+	var projects []uuid.UUID
+	var subjects, pairs []string
+	for project, ks := range keys {
+		if len(ks) == 0 {
+			continue
+		}
+		projects = append(projects, project)
+		out[project] = map[string][]Label{}
+		for _, k := range ks {
+			subjects, pairs = append(subjects, k), append(pairs, project.String()+"/"+k)
+		}
+	}
+	if len(projects) == 0 {
+		return out, nil
+	}
+	rows, err := s.q.LabelsForSubjectsAcross(ctx, store.LabelsForSubjectsAcrossParams{ProjectIds: projects, SubjectKind: kind, SubjectKeys: subjects, Pairs: pairs})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	former, err := s.formerAcross(ctx, projects, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out[r.AppliedIn][r.SubjectKey] = append(out[r.AppliedIn][r.SubjectKey], Label{ID: r.ID, Name: r.Name, Color: r.Color, Description: r.Description,
+			Inherited: r.ProjectID == nil, Formerly: former[r.AppliedIn][r.ID]})
 	}
 	return out, nil
 }

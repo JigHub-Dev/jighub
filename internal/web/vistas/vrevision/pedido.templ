@@ -22,19 +22,25 @@ type PedidoVM struct {
 	Mas, Cambios, SinVer   int
 	Revertidos, Archivos   int
 	// SinProbar son los cambios en pie sin probar: se dice una vez arriba. Probado, que todos pasaron las pruebas.
-	SinProbar          int
-	Probado, Cortado   bool
-	Agentes            []PedidoAgente
-	Tareas             []PedidoTarea
-	Otros              []PedidoOtro
-	Dejado             []PedidoDejado
+	SinProbar        int
+	Probado, Cortado bool
+	Agentes          []PedidoAgente
+	Tareas           []PedidoTarea
+	Otros            []PedidoOtro
+	// Reparos son los cambios en pie con un reparo abierto; PorUnir, las propuestas que dicen arreglar el pedido y no han entrado.
+	Reparos, PorUnir []PedidoOtro
+	Dejado           []PedidoDejado
 	// Debiles son las pruebas que sus cambios en pie debilitan; PruebasNuevas, las que añaden.
-	Debiles            []vbase.Debil
-	PruebasNuevas      int
-	Hasta              time.Time
-	Visto, Deshacer    string // a dónde se manda «dar por visto» y el ensayo de deshacer; vacíos para quien no puede
+	Debiles         []vbase.Debil
+	PruebasNuevas   int
+	Hasta           time.Time
+	Visto, Deshacer string // a dónde se manda «dar por visto» y el ensayo de deshacer; vacíos para quien no puede
+	// AMedias es el deshacer que se quedó sin terminar; vacío si no hay.
+	AMedias string
 	// Prueba es lo que cambia para quien usa el producto; nil si no se pudo leer.
 	Prueba *PedidoPrueba
+	// Propios, en un pedido automático: los pedidos de issue a los que van algunos de sus cambios.
+	Propios []PedidoOtro
 }
 
 // PedidoAgente es un agente del pedido y cuántos cambios entró.
@@ -51,35 +57,69 @@ type PedidoOtro struct{ Donde, Motivo, Href string }
 
 // PedidoDejado es algo que un agente dejó al terminar.
 type PedidoDejado struct {
-	Nombre, Dato    string // el nombre del archivo y lo que se dice de él (tamaño, «captura»)
-	Enlace, Bajar   string // la dirección que se copia y la de descargar
-	Imagen          string // si se enseña como imagen
-	Texto           templ.Component
+	Nombre, Dato  string // el nombre del archivo y lo que se dice de él (tamaño, «captura»)
+	Enlace, Bajar string // la dirección que se copia y la de descargar
+	Imagen        string // si se enseña como imagen
+	Texto         templ.Component
 }
 
 // PedidoEnsayoVM es lo que haría deshacer un pedido, antes de confirmar.
 type PedidoEnsayoVM struct {
-	Page                     vbase.Page
-	Titulo, Proyecto         string
-	Volver, Accion           string
-	Pasos                    []VariosStep
-	Fuera                    []PedidoOtro
-	Compartidos              string
-	Quedan                   int
-	Visto, Motivo, Alerta    string
-	Bloqueo                  string
-	Borra                    []string
+	Page                  vbase.Page
+	Titulo, Proyecto      string
+	Volver, Accion        string
+	Pasos                 []VariosStep
+	Fuera                 []PedidoOtro
+	Compartidos           string
+	Quedan                int
+	Visto, Motivo, Alerta string
+	Bloqueo               string
+	Borra                 []string
+	// Dejados son los cambios que se quedan como están; Omitir, los que manda el formulario.
+	Dejados []PedidoSeQueda
+	Omitir  string
+	AMedias string
 }
+
+// PedidoSeQueda es un cambio del pedido que se deja fuera del deshacer; Incluir vacío: ya no se puede volver a meter.
+type PedidoSeQueda struct{ Cambio, Href, Incluir string }
 
 // PedidoAvanceVM es por dónde va un deshacer.
 type PedidoAvanceVM struct {
-	Page                  vbase.Page
-	Titulo, Proyecto      string
-	Volver, Seguir        string // Seguir vacío: no hay nada que seguir
-	Aprobaciones          string
-	Estado, Porque        string
-	Hechos, Total         int
-	Pasos                 []VariosStep
+	Page             vbase.Page
+	Titulo, Proyecto string
+	Volver, Seguir   string // Seguir vacío: no hay nada que seguir
+	Aprobaciones     string
+	Estado, Porque   string
+	// Dejados son los que se dejaron como estaban; Revisar, el ensayo de lo que queda.
+	Dejados, Revisar string
+	Hechos, Total    int
+	Pasos            []VariosStep
+	// Devuelve: es rehacer (volver a meter lo que un deshacer quitó).
+	Devuelve bool
+}
+
+// Titular es el título de la página y de la pestaña.
+func (vm PedidoAvanceVM) Titular(ctx context.Context) string {
+	done := vm.Estado == revert.UndoDone || vm.Estado == revert.UndoRedone
+	switch {
+	case vm.Estado == revert.UndoRedone:
+		return textos.PedidoAvanceTituloRehecho.T(ctx)
+	case vm.Devuelve && done:
+		return textos.PedidoAvanceTituloDevuelto.T(ctx)
+	case vm.Devuelve:
+		return textos.PedidoAvanceTituloDevuelve.T(ctx)
+	case done:
+		return textos.PedidoAvanceTituloFin.T(ctx)
+	}
+	return textos.PedidoAvanceTitulo.T(ctx)
+}
+
+func (vm PedidoAvanceVM) cuenta(ctx context.Context) string {
+	if vm.Devuelve {
+		return textos.PedidoAvanceDevueltos.T(ctx, vm.Hechos, vm.Total)
+	}
+	return textos.PedidoAvanceHechos.T(ctx, vm.Hechos, vm.Total)
 }
 
 func pedidoEstado(ctx context.Context, state string) string {
@@ -149,9 +189,27 @@ templ PedidoView(vm PedidoVM) {
 					}
 				</div>
 			</header>
+			if vm.AMedias != "" {
+				@pedidoAMedias(vm.AMedias)
+			}
+			if len(vm.Reparos) > 0 {
+				@pedidoQueda(textos.PedidoConReparo.T(ctx), vm.Reparos)
+			}
+			if len(vm.PorUnir) > 0 {
+				@pedidoQueda(textos.PedidoPorUnir.T(ctx), vm.PorUnir)
+			}
 			<div class="portada-cols">
 				<div class="portada-grid con-acerca">
 					<div class="portada-main pedido-main">
+						if len(vm.Propios) > 0 {
+							<p class="pedido-nota">
+								{ textos.PedidoPropios.T(ctx) }
+								for _, o := range vm.Propios {
+									{ " " }
+									<a class="mono" href={ templ.SafeURL(o.Href) }>{ o.Donde }</a>
+								}
+							</p>
+						}
 						if vm.Prueba != nil {
 							@pedidoPrueba(*vm.Prueba)
 						}
@@ -259,6 +317,31 @@ templ PedidoView(vm PedidoVM) {
 	}
 }
 
+// pedidoAMedias avisa de un deshacer sin terminar y lleva a él.
+templ pedidoAMedias(href string) {
+	<p class="prop-aviso" role="status">
+		@ui.Icon("triangle-alert")
+		<span>{ textos.PedidoAMedias.T(ctx) } <a href={ templ.SafeURL(href) }>{ textos.PedidoVerAMedias.T(ctx) }</a></span>
+	</p>
+}
+
+// pedidoQueda dice lo que le queda por resolver al pedido y lleva a ello.
+templ pedidoQueda(que string, list []PedidoOtro) {
+	<p class="prop-aviso" role="status">
+		@ui.Icon("triangle-alert")
+		<span>
+			{ que }
+			for _, o := range list {
+				{ " " }
+				<a class="mono" href={ templ.SafeURL(o.Href) }>{ o.Donde }</a>
+				if o.Motivo != "" {
+					{ " " + o.Motivo }
+				}
+			}
+		</span>
+	</p>
+}
+
 // pedidoDejado es lo que los agentes dejaron al terminar; sin nada, no sale.
 templ pedidoDejado(list []PedidoDejado) {
 	<section class="caja" aria-labelledby="pedido-dejado">
@@ -277,7 +360,7 @@ templ pedidoDejado(list []PedidoDejado) {
 					<span class="mut">{ d.Dato }</span>
 					<span class="pedido-dejo-acc">
 						<button type="button" class="btn btn-pequeno btn-fantasma" data-copiar={ d.Enlace } data-copiado={ textos.PedidoEnlaceCopiado.T(ctx) }><span>{ textos.PedidoCopiarEnlace.T(ctx) }</span></button>
-						<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(d.Bajar) } download><span>{ textos.PedidoDescargar.T(ctx) }</span></a>
+						<a class="btn btn-pequeno btn-fantasma" href={ templ.SafeURL(d.Bajar) } download hx-boost="false"><span>{ textos.PedidoDescargar.T(ctx) }</span></a>
 					</span>
 				</div>
 				if d.Texto != nil {
@@ -308,7 +391,7 @@ templ PedidoEnsayoView(vm PedidoEnsayoVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ textos.PedidoDeshacerTitulo.T(ctx) }</h1>
-					<p>«{ vm.Titulo }». { textos.PedidoEnsayoNota.T(ctx) }</p>
+					<p>{ textos.RevisionUnionEnjCita.T(ctx, vm.Titulo) }. { textos.PedidoEnsayoNota.T(ctx) }</p>
 				</div>
 				<div class="pagina-acciones">
 					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Volver) }>{ textos.PedidoVolver.T(ctx) }</a>
@@ -320,6 +403,16 @@ templ PedidoEnsayoView(vm PedidoEnsayoVM) {
 					<span>{ vm.Alerta }</span>
 				</p>
 			}
+			if vm.AMedias != "" {
+				@pedidoAMedias(vm.AMedias)
+			}
+			// Por qué no se puede confirmar va arriba: con muchos cambios, abajo no se ve.
+			if vm.Bloqueo != "" {
+				<p class="prop-aviso" role="status">
+					@ui.Icon("triangle-alert")
+					<span>{ vm.Bloqueo }</span>
+				</p>
+			}
 			<section aria-labelledby="pedido-que">
 				<h2 id="pedido-que">{ textos.PedidoQuePasara.T(ctx) }</h2>
 				<ul class="var-pasos" role="list">
@@ -328,6 +421,23 @@ templ PedidoEnsayoView(vm PedidoEnsayoVM) {
 					}
 				</ul>
 			</section>
+			if len(vm.Dejados) > 0 {
+				<section class="caja pedido-bloque" aria-labelledby="pedido-se-quedan">
+					<header class="caja-cab">
+						<h2 id="pedido-se-quedan">{ textos.PedidoSeQuedan.T(ctx) }</h2>
+					</header>
+					<ul class="pedido-otros">
+						for _, d := range vm.Dejados {
+							<li>
+								<a class="mono" href={ templ.SafeURL(d.Href) }>{ d.Cambio }</a>
+								if d.Incluir != "" {
+									<a href={ templ.SafeURL(d.Incluir) }>{ textos.PedidoDeshacerEste.T(ctx, d.Cambio) }</a>
+								}
+							</li>
+						}
+					</ul>
+				</section>
+			}
 			if len(vm.Fuera) > 0 {
 				<section class="caja pedido-bloque" aria-labelledby="pedido-fuera">
 					<header class="caja-cab">
@@ -339,16 +449,13 @@ templ PedidoEnsayoView(vm PedidoEnsayoVM) {
 			if vm.Compartidos != "" {
 				<p class="pedido-bloque">{ textos.PedidoTambienArreglan.T(ctx, vm.Compartidos) }</p>
 			}
-			if vm.Bloqueo != "" {
-				<p class="prop-aviso" role="status">
-					@ui.Icon("triangle-alert")
-					<span>{ vm.Bloqueo }</span>
-				</p>
-			} else if vm.Quedan == 0 {
+			if vm.Bloqueo == "" && vm.Quedan == 0 {
 				<p class="pedido-bloque">{ textos.PedidoNadaQueDeshacer.T(ctx) }</p>
-			} else {
+			} else if vm.Bloqueo == "" {
 				<form class="ed-form pedido-bloque" method="post" action={ templ.SafeURL(vm.Accion) } data-conserva>
+					<button type="submit" disabled hidden></button>
 					<input type="hidden" name="visto" value={ vm.Visto }/>
+					<input type="hidden" name="omitir" value={ vm.Omitir }/>
 					@revertDeletes(vm.Borra)
 					<div class="campo">
 						<label for="pedido-motivo">{ textos.PedidoMotivo.T(ctx) }</label>
@@ -380,8 +487,8 @@ templ PedidoAvanceView(vm PedidoAvanceVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
-					<h1>{ textos.PedidoAvanceTitulo.T(ctx) }</h1>
-					<p>«{ vm.Titulo }»</p>
+					<h1>{ vm.Titular(ctx) }</h1>
+					<p>{ textos.RevisionUnionEnjCita.T(ctx, vm.Titulo) }</p>
 				</div>
 				<div class="pagina-acciones">
 					<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Volver) }>{ textos.PedidoVolver.T(ctx) }</a>
@@ -397,12 +504,20 @@ templ PedidoAvanceView(vm PedidoAvanceVM) {
 				}
 			>
 				<p class="pedido-avance" role="status">
-					<strong>{ textos.PedidoAvanceHechos.T(ctx, vm.Hechos, vm.Total) }.</strong>
+					<strong>{ vm.cuenta(ctx) }.</strong>
 					switch vm.Estado {
 						case revert.UndoRunning:
 							{ textos.PedidoAvanceEnMarcha.T(ctx) }
-						case revert.UndoDone, revert.UndoRedone:
-							{ textos.PedidoAvanceHecho.T(ctx) }
+						case revert.UndoRedone:
+							{ textos.PedidoAvanceRehechoDespues.T(ctx) }
+						case revert.UndoDone:
+							if vm.Devuelve {
+								{ textos.PedidoAvanceDevuelto.T(ctx) }
+							} else if vm.Dejados != "" {
+								{ textos.PedidoAvanceHechoMenos.T(ctx, vm.Dejados) }
+							} else {
+								{ textos.PedidoAvanceHecho.T(ctx) }
+							}
 						case revert.UndoWaiting:
 							{ textos.PedidoAvanceEspera.T(ctx) }
 							<a href={ templ.SafeURL(vm.Aprobaciones) }>{ textos.PedidoVerAprobaciones.T(ctx) }</a>
@@ -417,8 +532,11 @@ templ PedidoAvanceView(vm PedidoAvanceVM) {
 					}
 				</ul>
 				if vm.Seguir != "" {
-					<form class="pedido-bloque" method="post" action={ templ.SafeURL(vm.Seguir) }>
+					<form class="pedido-bloque form-acciones" method="post" action={ templ.SafeURL(vm.Seguir) }>
 						<button class="btn btn-primario" type="submit"><span>{ textos.PedidoSeguir.T(ctx) }</span></button>
+						if vm.Revisar != "" {
+							<a class="btn btn-fantasma" href={ templ.SafeURL(vm.Revisar) }>{ textos.PedidoRevisarQueda.T(ctx) }</a>
+						}
 					</form>
 				}
 			</div>

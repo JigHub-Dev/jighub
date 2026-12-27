@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -152,14 +153,22 @@ func (s *Server) profileCalendar(ctx context.Context, fam []store.User, handles 
 func (s *Server) profileProjects(ctx context.Context, who store.User, handles []string, visible []store.Project, ids []uuid.UUID) []uuid.UUID {
 	var out []uuid.UUID
 	seen := map[uuid.UUID]bool{}
-	use, err := s.com.Projects(ctx, handles, ids, len(ids)) // todos: la pestaña los cuenta
-	if err != nil {
-		slog.ErrorContext(ctx, "no se pudieron leer los proyectos del perfil", "error", err)
-	}
+	var use []community.ProjectUse
+	var org store.Organization
+	var own bool
+	_ = db.Juntas(ctx,
+		func(ctx context.Context) error {
+			var err error
+			if use, err = s.com.Projects(ctx, handles, ids, len(ids)); err != nil { // todos: la pestaña los cuenta
+				slog.ErrorContext(ctx, "no se pudieron leer los proyectos del perfil", "error", err)
+			}
+			return nil
+		},
+		func(ctx context.Context) error { org, own = s.ownOrg(ctx, who); return nil })
 	for _, u := range use {
 		out, seen[u.ProjectID] = append(out, u.ProjectID), true
 	}
-	if org, ok := s.ownOrg(ctx, who); ok {
+	if own {
 		for _, p := range visible {
 			if p.OrgID == org.ID && !seen[p.ID] {
 				out = append(out, p.ID)

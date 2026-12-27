@@ -33,6 +33,9 @@ type Recheck struct {
 // ErrBusy: lo retenido es de una propuesta que ahora mismo se está subiendo o uniendo; no se decidió nada.
 var ErrBusy = idioma.NuevoError(textos.RevisionPropuestasOcupadaAlAprobar)
 
+// ErrCrowded: jighub está ocupado y no se pudo ni mirar; no se decidió nada.
+var ErrCrowded = idioma.NuevoError(textos.RevisionPropuestasSinSitio)
+
 // StaleError: al aprobarlo ya no se cumplía lo que hacía falta para entrar, así que se rechazó en jig y no entró.
 type StaleError struct{ Why string }
 

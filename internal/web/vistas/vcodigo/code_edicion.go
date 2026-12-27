@@ -92,7 +92,8 @@ type EditVM struct {
 	Content     string
 	Motive      string
 	Notes       string
-	Direct      bool // guardar entra al tronco; si no, crea una propuesta
+	Direct      bool   // guardar entra al tronco; si no, crea una propuesta
+	ProposeTo   string // en un derivado, el original: «Proponer para revisión» de aquí no le llega
 	Alert       string
 	Zone        *vbase.ZoneNote
 	ZoneUnsure  string // no se pudo saber de alguna ruta: se trata como si hubiera zona

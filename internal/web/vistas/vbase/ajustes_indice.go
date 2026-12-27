@@ -47,7 +47,7 @@ var indiceCuenta = []ajEntrada{
 }
 
 var indiceProyecto = []ajEntrada{
-	{pagina: "general", ancla: "gen-t", titulo: idioma.Nuevo("Project name", "Nombre del proyecto"), mas: "renombrar"},
+	{pagina: "general", ancla: "gen-t", titulo: idioma.Nuevo("Project name", "Nombre del proyecto"), mas: "renombrar cambiar el nombre change rename"},
 	{pagina: "general", ancla: "insp-t", titulo: idioma.Nuevo("Badges", "Insignias"), mas: "badge readme"},
 	{pagina: "acceso", ancla: "vis-t", titulo: idioma.Nuevo("Visibility: make it public or private", "Visibilidad: hacerlo público o privado"), mas: "interno public private", soloDueno: true},
 	{pagina: "avanzado", ancla: "arc-t", titulo: idioma.Nuevo("Archive or reopen", "Archivar o reabrir"), mas: "solo lectura", soloDueno: true},
@@ -58,7 +58,7 @@ var indiceProyecto = []ajEntrada{
 	{pagina: "avanzado", ancla: "pla-t", titulo: idioma.Nuevo("Use as a template", "Usar como plantilla"), mas: "template"},
 	{pagina: "presentacion", ancla: "p-desc", titulo: idioma.Nuevo("Project description", "Descripción del proyecto"), mas: "resumen about"},
 	{pagina: "presentacion", ancla: "p-temas", titulo: idioma.Nuevo("Topics and website", "Temas y sitio web"), mas: "topics etiquetas"},
-	{pagina: "presentacion", ancla: "portada-t", titulo: idioma.Nuevo("Project image", "Imagen del proyecto"), mas: "portada logo cover"},
+	{pagina: "presentacion", ancla: "portada-t", titulo: idioma.Nuevo("Project image", "Imagen del proyecto"), mas: "portada logo cover apariencia aspecto appearance"},
 	{pagina: "presentacion", ancla: "avp-t", titulo: idioma.Nuevo("Announcement", "Anuncio"), mas: "banner aviso"},
 	{pagina: "sitio", ancla: "sitio-t", titulo: idioma.Nuevo("Publish a site", "Publicar un sitio"), mas: "pages web"},
 	{pagina: "secciones", ancla: "secc-t", titulo: idioma.Nuevo("Turn Issues, Wiki or Discussions on or off", "Encender o apagar Issues, Wiki o Discusiones"), mas: "secciones desactivar"},
@@ -71,7 +71,7 @@ var indiceProyecto = []ajEntrada{
 	{pagina: "acceso", ancla: "inv-t", titulo: idioma.Nuevo("Invite by link", "Invitar con un enlace"), mas: "invitacion invite", soloDueno: true},
 	{pagina: "acceso", ancla: "acc-lista-t", titulo: idioma.Nuevo("Remove someone’s access", "Quitar el acceso a alguien"), mas: "expulsar remove revocar", soloDueno: true},
 	{pagina: "propiedades", ancla: "valores-t", titulo: idioma.Nuevo("Project properties", "Propiedades del proyecto")},
-	{pagina: "reglas", ancla: "propio-t", titulo: idioma.Nuevo("Require another person to merge", "Exigir que otra persona una cada cambio"), mas: "revision aprobacion approval review", soloDueno: true},
+	{pagina: "reglas", ancla: "propio-t", titulo: idioma.Nuevo("Require another person to merge", "Exigir que otra persona una cada cambio"), mas: "revision aprobacion approval review quien puede aprobar who can approve", soloDueno: true},
 	{pagina: "reglas", ancla: "dias", titulo: idioma.Nuevo("Maximum token lifetime", "Caducidad máxima de tokens"), mas: "expira", soloDueno: true},
 	{pagina: "congelacion", ancla: "cg-nueva-t", titulo: idioma.Nuevo("Freeze changes for a while", "Congelar los cambios un tiempo"), mas: "ventana freeze bloquear"},
 	{pagina: "analisis", ancla: "an-t", titulo: idioma.Nuevo("Coverage and severity that fail a change", "Cobertura y gravedad que hacen fallar"), mas: "coverage seguridad"},

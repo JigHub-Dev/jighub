@@ -57,7 +57,7 @@ func (s *session) queueRetry(ctx context.Context, in queueRetryInput) (string, e
 		return "", errors.New(strings.Join(lines, "\n"))
 	}
 	if len(lines) == 0 {
-		return "No cambió nada.", nil
+		return s.dice("No cambió nada."), nil
 	}
 	return strings.Join(lines, "\n"), nil
 }

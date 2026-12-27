@@ -191,6 +191,73 @@ func conToken(u store.User, perm authz.Action, projects ...uuid.UUID) authz.Acto
 	return authz.ActorOf(u).WithToken(authz.TokenScope{ID: uuid.New(), Permissions: map[authz.Action]bool{perm: true}, ProjectIDs: only})
 }
 
+func (e *escena) comentario(p store.Project, number int32, role string, quien store.User, body string) {
+	e.t.Helper()
+	_, err := e.q.InsertComment(context.Background(), store.InsertCommentParams{ProjectID: p.ID, SubjectKind: "proposal", SubjectKey: strconv.Itoa(int(number)),
+		Role: role, AuthorKind: "user", AuthorID: &quien.ID, AuthorName: quien.Handle, Body: body})
+	e.must(err)
+}
+
+// Lo que decide si alguien encuentra un intento antes de repetirlo y entiende por qué no quedó: el motivo con que se cerró, lo
+// devuelto a la cola (solo de miembros), las tildes, las rutas como tema y que el spam no salga.
+func TestPorQueNoQuedoYBusqueda(t *testing.T) {
+	e := nuevaEscena(t)
+	ctx := context.Background()
+	p := e.proyecto("abierto", "public")
+	e.cambio(p, 10, "land", 0, "quitar tildes", "", e.antes(10), "internal/buscador/plegar.go")
+	e.cambio(p, 11, "revert", 10, "no salía nada (revierte @10)", "", e.antes(11), "internal/buscador/plegar.go")
+	// La del verificador de jig: sin lo que rodea al fallo, que es lo que hay que leer.
+	e.cambio(p, 12, "land", 0, "total entero", "", e.antes(12), "total.go")
+	e.cambio(p, 13, "revert", 12, "revertido: FAIL TestTotal (quería 20) (@12: total entero)", "", e.antes(13), "total.go")
+	e.propuesta(p, 1, "lotes en una transacción", "precio.go")
+	bea := e.persona("bea")
+	e.comentario(p, 1, "description", e.dueno, "actualiza el catálogo entero")
+	e.comentario(p, 1, "comment", bea, "charla de otra persona")
+	e.comentario(p, 1, "comment", e.dueno, "Se descarta: bloqueaba la tabla 4 s")
+	e.cerrar(p, 1)
+	e.propuesta(p, 2, "compre barato", "spam.go")
+	e.exec(`UPDATE proposals SET state = 'closed', closed_by = 'ana', close_reason = 'spam', closed_at = now() WHERE project_id = $1 AND number = 2`, p.ID)
+	e.exec(`INSERT INTO issues (project_id, number, title, author_kind, author_name) VALUES ($1, 7, 'Acelerar el pago', 'user', 'ana')`, p.ID)
+	for _, a := range []struct {
+		outcome, tried string
+		relay          bool
+	}{{"soltado", "guardé los totales en memoria", false}, {"soltado", "un relevo a medias", true}, {"revertido", "sale por su cambio", false}} {
+		e.exec(`INSERT INTO issue_queue_attempts (project_id, issue_id, agent, outcome, tried, why, relay, ended_at)
+SELECT project_id, id, 'rapido-bot', $2, $3, 'quedaban viejos', $4, now() FROM issues WHERE project_id = $1 AND number = 7`, p.ID, a.outcome, a.tried, a.relay)
+	}
+
+	ana := authz.ActorOf(e.dueno)
+	all := e.ver(ctx, p, ana)
+	if got := cuales(all); got != "rechazado #1, revertido @10, revertido @12, soltado #7" {
+		t.Fatalf("todo: %s", got)
+	}
+	text := todoElTexto(all)
+	for _, want := range []string{"FAIL TestTotal (quería 20)", "bloqueaba la tabla 4 s", "guardé los totales en memoria", "quedaban viejos", "/acme/abierto/issues/7"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("falta %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "(revierte") || strings.Contains(text, "(@12:") {
+		t.Errorf("el motivo repite lo que ya dice la referencia:\n%s", text)
+	}
+	if strings.Contains(text, "charla de otra persona") {
+		t.Errorf("lo de quien no la cerró no es su motivo:\n%s", text)
+	}
+	for tema, want := range map[string]string{
+		"TRANSACCION": "rechazado #1", "bloqueaba tabla": "rechazado #1", "catalogo": "rechazado #1", "precio.go": "rechazado #1",
+		"plegar": "revertido @10", "tildes salia": "revertido @10", "acelerar memoria": "soltado #7", "charla": "",
+	} {
+		if got := cuales(e.preguntar(ctx, tapado.Lecturas(e.q), p, ana, tema)); got != want {
+			t.Errorf("buscando %q: %q; se esperaba %q", tema, got, want)
+		}
+	}
+	for _, as := range []authz.Actor{authz.Anonymous(), authz.ActorOf(e.persona("fuera"))} {
+		if got := e.ver(ctx, p, as); strings.Contains(todoElTexto(got), "totales en memoria") || cuales(got) != "rechazado #1, revertido @10, revertido @12" {
+			t.Errorf("%q no es miembro y la cola no es suya: %s", as.Handle, cuales(got))
+		}
+	}
+}
+
 func TestPermisosDeQuienPregunta(t *testing.T) {
 	e := nuevaEscena(t)
 	ctx := context.Background()

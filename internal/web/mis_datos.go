@@ -8,7 +8,6 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
-	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -20,7 +19,7 @@ import (
 const myDataPath = "/ajustes/datos"
 
 func init() {
-	vbase.AuditLabels[audit.AccountExported] = textos.CuentasDatosAuditDescargoDatos.En(idioma.ES)
+	vbase.AuditText(audit.AccountExported, textos.CuentasDatosAuditDescargoDatos)
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {
 		g.HandleFunc("GET "+myDataPath, s.acct(s.myDataPage))
 		g.HandleFunc("GET "+myDataPath+"/descargar", s.heavy(fixed(exportMemory), s.acct(s.myDataDownload)))

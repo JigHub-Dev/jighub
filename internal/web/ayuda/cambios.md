@@ -340,17 +340,17 @@ Desde la terminal, `{{terminal}} propuesta llevar equipo/proyecto 12 --a v1,v2`;
 
 ## Que te avise cuando cambie una carpeta o un archivo
 
-En la historia de una carpeta o de un archivo, **Avisarme si cambia**. Cuando entra en el tronco un cambio que lo toca, te llega a «Avisos», y a tu correo según tus ajustes; los cambios que haces tú no avisan. Con el proyecto en silencio el aviso llega a «Avisos», pero no sale por correo. Al teléfono no va. La lista de lo que sigues en un proyecto, y añadir una ruta a mano, está en `/organización/proyecto/avisos-de-ruta`.
+En la historia de una carpeta o de un archivo, **Avisarme si cambia**. Cuando entra en el tronco un cambio que lo toca, te llega a «Avisos», y a tu correo según tus ajustes; los cambios que haces tú no avisan. Con el proyecto en silencio no avisa. Al teléfono no va. La lista de lo que sigues en un proyecto, y añadir una ruta a mano, está en `/organización/proyecto/avisos-de-ruta`.
 
 El aviso llega cuando jighub lee el cambio, normalmente en un par de minutos. Renombrar o borrar lo que sigues también avisa; el nombre nuevo no se sigue solo. Hasta 20 rutas por proyecto y 200 en total. Solo el tronco principal. Por la API: `GET` y `PUT …/path-watch`.
 
 ### Solo una función o unas líneas
 
-Si de un archivo te importa una parte, en `/organización/proyecto/avisos-de-ruta`, apartado **Funciones y líneas** (o **Solo una función o unas líneas** en la historia del archivo), escribe el archivo y la función o el tipo (`nombre` o `Tipo.nombre`), o un tramo como `10-30`. Te avisa cuando un cambio del tronco principal lo modifica o lo lleva a otro archivo; si solo se desplaza, sigue el tramo en silencio. Cuando ya no se puede saber dónde quedó (se borró, cambió de nombre o se reescribió sin dejar rastro), el aviso lo dice y desde ahí avisa cualquier cambio del archivo. Los cambios que haces tú y los de agentes que silenciaste no avisan. Con el proyecto en silencio pasa lo mismo que con las rutas: llega a «Avisos» y no sale por correo. Hasta 20 por proyecto y 100 en total.
+Si de un archivo te importa una parte, en `/organización/proyecto/avisos-de-ruta`, apartado **Funciones y líneas** (o **Solo una función o unas líneas** en la historia del archivo), escribe el archivo y la función o el tipo (`nombre` o `Tipo.nombre`), o un tramo como `10-30`. Te avisa cuando un cambio del tronco principal lo modifica o lo lleva a otro archivo; si solo se desplaza, sigue el tramo en silencio. Cuando ya no se puede saber dónde quedó (se borró, cambió de nombre o se reescribió sin dejar rastro), el aviso lo dice y desde ahí avisa cualquier cambio del archivo. Los cambios que haces tú y los de agentes que silenciaste no avisan. Con el proyecto en silencio no avisa. Hasta 20 por proyecto y 100 en total.
 
 Con una función o un tipo puedes pedir que el aviso diga **quién la usa** (casilla en la web, `--usos` en la terminal, `with_users` en MCP y API). Nombra proyectos y archivos, solo de los que puedes leer, con lo que sale de la búsqueda de usos: puede faltar alguno. Si después dejas de poder leer uno de los nombrados, el aviso deja de enseñarse y de enviarse. Estos avisos no van al teléfono.
 
-Desde la terminal, `{{terminal}} vigilar codigo equipo/proyecto src/a.go --funcion Tipo.nombre` (o `--lineas 10-30`), y `--quitar ID` para dejarlo; por MCP, `watch_code`; por API, `GET`, `POST` y `DELETE …/code-watch`.
+Desde la terminal, `{{terminal}} vigilar codigo equipo/proyecto src/a.go --funcion Tipo.nombre` (o `--lineas 10-30`), y `--quitar ID` para dejarlo; por MCP, `watch_code`; por API, `GET` y `POST …/code-watch`, y `DELETE …/code-watch/{id}`.
 
 **Todo lo que sigues, en un sitio**: `/avisos/vigilados` lista las rutas, funciones y líneas de todos tus proyectos y las quita. En la terminal, `{{terminal}} vigilar mios` (con `--quitar ID`); por MCP, `my_code_watches`; por API, `GET /api/v1/user/watches` y `DELETE /api/v1/user/watches/{id}`. De un proyecto que ya no puedes leer no sale ni su nombre ni el del archivo, pero puedes quitarlo.
 

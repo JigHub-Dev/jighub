@@ -58,6 +58,11 @@ func TestRevertirConRevisionExigida(t *testing.T) {
 		tx      uint64
 		held    bool
 	}{{"app", 1, false}, {"app", 2, true}, {"otro", 2, false}} {
+		// Confirmar que se borren muchos archivos no la convierte en algo puesto a mano.
+		confirmed := c.reviewGate(context.Background(), "revert", map[string]any{"project": k.project, "tx": k.tx, "allow_mass_delete": true})
+		if got := errors.As(confirmed, new(*ReviewError)); got != k.held || (!k.held && confirmed != nil) {
+			t.Errorf("revertir @%d en %s confirmando el borrado: %v", k.tx, k.project, confirmed)
+		}
 		err := c.CheckRevert(context.Background(), k.project, k.tx)
 		var held *ReviewError
 		if errors.As(err, &held) != k.held || (!k.held && err != nil) {

@@ -179,7 +179,7 @@ func (p *peticion) proyectoResumen() error {
 		p.di("Entraron %d cambios: %d en verde, %d sin probar y %d revertidos.", x.Landed, x.Verified, x.Pending, x.Reverted)
 		p.saludRespuesta(x.Responses)
 		for _, c := range x.Changes {
-			p.di("  @%s %s", n10(c.Tx), linea(c.Motive))
+			p.di("  @%s %s", n10(c.Tx), p.motivoCorto(c.Motive))
 		}
 		if len(x.Releases) > 0 {
 			p.di("Versiones publicadas:")
@@ -241,7 +241,7 @@ func (p *peticion) proyectoMantienen() error {
 				who += " @" + linea(o.User)
 			}
 			if who == "" {
-				who = " sin responsable"
+				who = p.tr(" sin responsable")
 			}
 			p.di("%s:%s", linea(a.Pattern), who)
 		}

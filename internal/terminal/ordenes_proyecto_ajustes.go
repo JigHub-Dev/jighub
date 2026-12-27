@@ -126,7 +126,7 @@ func (p *peticion) proyectoAcceso() error {
 		if x.ExpiresAt != nil {
 			fin = "hasta " + fecha(*x.ExpiresAt)
 		}
-		p.di("%s", partes(quien, tipo, enClaroRol(x.Role), fin))
+		p.di("%s", partes(quien, tipo, p.enClaroRol(x.Role), fin))
 	})
 }
 
@@ -210,7 +210,7 @@ func (p *peticion) historialReglas() error {
 	}) {
 		que := e.Action
 		if e.FromOrg {
-			que += " (organización)"
+			que += p.tr(" (organización)")
 		}
 		if e.Result == "denied" {
 			que += " (negado)"

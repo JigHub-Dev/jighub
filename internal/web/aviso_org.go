@@ -27,8 +27,8 @@ const (
 )
 
 func init() {
-	vbase.AuditLabels[audit.OrgAnnouncementSet] = "Publicó el aviso de la organización"   // idioma: no (AuditLabels es de otra zona; traducción en textos)
-	vbase.AuditLabels[audit.OrgAnnouncementRemoved] = "Quitó el aviso de la organización" // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	vbase.AuditText(audit.OrgAnnouncementSet, textos.EnjambreAgentesAudAvisoOrg)
+	vbase.AuditText(audit.OrgAnnouncementRemoved, textos.EnjambreAgentesAudAvisoOrgFuera)
 	reserved["aviso-organizacion"] = true
 	rlsNone["aviso-organizacion"] = true // cerrar el aviso no lee ni escribe en la base
 	cuentasRoutes = append(cuentasRoutes, func(s *Server, g, _ *http.ServeMux) {

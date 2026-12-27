@@ -95,9 +95,11 @@ func (a *API) questionSearch(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	// Una organización o un proyecto que no existen responden como los que no están a tu vista: la lista vacía.
 	if only != "" {
-		if org, err := a.d.Q.GetOrgBySlug(ctx, only); err == nil {
-			onlyOrg = org.ID
+		org, err := a.d.Q.GetOrgBySlug(ctx, only)
+		if sinLeer(w, r, err) {
+			return
 		}
+		onlyOrg = org.ID
 	}
 	byID := map[uuid.UUID]store.Project{}
 	ids := make([]uuid.UUID, 0, len(visible))

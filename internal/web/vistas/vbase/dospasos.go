@@ -7,9 +7,7 @@ import (
 	"jighub/internal/textos"
 )
 
-func PluralPersonas(n int) string { return PluralPersonasIn(cuentasEntrarEnEspanol, n) }
-
-// PluralPersonasIn es PluralPersonas en el idioma de ctx.
+// PluralPersonasIn es «1 persona» o «n personas» en el idioma de ctx.
 func PluralPersonasIn(ctx context.Context, n int) string {
 	return textos.CuentasEntrarPersonas.T(ctx, n)
 }

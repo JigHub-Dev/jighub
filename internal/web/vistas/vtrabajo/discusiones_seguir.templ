@@ -51,9 +51,9 @@ templ discussionSubscriptionPanel(vm vbase.DiscussionVM) {
 						<input type="hidden" name="etiqueta" value={ label.Name }/>
 						<input type="hidden" name="discusion" value={ strconv.Itoa(int(vm.D.Number)) }/>
 						if vm.FollowsLabels[label.ID] {
-							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="dejar">@ui.Icon("eye-off")<span>{ textos.IssuesDDiscDejaEtiqueta.T(ctx, label.Name) }</span></button>
+							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="dejar">@ui.Icon("eye-off")<span>{ textos.IssuesDDiscDejaEtiqueta.T(ctx, textos.NombreEtiqueta(ctx, label.Name)) }</span></button>
 						} else {
-							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="seguir">@ui.Icon("bell")<span>{ textos.IssuesDDiscSigueEtiqueta.T(ctx, label.Name) }</span></button>
+							<button class="btn btn-fantasma btn-pequeno" type="submit" name="accion" value="seguir">@ui.Icon("bell")<span>{ textos.IssuesDDiscSigueEtiqueta.T(ctx, textos.NombreEtiqueta(ctx, label.Name)) }</span></button>
 						}
 					</form>
 				}

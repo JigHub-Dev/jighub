@@ -98,19 +98,19 @@ func (p *peticion) issueLote() error {
 		cuerpo["dry_run"] = true
 	}
 	return enBloque(p, http.MethodPost, base+"/issues/bulk", nil, cuerpo, func(r loteRespuesta) {
-		cambiados, iguales, fallo := "Cambiados", "Ya estaban así", "Falló"
+		cambiados, iguales, fallo := p.tr("Cambiados"), p.tr("Ya estaban así"), p.tr("Falló")
 		if r.DryRun {
 			p.di("Simulacro: no se cambió nada.")
-			cambiados, iguales, fallo = "Cambiarían", "Ya están así", "Fallaría"
+			cambiados, iguales, fallo = p.tr("Cambiarían"), p.tr("Ya están así"), p.tr("Fallaría")
 		}
 		if len(r.Transfers) > 0 {
 			for _, m := range r.Transfers {
 				pierde := ""
 				if len(m.LostLabels) > 0 {
-					pierde += " Pierde las etiquetas " + linea(strings.Join(m.LostLabels, ", ")) + "."
+					pierde += p.tr(" Pierde las etiquetas ") + linea(strings.Join(m.LostLabels, ", ")) + "."
 				}
 				if m.LostMilestone != "" {
-					pierde += " Pierde el hito " + linea(m.LostMilestone) + "."
+					pierde += p.tr(" Pierde el hito ") + linea(m.LostMilestone) + "."
 				}
 				p.di("#%d pasaría a %s con %d comentarios.%s", m.Number, linea(r.Project), m.Comments, pierde)
 			}

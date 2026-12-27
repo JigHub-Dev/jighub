@@ -74,18 +74,31 @@ func init() {
 func (a *API) linkScope(w http.ResponseWriter, r *http.Request, c caller) (store.Organization, *store.Project, bool) {
 	if r.PathValue("project") != "" {
 		org, p, _, good := a.projectFor(w, r, c)
-		if !good || !a.accountsReady(w) {
+		if !good || !a.accountsReady(w) || !a.linkToken(w, r, c, authz.ProjectInvites, "project", p.Slug) {
 			return org, nil, false
 		}
 		return org, &p, true
 	}
 	ctx := r.Context()
 	org, err := a.d.Q.GetOrgBySlug(ctx, r.PathValue("org"))
+	if sinLeer(w, r, err) {
+		return org, nil, false
+	}
 	if err != nil || !a.d.Authz.Can(ctx, c.actor, authz.OrgRead, authz.OrgRes(org.ID)) && !a.d.Authz.Can(ctx, c.actor, authz.OrgInvites, authz.OrgRes(org.ID)) {
 		fail(w, http.StatusNotFound, "not_found", "No existe esa organización o no tienes acceso.")
 		return org, nil, false
 	}
-	return org, nil, a.accountsReady(w)
+	return org, nil, a.accountsReady(w) && a.linkToken(w, r, c, authz.OrgInvites, "org", org.Slug)
+}
+
+// linkToken corta a quien no lleva la casilla en su token. El «no» lo daría igualmente accounts, pero pidiendo un rol que
+// quizá ya se tiene; aquí dice qué falta marcar.
+func (a *API) linkToken(w http.ResponseWriter, r *http.Request, c caller, act authz.Action, kind, id string) bool {
+	if c.actor.Token.Carries(act) {
+		return true
+	}
+	a.deny(w, r, c, act, kind, id)
+	return false
 }
 
 func (a *API) inviteLinkCreate(w http.ResponseWriter, r *http.Request, c caller) {

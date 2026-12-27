@@ -7,6 +7,7 @@ package issues
 // Lo ve quien puede ver el proyecto: quien llama comprueba antes que puede leerlo (y, para escribir, que puede cambiarlo).
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"jighub/internal/conv"
 	"jighub/internal/nombres"
 	"jighub/internal/store"
+	"jighub/internal/tapado"
 )
 
 // Topes de lo dejado. Se cambian aquí; todo cuenta además en el espacio del dueño del proyecto.
@@ -211,7 +213,9 @@ func (s *Service) leftAt(ctx context.Context, p conv.Project, numbers []int32, t
 	}
 	out := make([]LeftFile, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, leftFile(r))
+		f := leftFile(r)
+		f.Name = tapado.Para(ctx, p.ID, f.Name) // la lista es para enseñarla
+		out = append(out, f)
 	}
 	return out, nil
 }
@@ -317,6 +321,25 @@ func (s *Service) LeftData(ctx context.Context, p conv.Project, id uuid.UUID, re
 	return leftFile(r), data, err
 }
 
+// LeftIsText dice si un contenido se entrega como texto.
+func LeftIsText(data []byte) bool {
+	return utf8.Valid(data) && bytes.IndexByte(data, 0) < 0
+}
+
+// LeftShown es LeftData para enseñar: el nombre y, si es Markdown o texto, el contenido van como los demás textos, tapados a
+// quien no es miembro. La descarga del archivo original usa LeftData.
+func (s *Service) LeftShown(ctx context.Context, p conv.Project, id uuid.UUID, rev int) (LeftFile, []byte, error) {
+	f, data, err := s.LeftData(ctx, p, id, rev)
+	if err != nil {
+		return f, data, err
+	}
+	if f.Kind() == LeftMarkdown || LeftIsText(data) {
+		data = []byte(tapado.Para(ctx, p.ID, string(data)))
+	}
+	f.Name = tapado.Para(ctx, p.ID, f.Name)
+	return f, data, nil
+}
+
 // LeftVersion es una versión guardada de un archivo dejado.
 type LeftVersion struct {
 	Rev   int
@@ -350,7 +373,19 @@ func (s *Service) Unleave(ctx context.Context, p conv.Project, by LeftBy, id uui
 		return LeftFile{}, ErrLeftForbidden
 	}
 	if by.Agent {
-		return leftFile(r), s.q.HideRequestFile(ctx, store.HideRequestFileParams{ProjectID: p.ID, ID: id})
+		err = s.q.HideRequestFile(ctx, store.HideRequestFileParams{ProjectID: p.ID, ID: id})
+	} else {
+		err = s.q.DeleteRequestFile(ctx, store.DeleteRequestFileParams{ProjectID: p.ID, ID: id})
 	}
-	return leftFile(r), s.q.DeleteRequestFile(ctx, store.DeleteRequestFileParams{ProjectID: p.ID, ID: id})
+	if err != nil {
+		return leftFile(r), err
+	}
+	return leftFile(r), s.expireProjectExports(ctx, p.ID)
+}
+
+// expireProjectExports deja sin efecto los archivos del proyecto preparados o preparándose, que llevan lo que se acaba de
+// quitar (como los disparadores de 20261231656000 con lo demás).
+func (s *Service) expireProjectExports(ctx context.Context, project uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `UPDATE project_exports SET state = 'expired' WHERE project_id = $1 AND state IN ('running', 'ready')`, project)
+	return err
 }

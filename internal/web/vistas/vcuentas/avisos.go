@@ -26,6 +26,7 @@ type AvisosVM struct {
 	Digest        string
 	Projects      []AvisosRow
 	Muted         []string
+	MutedUnread   bool // no se pudieron leer los silenciados
 	MailOn        bool
 	MailKinds     []AvisosKind
 	Personal      []AvisosKind // lo dirigido a la persona: llega salvo que lo apague

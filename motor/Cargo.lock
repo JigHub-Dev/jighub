@@ -534,7 +534,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jig-agentkit"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "jig-types",
  "serde",
@@ -544,7 +544,7 @@ dependencies = [
 [[package]]
 name = "jig-core"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "jig-types",
  "memchr",
@@ -556,7 +556,7 @@ dependencies = [
 [[package]]
 name = "jig-dash"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "jig-types",
  "serde_json",
@@ -565,7 +565,7 @@ dependencies = [
 [[package]]
 name = "jig-fs"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "jig-types",
  "libc",
@@ -576,7 +576,7 @@ dependencies = [
 [[package]]
 name = "jig-git"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "jig-fs",
  "jig-store",
@@ -587,7 +587,7 @@ dependencies = [
 [[package]]
 name = "jig-heal"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "jig-core",
  "jig-types",
@@ -598,7 +598,7 @@ dependencies = [
 [[package]]
 name = "jig-net"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "base64",
  "bytes",
@@ -618,7 +618,7 @@ dependencies = [
 [[package]]
 name = "jig-resolver"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "jig-core",
  "jig-fs",
@@ -630,7 +630,7 @@ dependencies = [
 [[package]]
 name = "jig-runner"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "base64",
  "bytes",
@@ -655,7 +655,7 @@ dependencies = [
 [[package]]
 name = "jig-scan"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "blake3",
  "ignore",
@@ -670,7 +670,7 @@ dependencies = [
 [[package]]
 name = "jig-search"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "blake3",
  "jig-fs",
@@ -682,7 +682,7 @@ dependencies = [
 [[package]]
 name = "jig-server"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "base64",
  "bytes",
@@ -719,7 +719,7 @@ dependencies = [
 [[package]]
 name = "jig-store"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -733,7 +733,7 @@ dependencies = [
 [[package]]
 name = "jig-types"
 version = "0.1.0"
-source = "git+https://github.com/jighub-dev/jig?tag=314#e247b9910779669c78bad704e41da37c06d3f0dc"
+source = "git+https://github.com/jighub-dev/jig?tag=315#3887c688b742d155dabbc14cfbbe9570a070450e"
 dependencies = [
  "blake3",
  "caseless",
@@ -747,7 +747,9 @@ name = "jighubd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "bytes",
+ "crc32fast",
  "find-engine",
  "find-index",
  "find-source",

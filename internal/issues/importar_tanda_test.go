@@ -70,7 +70,8 @@ func tandaInputs() []issues.ImportInput {
 	at := time.Date(2024, 3, 1, 10, 0, 0, 0, time.UTC)
 	closed := at.Add(50 * time.Hour)
 	estimate, huge := int32(5), int32(5000)
-	ms := &issues.ImportMilestone{Title: "v1.0", Description: "Primera", Closed: true, Due: &closed}
+	ms := &issues.ImportMilestone{Title: "v1.0", Description: "Primera", Closed: true, Due: &closed,
+		CreatedAt: at.Add(-time.Hour), ClosedAt: &closed}
 	base := func(n int) issues.ImportInput {
 		return issues.ImportInput{Source: "github.com/acme/app", SourceNumber: n, SourceUpdated: at.Add(time.Duration(n) * time.Hour),
 			Title: fmt.Sprintf("Issue %d", n), Body: fmt.Sprintf("Texto %d, ver `#1` y \\#2", n), Author: "github:octo", Open: true,
@@ -236,6 +237,24 @@ func TestImportBatchLeavesTheSameAsOneByOne(t *testing.T) {
 	} {
 		if n := count(sql); n != 0 {
 			t.Fatalf("lo importado no avisa: %s = %d", sql, n)
+		}
+	}
+	// Bloquear o estimar no cambian la fecha que traía el issue: queda la más reciente entre ella y sus comentarios.
+	closed := time.Date(2024, 3, 3, 12, 0, 0, 0, time.UTC)
+	for title, want := range map[string]time.Time{"Issue 2": closed, "Issue 4": time.Date(2024, 3, 1, 10, 0, 0, 0, time.UTC)} {
+		for _, e := range []tandaEnv{one, batch} {
+			var got time.Time
+			if err := e.admin.QueryRow(context.Background(), "SELECT updated_at FROM issues WHERE title = $1", title).Scan(&got); err != nil || !got.Equal(want) {
+				t.Fatalf("%s: actualizado %v (%v), quería %v", title, got.UTC(), err, want)
+			}
+		}
+	}
+	// El hito lleva las fechas del origen, no las de la importación.
+	for _, e := range []tandaEnv{one, batch} {
+		var made, done time.Time
+		err := e.admin.QueryRow(context.Background(), "SELECT created_at, closed_at FROM milestones WHERE title = 'v1.0'").Scan(&made, &done)
+		if err != nil || !made.Equal(closed.Add(-51*time.Hour)) || !done.Equal(closed) {
+			t.Fatalf("hito creado %v y cerrado %v (%v)", made.UTC(), done.UTC(), err)
 		}
 	}
 	// Que la comparación no sea de dos bases vacías.

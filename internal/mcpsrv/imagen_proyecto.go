@@ -29,7 +29,7 @@ func (s *session) setProjectImage(ctx context.Context, in setProjectImageInput) 
 	if err := s.call(ctx, http.MethodPut, base+"/image", map[string]string{"content_base64": in.ContentBase64}, nil); err != nil {
 		return "", err
 	}
-	return "Imagen guardada en " + in.Project + ".", nil
+	return s.dice("Imagen guardada en ") + in.Project + ".", nil
 }
 
 func (s *session) removeProjectImage(ctx context.Context, in projectImageInput) (string, error) {
@@ -40,5 +40,5 @@ func (s *session) removeProjectImage(ctx context.Context, in projectImageInput) 
 	if err := s.call(ctx, http.MethodDelete, base+"/image", nil, nil); err != nil {
 		return "", err
 	}
-	return "Imagen quitada de " + in.Project + ".", nil
+	return s.dice("Imagen quitada de ") + in.Project + ".", nil
 }

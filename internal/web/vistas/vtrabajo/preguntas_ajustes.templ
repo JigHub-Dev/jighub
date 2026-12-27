@@ -14,7 +14,7 @@ templ QuestionLimitsView(vm QuestionLimitsVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ textos.IssuesIRefAjustesDe.T(ctx, vm.PS.Ref.Project.Name) }</h1>
-					<p>{ textos.IssuesIRefTuRol.T(ctx, vm.PS.MyRole.Label()) }</p>
+					<p>{ textos.IssuesIRefTuRol.T(ctx, vm.PS.MyRole.LabelIn(ctx)) }</p>
 				</div>
 			</header>
 			@vbase.ProjSettingsTabs(vm.PS)

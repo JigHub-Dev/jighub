@@ -39,5 +39,5 @@ func (s *session) taskToSubIssue(ctx context.Context, in taskToSubIssueInput) (s
 	if err := s.call(ctx, http.MethodPost, path, map[string]any{"text_version": in.TextVersion}, &out); err != nil {
 		return "", err
 	}
-	return "Creado el sub-issue #" + strconv.Itoa(out.Number) + " de #" + strconv.Itoa(in.Number) + ". " + out.URL, nil
+	return s.dice("Creado el sub-issue #") + strconv.Itoa(out.Number) + s.dice(" de #") + strconv.Itoa(in.Number) + ". " + out.URL, nil
 }

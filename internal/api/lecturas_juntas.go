@@ -89,6 +89,8 @@ type batchItemJSON struct {
 	// Skipped: por qué no va el cuerpo: no_cabe (size dice cuánto pesa) o fuera_de_plazo (no se hizo).
 	Skipped string `json:"skipped,omitempty"`
 	Size    int    `json:"size,omitempty"`
+	// code y own son el error que puso el lote mismo, para decirlo en el idioma de quien llama.
+	code, own string
 }
 
 // batchTextJSON es el cuerpo de una lectura que no contesta JSON: los nombres del archivo suelto en JSON, para que read_many
@@ -157,7 +159,7 @@ func batchURL(raw string) (*url.URL, bool) {
 
 func batchError(status int, code, msg string) batchItemJSON {
 	body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code, "message": msg}})
-	return batchItemJSON{Status: status, Body: body}
+	return batchItemJSON{Status: status, Body: body, code: code, own: msg}
 }
 
 func (a *API) batchRead(w http.ResponseWriter, r *http.Request, c caller) {
@@ -190,6 +192,9 @@ func (a *API) batchRead(w http.ResponseWriter, r *http.Request, c caller) {
 			}
 		default:
 			item = a.batchOne(r, c, get)
+		}
+		if item.own != "" {
+			item = batchError(item.Status, item.code, said(w, item.own))
 		}
 		if n := len(item.Body); n > budget {
 			item.Body, item.Skipped, item.Size = nil, "no_cabe", n

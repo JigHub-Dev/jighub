@@ -16,7 +16,7 @@ templ RecurringSettingsPage(vm RecurringVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ textos.IssuesIRefAjustesDe.T(ctx, vm.PS.Ref.Project.Name) }</h1>
-					<p>{ textos.IssuesIRefTuRol.T(ctx, vm.PS.MyRole.Label()) }</p>
+					<p>{ textos.IssuesIRefTuRol.T(ctx, vm.PS.MyRole.LabelIn(ctx)) }</p>
 				</div>
 			</header>
 			@ProjSettingsTabs(vm.PS)
@@ -111,16 +111,16 @@ templ recurringRow(vm RecurringVM, x automations.Recurring) {
 			}
 		</div>
 		<div class="fila-acciones">
-			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunEditar.T(ctx), Href: vm.Base + "/" + x.ID.String() + "/editar", Small: true, Attrs: templ.Attributes{"aria-label": textos.ComunEditar.T(ctx) + ": " + x.Title + ", " + x.Schedule()}})
+			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunEditar.T(ctx), Href: vm.Base + "/" + x.ID.String() + "/editar", Small: true, Attrs: templ.Attributes{"aria-label": textos.ComunEditar.T(ctx) + ": " + x.Title + ", " + x.ScheduleIn(ctx)}})
 			<form method="post" action={ templ.SafeURL(vm.Base + "/" + x.ID.String() + "/" + recurringToggle(x)) }>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: recurringToggleLabel(ctx, x), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": recurringToggleLabel(ctx, x) + ": " + x.Title + ", " + x.Schedule()}})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: recurringToggleLabel(ctx, x), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": recurringToggleLabel(ctx, x) + ": " + x.Title + ", " + x.ScheduleIn(ctx)}})
 			</form>
 			{{ skipAction, skipLabel := recurringSkipToggle(ctx, x) }}
 			<form method="post" action={ templ.SafeURL(vm.Base + "/" + x.ID.String() + "/" + skipAction) }>
-				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: skipLabel, Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": skipLabel + ": " + x.Title + ", " + x.Schedule()}})
+				@ui.Button(ui.ButtonProps{Variant: "secundario", Label: skipLabel, Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": skipLabel + ": " + x.Title + ", " + x.ScheduleIn(ctx)}})
 			</form>
 			<form method="post" action={ templ.SafeURL(vm.Base + "/" + x.ID.String() + "/borrar") }>
-				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.IssuesIRepBorrar.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.IssuesIRepBorrar.T(ctx) + ": " + x.Title + ", " + x.Schedule(), "hx-confirm": textos.IssuesIRepBorrarPregunta.T(ctx)}})
+				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.IssuesIRepBorrar.T(ctx), Type: "submit", Small: true, Attrs: templ.Attributes{"aria-label": textos.IssuesIRepBorrar.T(ctx) + ": " + x.Title + ", " + x.ScheduleIn(ctx), "hx-confirm": textos.IssuesIRepBorrarPregunta.T(ctx)}})
 			</form>
 		</div>
 	</li>
@@ -192,7 +192,7 @@ templ recurringNew(vm RecurringVM) {
 			<fieldset class="campo">
 				<legend>{ textos.IssuesIRepEtiquetas.T(ctx) }</legend>
 				for _, l := range vm.Labels {
-					<label class="iss-etq"><input type="checkbox" name="etiqueta" value={ l } checked?={ recurringPicked(vm, l) }/> <span>{ l }</span></label>
+					<label class="iss-etq"><input type="checkbox" name="etiqueta" value={ l } checked?={ recurringPicked(vm, l) }/> <span>{ textos.NombreEtiqueta(ctx, l) }</span></label>
 				}
 			</fieldset>
 		}

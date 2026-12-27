@@ -523,7 +523,7 @@ func (s *Server) homeEnvs(ctx context.Context, ref vbase.ProjectRef, u *store.Us
 	if s.deploys == nil || u == nil || !s.deploys.CanView(ctx, actorOf(u), ref.Project) {
 		return nil
 	}
-	list, err := s.deploys.Overview(ctx, ref.Project, st.Tip)
+	list, err := s.deploys.Summary(ctx, ref.Project, st.Tip)
 	if err != nil {
 		slog.WarnContext(ctx, "despliegues: no se pudo leer para la portada", "error", err)
 		return nil

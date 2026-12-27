@@ -103,6 +103,10 @@ func (a *API) notificationsDoneAll(w http.ResponseWriter, r *http.Request, c cal
 			keys = append(keys, notify.Key{Mention: n.ID})
 		}
 	}
+	if readers.Unchecked() { // cerrar solo una parte y decir «hechos N» daría por cerrado el resto
+		failUnchecked(w)
+		return
+	}
 	if !in.DryRun {
 		if err := notify.DoneAll(ctx, a.d.Q, c.actor.ID, keys); err != nil {
 			failed()

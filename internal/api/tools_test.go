@@ -69,6 +69,8 @@ func fakeJigd(t *testing.T, handler func(op string, args map[string]any) (any, s
 					e := map[string]any{"code": code, "message": "no"}
 					if d, ok := res.(jigDetails); ok {
 						e["details"] = d
+					} else if req.Op == "tree_files" { // como un jigd, que no la tiene: quien llama sigue con `tree`
+						e["details"] = map[string]string{"reason": jigd.ReasonUnknownOp}
 					}
 					resp["ok"], resp["error"] = false, e
 				} else {

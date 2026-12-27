@@ -5,6 +5,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/audit"
+	"jighub/internal/idioma"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -19,12 +20,12 @@ func init() {
 		g.HandleFunc("POST /ajustes/avisos/confirmar", s.acct(s.emailConfirm))
 		g.HandleFunc("POST /ajustes/avisos/cancelar-correo", s.acct(s.emailCancel))
 	})
-	for k, v := range map[string]string{
-		audit.AccountEmailChangeRequested: "Pidió cambiar la dirección de correo",     // idioma: no (AuditLabels es de otra zona; traducción en textos)
-		audit.AccountEmailChanged:         "Cambió la dirección de correo",            // idioma: no (AuditLabels es de otra zona; traducción en textos)
-		audit.AccountEmailChangeCancelled: "Canceló el cambio de dirección de correo", // idioma: no (AuditLabels es de otra zona; traducción en textos)
+	for k, v := range map[string]idioma.Texto{
+		audit.AccountEmailChangeRequested: textos.EnjambreAgentesAudCorreoPedido,
+		audit.AccountEmailChanged:         textos.EnjambreAgentesAudCorreoCambiado,
+		audit.AccountEmailChangeCancelled: textos.EnjambreAgentesAudCorreoCancelado,
 	} {
-		vbase.AuditLabels[k] = v
+		vbase.AuditText(k, v)
 	}
 }
 

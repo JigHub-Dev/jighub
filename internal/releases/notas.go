@@ -33,8 +33,6 @@ const (
 	maxNoteAuthors = 50
 )
 
-const notesCut = "_Hay más cambios de los que caben en estas notas: los demás están en el tronco._" // idioma: no (notas generadas: contenido de la versión, se guarda)
-
 // NotesRequest es lo que pide unas notas generadas.
 type NotesRequest struct {
 	Tx    uint64 // hasta este @N, incluido (0: la punta)
@@ -82,7 +80,7 @@ func (s *Service) GenerateNotes(ctx context.Context, p store.Project, in NotesRe
 			return out, err
 		}
 	}
-	out.Markdown, out.Truncated = writeNotes(out, in.Link, n.rules, n.tags, n.c, n.lands, n.gone, n.removed, n.cancelled, n.props, n.closed, first)
+	out.Markdown, out.Truncated = writeNotes(ctx, out, in.Link, n.rules, n.tags, n.c, n.lands, n.gone, n.removed, n.cancelled, n.props, n.closed, first)
 	out.Markdown = s.thankHelpers(ctx, p, n.prev, out.Markdown) // reconocidas.go
 	return out, nil
 }
@@ -262,7 +260,7 @@ func (s *Service) firstTimers(ctx context.Context, p store.Project, lands []stor
 
 // writeNotes escribe el markdown. Devuelve además si algo se quedó fuera (por número o por tamaño). Sin nada etiquetado para
 // ninguna sección, los apartados son por clase de cosa; si algo lo está, son las secciones y «Otros» con lo demás.
-func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c changes, lands []store.TrunkIndex, gone map[int64]bool, removed, cancelled []undoPair, props []store.ReleaseNoteProposalsRow, closed []store.ReleaseNoteIssuesRow, first map[string]bool) (string, bool) {
+func writeNotes(ctx context.Context, d NotesDraft, link string, rules NoteRules, tags noteTags, c changes, lands []store.TrunkIndex, gone map[int64]bool, removed, cancelled []undoPair, props []store.ReleaseNoteProposalsRow, closed []store.ReleaseNoteIssuesRow, first map[string]bool) (string, bool) {
 	ref := func(label, path string) string {
 		if link == "" {
 			return label
@@ -341,7 +339,7 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c cha
 		tail := ref("#"+n, "/propuestas/"+n)
 		who := ""
 		if w := noteText(pr.AuthorName); w != "" {
-			who = " por " + w // idioma: no (notas generadas: contenido de la versión, se guarda)
+			who = textos.EntregaGNotasPor.T(ctx, w)
 		}
 		author(pr.AuthorName)
 		g := place(rules.section(set))
@@ -416,7 +414,7 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c cha
 		for _, r := range rows {
 			text := noteText(mensaje.Titulo(r.Motive))
 			if text == "" {
-				text = "Sin motivo" // idioma: no (notas generadas: contenido de la versión, se guarda)
+				text = textos.EntregaGNotasSinMotivo.T(ctx)
 			}
 			e := byText[text]
 			if e == nil {
@@ -459,7 +457,7 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c cha
 			case task != "":
 				lines[0] = "**" + task + "**\n\n" + lines[0]
 			case len(tasks) > 1:
-				lines[0] = "**Sin tarea**\n\n" + lines[0] // idioma: no (notas generadas: contenido de la versión, se guarda)
+				lines[0] = "**" + textos.EntregaGNotasSinTarea.T(ctx) + "**\n\n" + lines[0]
 			}
 			out = append(out, lines)
 		}
@@ -470,21 +468,21 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c cha
 	if grouped {
 		for i, sec := range rules.Sections {
 			g := buckets[i]
-			lines := slices.Concat(join(g.props, g.propRefs, "propuesta "), join(g.issues, g.issueRefs, "issue "), entries(g.lands)) // idioma: no (notas generadas: contenido de la versión, se guarda)
+			lines := slices.Concat(join(g.props, g.propRefs, textos.EntregaGNotasPropuesta.T(ctx)), join(g.issues, g.issueRefs, "issue "), entries(g.lands))
 			section("\n### "+noteText(sec.Title)+"\n\n", lines)
 		}
-		lines := slices.Concat(join(rest.props, rest.propRefs, "propuesta "), join(rest.issues, rest.issueRefs, "issue ")) // idioma: no (notas generadas: contenido de la versión, se guarda)
+		lines := slices.Concat(join(rest.props, rest.propRefs, textos.EntregaGNotasPropuesta.T(ctx)), join(rest.issues, rest.issueRefs, "issue "))
 		for i, group := range byTask(rest.lands) {
 			if (i > 0 || len(lines) > 0) && strings.HasPrefix(group[0], "**") { // separa el nombre de la tarea de lo anterior
 				group[0] = "\n" + group[0]
 			}
 			lines = append(lines, group...)
 		}
-		section("\n### "+noteOther+"\n\n", lines)
+		section("\n### "+textos.EntregaGNotasOtros.T(ctx)+"\n\n", lines)
 	} else {
-		section("\n### Propuestas\n\n", join(rest.props, rest.propRefs, ""))        // idioma: no (notas generadas: contenido de la versión, se guarda)
-		section("\n### Issues cerrados\n\n", join(rest.issues, rest.issueRefs, "")) // idioma: no (notas generadas: contenido de la versión, se guarda)
-		head := "\n### Cambios\n\n"                                                 // el título del apartado, con la primera tarea // idioma: no (notas generadas: contenido de la versión, se guarda)
+		section("\n### "+textos.EntregaGNotasPropuestas.T(ctx)+"\n\n", join(rest.props, rest.propRefs, ""))
+		section("\n### "+textos.EntregaGNotasIssues.T(ctx)+"\n\n", join(rest.issues, rest.issueRefs, ""))
+		head := "\n### " + textos.EntregaBCambios.T(ctx) + "\n\n" // el título del apartado, con la primera tarea
 		for _, group := range byTask(rest.lands) {
 			title := head
 			if head == "" {
@@ -504,11 +502,11 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c cha
 		}
 		return lines
 	}
-	section("\n### Revertido\n\n", said(removed, func(u undoPair) string { // idioma: no (notas generadas: contenido de la versión, se guarda)
-		return "- Se revirtió " + at(u.of) + " en " + at(u.by) + "\n" // idioma: no (notas generadas: contenido de la versión, se guarda)
+	section("\n### "+textos.EntregaGNotasRevertido.T(ctx)+"\n\n", said(removed, func(u undoPair) string {
+		return "- " + textos.EntregaGNotasSeRevirtio.T(ctx, at(u.of), at(u.by)) + "\n"
 	}))
-	section("\n### Deshecho antes de esta versión\n\n", said(cancelled, func(u undoPair) string { // idioma: no (notas generadas: contenido de la versión, se guarda)
-		return "- " + at(u.of) + " entró y se deshizo en " + at(u.by) + ": no está en esta versión\n" // idioma: no (notas generadas: contenido de la versión, se guarda)
+	section("\n### "+textos.EntregaGNotasDeshecho.T(ctx)+"\n\n", said(cancelled, func(u undoPair) string {
+		return "- " + textos.EntregaGNotasEntroYSeDeshizo.T(ctx, at(u.of), at(u.by)) + "\n"
 	}))
 
 	if b.Len() == 0 {
@@ -522,10 +520,10 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c cha
 	if len(names) > 0 {
 		more := ""
 		if len(names) > maxNoteAuthors {
-			more = " y " + strconv.Itoa(len(names)-maxNoteAuthors) + " más" // idioma: no (notas generadas: contenido de la versión, se guarda)
+			more = textos.EntregaGNotasYMas.T(ctx, len(names)-maxNoteAuthors)
 			names = names[:maxNoteAuthors]
 		}
-		add("\nAutores: " + strings.Join(names, ", ") + more + "\n") // idioma: no (notas generadas: contenido de la versión, se guarda)
+		add("\n" + textos.EntregaGNotasAutores.T(ctx) + strings.Join(names, ", ") + more + "\n")
 	}
 	// Solo nombres que ya salen en «Autores»: lo oculto y lo que una etiqueta deja fuera no se asoma por aquí.
 	var news []string
@@ -536,15 +534,15 @@ func writeNotes(d NotesDraft, link string, rules NoteRules, tags noteTags, c cha
 	}
 	slices.Sort(news)
 	if len(news) > 0 {
-		add("Gracias a quien contribuye por primera vez: " + strings.Join(news[:min(len(news), maxNoteAuthors)], ", ") + "\n") // idioma: no (notas generadas: contenido de la versión, se guarda)
+		add(textos.EntregaGNotasPrimeraVez.T(ctx) + strings.Join(news[:min(len(news), maxNoteAuthors)], ", ") + "\n")
 	}
-	title := "## Qué trae\n" // idioma: no (notas generadas: contenido de la versión, se guarda)
+	title := "## " + textos.EntregaGNotasQueTrae.T(ctx) + "\n"
 	if d.PrevTag != "" {
-		title = "## Qué trae desde " + mdLiteral(d.PrevTag) + "\n" // idioma: no (notas generadas: contenido de la versión, se guarda)
+		title = "## " + textos.EntregaGNotasQueTraeDesde.T(ctx, mdLiteral(d.PrevTag)) + "\n"
 	}
 	text := title + b.String()
 	if cut {
-		text += "\n" + notesCut + "\n"
+		text += "\n" + textos.EntregaGNotasRecortadas.T(ctx) + "\n"
 	}
 	return text, cut
 }

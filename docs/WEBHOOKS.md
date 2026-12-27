@@ -146,7 +146,7 @@ un comentario. Añade el tipo a `webhooks.Types` (y a `Summarize` para el chat).
 - **Rotar el secreto** no pierde entregas: durante 24 horas la cabecera lleva dos firmas, `v1=<con el nuevo>,v1=<con el anterior>`.
   Quien recibe da por buena la entrega si **alguna** `v1` coincide (así lo hacen `webhooks.Verify` y los SDK) y cambia su secreto
   cuando quiera dentro de ese plazo. Quien lea la cabecera como un diccionario se queda con una sola: tiene que mirar todas.
-- **Cola**: cada entrega es una fila de `webhook_deliveries` y un trabajo de River (`deliver_webhook`). 6 intentos con espera `30 s × 4ⁿ` (30 s, 2 min, 8 min, 32 min, 2 h 8 min). Cada intento tiene tope de 10 s.
+- **Cola**: cada entrega es una fila de `webhook_deliveries` y un trabajo de River (`deliver_webhook`). 6 intentos con espera `30 s × 4ⁿ` (30 s, 2 min, 8 min, 32 min, 2 h 8 min). Cada intento tiene tope de 10 s. Un `429` o `503` con `Retry-After` alarga esa espera (tope 2 h 8 min) sin alargar la suma: lo de más se descuenta de las siguientes (`nextWait`).
 - **Turnos** (`internal/jobs/turnos.go`): las entregas van en su propia cola (`webhooks`, 16 a la vez), aparte del correo y los avisos. A la vez corren como mucho 6 entre todas las organizaciones que creó una persona, 3 por organización y 2 por webhook; las demás se aplazan sin gastar intentos (`river.JobSnooze`), escalonadas al ritmo al que se liberan turnos (5 min como mucho por aplazamiento), así que el orden de salida no está garantizado. Los topes son por proceso. Las de webhooks pausados se cierran sin turno y las de webhooks borrados desaparecen con ellos. El supervisor solo da esta cola por atascada si no se intentó nada de ella en 3 minutos. Las encoladas antes en la cola por defecto se procesan allí, 2 a la vez como mucho.
 - **Éxito** es un `2xx`. Los `3xx` no se siguen (cuentan como fallo).
 - **Pausa automática**: tras 5 entregas seguidas que agotan sus reintentos, o de inmediato con un `410`, el webhook queda `paused_at` con su motivo y no recibe nada. Reanudar (web o `PATCH {"active": true}`) reinicia la cuenta. Un éxito también la reinicia. De la pausa (webhook o envío a git) avisa la bandeja a quien lo puso si aún puede arreglarlo; si es un agente, a él y a quien responde por él; y si no queda ninguna persona, a quienes administran (`notify.IntegrationOwners`). Fuera, `webhook.paused` y `push_mirror.paused`.
@@ -156,6 +156,7 @@ un comentario. Añade el tipo a `webhooks.Types` (y a `Summarize` para el chat).
 - **Cupo manual**: cada webhook admite 10 pruebas y reenvíos, juntos, por minuto, y cada organización 30, desde la web o la API (429 `rate_limited` con `Retry-After`).
 - **Seguridad del destino**: solo `https`, sin usuario ni contraseña, y la conexión se rechaza si resuelve a una IP privada, de bucle, local, multicast o CGNAT (se comprueba al conectar, no solo al guardar). Sin proxy. Para instalaciones internas: `JIGHUB_WEBHOOKS_ALLOW_PRIVATE=true` (en modo dev ya vale).
 - La entrega es «al menos una vez»: el receptor debe deduplicar por `Jighub-Event-Id`.
+- **Para quien recibe** (`internal/webhooks/causas.go`): la web, la API, MCP y `jh` dicen la causa, un consejo (`hint`) y, de una pendiente, `attempts_left` y `next_attempt_at` (no antes de: `Backoff` sobre el último intento). Entre las cabeceras enviadas se guarda `Content-Length`. El motivo de una pausa por fallos lleva la causa de la última entrega. Con el webhook pausado o apagado no se guardan entregas nuevas.
 
 ## Plantilla del cuerpo (formato `json`)
 
@@ -179,7 +180,7 @@ El texto que escribe la gente va escapado: no menciona a nadie (`<!channel>`, `@
 
 ## Telegram
 
-`format` = `telegram` escribe con un bot en un chat: en lugar de `url` pide `token` y `chat_id`. El token se guarda cifrado y no se vuelve a mostrar; el mensaje es texto plano sin vista previa, y ante un 429 se espera lo que pida Telegram.
+`format` = `telegram` escribe con un bot en un chat: en lugar de `url` pide `token` y `chat_id`. El token se guarda cifrado y no se vuelve a mostrar; el mensaje es texto plano sin vista previa, y el `retry_after` de Telegram se respeta como un `Retry-After`.
 
 ## Probar en local
 

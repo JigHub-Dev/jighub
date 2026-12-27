@@ -47,6 +47,8 @@ type TokenRow struct {
 	Expires      time.Time
 	LastUsed     time.Time
 	Replaced     bool // ya se rotó: sigue valiendo hasta que venza
+	Expired      bool // ya venció: no vale y no se puede rotar
+	Soon         bool // vence pronto y no tiene sucesor
 }
 
 // TokensVM es la pantalla de tokens de una cuenta (la propia o la de un agente).
@@ -73,6 +75,7 @@ type AgentRow struct {
 	Href        string
 	Summary     *aparatos.AgentSummary // de un vistazo; nil si quien mira no lo gestiona (agentes_resumen.go)
 	Day         *AgentDay              // lo de hoy (agentes_hoy.go); nil si no lo gestiona o está desactivado
+	DayUnread   bool                   // no se pudo leer entero
 }
 
 // AgentsVM es la lista de agentes de una persona o de una organización.
@@ -89,8 +92,13 @@ type AgentsVM struct {
 	Orgs      []store.Organization // organizaciones donde puede crear agentes (solo en Ajustes)
 	Roles     []authz.Role
 	Form      struct{ Handle, Name, Bio string }
+	Usage     string // altas de hoy frente al tope (solo en Ajustes)
+	// Projects son los que el alta ofrece; el marcado es del que se llegó. NoGrant: se llegó de uno en el que no se puede dar.
+	Projects []ProjectOpt
+	NoGrant  string
 	// Incoming son los agentes que otra persona pide pasarle a quien mira (solo en Ajustes).
-	Incoming []store.ListAgentTransfersToRow
+	Incoming       []store.ListAgentTransfersToRow
+	IncomingUnread bool
 }
 
 // AgentRoleRow es un acceso de un agente a un proyecto.
@@ -116,6 +124,7 @@ type AgentVM struct {
 	CanGrant  bool
 	OrgBound  bool // responde por una organización privada: solo actúa dentro de ella
 	PhotoHash string
+	Connect   AgentConnect
 	Limits    AgentLimitsVM // sección «Topes» (topes_agente.go)
 	PausedBy  string        // quién puso la pausa (agentes_pausa.go)
 	// Pasar la responsabilidad (agentes_traspaso.go): solo lo ve quien responde hoy por el agente.
@@ -136,6 +145,8 @@ type OrgVM struct {
 	Filter     *PropertyFilterVM // filtro por propiedades (propiedades.go); nil si no hay ninguna definida
 	Unregister []string          // proyectos de jigd que aún no están en jighub
 	Members    []MemberRow
+	// SoleOwner: quien mira es el único dueño y no puede salir; Alone, además no hay otra persona; CanDelete, y la puede borrar.
+	SoleOwner, Alone, CanDelete bool
 	// MemberFilter acota Members; MemberTotal son los que hay sin filtrar.
 	MemberFilter accounts.MemberFilter
 	MemberTotal  int
@@ -149,6 +160,7 @@ type OrgVM struct {
 	// ByInvite: aquí sumar por nombre es invitar (la nube). Pending son las que no se han contestado.
 	ByInvite   bool
 	Pending    []NamedInvite
+	AcceptHint string         // dónde se aceptan las pendientes (web.acceptHint)
 	Providers  []ProviderLink // con qué se puede crear la cuenta desde un enlace de invitación
 	Teams      []TeamRow
 	Team       *TeamVM
@@ -156,12 +168,17 @@ type OrgVM struct {
 	CanManage  bool // dueño: miembros y auditoría
 	CanTeams   bool // mantenedor: equipos y proyectos
 	CanBilling bool // mantenedor en el modo cloud: la pestaña «Plan y facturación»
+
+	InviteUsage string // invitaciones de hoy y sin contestar, frente a sus topes
 	// CanNewProject: puede crear proyectos aquí (pestaña Proyectos).
 	CanNewProject bool
 	// CanCopySettings: administra alguno y hay más de uno: se le ofrece copiar ajustes (copiar_ajustes.go).
 	CanCopySettings bool
 	Roles           []authz.Role
 	Agents          AgentsVM
+
+	// No se pudieron leer las invitaciones o los enlaces: se dice, que no parezca que no hay.
+	PendingUnread, InvitesUnread bool
 }
 
 // OrgProjectRow es un proyecto de una organización.
@@ -198,6 +215,7 @@ type InviteRow struct {
 	Expires time.Time
 	By      string // quién lo creó
 	Claimed string // quién creó su cuenta con él y todavía no aceptó
+	Expired bool   // caducó sin usarse (se enseña un tiempo)
 	Uses    int
 	Used    int
 	Joined  []string
@@ -276,6 +294,9 @@ type AuditRow struct {
 	IP       string
 	Detail   string
 	OrgSlug  string // solo en la auditoría de toda la instalación
+	// En el registro de seguridad: la credencial propia (o de un agente a cargo) con la que o sobre la que fue.
+	Credential     string
+	CredentialName string
 }
 
 // ProjectSettingsVM es Ajustes de un proyecto (General y Acceso).
@@ -296,11 +317,15 @@ type ProjectSettingsVM struct {
 	JigLink     string  // página del enlace con jig, si el registro está desligado
 	ByInvite    bool    // la nube: quien no es de la organización acepta antes de tener acceso
 	Pending     []NamedInvite
+	AcceptHint  string // dónde se aceptan las pendientes (web.acceptHint)
 	Links       []InviteRow
 	NewLink     string          // enlace recién creado
 	NewValid    string          // cuántos usos y hasta cuándo vale (linkValidity)
 	LinkSignup  string          // con el registro cerrado, para qué sirve el enlace de quien mira (linkSignupNote)
 	CustomRoles []CustomRoleRow // los roles propios que se pueden poner aquí (roles_propios.go)
+
+	// No se pudieron leer las invitaciones o los enlaces: se dice, que no parezca que no hay.
+	PendingUnread, LinksUnread bool
 }
 
 // VisOpt es una opción de visibilidad.

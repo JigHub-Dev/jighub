@@ -37,3 +37,17 @@ Puede quitarlo quien lo dejó, la persona que responde por ese agente y quien ma
 ## La prueba del pedido
 
 El agente puede dejar además una prueba: qué cambia para quien usa el producto, capturas de antes y después, un enlace para probarlo y los cambios (@N) que demuestra. Las capturas son archivos dejados en el pedido. La ve la misma gente que ve lo dejado: quien puede ver el proyecto. Cuando un pedido no la tiene, está «sin prueba».
+
+## Cómo se deja
+
+El pedido se nombra con el número del issue o, si nadie abrió uno, con `@N` (cualquiera de sus cambios). Pide poder entrar cambios.
+
+```
+{{terminal}} pedido dejar equipo/proyecto 4 resultado.md
+{{terminal}} pedido probar equipo/proyecto 4 --que "El botón de exportar baja un CSV" --antes antes.png --despues despues.png --enlace https://prueba.ejemplo.com
+{{terminal}} pedido prueba equipo/proyecto 4
+```
+
+`{{terminal}} pedido probar` deja las capturas y la prueba en una sola orden; sin `--cambios`, cubre los cambios del pedido que siguen puestos. Si después entra otro cambio, la prueba queda «desactualizada» hasta que se deje de nuevo. Por MCP son `leave_request_proof` y `leave_request_file`.
+
+Cuando hay algo dejado en un issue, su ficha enlaza el pedido («Ver el pedido», junto a sus cambios).

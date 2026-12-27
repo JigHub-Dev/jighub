@@ -18,7 +18,7 @@ import (
 func (w *Watcher) closeIncident(ctx context.Context, p store.Project, trunk string, id int64) error {
 	ev := notify.Event{
 		Project: p, OrgSlug: w.orgSlug(p), Kind: notify.KindIncidentClosed, Subject: "incidente " + strconv.FormatInt(id, 10),
-		Resolves: notify.KindIncident, Title: "Incidente cerrado en " + w.fullName(p), Href: w.base(p) + "/verificacion", // idioma: no (aviso a varias personas y webhooks)
+		Resolves: notify.KindIncident, Title: "Incidente cerrado en " + w.fullName(p), Href: w.base(p) + "/incidentes/" + strconv.FormatInt(id, 10), // idioma: no (aviso a varias personas y webhooks)
 		Key: fmt.Sprintf("incidente-cerrado:%s:%d", p.ID, id),
 	}
 	if trunk != "" {

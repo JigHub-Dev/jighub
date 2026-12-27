@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"jighub/internal/gitsandbox"
+	"jighub/internal/idioma"
 	"jighub/internal/netguard"
+	"jighub/internal/textos"
 )
 
 // Failure es un fallo de git o de jig que ya se entiende: lleva un código estable, el mensaje para la persona y si reintentar
@@ -166,7 +168,7 @@ func redact(s, token string) string {
 
 // blockedFailure es lo que se dice cuando el servidor de git resultó estar (o redirigir) a la red interna.
 func blockedFailure() *Failure {
-	return &Failure{Code: CodeNetwork, Permanent: true, Msg: "Ese servidor de git está en una red interna, o redirige a ella. Quien administra la instalación lo puede permitir con JIGHUB_IMPORT_ALLOW_PRIVATE."} // idioma: no (se guarda en el envío)
+	return &Failure{Code: CodeNetwork, Permanent: true, Msg: textos.EntregaBEnvioRedInterna.En(idioma.ES)}
 }
 
 // oculto manda al registro el detalle de un fallo y devuelve lo que sí se le dice a la persona.

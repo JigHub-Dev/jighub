@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"jighub/internal/db"
 	"jighub/internal/store"
 )
 
@@ -26,9 +27,22 @@ func (w Welcome) Fresh() bool {
 	return w.Stars == 0 && w.Watches == 0 && w.Agents == 0 && w.Tokens == 0 && w.Lands == 0
 }
 
+// ownFamily es Family de la raíz de u. Si la raíz es ella misma, su ficha es la de la sesión y no se vuelve a pedir.
+func (s *Service) ownFamily(ctx context.Context, u store.User) ([]store.User, error) {
+	root := Root(u)
+	if root != u.ID {
+		return s.Family(ctx, root)
+	}
+	agents, err := s.q.ListAgentsOfUser(ctx, &root)
+	if err != nil {
+		return nil, err
+	}
+	return append([]store.User{u}, agents...), nil
+}
+
 // WelcomeFacts lee los hechos de una persona (y de sus agentes) para los primeros pasos.
 func (s *Service) WelcomeFacts(ctx context.Context, u store.User) (Welcome, error) {
-	fam, err := s.Family(ctx, Root(u))
+	fam, err := s.ownFamily(ctx, u)
 	if err != nil {
 		return Welcome{}, err
 	}
@@ -41,7 +55,7 @@ func (s *Service) WelcomeFacts(ctx context.Context, u store.User) (Welcome, erro
 		}
 	}
 	w := Welcome{Agents: agents, HasBio: strings.TrimSpace(u.Bio) != ""}
-	err = s.pool.QueryRow(ctx, `
+	err = db.Joined{Pool: s.pool}.QueryRow(ctx, `
 		SELECT (SELECT count(*) FROM webauthn_credentials WHERE user_id = $1),
 		       (SELECT count(*) FROM stars WHERE user_id = $1),
 		       (SELECT count(*) FROM project_subscriptions WHERE user_id = $1 AND explicit AND level <> 'silencio'),

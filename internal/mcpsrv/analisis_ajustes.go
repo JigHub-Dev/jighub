@@ -75,9 +75,9 @@ func (s *session) analysisSettings(ctx context.Context, in analysisSettingsInput
 			return "", err
 		}
 		if follow.Follow {
-			t.line("Sigues sus avisos (follow_analysis).")
+			t.line("%s", s.dice("Sigues sus avisos (follow_analysis)."))
 		} else {
-			t.line("No sigues sus avisos (follow_analysis).")
+			t.line("%s", s.dice("No sigues sus avisos (follow_analysis)."))
 		}
 		return t.finish(), nil
 	}
@@ -98,7 +98,7 @@ func (s *session) analysisSettings(ctx context.Context, in analysisSettingsInput
 	if err := s.call(ifMatch(ctx, cmp.Or(in.ETag, mark)), http.MethodPut, path, now, &saved); err != nil {
 		return "", staleError(err, "analysis_settings sin cambios")
 	}
-	t.line("Guardado.")
+	t.line("%s", s.dice("Guardado."))
 	t.analysisSettings(saved)
 	return t.finish(), nil
 }
@@ -133,5 +133,5 @@ func (s *session) deleteAnalysisReport(ctx context.Context, in deleteAnalysisRep
 	if err := s.call(ctx, http.MethodDelete, base+"/analysis/reports/"+id.String(), nil, nil); err != nil {
 		return "", err
 	}
-	return "Informe borrado.", nil
+	return s.dice("Informe borrado."), nil
 }

@@ -37,7 +37,7 @@ func TestOrganizaciones(t *testing.T) {
 		pide, sale string
 	}{
 		{[]string{"organizaciones"}, "GET /api/v1/orgs", "equipo  owner [Dueño]  El equipo"},
-		{[]string{"organizacion", "ver", "equipo"}, "GET /api/v1/orgs/equipo", "storage_mb: 12  sin límite"},
+		{[]string{"organizacion", "ver", "equipo"}, "GET /api/v1/orgs/equipo", "espacio en MB: 12  sin límite"},
 		{[]string{"organizacion", "miembros", "equipo"}, "GET /api/v1/orgs/equipo/members", "@robot  agent  contributor"},
 		{[]string{"organizacion", "externos", "equipo"}, "GET /api/v1/orgs/equipo/outside-collaborators", "web (reader [Lector])"},
 		{[]string{"organizacion", "proyectos", "equipo"}, "GET /api/v1/orgs/equipo/projects", "equipo/web"},

@@ -31,7 +31,7 @@ func (t *text) queueEntry(q *queueEntry) {
 	if q == nil {
 		return
 	}
-	t.line("En la cola de agentes, prioridad %s.", t.inline(q.Priority, 20))
+	t.line("En la cola de agentes, prioridad %s.", t.dice(t.inline(q.Priority, 20)))
 	t.open()
 	switch {
 	case q.Agent != "" && q.ExpiresAt != nil:
@@ -61,7 +61,7 @@ func (t *text) queueSaved(w *queueSaved) {
 	}
 	for _, v := range [][2]string{{"lleva hecho", w.Done}, {"falta", w.Remaining}, {"va en", w.Where}} {
 		if v[1] != "" {
-			t.line("  %s: %s", v[0], t.inline(v[1], 500))
+			t.line("  %s: %s", t.dice(v[0]), t.inline(v[1], 500))
 		}
 	}
 }

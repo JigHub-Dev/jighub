@@ -12,6 +12,10 @@
 #            Con Lima, JIG_SRC debe estar dentro de $HOME: es lo único que la VM ve.
 source "$(dirname "$0")/lib.sh"
 TAG="${1:-localhost/jighub/jigd:dev}"
+exigir_docker
+exigir_para_construir
+exigir_codigo_de_jig
+exigir_sitio 8
 JIG_BIN="${JIG_BIN:-$(command -v jig || echo "$HOME/.jig/bin/jig")}"
 if [ -n "${JIG_SRC:-}" ]; then
   SRC="$JIG_SRC"
@@ -31,6 +35,7 @@ if [ "$MOTOR" = jighubd ]; then
   read -r etiqueta confirmacion <<<"$fijada"
   JIG_REF="@$etiqueta"
   if [ -z "$(ls -A "$SRC" 2>/dev/null)" ]; then
+    command -v git >/dev/null 2>&1 || { echo "falta git, con el que se baja el código de jig: instálalo o da en JIG_SRC una copia. No se cambió nada." >&2; exit 1; }
     git clone -q https://github.com/jighub-dev/jig "$SRC"
     git -C "$SRC" checkout -q "$confirmacion"
   fi
@@ -40,8 +45,15 @@ elif [ -z "$(ls -A "$SRC" 2>/dev/null)" ]; then
   if [ -z "${JIG_REF:-}" ] && [ -f "$ROOT/scripts/jig/JIG_VERSION" ]; then
     JIG_REF=$(tr -d '[:space:]' <"$ROOT/scripts/jig/JIG_VERSION")
   fi
-  "$JIG_BIN" export --skip-export-scan --project "${JIG_PROJECT:-jig}" ${JIG_REF:+"$JIG_REF"} "$SRC" >/dev/null
+  command -v "$JIG_BIN" >/dev/null 2>&1 ||
+    { echo "$SRC está vacía o no existe y no hay jig para exportar: da en JIG_SRC la ruta completa de una copia de https://github.com/jighub-dev/jig. No se cambió nada." >&2; exit 1; }
+  "$JIG_BIN" export --skip-export-scan --project "${JIG_PROJECT:-jig}" ${JIG_REF:+"$JIG_REF"} "$SRC" >/dev/null || {
+    echo "jig no pudo exportar su código (arriba por qué): da en JIG_SRC una copia de https://github.com/jighub-dev/jig. No se cambió nada." >&2
+    exit 1
+  }
 fi
+[ -f "$SRC/Cargo.toml" ] ||
+  { echo "en $SRC no está el código de jig (falta Cargo.toml): da en JIG_SRC una copia completa o una carpeta vacía. No se cambió nada." >&2; exit 1; }
 
 guardar_jigd_anterior "$TAG"
 guardar_jigd_de_vuelta "$TAG" "$MOTOR"

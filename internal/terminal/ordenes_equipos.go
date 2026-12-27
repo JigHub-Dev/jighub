@@ -203,7 +203,7 @@ func (p *peticion) equipoPeticiones() error {
 }
 
 func (p *peticion) equipoAceptar() error {
-	return p.equipoContestar(true, "Aceptada: ya está en el equipo.")
+	return p.equipoContestar(true, p.tr("Aceptada: ya está en el equipo."))
 }
 func (p *peticion) equipoRechazar() error { return p.equipoContestar(false, "Rechazada.") }
 

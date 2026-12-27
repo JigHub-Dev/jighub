@@ -131,7 +131,9 @@ func (s *session) getProject(ctx context.Context, in getProjectInput) (string, e
 			Command string `json:"command"`
 		} `json:"steps"`
 	}
-	if err := s.get(ctx, base+"/first-steps", &fs); err == nil && len(fs.Steps) > 0 {
+	// Los pasos acaban en «jig land»: a quien no puede entrar cambios lo mandarían a un muro.
+	lands := slices.Contains(p.Can, "project.land")
+	if lands && s.get(ctx, base+"/first-steps", &fs) == nil && len(fs.Steps) > 0 {
 		t.line("Con jig en una terminal (%s), en orden:", map[string]string{"server": "en la máquina de jigd", "remote": "desde otra máquina"}[fs.Where])
 		for _, st := range fs.Steps {
 			if st.Command != "" {
@@ -148,17 +150,24 @@ func (s *session) getProject(ctx context.Context, in getProjectInput) (string, e
 	}
 	t.line("- Normas del proyecto: contributing.")
 	switch {
-	case slices.Contains(p.Can, "project.land") && landKnown && !canLand:
+	case lands && landKnown && !canLand:
 		t.line("- Cambiar: ahora no puedes entrar (arriba, el porqué). Cuando puedas, write_files; mientras, propose_change.")
-	case slices.Contains(p.Can, "project.land"):
+	case lands:
 		t.line("- Cambiar: can_land antes; write_files entra directo al tronco, con su motivo.")
 	case slices.Contains(p.Can, "project.propose"):
-		t.line("- Cambiar: propose_change. No entra hasta que lo acepte quien mantiene el proyecto.")
+		t.line("- Cambiar: write_files (unas líneas) o propose_change: queda como propuesta y no entra hasta que lo acepte quien mantiene el proyecto.")
 	default:
 		t.line("- No puedes cambiar nada aquí (my_access dice por qué).")
 	}
-	if p.Sections == nil || p.Sections.Issues {
-		t.line("- Coger trabajo: search_issues o find_starter_issues, y take_issue.")
+	if (p.Sections == nil || p.Sections.Issues) && slices.Contains(p.Can, "project.comment") { // tomar de la cola lo pide
+		t.line("- Coger trabajo: take_issue toma de la cola; lo demás abierto, con list_issues o find_starter_issues.")
+	}
+	switch {
+	case s.c.pr.Actor.Kind != "agent":
+	case slices.Contains(p.Can, "project.comment"):
+		t.line("- Atascado o falta una decisión: ask_question (blocked=true) avisa a quien responde por ti; en un issue tomado, además queue_update renew con stuck=true.")
+	default:
+		t.line("- Atascado o falta una decisión: este token no deja preguntar aquí; díselo en la conversación a quien te lanzó.")
 	}
 	if p.Sections != nil && p.Sections.Wiki {
 		t.line("- Lo ya escrito: wiki_search y wiki_read.")

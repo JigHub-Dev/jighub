@@ -113,7 +113,7 @@ func (s *session) bulkIssues(ctx context.Context, in bulkIssuesInput) (string, e
 		lines = append([]string{"Fallaron " + strconv.Itoa(n) + " (abajo): repite solo con esos, lo demás ya quedó."}, lines...)
 	}
 	if len(lines) == 0 {
-		return "No cambió nada.", nil
+		return s.dice("No cambió nada."), nil
 	}
 	return strings.Join(lines, "\n"), nil
 }

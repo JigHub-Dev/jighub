@@ -9,7 +9,7 @@ use find_index::{
     BuildOptions, Budget, Damaged, Definitions, Hit, Index, Place, SKIP, add, add_definitions, build, chunks,
     definition_term, merge,
 };
-use find_source::{ChangeInfo, FileChange, Hash, Source};
+use find_source::{ChangeInfo, FileChange, Hash, Source, is_text};
 
 struct Rng(u64);
 
@@ -140,8 +140,10 @@ fn history(seed: u64, changes: usize) -> Memory {
                         }
                     }
                     let mut bytes = text.join("\n").into_bytes();
-                    if rng.below(30) == 0 {
-                        bytes.push(0);
+                    match rng.below(60) {
+                        0 | 1 => bytes.push(0),
+                        2 => bytes.push(0xFF),
+                        _ => {}
                     }
                     Some(bytes)
                 }
@@ -175,7 +177,7 @@ fn folder(name: &str) -> PathBuf {
 const SMALL: BuildOptions = BuildOptions { threads: 3, definitions: None, definitions_history: false, stop: None };
 
 fn grams(content: &[u8], scratch: &mut Scratch) -> Option<BTreeSet<Gram>> {
-    (!content.contains(&0)).then(|| {
+    (is_text(content)).then(|| {
         let mut out = Vec::new();
         doc_grams(content, scratch, &mut out);
         out.into_iter().collect()
@@ -272,7 +274,7 @@ fn check_matching(index: &Index, mem: &Memory, seed: u64) -> Result<()> {
         .contents
         .iter()
         .map(|(h, c)| {
-            let parts = (!c.contains(&0)).then(|| {
+            let parts = (is_text(c)).then(|| {
                 chunks(c)
                     .into_iter()
                     .map(|r| (r.start as u64..r.end as u64, grams(&c[r], &mut scratch).unwrap()))
@@ -435,6 +437,104 @@ fn stacked_and_merged_segments_match() -> Result<()> {
     check(&Index::open(&[merged])?, &mem, 5)
 }
 
+/// A history from the files each change writes: `None` removes.
+fn written(changes: &[Vec<(&str, Option<Vec<u8>>)>]) -> Memory {
+    let mut mem = Memory::default();
+    let mut state: BTreeMap<String, Hash> = BTreeMap::new();
+    for change in changes {
+        let mut files = Vec::new();
+        for (path, bytes) in change {
+            let from = state.get(*path).copied();
+            let to = bytes.as_ref().map(|bytes| {
+                let hash: Hash = *blake3::hash(bytes).as_bytes();
+                mem.contents.insert(hash, bytes.clone());
+                (hash, bytes.len() as u64)
+            });
+            match to {
+                Some((h, _)) => state.insert(path.to_string(), h),
+                None => state.remove(*path),
+            };
+            files.push(FileChange { path: path.to_string(), from, to });
+        }
+        mem.changes.push(files);
+        mem.states.push(state.clone());
+    }
+    mem
+}
+
+/// Versions are extracted against the one before: each must still get the grams of its whole content, no more
+/// and no less.
+#[test]
+fn versions_give_the_grams_of_each_content_whole() -> Result<()> {
+    let some = |text: &str| Some(text.as_bytes().to_vec());
+    // Over 128 KB, so cut in chunks, each with its own strand.
+    let big = |edit: &dyn Fn(&mut Vec<String>)| {
+        let mut rng = Rng(3);
+        let mut lines: Vec<String> = (0..12_000).map(|_| line(&mut rng)).collect();
+        edit(&mut lines);
+        Some(lines.join("\n").into_bytes())
+    };
+    let first = "one AAAAA_1\n\n}\n}\nqueue of 0123456789abcdef\r\nkept line\nleaves 42\n}\n";
+    let mem = written(&[
+        vec![("a", some(first)), ("big", big(&|_| {}))],
+        // Lines repeated, one that leaves, a lone `\r`, one copy less of a line with more.
+        vec![("a", some("one AAAAA_1\n}\nqueue of 0123456789abcdef\r\nkept line\nlone 7\rcr\n}\nnew aeiouaei\n"))],
+        vec![("a", some("")), ("big", big(&|l| l.insert(6_000, "zyzzyva 9999999999".into())))],
+        // The lines come back.
+        vec![("a", some(first)), ("big", big(&|l| drop(l.drain(..5_000))))],
+        vec![("a", some("kept line\n\0binary")), ("big", big(&|l| l.push("last KELVIN_K".into())))],
+        vec![("a", some("kept line\nafter the binary\n")), ("big", some("small now\nkept line\n"))],
+        vec![("a", None), ("big", big(&|_| {})), ("other", some("kept line\nalone 1\n"))],
+        vec![("big", big(&|l| l.swap(10, 11_000)))],
+    ]);
+    // Two children of one version: a second lineage branch.
+    let mut mem = mem;
+    for text in ["one AAAAA_1\nbranch ABCDEFGHIJ\n}\n", "branch ABCDEFGHIJ\n}\nqueue\n"] {
+        let from = Some(*blake3::hash(first.as_bytes()).as_bytes());
+        let hash: Hash = *blake3::hash(text.as_bytes()).as_bytes();
+        mem.contents.insert(hash, text.into());
+        let mut state = mem.states.last().unwrap().clone();
+        state.insert(format!("branch{}", mem.changes.len()), hash);
+        mem.changes.push(vec![FileChange { path: format!("branch{}", mem.changes.len()), from, to: Some((hash, text.len() as u64)) }]);
+        mem.states.push(state);
+    }
+    let dir = folder("versions");
+    build(&mem, &dir.join("all"), SMALL)?;
+    let index = Index::open(&[dir.join("all")])?;
+
+    let mut scratch = Scratch::default();
+    let mut want: BTreeMap<Gram, BTreeSet<(Hash, usize)>> = BTreeMap::new();
+    let mut found: BTreeMap<Gram, BTreeSet<(Hash, usize)>> = BTreeMap::new();
+    let mut parts = HashMap::new();
+    for (hash, content) in &mem.contents {
+        if is_text(content) {
+            let ranges = chunks(content);
+            for (k, r) in ranges.iter().enumerate() {
+                for gram in grams(&content[r.clone()], &mut scratch).unwrap() {
+                    want.entry(gram).or_default().insert((*hash, k));
+                }
+            }
+            parts.insert(*hash, ranges);
+        }
+    }
+    assert!(parts.values().any(|p| p.len() > 2));
+    for &gram in want.keys() {
+        let hits = index.matching_iter(&Plan::Gram(gram), None, false, None)?.unwrap();
+        for hit in hits {
+            let hit = hit?;
+            let hash = index.hash(hit.doc)?;
+            let ks: Vec<usize> = match hit.ranges.as_slice() {
+                [] => vec![0],
+                ranges => ranges.iter().map(|r| parts[&hash].iter().position(|p| p.start as u64 == r.start).unwrap()).collect(),
+            };
+            found.entry(gram).or_default().extend(ks.into_iter().map(|k| (hash, k)));
+        }
+    }
+    // A gram left over would be of some line, so among these.
+    assert!(found == want);
+    Ok(())
+}
+
 #[test]
 fn chunks_cover_the_content_and_stay_where_it_did_not_change() {
     let mem = big_history(5, 4);
@@ -501,7 +601,7 @@ fn damage(name: &str, mem: Memory, cuts: &[usize]) -> Result<()> {
     let paths = stacked(&mem, &dir, cuts)?;
     let plans: Vec<Plan> = {
         let mut scratch = Scratch::default();
-        let text = mem.contents.values().find(|c| !c.contains(&0)).unwrap();
+        let text = mem.contents.values().find(|c| is_text(c)).unwrap();
         grams(text, &mut scratch).unwrap().into_iter().map(Plan::Gram).chain([Plan::All]).collect()
     };
     let at = Some(cuts[0] as u32 - 1);
@@ -585,7 +685,7 @@ fn check_places(index: &Index, mem: &Memory) -> Result<()> {
     for doc in 0..index.doc_count() {
         let content = &mem.contents[&index.hash(doc)?];
         match index.places(doc)? {
-            Some(got) if content.contains(&0) => assert_eq!(got, []),
+            Some(got) if !is_text(content) => assert_eq!(got, []),
             Some(got) => assert_eq!(got, fn_places(content), "doc {doc}"),
             None => left += 1,
         }
@@ -650,7 +750,7 @@ fn definitions_are_terms_like_any_other() -> Result<()> {
             for at in [40, 90, 150] {
                 let want: BTreeSet<Hash> = mem.states[at - 1]
                     .values()
-                    .filter(|h| !mem.contents[*h].contains(&0) && defined(&mem.contents[*h]).contains(word))
+                    .filter(|h| is_text(&mem.contents[*h]) && defined(&mem.contents[*h]).contains(word))
                     .copied()
                     .collect();
                 let plan = Plan::Gram(definition_term(word.as_bytes()));
@@ -669,7 +769,7 @@ fn definitions_are_terms_like_any_other() -> Result<()> {
 fn truly_defining(mem: &Memory, word: &str, at: usize) -> BTreeSet<Hash> {
     mem.states[at - 1]
         .values()
-        .filter(|h| !mem.contents[*h].contains(&0) && defined(&mem.contents[*h]).contains(word))
+        .filter(|h| is_text(&mem.contents[*h]) && defined(&mem.contents[*h]).contains(word))
         .copied()
         .collect()
 }

@@ -185,6 +185,25 @@ func (s *Server) projLinkRevoke(w http.ResponseWriter, r *http.Request, ref vbas
 	s.finish(w, r, ref.Base()+"/ajustes/acceso", s.accounts.RevokeProjectLink(r.Context(), c, ref.Project, id), textos.CuentasDatosInvitacionAnulada.T(r.Context()))
 }
 
+// projLinkRenew anula un enlace y enseña otro igual (accounts.RenewLink).
+func (s *Server) projLinkRenew(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
+	c, ok := s.projectCaller(w, r, u)
+	if !ok || !s.formOrFail(w, r) {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	token, inv, err := s.accounts.RenewLink(r.Context(), c, ref.Org, &ref.Project, id)
+	if err != nil {
+		s.finish(w, r, ref.Base()+"/ajustes/acceso", err, "")
+		return
+	}
+	s.renderProjAccess(w, r, ref, u, strings.TrimRight(s.cfg.BaseURL, "/")+"/invitacion/"+token, linkValidity(r.Context(), inv))
+}
+
 func (s *Server) renderProjAccess(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User, newLink, newValid string) {
 	vm, _, ok := s.settingsBase(w, r, ref, u, "acceso", textos.CuentasDatosAcceso.T(r.Context()))
 	if !ok {
@@ -241,13 +260,31 @@ func (s *Server) renderProjAccess(w http.ResponseWriter, r *http.Request, ref vb
 		noStore(w)
 	}
 	if vm.CanAccess {
-		vm.Links = s.linkRows(ctx, ref.Org.ID, &ref.Project.ID)
+		vm.Links, vm.LinksUnread = s.linkRows(ctx, ref.Org.ID, &ref.Project.ID)
 		vm.LinkSignup = s.linkSignupNote(r.Context(), *u)
-		pending, _ := s.q.ListProjectMemberInvites(ctx, ref.Project.ID)
+		pending, err := s.q.ListProjectMemberInvites(ctx, ref.Project.ID)
+		if err != nil {
+			s.logErr(r, err)
+			vm.PendingUnread = true
+		}
 		for _, i := range pending {
 			row := sentInvite(i.ID, i.Handle, i.Kind, i.Role, i.ExpiresAt.Time)
 			row.AccessUntil, _ = accessDayIn(r.Context(), i.AccessExpiresAt)
 			vm.Pending = append(vm.Pending, row)
+		}
+		if vm.ByInvite {
+			expired, err := s.q.ListExpiredProjectMemberInvites(ctx, ref.Project.ID)
+			if err != nil {
+				s.logErr(r, err)
+				vm.PendingUnread = true
+			}
+			for _, i := range expired {
+				row := sentInvite(i.ID, i.Handle, i.Kind, i.Role, i.ExpiresAt.Time)
+				row.AccessUntil, row.AccessValue = accessDayIn(r.Context(), i.AccessExpiresAt)
+				row.Expired = true
+				vm.Pending = append(vm.Pending, row)
+			}
+			vm.AcceptHint = s.acceptHint(ctx)
 		}
 	}
 	s.render(w, r, http.StatusOK, vcuentas.ProjAccessPage(vm))
@@ -267,7 +304,7 @@ func (s *Server) projAccessUser(w http.ResponseWriter, r *http.Request, ref vbas
 	err = s.accounts.SetProjectUserRoleUntil(r.Context(), c, ref.Project, handle, role, until)
 	msg := textos.CuentasDatosAccesoGuardado.T(r.Context())
 	if n, invited := s.pendingNotice(r.Context(), *u, ref.Org, &ref.Project, handle); err == nil && invited {
-		msg = invitedMessageIn(r.Context(), n.Invitee)
+		msg = s.invitedNoticeMessage(r.Context(), n)
 		s.evAccess(r.Context(), *u, n.To, ref.Org.ID, n.Dest, n.Event)
 	} else if err == nil {
 		// El aviso se escribe en el idioma de quien lo recibe.

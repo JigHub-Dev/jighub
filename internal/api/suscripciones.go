@@ -105,8 +105,16 @@ func (a *API) mySubscriptions(w http.ResponseWriter, r *http.Request, c caller) 
 	}
 	base := strings.TrimRight(a.d.BaseURL, "/")
 	out := Page[subscriptionItemJSON]{Data: make([]subscriptionItemJSON, 0, len(pg.Data)), NextCursor: pg.NextCursor}
-	for _, m := range pg.Data {
-		_, _, path, title := cs.SubjectTitle(ctx, m.Project, m.Kind, m.Key)
+	refs := make([]conv.SubRef, len(pg.Data))
+	for i, m := range pg.Data {
+		refs[i] = conv.SubRef{Project: m.Project, Kind: m.Kind, Key: m.Key}
+	}
+	titles := cs.SubjectTitles(ctx, refs)
+	for i, m := range pg.Data {
+		path, title := "", titles[refs[i]]
+		if k, known := cs.KindOf(m.Kind); known {
+			path = k.Path(m.Key)
+		}
 		j := subscriptionItemJSON{Project: names[m.Project], Kind: m.Kind, Number: m.Key, Title: title, State: m.State, Reason: m.Reason, UpdatedAt: m.UpdatedAt}
 		if m.Kind == "issue" && secciones.Off(projects[m.Project], secciones.Issues) ||
 			m.Kind == "discussion" && secciones.Off(projects[m.Project], secciones.Discussions) {

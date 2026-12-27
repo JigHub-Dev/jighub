@@ -19,6 +19,7 @@ import (
 	"jighub/internal/porque"
 	"jighub/internal/presupuesto"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 )
 
 // La cola de trabajo para agentes (docs/diseno/COLA-DE-AGENTES.md). La ven los miembros del proyecto. Tomar, renovar y soltar
@@ -349,12 +350,17 @@ func (a *API) deliverContext(ctx context.Context, c caller, org store.Organizati
 	text, err := a.iss.Issues.ContextText(ctx, cp, p.JigdProject, got.Issue.Number)
 	if err != nil {
 		slog.WarnContext(ctx, "cola: no se pudo leer el contexto del plan", "proyecto", p.ID, "error", err)
+		out.Brief += "\n" + textos.EncargoSinContexto.T(ctx) + "\n"
 		return
 	}
 	out.Brief += text
-	// Los criterios se marcan como editar el texto: solo se le dice a quien puede.
-	if strings.Contains(got.Body, "- [ ] ") && a.can(ctx, c, authz.ProjectLand, p) {
-		out.Brief += "\nLa descripción tiene casillas sin marcar (criterios): cuando cumplas y compruebes una, márcala (`jh issue marcar`, o `check_issue_task` por MCP).\n"
+	// La prueba del pedido y los criterios piden poder entrar cambios: solo se le dice a quien puede.
+	if !a.can(ctx, c, authz.ProjectLand, p) {
+		return
+	}
+	out.Brief += "\n" + textos.EncargoPrueba.T(ctx, org.Slug, p.Slug, got.Issue.Number) + "\n"
+	if strings.Contains(got.Body, "- [ ] ") {
+		out.Brief += "\n" + textos.EncargoCasillas.T(ctx) + "\n"
 	}
 }
 
@@ -367,9 +373,10 @@ func (a *API) deliverAnswers(ctx context.Context, c caller, org store.Organizati
 	list, err := a.iss.Issues.AnswersOn(ctx, cp, got.Issue.Number)
 	if err != nil {
 		slog.WarnContext(ctx, "cola: no se pudieron leer las respuestas", "proyecto", p.ID, "error", err)
+		out.Brief += "\n" + textos.EncargoSinRespuestas.T(ctx) + "\n"
 		return
 	}
-	out.Brief += issues.AnswersText(list)
+	out.Brief += issues.AnswersTextIn(ctx, list)
 	for _, x := range list {
 		out.Answers = append(out.Answers, queueAnswerJSON{Agent: x.Agent, Question: x.Text, Answer: x.Answer, AnsweredBy: x.AnsweredBy})
 	}
@@ -729,13 +736,15 @@ func (a *API) queueTake(w http.ResponseWriter, r *http.Request, c caller) {
 			slog.WarnContext(ctx, "cola: no se pudo contar lo que espera por choque", "proyecto", cp.Slug, "error", err)
 		} else {
 			out.ClashWaiting = heldByClash(items, t)
+			said := a.inAccountLanguage(ctx, r, c)
 			for _, x := range issues.WhyNot(items, t) {
-				out.Idle = append(out.Idle, queueIdleJSON{Reason: x.Reason, Count: x.Count, Numbers: x.Numbers})
+				out.Idle = append(out.Idle, queueIdleJSON{Reason: textos.ColaSinTareaMotivo(said, x.Reason), Count: x.Count, Numbers: x.Numbers})
 			}
 		}
 		ok(w, out)
 		return
 	}
+	ctx = a.inAccountLanguage(ctx, r, c) // el encargo, en el idioma de quien lo recibe
 	view := a.takenView(ctx, org, p, t.Agent, got)
 	view.Rules = rulesJSON(t.Rules)
 	a.deliverContext(ctx, c, org, p, got, &view)
@@ -767,7 +776,7 @@ func (a *API) takenView(ctx context.Context, org store.Organization, p store.Pro
 	title, hidden := issues.VisibleLine(got.Issue.Title)
 	until := got.Until
 	return queueTakenJSON{Taken: true, Number: got.Issue.Number, Title: title, HiddenText: hidden || e.HiddenBody || e.HiddenOther, Cap: queueCapNotice(got.Cap),
-		Agent: agent, URL: url, ExpiresAt: &until, Brief: e.Text + got.Cap.Notice() + issues.ClashText(got.Clashes) + issues.AttemptsText(got.Attempts), Clashes: queueClashesJSON(got.Clashes), Needs: got.Needs, Folders: got.Folders, Size: issues.SizeLabel(got.Size), Level: issues.LevelLabel(got.Level), Holding: got.Holding, Limit: got.Limit,
+		Agent: agent, URL: url, ExpiresAt: &until, Brief: e.Text + got.Cap.NoticeIn(ctx) + issues.ClashTextIn(ctx, got.Clashes) + issues.AttemptsTextIn(ctx, got.Attempts), Clashes: queueClashesJSON(got.Clashes), Needs: got.Needs, Folders: got.Folders, Size: issues.SizeLabel(got.Size), Level: issues.LevelLabel(got.Level), Holding: got.Holding, Limit: got.Limit,
 		Attempts: attemptsJSON(got.Attempts)}
 }
 
@@ -856,6 +865,7 @@ func (a *API) queueRenew(w http.ResponseWriter, r *http.Request, c caller) {
 			a.failQueue(w, err)
 			return
 		}
+		ctx := a.inAccountLanguage(ctx, r, c)
 		view := a.takenView(ctx, org, p, t.Agent, got)
 		a.deliverContext(ctx, c, org, p, got, &view)
 		a.deliverRetry(ctx, c, p, got, &view)

@@ -231,7 +231,7 @@ templ IncidentDetailPage(vm IncidentPageVM) {
 						if vm.Gone {
 							{ textos.OrgDIncGoneShort.T(ctx) }
 						} else {
-							{ IncidentReason(ctx, vm.Row) }. { rotoTxt(ctx, vm.Row) }
+							{ vbase.Capitalize(IncidentReason(ctx, vm.Row)) }. { rotoTxt(ctx, vm.Row) }
 						}
 					</p>
 				</div>
@@ -241,6 +241,10 @@ templ IncidentDetailPage(vm IncidentPageVM) {
 				</div>
 			</header>
 			@vrevision.StatusStatic(*vm.Proj, *vm.Status)
+			// Con el tronco roto y el culpable señalado, va primero: en el móvil la segunda columna queda al final de la página.
+			if culpritFirst(vm) {
+				@incCulprit(vm)
+			}
 			<div class="inc-grid">
 				<div class="inc-col">
 					if !vm.Gone {
@@ -254,7 +258,9 @@ templ IncidentDetailPage(vm IncidentPageVM) {
 				if !vm.Gone {
 					<div class="inc-col">
 						@incFacts(vm)
-						@incCulprit(vm)
+						if !culpritFirst(vm) {
+							@incCulprit(vm)
+						}
 						@incFailures(vm)
 					</div>
 				}
@@ -341,7 +347,9 @@ templ incFacts(vm IncidentPageVM) {
 			<div>
 				<dt>{ textos.OrgDColHandledBy.T(ctx) }</dt>
 				<dd>
-					if vm.Claimed {
+					if vm.OwnerUnread {
+						@ui.PillIcon("aviso", "triangle-alert", textos.ErroresQDuenoSinLeer.T(ctx))
+					} else if vm.Claimed {
 						@ui.PillIcon("info", "users", ui.NombreVisible(vm.OwnerName))
 						if vm.Stale {
 							@ui.PillIcon("aviso", "eye", textos.OrgDNoSignOfLife.T(ctx))
@@ -389,6 +397,11 @@ templ incFacts(vm IncidentPageVM) {
 	}
 }
 
+// culpritFirst: con algo roto y señalado, o algo que se puede deshacer, va arriba del todo.
+func culpritFirst(vm IncidentPageVM) bool {
+	return !vm.Gone && vm.Row.Open && (vm.Culprit != nil || len(vm.SuspectUndo) > 0)
+}
+
 templ incCulprit(vm IncidentPageVM) {
 	@ui.Panel(ui.PanelProps{Title: textos.OrgDSuspectsPanel.T(ctx)}) {
 		if vm.Culprit != nil {
@@ -401,7 +414,18 @@ templ incCulprit(vm IncidentPageVM) {
 					@ui.Agent(vm.Culprit.Agent)
 				}
 				<span>{ vm.Culprit.Motive }</span>
+				if vm.Culprit.Task != "" {
+					<span class="mut">{ textos.OrgDIncTarea.T(ctx, ui.NombreVisible(textos.TareaGuardada(ctx, vm.Culprit.Task))) }</span>
+				}
 			</p>
+			if vm.UndoneBy != 0 {
+				<p class="inc-culpable-datos"><a href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(vm.UndoneBy, 10)) }>{ textos.OrgDIncYaDeshecho.T(ctx, vbase.TxRef(vm.UndoneBy)) }</a></p>
+			}
+			if vm.UndoHref != "" {
+				<p class="inc-culpable-datos">
+					@ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.OrgDIncRevertir.T(ctx, vbase.TxRef(vm.Culprit.Tx)), Icon: "undo-2", Href: vm.UndoHref})
+				</p>
+			}
 		} else if vm.Row.Open {
 			<p class="mut">{ textos.OrgDNoCulpritYet.T(ctx) }</p>
 		} else {
@@ -409,6 +433,9 @@ templ incCulprit(vm IncidentPageVM) {
 		}
 		if len(vm.Suspects) > 0 {
 			<h3 class="subtitulo">{ textos.OrgDSuspectsOrder.T(ctx) }</h3>
+			if len(vm.SuspectUndo) > 0 {
+				<p class="mut">{ textos.OrgDIncSoloSospechosos.T(ctx) }</p>
+			}
 			<ol class="sospechosos">
 				for _, sp := range vm.Suspects {
 					<li>
@@ -416,6 +443,9 @@ templ incCulprit(vm IncidentPageVM) {
 						if sp.Known {
 							@ui.Agent(sp.Agent)
 							<span class="reciente-motivo" title={ sp.Motive }>{ sp.Motive }</span>
+						}
+						if href := vm.SuspectUndo[sp.Tx]; href != "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.OrgDIncRevertirSospechoso.T(ctx, vbase.TxRef(sp.Tx)), Icon: "undo-2", Href: href})
 						}
 					</li>
 				}

@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -20,8 +19,10 @@ import (
 	"jighub/internal/campoerr"
 	"jighub/internal/codesearch"
 	"jighub/internal/escritura"
+	"jighub/internal/idioma"
 	"jighub/internal/reemplazo"
 	"jighub/internal/store"
+	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
@@ -244,18 +245,29 @@ func (a *API) replaceApply(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 	}
+	say := a.accountLanguage(r, c)
 	motive := strings.TrimSpace(in.Motive)
 	if motive == "" {
-		motive = o.Motive()
+		motive = o.MotiveEn(say)
 	}
 	out := commitFor(plan.Tx, motive, plan.Changes()...)
-	out.Notes, out.AllowSecrets = replaceNotes(in.Notes, plan), in.AllowSecrets
+	out.Notes, out.AllowSecrets = replaceNotes(say, in.Notes, plan), in.AllowSecrets
 	a.commitKept(w, r, c, out)
 }
 
+// inAccountLanguage es ctx en el idioma de quien llama, para lo que se escribe para que lo lea él (el encargo).
+func (a *API) inAccountLanguage(ctx context.Context, r *http.Request, c caller) context.Context {
+	return idioma.Con(ctx, string(a.LanguageOf(ctx, c.actor.ID, r.Header.Get("Accept-Language"))))
+}
+
+// accountLanguage es el contexto de lo que se guarda a nombre de quien llama: en el idioma de su cuenta.
+func (a *API) accountLanguage(r *http.Request, c caller) context.Context {
+	return idioma.Con(r.Context(), string(a.LanguageOf(r.Context(), c.actor.ID, r.Header.Get("Accept-Language"))))
+}
+
 // replaceNotes añade a las notas de quien pide de dónde salió el cambio, para quien lo revisa.
-func replaceNotes(notes string, plan reemplazo.Plan) string {
-	line := fmt.Sprintf("Buscar y reemplazar: %d coincidencias en %d archivos, calculado sobre @%d.", plan.Matches, len(plan.Files), plan.Tx)
+func replaceNotes(ctx context.Context, notes string, plan reemplazo.Plan) string {
+	line := textos.ProyectoBaseBReemplazarNota.T(ctx, plan.Matches, len(plan.Files), plan.Tx)
 	if notes = strings.TrimSpace(notes); notes == "" {
 		return line
 	}
@@ -290,5 +302,5 @@ func init() {
 	docs["GET "+projectGroup+"/replace"] = opDoc{Tag: tCodigo, Summary: "Vista previa de buscar y reemplazar", Perm: authz.ProjectPropose, Resp: replaceOut{}, Query: text,
 		Desc: "Qué archivos cambiarían en el tronco principal al reemplazar un texto por otro, con el diff de cada uno. No escribe. Lee como una búsqueda: un hueco a la vez y el mismo tiempo por minuto. Los binarios no se miran; `skipped` dice lo que no se pudo mirar o no se cambia (`jig.toml`, archivos de claves, demasiado grandes). Si cambian más archivos o bytes de los que admite un envío, `incomplete` lo dice y hay que limitar las rutas."}
 	docs["POST "+projectGroup+"/replace"] = opDoc{Tag: tTronco, Summary: "Aplicar buscar y reemplazar", Perm: authz.ProjectPropose, Body: replaceIn{}, Resp: commitOut{}, Status: 201,
-		Desc: "Vuelve a calcular el reemplazo en `base_tx` (el de la vista previa, obligatorio) y lo escribe como **un solo cambio**: es un envío de `/commits`, con sus mismos permisos, zonas protegidas, claves, aprobaciones y topes. Sin `project.land`, con revisión exigida o con `propose: true`, queda como una propuesta. Si algún archivo que cambia se movió después de `base_tx`, 409 `conflict` y no se escribe nada. `files` limita a los elegidos. Sin `motive`, «Reemplazar «a» por «b»». Admite `Idempotency-Key`."}
+		Desc: "Vuelve a calcular el reemplazo en `base_tx` (el de la vista previa, obligatorio) y lo escribe como **un solo cambio**: es un envío de `/commits`, con sus mismos permisos, zonas protegidas, claves, aprobaciones y topes. Sin `project.land`, con revisión exigida o con `propose: true`, queda como una propuesta. Si algún archivo que cambia se movió después de `base_tx`, 409 `conflict` y no se escribe nada. `files` limita a los elegidos. Sin `motive`, «Reemplazar «a» por «b»» en el idioma de la cuenta. Admite `Idempotency-Key`."}
 }

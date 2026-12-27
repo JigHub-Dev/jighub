@@ -31,8 +31,9 @@ func inEditor(changes []Change) []bool {
 }
 
 // keepUnshown completa lo que envió el formulario con lo que este no enseñó de la versión actual, puesto sobre el @N del que
-// partió (base; 0 = la punta). Un archivo que sí enseñó y no vuelve es que la persona lo quitó.
-func (s *Service) keepUnshown(ctx context.Context, p store.Project, cur Proposal, base uint64, sent []FileInput) ([]FileInput, error) {
+// partió (base; 0 = la punta). Un archivo que sí enseñó y no vuelve es que la persona lo quitó; con `all` (KeepRest) no hay
+// formulario: todo lo que no venga se conserva.
+func (s *Service) keepUnshown(ctx context.Context, p store.Project, cur Proposal, base uint64, sent []FileInput, all bool) ([]FileInput, error) {
 	m, _, err := s.planAt(ctx, p, cur, base)
 	if err != nil {
 		return nil, err
@@ -47,16 +48,25 @@ func (s *Service) keepUnshown(ctx context.Context, p store.Project, cur Proposal
 	for i, f := range out {
 		at[norm.NFC.String(f.Path)] = i
 	}
-	var stale, moved []string // moved: las rutas de antes de los renombres que se conservan
+	var stale, moved []string    // moved: las rutas de antes de los renombres que se conservan
+	dropped := map[string]bool{} // borrar lo que principal ya no tiene es sacarlo de la propuesta
 	for i, it := range m.items {
 		c := it.change
 		j, resent := at[c.Path]
-		if !resent && shown[i] {
+		// Lo que principal renombró vuelve con su nombre de ahora: el de antes ya no va.
+		if _, ok := at[it.to]; ok && !resent && it.to != "" {
+			continue
+		}
+		if !resent && shown[i] && !all {
+			continue
+		}
+		if resent && it.gone && out[j].Delete {
+			dropped[out[j].Path] = true
 			continue
 		}
 		renamed := c.Op == "rename" && c.OldPath != ""
 		// Lo que choca y no se vio (o borraría la ruta de antes de un renombre) pisaría el tronco.
-		if it.action == actClash && (!shown[i] || renamed) {
+		if it.action == actClash && (all && !resent || !all && (!shown[i] || renamed)) {
 			stale = append(stale, c.Path)
 			continue
 		}
@@ -75,6 +85,10 @@ func (s *Service) keepUnshown(ctx context.Context, p store.Project, cur Proposal
 			content = it.content
 		}
 		out = append(out, FileInput{Path: c.Path, Content: content, Delete: c.Op == "delete", Executable: c.Executable, SetMode: c.ModeOnly()})
+	}
+	out = slices.DeleteFunc(out, func(f FileInput) bool { return f.Delete && dropped[f.Path] })
+	if len(stale) > 0 && all {
+		return nil, diTexto1(textos.RevisionUnionMantenerChoca, strings.Join(stale[:min(len(stale), 10)], ", "))
 	}
 	if len(stale) > 0 {
 		return nil, diTexto2(textos.RevisionUnionEditorChoca,

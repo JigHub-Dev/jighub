@@ -28,9 +28,9 @@ type cambioBreve struct {
 func (p *peticion) diCambioBreve(c cambioBreve) {
 	marca := ""
 	if c.Kind == "revert" {
-		marca = " [reversión]"
+		marca = p.tr(" [reversión]")
 	}
-	p.di("@%s%s%s %s: %s", n10(c.Tx), marca, c.Marcas(), linea(c.Junto(c.Agent)), linea(c.Motive))
+	p.di("@%s%s%s %s: %s", n10(c.Tx), marca, c.Marcas(), linea(c.Junto(c.Agent)), p.motivoCorto(c.Motive))
 }
 
 func (p *peticion) troncoNovedades() error {
@@ -54,7 +54,7 @@ func (p *peticion) troncoNovedades() error {
 		default:
 			mas := ""
 			if x.More {
-				mas = " o más"
+				mas = p.tr(" o más")
 			}
 			p.di("%d cambio(s)%s desde %s.", x.NewChanges, mas, x.LastSeenAt.Local().Format("2006-01-02 15:04"))
 			for _, c := range x.Changes {
@@ -112,7 +112,7 @@ func (p *peticion) esperarRuta() error {
 		}
 		nuevos := slices.DeleteFunc(pg.Data, func(c cambioBreve) bool { return c.Tx <= desde })
 		// pinta va siempre: al acabarse el tiempo también se llama.
-		v := vistazo{datos: datos, pinta: func() {}, falta: "un cambio en " + linea(rel) + " posterior a @" + n10(desde)}
+		v := vistazo{datos: datos, pinta: func() {}, falta: p.tr("un cambio en ") + linea(rel) + " posterior a @" + n10(desde)}
 		if len(nuevos) == 0 {
 			return v, nil
 		}

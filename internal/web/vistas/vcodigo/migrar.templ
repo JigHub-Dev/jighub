@@ -16,7 +16,7 @@ templ MigrateFormPage(vm MigrateFormVM) {
 					<h1>{ textos.EntregaDMigFrom.T(ctx, vm.Label) }</h1>
 					<p>
 						if offersIssues(vm.Pieces) {
-							{ textos.EntregaDMigBringAll.T(ctx, vm.Terms.Pulls) }
+							{ textos.EntregaDMigBringAllOpen.T(ctx, vm.Terms.Pulls) }
 						} else {
 							{ textos.EntregaDMigBringPulls.T(ctx, vm.Terms.Pulls) }
 						}
@@ -173,8 +173,11 @@ templ MigrationPanel(vm MigrationVM) {
 				}
 			</section>
 		}
+		if vm.LeftOut != nil {
+			@migrationLeftOut(*vm.LeftOut)
+		}
 		if vm.Pending != nil {
-			@migrationPending(*vm.Pending)
+			@migrationPending(*vm.Pending, vm.M.Provider)
 		}
 		if len(vm.Log) > 0 {
 			<details class="bitacora">
@@ -189,7 +192,43 @@ templ MigrationPanel(vm MigrationVM) {
 	</div>
 }
 
-templ migrationPending(p migrate.Pending) {
+templ migrationLeftOut(l migrate.LeftOut) {
+	<section class="seccion" id="mig-fuera" aria-labelledby="mig-fuera-t">
+		<h2 id="mig-fuera-t">{ textos.MigLeftOutTitle.T(ctx) }</h2>
+		<p class="mut">{ textos.MigLeftOutIntro.T(ctx, l.Total) }</p>
+		if len(l.Files) > 0 && l.Total > len(l.Files) {
+			<p class="mut">{ textos.MigLeftOutFirst.T(ctx, len(l.Files)) }</p>
+		}
+		if len(l.Files) > 8 {
+			<details class="bitacora">
+				<summary>{ textos.MigLeftOutSee.T(ctx, len(l.Files)) }</summary>
+				@migrationLeftOutFiles(l.Files)
+			</details>
+		} else if len(l.Files) > 0 {
+			@migrationLeftOutFiles(l.Files)
+		}
+	</section>
+}
+
+templ migrationLeftOutFiles(files []migrate.LeftOutFile) {
+	<div class="tabla-envoltura">
+		<table class="tabla">
+			<thead>
+				<tr><th scope="col">{ textos.MigLeftOutFile.T(ctx) }</th><th scope="col">{ textos.EntregaDMigWhy.T(ctx) }</th></tr>
+			</thead>
+			<tbody>
+				for _, f := range files {
+					<tr>
+						<th scope="row" class="mono">{ f.Path }</th>
+						<td>{ f.Why }</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+}
+
+templ migrationPending(p migrate.Pending, provider string) {
 	<section class="seccion" id="mig-origen" aria-labelledby="mig-origen-t">
 		<h2 id="mig-origen-t">{ textos.EntregaDMigStillAtOrigin.T(ctx) }</h2>
 		if p.Total == 0 {
@@ -225,7 +264,9 @@ templ migrationPending(p migrate.Pending) {
 		if p.Partial {
 			<p class="mut">{ textos.EntregaDMigMore.T(ctx) }</p>
 		}
-		<p class="mut">{ textos.EntregaDMigNotChecked.T(ctx) } <a href="/ayuda/de-github-a-jighub#antes-de-borrar-el-repositorio-viejo">{ textos.EntregaDMigBeforeDelete.T(ctx) }</a></p>
+		<p class="mut">
+			{ textos.EntregaDMigCodeNotChecked.T(ctx) }
+			<a href="/ayuda/de-github-a-jighub#antes-de-borrar-el-repositorio-viejo">{ textos.EntregaDMigBeforeDelete.T(ctx) }</a></p>
 	</section>
 }
 

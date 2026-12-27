@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"jighub/internal/textos"
 	"jighub/internal/udiff"
 )
 
@@ -40,4 +42,15 @@ func NombreVisible(nombre string) string {
 		}
 	}
 	return b.String()
+}
+
+// SystemSignature es como firma el motor lo que hace solo, como revertir lo que rompe las pruebas: nadie puede usar ese nombre.
+const SystemSignature = "jigd"
+
+// Firma es cómo se enseña quién firmó un cambio: el nombre visible, o «el sistema» cuando lo hizo el motor solo.
+func Firma(ctx context.Context, nombre string) string {
+	if nombre == SystemSignature {
+		return textos.RevisionAgentesAutoriaSistema.T(ctx)
+	}
+	return NombreVisible(nombre)
 }

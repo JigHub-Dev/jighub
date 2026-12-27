@@ -37,6 +37,16 @@ func TestAPIAvisosConMenciones(t *testing.T) {
 	if code != http.StatusOK || len(arr) != 2 || arr[0].(map[string]any)["id"] != id.String() || arr[0].(map[string]any)["state"] != "nueva" || arr[0].(map[string]any)["body"] != "extracto privado" {
 		t.Fatalf("la mención va en la lista, lo más nuevo primero: %d %v", code, arr)
 	}
+	// Las palabras de MentionText están en español: a quien tiene la cuenta en inglés se le dice en inglés.
+	if title := arr[0].(map[string]any)["title"]; title != "ana te mencionó" {
+		t.Fatalf("en español: %v", title)
+	}
+	if err := f.q.SetUserLanguage(ctx, store.SetUserLanguageParams{ID: f.beto.ID, Language: "en"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, en := f.send("GET", "/api/v1/user/notifications", mine, ""); en[0].(map[string]any)["title"] != "ana mentioned you in land 1" {
+		t.Fatalf("en inglés: %v", en[0])
+	}
 	code, obj, page := f.send("GET", "/api/v1/user/notifications?limit=1", mine, "")
 	if code != http.StatusOK || len(page) != 1 || obj["next_cursor"] == nil {
 		t.Fatalf("paginado: %d %v %v", code, obj, page)

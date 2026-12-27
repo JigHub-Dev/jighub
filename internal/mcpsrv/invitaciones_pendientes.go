@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -25,9 +26,10 @@ func (s *session) pendingInvites(ctx context.Context, path string, in inviteLink
 		return t.finish(), nil
 	}
 	var out []struct {
-		ID     string `json:"id"`
-		Handle string `json:"handle"`
-		Role   string `json:"role"`
+		ID      string    `json:"id"`
+		Handle  string    `json:"handle"`
+		Role    string    `json:"role"`
+		Expires time.Time `json:"expires_at"`
 	}
 	if err := s.call(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return "", err
@@ -36,7 +38,7 @@ func (s *session) pendingInvites(ctx context.Context, path string, in inviteLink
 		t.line("No hay invitaciones sin contestar.")
 	}
 	for _, i := range out {
-		t.line("%s @%s %s", i.ID, i.Handle, enclaro.Rol(i.Role))
+		t.line("%s @%s %s vence %s", i.ID, i.Handle, enclaro.Rol(i.Role), i.Expires.UTC().Format("2006-01-02"))
 	}
 	return t.finish(), nil
 }

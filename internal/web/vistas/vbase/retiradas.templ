@@ -72,6 +72,9 @@ templ takedownSummary(t TakedownRow) {
 
 // takedownAppeals es la cola de apelaciones de lo oculto, dentro de la página de moderación.
 templ TakedownAppeals(vm ModerationVM) {
+	if vm.AppealsUnread {
+		<p class="aviso-bloque" role="alert">{ textos.ErroresHApelaciones.T(ctx) }</p>
+	}
 	if len(vm.Appeals) > 0 {
 		<section class="seccion" aria-labelledby="ret-t">
 			<h2 id="ret-t">{ textos.OrgHRetApelaciones.T(ctx) } <span class="mut">{ ItoaC(len(vm.Appeals)) }</span></h2>

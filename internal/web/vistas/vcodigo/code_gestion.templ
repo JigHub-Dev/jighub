@@ -137,6 +137,9 @@ templ gestionFormView(vm GestionVM) {
 		<input type="hidden" name="base" value={ strconv.FormatUint(vm.Form.Base, 10) }/>
 		<input type="hidden" name="huella" value={ vm.Form.Stamp }/>
 		<input type="hidden" name="ruta_orig" value={ vm.Form.Orig }/>
+		if !vm.Move {
+			<button type="submit" disabled hidden></button>
+		}
 		if vm.Move {
 			<div class="campo">
 				<label for="ges-destino">

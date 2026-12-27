@@ -47,7 +47,7 @@ templ AutolinksSettingsPage(vm AutolinksVM) {
 			<header class="pagina-cab">
 				<div>
 					<h1>{ textos.IssuesIRefAjustesDe.T(ctx, vm.Ref.Project.Name) }</h1>
-					<p>{ textos.IssuesIRefTuRol.T(ctx, vm.MyRole.Label()) }</p>
+					<p>{ textos.IssuesIRefTuRol.T(ctx, vm.MyRole.LabelIn(ctx)) }</p>
 				</div>
 			</header>
 			@ProjSettingsTabs(vm.ProjectSettingsVM)

@@ -58,6 +58,7 @@ func (a *API) SetWiki(t WikiTools) {
 	a.wiki = t.Wiki
 	a.handle("GET "+wikiPath+"/pages", a.any(a.wikiList))
 	a.handle("POST "+wikiPath+"/pages", a.need(a.wikiCreate))
+	a.handle("POST "+wikiPath+"/import-page", a.need(a.wikiImportPage))
 	a.handle("GET "+wikiPath+"/pages/{slug}", a.any(a.wikiGet))
 	a.handle("PATCH "+wikiPath+"/pages/{slug}", a.need(a.wikiEdit))
 	a.handle("DELETE "+wikiPath+"/pages/{slug}", a.need(a.wikiDelete))
@@ -531,7 +532,7 @@ func (a *API) wikiCompare(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failWiki(w, err)
 		return
 	}
-	d := udiff.Make(r.Context(), cmp.From.Body, cmp.To.Body)
+	d := udiff.Make(r.Context(), wiki.DiffText(cmp.From.Body), wiki.DiffText(cmp.To.Body))
 	if d.Busy {
 		w.Header().Set("Retry-After", "5")
 		fail(w, http.StatusServiceUnavailable, "server_busy", "Hay demasiadas comparaciones a la vez. Vuelve a pedirla en unos segundos.")

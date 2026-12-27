@@ -496,6 +496,9 @@ func (s *Service) ssoCreateUser(ctx context.Context, q *store.Queries, conn stor
 	if err := q.SetUserEmail(ctx, store.SetUserEmailParams{ID: u.ID, Email: u.Email}); err != nil {
 		return store.User{}, err
 	}
+	if err := recordarIdioma(ctx, q, &u); err != nil {
+		return store.User{}, err
+	}
 	if _, err := q.CreateIdentity(ctx, store.CreateIdentityParams{UserID: u.ID, Provider: SSOProvider(conn.ID), Subject: cl.Subject, Login: ssoLogin(cl),
 		Email: optStr(cl.Email), EmailVerified: true, DisplayName: cl.Name, AvatarUrl: ""}); err != nil {
 		return store.User{}, err

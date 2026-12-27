@@ -1,7 +1,9 @@
 package vbase
 
 import (
+	"context"
 	"jighub/internal/authz"
+	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"slices"
 )
@@ -33,7 +35,7 @@ type PropertyFilterVM struct {
 }
 
 // withPropertiesTab pone la pestaña de ajustes solo a quien es de la organización: a los demás la página no les existe.
-func withPropertiesTab(vm ProjectSettingsVM, tabs []ui.TabItem) []ui.TabItem {
+func withPropertiesTab(ctx context.Context, vm ProjectSettingsVM, tabs []ui.TabItem) []ui.TabItem {
 	if vm.OrgRole == authz.RoleNone {
 		return tabs
 	}
@@ -43,5 +45,5 @@ func withPropertiesTab(vm ProjectSettingsVM, tabs []ui.TabItem) []ui.TabItem {
 			at = i + 1
 		}
 	}
-	return slices.Insert(tabs, at, ui.TabItem{Key: "propiedades", Label: "Propiedades", Href: vm.Ref.Base() + "/ajustes/propiedades"})
+	return slices.Insert(tabs, at, ui.TabItem{Key: "propiedades", Label: textos.CuentasEntrarTabPropiedades.T(ctx), Href: vm.Ref.Base() + "/ajustes/propiedades"})
 }

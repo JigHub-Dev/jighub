@@ -114,9 +114,9 @@ templ agentReportProject(agent string, p parte.AgentProject) {
 						@SwarmReportWho("", x.At)
 						<p class="sub-hecho">
 							<a href={ templ.SafeURL(p.Path + "/cambio/" + strconv.FormatUint(x.Tx, 10)) }>{ "@" + strconv.FormatUint(x.Tx, 10) }</a>
-							{ textos.EnjambreParteDeshizoW.T(ctx) } <a href={ templ.SafeURL(p.Path + "/cambio/" + strconv.FormatUint(x.OfTx, 10)) }>{ "@" + strconv.FormatUint(x.OfTx, 10) }</a>: { x.Motive }
+							{ textos.EnjambreParteDeshizoW.T(ctx) } <a href={ templ.SafeURL(p.Path + "/cambio/" + strconv.FormatUint(x.OfTx, 10)) }>{ "@" + strconv.FormatUint(x.OfTx, 10) }</a>: { textos.MotivoGuardado(ctx, x.Motive) }
 						</p>
-						<p class="sub-hecho">{ textos.EnjambrePartePorQueF.T(ctx) } { x.Why }</p>
+						<p class="sub-hecho">{ textos.EnjambrePartePorQueF.T(ctx) } { textos.MotivoGuardado(ctx, x.Why) }</p>
 						if len(x.Tests) > 0 {
 							<p class="sub-hecho mut">{ textos.EnjambreParteFallabanF.T(ctx) } { strings.Join(x.Tests, ", ") }</p>
 						}
@@ -146,7 +146,7 @@ templ agentReportProject(agent string, p parte.AgentProject) {
 					<li>
 						@SwarmReportWho("", x.Since)
 						<p class="sub-hecho">
-							<span class="mono">{ x.Name }</span> { x.Task }
+							<span class="mono">{ x.Name }</span> { textos.TareaGuardada(ctx, x.Task) }
 							<span class="mut">{ textos.EnjambreParteArchivoSinEntrar.T(ctx, x.Drafts) }</span>
 						</p>
 					</li>
@@ -250,7 +250,7 @@ templ agentReportProject(agent string, p parte.AgentProject) {
 							<p class="sub-hecho">{ textos.EnjambreParteProboF.T(ctx) } { x.Tried }</p>
 						}
 						if x.Why != "" {
-							<p class="sub-hecho">{ textos.EnjambrePartePorQueF.T(ctx) } { x.Why }</p>
+							<p class="sub-hecho">{ textos.EnjambrePartePorQueF.T(ctx) } { textos.AvisoGuardado(ctx, "cola-agentes", x.Why) }</p>
 						}
 					</li>
 				}
@@ -262,7 +262,7 @@ templ agentReportProject(agent string, p parte.AgentProject) {
 				for _, x := range p.Clashes {
 					<li>
 						@SwarmReportWho("", x.At)
-						<p class="sub-hecho">{ parte.ClashLabel(ctx, x.Outcome) }: <a href={ templ.SafeURL(p.Path + "/cola") }>{ x.Task }</a></p>
+						<p class="sub-hecho">{ parte.ClashLabel(ctx, x.Outcome) }: <a href={ templ.SafeURL(p.Path + "/cola") }>{ textos.TareaGuardada(ctx, x.Task) }</a></p>
 					</li>
 				}
 			</ul>
@@ -286,7 +286,7 @@ templ agentReportProject(agent string, p parte.AgentProject) {
 						@SwarmReportWho("", x.At)
 						<p class="sub-hecho">
 							<a href={ templ.SafeURL(p.Path + "/cambio/" + strconv.FormatUint(x.Tx, 10)) }>{ "@" + strconv.FormatUint(x.Tx, 10) }</a>
-							{ x.Motive }
+							{ textos.MotivoGuardado(ctx, x.Motive) }
 						</p>
 					</li>
 				}

@@ -30,13 +30,14 @@ func TestReintentos(t *testing.T) {
 		clave  string // «» sin clave; «*» una al azar, la misma en todos los envíos
 	}{
 		{"429 corto", leer, []string{"429/2", "ok"}, salidaBien, 2, []time.Duration{2 * time.Second}, "se repite en 2 s", ""},
-		{"503 que sigue", leer, []string{"503/5"}, salidaServidor, 3, []time.Duration{5 * time.Second, 5 * time.Second}, "Espera 5 s", ""},
+		{"503 que sigue", leer, []string{"503/5"}, salidaServidor, 6, segundos(5, 5, 5, 8, 7), "Espera 5 s", ""},
+		{"503 largo", leer, []string{"503/31"}, salidaServidor, 1, nil, "Espera 31 s", ""},
 		{"429 largo", leer, []string{"429/31"}, salidaServidor, 1, nil, "Espera 31 s", ""},
-		{"503 sin Retry-After", leer, []string{"503/"}, salidaServidor, 1, nil, "503", ""},
+		{"503 sin Retry-After", leer, []string{"503/"}, salidaServidor, 7, segundos(1, 2, 4, 8, 8, 7), "no contesta (503)", ""},
 		{"corte al leer", leer, []string{"corte", "ok"}, salidaBien, 2, []time.Duration{time.Second}, "Falló la red", ""},
-		{"dos cortes", leer, []string{"corte"}, salidaServidor, 2, []time.Duration{time.Second}, "No se pudo hablar", ""},
+		{"solo cortes", leer, []string{"corte"}, salidaServidor, 7, segundos(1, 2, 4, 8, 8, 7), "sigue sin contestar", ""},
 		{"creación cortada", comentar, []string{"corte", "ocupado", "ok"}, salidaBien, 3, []time.Duration{time.Second, 5 * time.Second}, "todavía se está atendiendo", "*"},
-		{"creación que no se aclara", comentar, []string{"corte", "ocupado"}, salidaServidor, 4, []time.Duration{time.Second, 5 * time.Second, 5 * time.Second}, "No se sabe si llegó", "*"},
+		{"creación que no se aclara", comentar, []string{"corte", "ocupado"}, salidaServidor, 6, segundos(1, 5, 5, 8, 8), "No se sabe si llegó", "*"},
 		{"creación con 429", comentar, []string{"429/1", "ok"}, salidaBien, 2, []time.Duration{time.Second}, "más despacio", "*"},
 		{"clave de quien llama", []string{"api", "/projects/o/p/issues", "--metodo", "POST", "--datos", `{}`, "--clave-idempotencia", "k-1"},
 			[]string{"corte", "ok"}, salidaBien, 2, []time.Duration{time.Second}, "Falló la red", "k-1"},
@@ -107,6 +108,13 @@ func TestReintentos(t *testing.T) {
 			}
 		}
 	}
+}
+
+func segundos(n ...int) (d []time.Duration) {
+	for _, s := range n {
+		d = append(d, time.Duration(s)*time.Second)
+	}
+	return d
 }
 
 func TestEsCreacion(t *testing.T) {

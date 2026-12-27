@@ -49,6 +49,11 @@ type WebhooksVM struct {
 	DailyZone string
 }
 
+// hasFailed dice si en la página hay alguna entrega que reenviar en tanda; las pruebas no van en ella.
+func hasFailed(rows []DeliveryRow) bool {
+	return slices.ContainsFunc(rows, func(d DeliveryRow) bool { return d.State == "failed" && d.EventType != webhooks.Ping })
+}
+
 // hookScopeKey dice qué opción de «Qué recibe» corresponde a una lista de eventos.
 func hookScopeKey(events []string) string {
 	events = slices.DeleteFunc(slices.Clone(events), webhooks.Explicit)

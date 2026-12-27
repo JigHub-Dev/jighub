@@ -339,9 +339,9 @@ func (s *Service) PurgeTitle(ctx context.Context, p store.Project, number int, e
 }
 
 // noticePattern casa con un aviso de la propuesta n que termina en title, en el hueco donde avisos.go y stale.go lo ponen:
-// «@quien propone: título» o «… #n título». «La propuesta #n …» no lleva título. \1 es lo que va delante.
+// «@quien propone: título» («proposes», en inglés) o «… #n título». «La propuesta #n …» no lleva título. \1 es lo que va delante.
 func noticePattern(n, title string) string {
-	return `^(?!La propuesta #)(@[^#]* propone: |(?!@[^#]* propone: )[^#]*#` + n + ` )` + regexp.QuoteMeta(title) + `$`
+	return `^(?!La propuesta #)(@[^#]* (?:propone|proposes): |(?!@[^#]* (?:propone|proposes): )[^#]*#` + n + ` )` + regexp.QuoteMeta(title) + `$`
 }
 
 // motivePattern casa con title dentro del motivo que merge.go y troncos.go escriben: al principio (o tras el «@N » de un

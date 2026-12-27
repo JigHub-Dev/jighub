@@ -8,7 +8,7 @@ import (
 	"jighub/internal/store"
 )
 
-// Intentos dice qué se intentó y no funcionó: lo revertido, lo retenido y lo rechazado.
+// Intentos dice qué se intentó y no funcionó: lo revertido, lo retenido, lo rechazado y lo soltado sin terminar.
 type Intentos interface {
 	En(ctx context.Context, c ConsultaIntentos) ([]Intento, error)
 }
@@ -25,7 +25,7 @@ type ConsultaIntentos struct {
 
 // Intento es algo que no entró o que se deshizo, con su motivo.
 type Intento struct {
-	Clase  string // "revertido", "retenido" o "rechazado"
+	Clase  string // "revertido", "retenido", "rechazado" o "soltado"
 	Ref    string // «@N», o la referencia que tenga lo retenido
 	Titulo string
 	Motivo string

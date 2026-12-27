@@ -8,7 +8,6 @@ package api
 //	GET, DELETE  .../request-files/{id}          un archivo (?rev=N) o quitarlo
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -16,7 +15,6 @@ import (
 	"net/http"
 	"strconv"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -117,11 +115,15 @@ func (a *API) failRequestFile(w http.ResponseWriter, err error) {
 	}
 }
 
-// requestFileRef lee de la ruta en qué pedido. Con {tx}, pone antes al día el índice del tronco.
+// requestFileRef lee de la ruta en qué pedido y pone al día el índice del tronco: quien acaba de entrar su cambio ya puede
+// nombrarlo.
 func (a *API) requestFileRef(w http.ResponseWriter, r *http.Request, p store.Project) (issues.LeftRef, bool) {
 	raw := r.PathValue("tx")
 	if raw == "" {
 		n, good := a.issueNumber(w, r)
+		if good {
+			a.refreshLands(r.Context(), p)
+		}
 		return issues.LeftRef{Issue: n}, good
 	}
 	tx, err := strconv.ParseUint(raw, 10, 63)
@@ -236,7 +238,7 @@ func (a *API) requestFileRead(w http.ResponseWriter, r *http.Request, p store.Pr
 		a.failRequestFile(w, issues.ErrNotFound)
 		return issues.LeftFile{}, nil, false
 	}
-	f, data, err := a.iss.Issues.LeftData(r.Context(), cp, id, rev)
+	f, data, err := a.iss.Issues.LeftShown(r.Context(), cp, id, rev)
 	if err != nil {
 		a.failRequestFile(w, err)
 		return f, nil, false
@@ -275,7 +277,7 @@ func (a *API) requestFileGet(w http.ResponseWriter, r *http.Request, c caller) {
 		f.Rev, f.Bytes = rev, int64(len(data))
 	}
 	out := requestFileDataJSON{requestFileJSON: a.requestFile(org, p, f), Versions: []requestFileVersionJSON{}}
-	if utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 {
+	if issues.LeftIsText(data) {
 		out.Text = string(data)
 	} else {
 		out.ContentBase64 = base64.StdEncoding.EncodeToString(data)

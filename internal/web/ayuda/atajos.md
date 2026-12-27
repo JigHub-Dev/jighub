@@ -33,6 +33,8 @@ Pulsa `?` en cualquier pantalla para ver los atajos de ese momento.
 | `.` | En un archivo o un diff, con una línea elegida | Muestra sus nombres: [definición, usos y por qué](/ayuda/simbolos) |
 | `j`, `k` y `e` | En [Avisos](/avisos) | Aviso siguiente, anterior y marcar como hecho |
 | `m` | En [Avisos](/avisos) | Silencia la conversación del aviso elegido |
+| `s`, `g` y `u` | En [Avisos](/avisos) | Pospone, guarda para después y marca como no leído el aviso elegido |
+| `j`, `k` e `Intro` | En [Inicio](/) | Fila siguiente, anterior y abrirla |
 | `j`, `k`, `x` y `Intro` u `o` | En la lista de issues | Siguiente, anterior, marcar y abrir |
 | `c` | En la lista de issues | Nuevo issue |
 | `/` | En la lista de issues | Busca |

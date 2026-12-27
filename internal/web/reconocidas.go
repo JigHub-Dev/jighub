@@ -11,6 +11,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/community"
+	"jighub/internal/db"
 	"jighub/internal/store"
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
@@ -83,11 +84,20 @@ func (s *Server) profileCredits(ctx context.Context, who store.User, visible []s
 		slog.ErrorContext(ctx, "ayudas reconocidas", "cuenta", who.ID, "error", err)
 		return nil
 	}
+	orgs := make([]store.Organization, len(found))
+	missing := make([]error, len(found))
+	reads := make([]func(context.Context) error, len(found))
+	for i, f := range found {
+		reads[i] = func(ctx context.Context) error {
+			orgs[i], missing[i] = s.q.GetOrg(ctx, byID[f.Project].OrgID)
+			return nil
+		}
+	}
+	_ = db.Juntas(ctx, reads...)
 	var out []vbase.CreditLine
-	for _, f := range found {
-		p := byID[f.Project]
-		org, err := s.q.GetOrg(ctx, p.OrgID)
-		if err != nil {
+	for i, f := range found {
+		p, org := byID[f.Project], orgs[i]
+		if missing[i] != nil {
 			continue
 		}
 		name := org.Slug + "/" + p.Slug

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -105,11 +106,13 @@ func (s *session) listEvents(ctx context.Context, in eventListInput) (string, er
 			if when != nil {
 				head += when.UTC().Format(time.RFC3339) + " · "
 			}
+			// Con la llamada que lo abre sobran la dirección y el proyecto que ella ya dice.
+			_, call := avisoref.Open(link)
 			head += t.inline(kind, 60)
 			if e.State != "" {
 				head += " · " + t.inline(enClaro(e.State), 20)
 			}
-			if e.Project != "" {
+			if e.Project != "" && !strings.Contains(call, `project="`+e.Project+`"`) {
 				head += " · " + t.inline(e.Project, 120)
 			}
 			if e.Actor != "" {
@@ -128,11 +131,15 @@ func (s *session) listEvents(ctx context.Context, in eventListInput) (string, er
 			if e.Body != "" {
 				t.line("  %s", t.inline(e.Body, 200))
 			}
-			if link != "" {
+			where, said := eventAnchor(link, call)
+			if link != "" && !said {
 				t.line("  %s", t.inline(link, 300))
 			}
-			if _, call := avisoref.Open(link); call != "" {
-				t.line("  Ábrelo: %s", t.inline(call, 300))
+			if where != "" {
+				where = " " + t.inline(where, 100)
+			}
+			if call != "" {
+				t.line("  Ábrelo: %s%s", t.inline(call, 300), where)
 			}
 		}
 		t.close()
@@ -141,4 +148,24 @@ func (s *session) listEvents(ctx context.Context, in eventListInput) (string, er
 		t.line("Guarda el cursor para la próxima vez: cursor=%s", t.inline(d.Next, 200))
 	}
 	return t.finish(), nil
+}
+
+// eventAnchor dice si la llamada ya dice todo lo de la dirección y, si el ancla señala algo que ella no nombra (un comentario),
+// cómo añadirlo. Con consulta (el tronco, por ejemplo) la llamada puede no decirlo todo: la dirección va.
+func eventAnchor(link, call string) (where string, said bool) {
+	u, err := url.Parse(link)
+	if call == "" || err != nil || u.RawQuery != "" {
+		return "", false
+	}
+	id := u.Fragment
+	if _, rest, found := strings.Cut(id, "-"); found {
+		id = rest
+	}
+	switch {
+	case u.Fragment == "" || strings.Contains(call, id):
+		return "", true
+	case strings.HasPrefix(u.Fragment, "c-"):
+		return "(comentario " + id + ")", true
+	}
+	return "(#" + u.Fragment + ")", true
 }

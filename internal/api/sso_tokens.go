@@ -1,14 +1,18 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
+	"jighub/internal/rls"
 	"jighub/internal/store"
 )
 
@@ -31,6 +35,8 @@ func (a *API) ssoAllows(w http.ResponseWriter, r *http.Request, c caller, open b
 		broken()
 		return false
 	}
+	// El corte y el SSO, y lo que la ruta preguntará después de esa organización, en una ida.
+	a.d.Authz.Adelantar(r.Context(), c.actor, org.ID)
 	shut, err := a.d.Authz.SSOShutsToken(r.Context(), c.actor, org.ID)
 	if err != nil {
 		broken()
@@ -63,6 +69,38 @@ func (a *API) ssoAllows(w http.ResponseWriter, r *http.Request, c caller, open b
 	failDetails(w, http.StatusForbidden, "sso_required", ssoNeeded(a.d.BaseURL, org.Slug),
 		policyDetails{Reason: "org_policy", Policy: "sso", Organization: org.Slug, How: ssoNeeded(a.d.BaseURL, org.Slug)})
 	return false
+}
+
+// Las cabeceras de una lista que sale sin alguna organización de quien pide: en cuáles falta autorizar el token con SSO y
+// cuáles piden un segundo factor que la cuenta no tiene.
+const (
+	ssoPendingHeader    = "X-Jighub-SSO-Pendiente"       // idioma: no
+	strongPendingHeader = "X-Jighub-Dos-Pasos-Pendiente" // idioma: no
+)
+
+// tellPending las pone.
+func tellPending(w http.ResponseWriter, sso, strong []string) {
+	if len(sso) > 0 {
+		w.Header().Set(ssoPendingHeader, strings.Join(sso, ","))
+	}
+	if len(strong) > 0 {
+		w.Header().Set(strongPendingHeader, strings.Join(strong, ","))
+	}
+}
+
+// slugsOf son los nombres de las organizaciones que una lista dejó fuera: casi siempre ninguna, y entonces no se lee nada.
+// La que no se pueda leer no se nombra: la lista es la misma.
+func (a *API) slugsOf(ctx context.Context, orgs []uuid.UUID) []string {
+	var out []string
+	for _, id := range orgs {
+		o, err := a.d.Q.GetOrg(rls.WithOrg(ctx, id), id)
+		if err != nil {
+			slog.WarnContext(ctx, "api: no se supo qué le falta a la lista", "error", err) // idioma: no
+			continue
+		}
+		out = append(out, o.Slug)
+	}
+	return out
 }
 
 // ssoNeeded dice dónde se autoriza.

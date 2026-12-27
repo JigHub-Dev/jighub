@@ -23,8 +23,8 @@ func (p *peticion) proyectos() error {
 		Visibility  string `json:"visibility"`
 		Role        string `json:"role"`
 	}
-	return lista(p, "/api/v1/projects", q, "No ves ningún proyecto. Sube un repositorio de git con «jh subir .», crea uno vacío con «jh proyecto crear org/nombre» o pide a quien\nadministra una organización un enlace de invitación.\nSi ya tienes uno, ábrelo en el navegador y pulsa Aceptar: crear la cuenta no lo acepta. A un agente le da acceso quien responde por él: pídele un rol en el proyecto para tu usuario («jh quien» dice quién eres y quién responde).", func(x proyecto) {
-		p.di("%s", partes(linea(x.Org)+"/"+linea(x.Slug), enClaroVisibilidad(x.Visibility), enClaroRol(x.Role), linea(x.Description)))
+	return listaDeLoMio(p, "/api/v1/projects", q, "No ves ningún proyecto. Sube un repositorio de git con «jh subir .», crea uno vacío con «jh proyecto crear org/nombre» o pide a quien\nadministra una organización un enlace de invitación.\nSi ya tienes uno, ábrelo en el navegador y pulsa Aceptar: crear la cuenta no lo acepta. A un agente le da acceso quien responde por él: pídele un rol en el proyecto para tu usuario («jh quien» dice quién eres y quién responde).\nSi es de una organización que exige inicio de sesión único (SSO), autoriza además este token en la web, en /orgs/<identificador>/autorizaciones.", func(x proyecto) {
+		p.di("%s", partes(linea(x.Org)+"/"+linea(x.Slug), p.enClaroVisibilidad(x.Visibility), p.enClaroRol(x.Role), linea(x.Description)))
 	})
 }
 
@@ -114,7 +114,7 @@ func (p *peticion) buscar() error {
 					continue
 				}
 				if u := f.Last; u != nil {
-					p.di("  %s  %s", linea(f.Path), partes("último: @"+n10(u.Tx), linea(u.Junto(u.Agent)), linea(u.Motive)))
+					p.di("  %s  %s", linea(f.Path), partes(p.tr("último: @")+n10(u.Tx), linea(u.Junto(u.Agent)), p.motivoCorto(u.Motive)))
 				}
 				anterior := 0
 				for _, l := range f.Lines {

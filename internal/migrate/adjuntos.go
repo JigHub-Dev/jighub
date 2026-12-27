@@ -6,11 +6,15 @@ package migrate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,12 +67,13 @@ func listFiles[T any](data []byte, file func(T) ReleaseFile) (list []ReleaseFile
 var errCut = errors.New("llegó incompleto o no mide lo que declara el origen") // idioma: no (nota guardada de la migración)
 
 // exact lee justo left bytes: si el origen manda más o menos, o la lectura falla, devuelve errCut y lo recuerda. Con open no
-// hay tamaño declarado y solo cuenta que la lectura falle.
+// hay tamaño declarado y solo cuenta que la lectura falle. broken: falló la lectura (se cortó), no el tamaño que declara.
 type exact struct {
-	r    io.Reader
-	left int64
-	open bool
-	err  error
+	r      io.Reader
+	left   int64
+	open   bool
+	broken bool
+	err    error
 }
 
 func (e *exact) Read(p []byte) (int, error) {
@@ -76,7 +81,7 @@ func (e *exact) Read(p []byte) (int, error) {
 	e.left -= int64(n)
 	eof := errors.Is(err, io.EOF)
 	if !e.open && (e.left < 0 || eof && e.left > 0) || err != nil && !eof {
-		e.err = errCut
+		e.err, e.broken = errCut, err != nil && !eof
 		return n, errCut
 	}
 	return n, err
@@ -92,6 +97,7 @@ type files struct {
 	asked   int
 	brought int
 	left    int
+	sums    int   // los «.sha256» del origen que jighub ya da con su propia suma
 	full    error // se llenó el espacio del dueño: no se piden más
 }
 
@@ -100,10 +106,10 @@ func (r *runner) newFiles(who trunks.Actor) *files {
 	return &files{r: r, who: who, fetch: f, start: time.Now()}
 }
 
-// ours dice si la versión que ya está es la que esta misma migración (u otra del mismo origen) creó: sus notas enlazan a la
-// de origen. A una versión hecha aquí no se le añade nada.
+// ours dice si la versión que ya está (publicada o borrador) es la que esta misma migración (u otra del mismo origen) creó:
+// sus notas enlazan a la de origen. A una versión hecha aquí no se le añade nada.
 func ours(have releases.Release, from Release) bool {
-	return !have.Draft && from.URL != "" && strings.Contains(have.NotesMD, "]("+from.URL+")")
+	return from.URL != "" && strings.Contains(have.NotesMD, "]("+from.URL+")")
 }
 
 // bring trae los adjuntos de from que todavía no tiene into. Repetirlo no duplica nada: lo que ya está se reconoce por su nombre.
@@ -116,8 +122,10 @@ func (a *files) bring(ctx context.Context, into releases.Release, from Release) 
 		return err
 	}
 	present := map[string]bool{}
+	sums := map[string]releases.Attachment{} // lo que ya está aquí, por nombre
 	for _, h := range have {
 		present[strings.ToLower(h.Name)] = true
+		sums[strings.ToLower(h.Name)] = h
 		a.bytes += h.Size
 	}
 	var named []string
@@ -132,7 +140,16 @@ func (a *files) bring(ctx context.Context, into releases.Release, from Release) 
 		named = append(named, fmt.Sprintf("una versión admite hasta %d adjuntos", releases.MaxAttachmentCount)) // idioma: no (nota guardada de la migración)
 	}
 	seen := map[string]bool{}
-	for _, f := range from.Files {
+	// Los «.sha256», al final: para entonces ya está el archivo del que son.
+	list := slices.Clone(from.Files)
+	slices.SortStableFunc(list, func(x, y ReleaseFile) int { return cmp.Compare(sumRank(x.Name), sumRank(y.Name)) })
+	for _, f := range list {
+		if sumRank(f.Name) == 1 {
+			if of, ok := sums[strings.ToLower(f.Name[:len(f.Name)-len(".sha256")])]; ok && servesSum(f, of) {
+				a.sums++
+				continue
+			}
+		}
 		name, err := releases.CleanAttachmentName(f.Name)
 		if err != nil {
 			skip(f.Name, err.Error())
@@ -166,7 +183,7 @@ func (a *files) bring(ctx context.Context, into releases.Release, from Release) 
 		case time.Since(a.start) > filesTime:
 			skip(name, "se acabó el tiempo de este intento; repite la migración hacia este proyecto para traer lo que falta") // idioma: no (nota guardada de la migración)
 		default:
-			size, why, err := a.one(ctx, into, f, name)
+			saved, why, err := a.one(ctx, into, f, name)
 			if err != nil {
 				return err
 			}
@@ -175,7 +192,8 @@ func (a *files) bring(ctx context.Context, into releases.Release, from Release) 
 				continue
 			}
 			a.brought++
-			a.bytes += size
+			a.bytes += saved.Size
+			sums[key] = saved
 		}
 	}
 	if left == 0 {
@@ -188,14 +206,34 @@ func (a *files) bring(ctx context.Context, into releases.Release, from Release) 
 	return nil
 }
 
-// one trae un adjunto y dice cuánto ocupa. why dice por qué ese archivo no entró; err para la pieza (espera, cancelación o
+// sumRank es 1 para el archivo que trae la suma de otro.
+func sumRank(name string) int {
+	if strings.HasSuffix(strings.ToLower(name), ".sha256") {
+		return 1
+	}
+	return 0
+}
+
+// servesSum dice si el «.sha256» del origen es el que jighub ya da para of (una línea como la de sha256sum): por la suma que
+// declara el origen o, si no la declara, porque mide lo mismo.
+func servesSum(f ReleaseFile, of releases.Attachment) bool {
+	line := of.SHA256 + "  " + of.Name + "\n"
+	if f.Digest != "" {
+		sum := sha256.Sum256([]byte(line))
+		return f.Digest == "sha256:"+hex.EncodeToString(sum[:])
+	}
+	return !f.NoSize && f.Size == int64(len(line))
+}
+
+// one trae un adjunto y lo devuelve como quedó. why dice por qué ese archivo no entró; err para la pieza (espera, cancelación o
 // fallo nuestro).
-func (a *files) one(ctx context.Context, into releases.Release, f ReleaseFile, name string) (size int64, why string, err error) {
+func (a *files) one(ctx context.Context, into releases.Release, f ReleaseFile, name string) (saved releases.Attachment, why string, err error) {
+	var none releases.Attachment
 	if err := a.r.canceled(ctx); err != nil {
-		return 0, "", err
+		return none, "", err
 	}
 	if authz.DiskFull() {
-		return 0, "", authz.ErrDiskFull
+		return none, "", authz.ErrDiskFull
 	}
 	a.asked++
 	var body *exact
@@ -208,30 +246,35 @@ func (a *files) one(ctx context.Context, into releases.Release, f ReleaseFile, n
 			}
 		}
 		body = &exact{r: in, left: f.Size, open: f.NoSize}
-		saved, err := a.r.s.Releases.AddAttachment(ctx, a.r.proj, into, a.who, name, releases.WithSize(body, hint))
-		size = saved.Size
+		var err error
+		saved, err = a.r.s.Releases.AddAttachment(ctx, a.r.proj, into, a.who, name, releases.WithSize(body, hint))
 		return err
 	})
 	var full *quota.Exceeded
 	var wait *WaitError
 	switch {
 	case err == nil:
-		return size, "", nil
+		return saved, "", nil
 	case ctx.Err() != nil:
-		return 0, "", ctx.Err()
+		return none, "", ctx.Err()
 	case errors.As(err, &wait), errors.Is(err, authz.ErrDiskFull):
-		return 0, "", err
+		return none, "", err
+	// Se cortó la red: la pieza se repite más tarde y trae lo que falta. En el último intento queda como nota.
+	case !a.r.final && errors.Is(err, issueimport.ErrUnreachable):
+		return none, "", err
+	case !a.r.final && body != nil && body.broken:
+		return none, "", fmt.Errorf("%w: %w", issueimport.ErrUnreachable, errCut)
 	case body != nil && body.err != nil:
-		return 0, body.err.Error(), nil
+		return none, body.err.Error(), nil
 	case errors.As(err, &full):
 		a.full = err
-		return 0, oneLine(err.Error()), nil
+		return none, oneLine(err.Error()), nil
 	case errors.Is(err, issueimport.ErrAttachment), releases.IsUserError(err):
-		return 0, oneLine(err.Error()), nil
+		return none, oneLine(err.Error()), nil
 	case errors.Is(err, releases.ErrNotFound):
-		return 0, "la versión ya no está", nil // idioma: no (nota guardada de la migración)
+		return none, "la versión ya no está", nil // idioma: no (nota guardada de la migración)
 	}
-	return 0, "", err
+	return none, "", err
 }
 
 // detail es lo que el resumen de la pieza dice de los adjuntos.
@@ -239,6 +282,9 @@ func (a *files) detail() string {
 	var parts []string
 	if a.brought > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s", a.brought, pluralWord(a.brought, "adjunto", "adjuntos"))) // idioma: no (nota guardada de la migración)
+	}
+	if a.sums > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s", a.sums, pluralWord(a.sums, "suma .sha256 que jighub ya calcula", "sumas .sha256 que jighub ya calcula"))) // idioma: no (nota guardada de la migración)
 	}
 	if a.left > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s sin traer (mira las notas)", a.left, pluralWord(a.left, "adjunto", "adjuntos"))) // idioma: no (nota guardada de la migración)

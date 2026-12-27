@@ -29,7 +29,7 @@ templ PublicReportPage(vm PublicReportVM) {
 						for _, rs := range vm.Reasons {
 							<label class="opcion">
 								<input type="radio" name="motivo" value={ rs.Key } checked?={ rs.Key == vm.Reason }/>
-								<span>{ rs.Label }<small>{ rs.Help }</small></span>
+								<span>{ rs.LabelIn(ctx) }<small>{ rs.HelpIn(ctx) }</small></span>
 							</label>
 						}
 					</fieldset>

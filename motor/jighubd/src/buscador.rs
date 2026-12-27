@@ -27,7 +27,7 @@ pub const CARPETA: &str = "code-index";
 const BUSQUEDAS: usize = 2;
 const ABIERTOS: usize = 4;
 const SIN_USO: Duration = Duration::from_secs(60);
-/// Con más cambios sin indexar que estos, no se leen a mano.
+/// Con más cambios sin indexar que estos, la respuesta dice que se hizo sin índice.
 const RETRASO: u32 = 200;
 
 /// Contadores, sin nada de lo buscado.
@@ -52,6 +52,8 @@ struct Cola {
     orden: VecDeque<String>,
     /// De cada uno de `orden`, el tronco que hay que poner al día.
     pendientes: HashMap<String, Weak<Project>>,
+    /// El tronco principal de cada uno, para quien busca en otro.
+    principales: HashMap<String, Weak<Project>>,
     /// Los proyectos que existen: con cada nombre, quién es.
     vistos: HashMap<String, Identity>,
     /// Hasta qué cambio se construyó cada uno.
@@ -70,6 +72,9 @@ struct Cola {
 
 struct Abierto {
     nombre: String,
+    tronco: String,
+    /// Hasta qué cambio estaba construido al abrirlo: si ya es otro, se abre de nuevo.
+    construido: Option<u64>,
     motor: Arc<motor::Motor>,
     usado: Instant,
 }
@@ -120,7 +125,7 @@ impl Indices {
             parar: AtomicBool::new(false),
         });
         let otro = c.clone();
-        // Sin hilo no hay índices y toda búsqueda dice `building`; el servidor sigue.
+        // Sin hilo no hay índices y toda búsqueda lee los archivos; el servidor sigue.
         let hilo = std::thread::Builder::new()
             .name("jighubd-buscador".into())
             .spawn(move || fondo::correr(&otro))
@@ -170,23 +175,36 @@ impl Indices {
         soltar_si(&self.c, |a| a.nombre == nombre);
     }
 
-    /// El índice abierto de `proyecto`, o `None` si hay que construirlo.
-    fn abrir(&self, nombre: &str, proyecto: &Arc<Project>) -> Option<Arc<motor::Motor>> {
+    /// Lo que contesta en `tronco`: con el índice de `principal` si lo hay y sirve, y si no leyendo los archivos.
+    fn abrir(
+        &self,
+        nombre: &str,
+        tronco: &Arc<Project>,
+        principal: Option<&Arc<Project>>,
+    ) -> Option<Arc<motor::Motor>> {
+        let construido = lock(&self.c.cola).construidos.get(nombre).copied();
         {
             let mut abiertos = lock(&self.c.abiertos);
-            if let Some(a) = abiertos.iter_mut().find(|a| a.nombre == nombre) {
+            if let Some(a) = abiertos.iter_mut().find(|a| a.tronco == tronco.name) {
                 // Otro `Arc` es otro proyecto con el mismo nombre, o uno reabierto.
-                if Arc::ptr_eq(a.motor.de(), proyecto) {
+                if Arc::ptr_eq(a.motor.de(), tronco) && a.construido == construido {
                     a.usado = Instant::now();
                     return Some(a.motor.clone());
                 }
             }
         }
-        let carpeta = fondo::carpeta_de(&self.c.carpeta, nombre)?;
-        let motor = Arc::new(motor::abrir(&carpeta, proyecto)?);
+        let indexado = principal.and_then(|principal| {
+            let carpeta = fondo::carpeta_de(&self.c.carpeta, nombre)?;
+            if tronco.trunk() == PRINCIPAL {
+                motor::abrir(&carpeta, tronco)
+            } else {
+                motor::ajeno(&carpeta, principal, tronco)
+            }
+        });
+        let motor = Arc::new(indexado.or_else(|| motor::directo(tronco))?);
         let mut abiertos = lock(&self.c.abiertos);
         let antes = abiertos.len();
-        abiertos.retain(|a| a.nombre != nombre);
+        abiertos.retain(|a| a.tronco != tronco.name);
         while abiertos.len() >= ABIERTOS {
             let viejo = abiertos.iter().enumerate().min_by_key(|(_, a)| a.usado)?.0;
             abiertos.remove(viejo);
@@ -194,6 +212,8 @@ impl Indices {
         let solto = abiertos.len() < antes;
         abiertos.push(Abierto {
             nombre: nombre.to_string(),
+            tronco: tronco.name.clone(),
+            construido,
             motor: motor.clone(),
             usado: Instant::now(),
         });
@@ -201,7 +221,9 @@ impl Indices {
         if solto {
             find_index::return_freed_memory();
         }
-        // El hilo de fondo cuenta desde ahora el tiempo sin uso.
+        // El hilo de fondo cuenta desde ahora el tiempo sin uso. Con el cerrojo tomado antes: el aviso no cae entre que mira
+        // lo abierto y se duerme, que lo dejaría abierto hasta el siguiente cambio.
+        drop(lock(&self.c.cola));
         self.c.aviso.notify_all();
         Some(motor)
     }
@@ -224,6 +246,7 @@ impl Buscador for Indices {
             vistos,
             orden,
             pendientes,
+            principales: conocidos,
             construidos,
             fallos,
             excedidos,
@@ -232,6 +255,7 @@ impl Buscador for Indices {
         } = &mut *cola;
         orden.retain(|n| vistos.contains_key(n));
         pendientes.retain(|n, _| vistos.contains_key(n));
+        conocidos.retain(|n, _| vistos.contains_key(n));
         construidos.retain(|n, _| vistos.contains_key(n));
         fallos.retain(|n, _| vistos.contains_key(n));
         excedidos.retain(|n| vistos.contains_key(n));
@@ -265,9 +289,6 @@ impl Buscador for Indices {
     ) -> Result<Value, JigError> {
         let pedido = args::leer(args)?;
         let at = tronco.tx_id(pedido.at)?.0;
-        if tronco.trunk() != PRINCIPAL {
-            return Ok(vacia("unsupported", at));
-        }
         let _hueco = self.hueco()?;
         if se_fue.left() {
             return Err(JigError::new(
@@ -275,39 +296,62 @@ impl Buscador for Indices {
                 msg!(es: "la búsqueda se abandonó", en: "the search was abandoned").get(),
             ));
         }
-        let at32 = u32::try_from(at).map_err(|_| {
-            JigError::internal(msg!(es: "la búsqueda falló", en: "the search failed").get())
-        })?;
+        let fallida = || JigError::internal(msg!(es: "la búsqueda falló", en: "the search failed").get());
+        let at32 = u32::try_from(at).map_err(|_| fallida())?;
         let nombre = tronco.base_name().to_string();
-        {
+        let principal = if tronco.trunk() == PRINCIPAL {
+            Some(tronco.clone())
+        } else {
             let cola = lock(&self.c.cola);
-            if cola.excedidos.contains(&nombre)
-                && cola.vistos.get(&nombre) == Some(&motor::identidad(tronco))
-            {
-                return Ok(vacia("unsupported", at));
-            }
-        }
-        let Some(abierto) = self.abrir(&nombre, tronco) else {
-            self.apuntar(tronco);
-            return Ok(vacia("building", at));
+            cola.principales
+                .get(&nombre)
+                .and_then(Weak::upgrade)
+                .filter(|p| !p.is_retired())
         };
-        let retraso = at32.saturating_sub(abierto.indexado());
-        if retraso > 0 {
-            self.apuntar(tronco);
-        }
-        if retraso > RETRASO {
-            return Ok(vacia("building", at));
+        let inicio = Instant::now();
+        let abierto = self
+            .abrir(&nombre, tronco, principal.as_ref())
+            .ok_or_else(fallida)?;
+        let retraso = principal.as_ref().zip(abierto.indexado()).map(|(p, hasta)| {
+            u32::try_from(p.tip().0)
+                .unwrap_or(u32::MAX)
+                .saturating_sub(hasta)
+        });
+        if retraso != Some(0)
+            && let Some(principal) = &principal
+        {
+            self.apuntar(principal);
         }
         let abandonar = || se_fue.left() || tronco.is_retired();
-        let hecho = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            abierto.buscar(&pedido, at32, &abandonar)
-        }))
-        .map_err(|_| {
+        let plazo = Duration::from_millis(pedido.deadline_ms);
+        let correr = |motor: &motor::Motor, plazo: Duration| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                motor.buscar(&pedido, at32, plazo, &abandonar)
+            }))
+            .map_err(|_| {
+                self.soltar(&nombre);
+                fallida()
+            })
+        };
+        let mut indexed = retraso.is_some_and(|r| r <= RETRASO);
+        let mut hecho = correr(&abierto, plazo)?;
+        if abierto.indexado().is_some()
+            && let Err(fallo @ (motor::Fallo::Danado | motor::Fallo::Lectura)) = &hecho
+        {
+            if matches!(fallo, motor::Fallo::Danado) {
+                // Lo tira el hilo de fondo, que es el único que escribe ahí.
+                lock(&self.c.cola).danados.insert(nombre.clone());
+            }
             self.soltar(&nombre);
-            JigError::internal(msg!(es: "la búsqueda falló", en: "the search failed").get())
-        })?;
+            if let Some(principal) = &principal {
+                self.apuntar(principal);
+            }
+            let directo = motor::directo(tronco).ok_or_else(fallida)?;
+            indexed = false;
+            hecho = correr(&directo, plazo.saturating_sub(inicio.elapsed()))?;
+        }
         match hecho {
-            Ok(respuesta) => Ok(respuesta),
+            Ok(respuesta) => Ok(motor::escribir(respuesta, indexed)),
             Err(motor::Fallo::Pedido) => Err(JigError::invalid(
                 msg!(
                     es: "la expresión o un filtro de rutas no es válido",
@@ -315,15 +359,7 @@ impl Buscador for Indices {
                 )
                 .get(),
             )),
-            Err(fallo) => {
-                if matches!(fallo, motor::Fallo::Danado) {
-                    // Lo tira el hilo de fondo, que es el único que escribe ahí.
-                    lock(&self.c.cola).danados.insert(nombre.clone());
-                }
-                self.soltar(&nombre);
-                self.apuntar(tronco);
-                Ok(vacia("building", at))
-            }
+            Err(_) => Err(fallida()),
         }
     }
 }
@@ -380,6 +416,8 @@ fn apuntar(c: &Comun, cola: &mut Cola, tronco: &Arc<Project>) {
     }
     let nombre = tronco.base_name();
     ver(c, cola, nombre, motor::identidad(tronco));
+    cola.principales
+        .insert(nombre.to_string(), Arc::downgrade(tronco));
     if cola.excedidos.contains(nombre) {
         return;
     }
@@ -388,10 +426,6 @@ fn apuntar(c: &Comun, cola: &mut Cola, tronco: &Arc<Project>) {
     if !cola.orden.iter().any(|p| p == nombre) {
         cola.orden.push_back(nombre.to_string());
     }
-}
-
-fn vacia(estado: &str, at: u64) -> Value {
-    json!({"state": estado, "at": at, "files": [], "cut": null, "next": null})
 }
 
 #[cfg(test)]

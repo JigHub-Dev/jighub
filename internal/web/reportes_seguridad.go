@@ -38,8 +38,8 @@ func init() {
 		p.HandleFunc("POST "+base+"/{id}/retirar", s.project(s.writer(authz.ProjectSettings, s.secReportWithdraw)))
 		p.HandleFunc("POST "+base+"/{id}/borrar", s.project(s.writer(authz.ProjectSettings, s.secReportDelete)))
 	})
-	vbase.AuditLabels[audit.SecurityReportState] = textos.CodigoAnalisisAuditRepEstado.En(idioma.ES)
-	vbase.AuditLabels[audit.SecurityReportDeleted] = textos.CodigoAnalisisAuditRepBorrado.En(idioma.ES)
+	vbase.AuditText(audit.SecurityReportState, textos.CodigoAnalisisAuditRepEstado)
+	vbase.AuditText(audit.SecurityReportDeleted, textos.CodigoAnalisisAuditRepBorrado)
 }
 
 func (s *Server) secReports() *secreports.Service {

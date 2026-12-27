@@ -75,8 +75,7 @@ func (g *GitHub) links(ctx context.Context, i Issue) (issueLinks, error) {
 	var out issueLinks
 	source, mine := g.repo.Source(), "/repos/"+strings.ToLower(g.repo.Full())
 	read := func(rest string, add func(number int)) error {
-		first := g.path("/issues/"+strconv.Itoa(i.Number)+rest, url.Values{"per_page": {"100"}})
-		return g.each(ctx, first, g.Max.ThreadPages, func(raw json.RawMessage) error {
+		return g.each(ctx, g.threadURL(i.Number, rest), g.Max.ThreadPages, func(raw json.RawMessage) error {
 			var o struct {
 				Number     int    `json:"number"`
 				Repository string `json:"repository_url"`

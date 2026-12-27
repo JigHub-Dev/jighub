@@ -62,6 +62,9 @@ func fakeIncidentes(t *testing.T, base time.Time) *jigd.Client {
 				"stats":   map[string]any{"runs": 5, "green_runs": 3, "incidents": 3, "reverts": 1, "ms_broken_total": 1},
 			}, nil
 		case "runs":
+			if args["before"] == float64(99) { // para probar que no poder leerlas no es «no hay»
+				return nil, &jigd.Error{Code: "Internal", Message: "sin corridas"}
+			}
 			return map[string]any{"project": "jig", "tip": 6, "kept": 3, "next_before": nil, "runs": []any{
 				map[string]any{"run_id": 3, "scope": "full", "tip": 6, "started_ms": ms(-11 * time.Minute), "finished_ms": ms(-10 * time.Minute), "ok": false, "covers": map[string]any{"from": 5, "to": 6}, "counts": map[string]any{"fail": 1, "flaky": 0}},
 				map[string]any{"run_id": 2, "scope": "full", "tip": 4, "started_ms": ms(close2 - 2*time.Minute), "finished_ms": ms(close2), "ok": true, "covers": map[string]any{"from": 4, "to": 4}, "counts": map[string]any{"fail": 0, "flaky": 0}},

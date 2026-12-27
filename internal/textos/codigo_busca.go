@@ -5,7 +5,7 @@ import "jighub/internal/idioma"
 // Búsqueda: la consulta y sus errores.
 var (
 	CodigoBuscaEmpty         = t("Type what to search for", "escribe qué buscar")
-	CodigoBuscaRegexOff      = t("Regular expressions are turned off on this installation.", "Las expresiones regulares están apagadas en esta instalación.")
+	CodigoBuscaRegexOff      = t("Regular expressions are turned off on this installation: whoever administers it turns them on with JIGHUB_REGEX.", "Las expresiones regulares están apagadas en esta instalación: las enciende quien la administra, con JIGHUB_REGEX.")
 	CodigoBuscaAsText        = t("Search as text.", "Busca como texto.")
 	CodigoBuscaPatternLong   = idioma.Nuevo1[int]("The pattern is too long (%d characters at most).", "El patrón es demasiado largo (máximo %d caracteres).")
 	CodigoBuscaExprBig       = t("The expression is too big.", "La expresión es demasiado grande.")
@@ -148,7 +148,7 @@ var (
 	CodigoBuscaSampling     = t("A sample of earlier changes is already running: wait for it to finish", "ya hay una muestra hacia atrás en curso: espera a que termine")
 	CodigoBuscaSampleFrom   = t("There are no earlier changes to count from there: give an @N lower than the last one looked at", "no hay cambios anteriores que contar desde ahí: di un @N menor que el último mirado")
 	CodigoBuscaSampleOff    = t("This search is turned off: save it again before asking for the sample", "esta búsqueda está apagada: guárdala otra vez antes de pedir la muestra")
-	CodigoBuscaSampleRegex  = t("Regular expressions are turned off on this installation: this search is not run", "la instalación tiene apagadas las expresiones regulares: esta búsqueda no se mira")
+	CodigoBuscaSampleRegex  = t("Regular expressions are turned off on this installation (whoever administers it turns them on with JIGHUB_REGEX): this search is not run", "la instalación tiene apagadas las expresiones regulares (las enciende quien la administra, con JIGHUB_REGEX): esta búsqueda no se mira")
 	CodigoBuscaNoCounts     = t("There are no counts you can see: they are recorded as each project is checked, in a few minutes.", "No hay recuentos que puedas ver: se anotan al mirar cada proyecto, en unos minutos.")
 	CodigoBuscaLines        = idioma.NuevoPlural("%s line", "%s lines", "%s línea", "%s líneas")
 	CodigoBuscaFiles        = idioma.NuevoPlural("%s file", "%s files", "%s archivo", "%s archivos")
@@ -448,6 +448,12 @@ var (
 	CodigoBuscaKeyPath     = t("path:", "ruta:")
 	CodigoBuscaKeyAgent    = t("agent:", "agente:")
 	CodigoBuscaKeyLang     = t("lang:", "lenguaje:")
+	CodigoBuscaKeyFile     = t("filename:", "archivo:")
+	CodigoBuscaKeyTask     = t("task:", "tarea:")
+	CodigoBuscaKeyLabel    = t("label:", "etiqueta:")
+	CodigoBuscaQUnreviewed = t("review:unreviewed", "revisión:sin-revisar")
+	CodigoBuscaQConcerns   = t("review:concerns", "revisión:con-reparos")
+	CodigoBuscaQReviewed   = t("review:reviewed", "revisión:revisado")
 	CodigoBuscaFacetLang   = t("Language", "Lenguaje")
 	CodigoBuscaFacetFolder = t("Folder", "Carpeta")
 )
@@ -508,6 +514,7 @@ var (
 var (
 	CodigoBuscaCodeHead        = t("Code", "Código")
 	CodigoBuscaKeyProject      = t("project:", "proyecto:")
+	CodigoBuscaKeyTrunk        = t("trunk:", "tronco:")
 	CodigoBuscaMoreMatching    = idioma.NuevoPlural("%s more file with matches", "%s more files with matches", "%s archivo más con coincidencias", "%s archivos más con coincidencias")
 	CodigoBuscaLineShare       = t("stopped at its share of the lines", "se dejó de buscar al llegar a su parte de las líneas")
 	CodigoBuscaNotWholeChecked = t("not fully checked", "no se miró entero")

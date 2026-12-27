@@ -28,7 +28,11 @@ COPY --from=web /src/internal/md/temml internal/md/temml
 RUN bash scripts/generar.sh go
 ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH bash scripts/web-sola.sh "${GO_BUILD_JOBS:-3}" -trimpath
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build ${GO_BUILD_JOBS:+-p "$GO_BUILD_JOBS"} -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/jighub ./cmd/jighub
+# Lo que dirá «jighub version»: VERSION si alguien la puso; si no, la etiqueta de git del árbol (la pasan los guiones de deploy/)
+# o su archivo VERSION (un árbol de «jig export», docs/ACTUALIZAR.md). Sin nada de eso, «dev».
+ARG VERSION_ARBOL=
+RUN v="$VERSION"; if [ "$v" = dev ]; then v="$VERSION_ARBOL"; [ -n "$v" ] || [ ! -f VERSION ] || v="$(head -n1 VERSION | tr -cd '0-9A-Za-z@._-')"; fi; \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build ${GO_BUILD_JOBS:+-p "$GO_BUILD_JOBS"} -trimpath -ldflags "-s -w -X main.version=${v:-dev}" -o /out/jighub ./cmd/jighub
 # Los paquetes de jh que la instalación reparte (JIGHUB_JH=true). Sin número de versión (dev) no van.
 RUN mkdir -p /out/jh && v="${VERSION#v}" && if printf '%s\n' "$v" | grep -Eqx '[0-9]+(-r[0-9]+)?'; then bash scripts/release/jh.sh "$v" /out/jh; fi
 

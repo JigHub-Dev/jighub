@@ -173,7 +173,7 @@ func (a *API) wikiSuggestionGet(w http.ResponseWriter, r *http.Request, c caller
 	}
 	out := wikiSuggestionDocJSON{wikiSuggestionJSON: a.wikiSuggestionView(wc, v), Body: v.Body}
 	if v.Body != "" {
-		d := udiff.Make(r.Context(), v.Current, v.Body)
+		d := udiff.Make(r.Context(), wiki.DiffText(v.Current), wiki.DiffText(v.Body))
 		if d.Busy {
 			w.Header().Set("Retry-After", "5")
 			fail(w, http.StatusServiceUnavailable, "server_busy", "Hay demasiadas comparaciones a la vez. Vuelve a pedirla en unos segundos.")

@@ -68,7 +68,7 @@ func (p *peticion) pruebaLinea(x resultadoPrueba) {
 	if donde != "" && x.Line > 0 {
 		donde += ":" + strconv.Itoa(x.Line)
 	}
-	p.di("%s", partes(estadosPrueba[x.Status], linea(x.Category), nombrePrueba(x.Suite, x.Class, x.Name), donde, duracionMs(x.DurationMs)))
+	p.di("%s", partes(p.tr(estadosPrueba[x.Status]), linea(x.Category), nombrePrueba(x.Suite, x.Class, x.Name), donde, duracionMs(x.DurationMs)))
 	if x.Message != "" {
 		p.di("  %s", linea(x.Message))
 	}
@@ -120,7 +120,7 @@ func (p *peticion) pruebasEnviar() error {
 	return pintarRespuesta(p, datos, func(x envioPruebas) {
 		fuera := ""
 		if x.Omitted > 0 {
-			fuera = strconv.Itoa(x.Omitted) + " sin guardar por el tope"
+			fuera = strconv.Itoa(x.Omitted) + p.tr(" sin guardar por el tope")
 		}
 		p.di("%s", partes(linea(x.Category), strconv.Itoa(x.Tests)+" pruebas", strconv.Itoa(x.Failed)+" fallan",
 			strconv.Itoa(x.Skipped)+" saltadas", fuera))
@@ -210,7 +210,7 @@ func (p *peticion) pruebasInestables() error {
 		for _, t := range x.Data {
 			ultimo := ""
 			if t.LastTx > 0 {
-				ultimo = "la última, en @" + n10(t.LastTx)
+				ultimo = p.tr("la última, en @") + n10(t.LastTx)
 			}
 			p.di("%s", partes(linea(t.Category), nombrePrueba(t.Suite, t.Class, t.Name), linea(t.Path), "veces: "+strconv.Itoa(t.Contents), ultimo))
 		}

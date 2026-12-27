@@ -43,6 +43,8 @@ func meteringJSON(m informeuso.Medicion) instanceMeteringJSON {
 
 func init() {
 	docs["GET /api/v1/instance/metering"] = opDoc{Tag: tCuenta, Summary: "Medición de uso por organización y mes", Perm: authz.InstanceManage, Resp: instanceMeteringJSON{},
+		Query: []Param{{Name: "month", In: "query", Type: "string", Desc: "AAAA-MM en UTC; sin él, el mes en curso."},
+			{Name: "format", In: "query", Type: "string", Enum: []string{"json", "csv"}, Desc: "`json` (por omisión) o `csv`: un archivo con una fila por organización."}},
 		Desc: "`month`: AAAA-MM en UTC; sin él, el mes en curso. Con `format=csv` sale un archivo con una fila por organización. De cada una: plan, días con foto, máximos de miembros, agentes, proyectos y espacio, espacio medio y ejecuciones de tareas. `complete` dice si el mes ya terminó. No cobra nada. Solo la persona que administra la instalación; pedirlo queda en la auditoría."}
 }
 

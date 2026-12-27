@@ -77,9 +77,11 @@ func (s *Service) StrongAuthReport(ctx context.Context, c Caller, org store.Orga
 	if !rep.CallerHas { // un administrador de la instalación que no es miembro tampoco queda bloqueado por la política
 		rep.CallerOK = true
 	}
-	if n, err := s.q.CountOrgAgentsOfNonCompliant(ctx, org.ID); err == nil {
-		rep.Agents = int(n)
+	n, err := s.q.CountOrgAgentsOfNonCompliant(ctx, org.ID)
+	if err != nil {
+		return StrongAuthReport{}, err
 	}
+	rep.Agents = int(n)
 	return rep, nil
 }
 

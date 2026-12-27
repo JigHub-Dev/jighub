@@ -80,7 +80,9 @@ templ DesignedOrgPage(vm OrgProfileVM) {
 							@ui.PillIcon("neutro", "lock", textos.ComunidadPortalDisenoPrivada.T(ctx))
 						}
 					</p>
-					<p class="perfil-red"><span><b>{ idioma.Numero(ctx, vm.Followers) }</b> { textos.ComunidadPortalDisenoSeguidor.T(ctx, vm.Followers) }</span></p>
+					if !vm.FollowersUnread {
+						<p class="perfil-red"><span><b>{ idioma.Numero(ctx, vm.Followers) }</b> { textos.ComunidadPortalDisenoSeguidor.T(ctx, vm.Followers) }</span></p>
+					}
 				</div>
 				@OrgActions(vm, false)
 			</header>
@@ -95,7 +97,9 @@ templ DesignedOrgPage(vm OrgProfileVM) {
 				</div>
 			</div>
 			<iframe class="diseno-marco" sandbox={ DesignSandbox } src={ "/orgs/" + vm.Org.Slug + "/diseno-doc" } title={ textos.ComunidadPortalDisenoMarcoOrg.T(ctx, vm.Org.Name) } referrerpolicy="no-referrer"></iframe>
-			if vm.MoreProjects {
+			if vm.ProjectsUnread {
+				@ui.Flash("aviso", textos.ErroresQOrgProyectosSinLeer.T(ctx))
+			} else if vm.MoreProjects {
 				<section class="seccion" aria-labelledby="op-t">
 					<h2 id="op-t">{ textos.ComunProyectos.T(ctx) }</h2>
 					@ProjectCards(vm.Projects, textos.ComunidadPortalDisenoOrgSinProyectos.T(ctx))

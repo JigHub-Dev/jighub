@@ -191,11 +191,13 @@ func upsert(ctx context.Context, q store.Querier, project uuid.UUID, r jigd.Reco
 	if r.Declared() { // cuándo se indexó aquí: la hora del registro es la del origen. Al volver a indexar se queda la primera
 		declared = pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	}
+	gitAuthor, _ := r.GitAuthor()
 	return q.UpsertTrunkRecord(ctx, store.UpsertTrunkRecordParams{
 		ProjectID: project, Tx: int64(r.Tx), Parent: int64(r.Parent), Kind: r.IndexKind(), OfTx: of,
 		Agent: r.Agent, Model: r.Model, Human: r.Human, Motive: r.ListedMotive(), Task: r.Task, Folder: r.Folder,
 		Files: int32(r.Files), HasNotes: r.HasNotes,
 		LandedAt:   pgtype.Timestamptz{Time: time.UnixMilli(r.TimeUnixMs), Valid: true},
 		DeclaredAt: declared,
+		GitAuthor:  gitAuthor,
 	})
 }

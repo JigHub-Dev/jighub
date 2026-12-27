@@ -138,3 +138,34 @@ func TestCopyAssetsGitHubFilesWithoutToken(t *testing.T) {
 		t.Errorf("peticiones: %v", asked)
 	}
 }
+
+// Una <img> de una imagen que no cabe como tal no queda rota: se guarda como archivo y en su sitio va el enlace.
+func TestCopyAssetsBigPictureInTagBecomesALink(t *testing.T) {
+	g := issueimport.NewGitHub(assetToken, issueimport.Repo{Owner: "acme", Name: "app"})
+	g.Hop = roundTrip(func(r *http.Request) (*http.Response, error) {
+		body := "GIF89a" + strings.Repeat("x", 5<<20)
+		if strings.HasSuffix(r.URL.Path, "nada.gif") {
+			body = "esto no es una imagen"
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	const big = "https://github.com/user-attachments/files/1/demo.gif"
+	const not = "https://github.com/user-attachments/files/2/nada.gif"
+	kept := keptFiles{}
+	sink := kept.sink()
+	sink.Picture = func(context.Context, []byte) (string, error) { return "", issueimport.ErrPicture }
+	var tally issueimport.Tally
+	out, res := issueimport.CopyAssets(context.Background(), g, &tally, sink,
+		"antes <img width=\"600\" src=\""+big+"\" alt=\"demo\"> y <img src=\""+not+"\"> fin")
+	if want := "antes [demo.gif](-/archivo/demo.gif) y <img src=\"" + not + "\"> fin"; out != want {
+		t.Fatalf("texto = %q", out)
+	}
+	if res.Files != 1 || len(res.Left) != 1 || len(kept["demo.gif"]) != 6+5<<20 {
+		t.Errorf("archivos %d, sin copiar %v", res.Files, res.Left)
+	}
+	// Dentro de un bloque de HTML el enlace se vería como texto: la etiqueta se queda.
+	block := "<p align=\"center\">\n<img src=\"" + big + "\">\n</p>"
+	if out, res := issueimport.CopyAssets(context.Background(), g, &tally, sink, block); out != block || res.Files != 0 {
+		t.Errorf("texto = %q, archivos %d", out, res.Files)
+	}
+}

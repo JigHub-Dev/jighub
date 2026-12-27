@@ -155,6 +155,9 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 		if m.Kind == "discussion" {
 			what = short // su referencia ya dice «discusión»
 		}
+		if idioma.Actual(ctx) != idioma.ES {
+			what = subjectName(ctx, m.Kind, m.Key, what)
+		}
 		row := vbase.MySubRow{
 			Value: m.Project.String() + "|" + m.Kind + "|" + m.Key,
 			What:  what, Title: title, Project: ui.FullName(ref.Org.Slug, ref.Project.Slug),
@@ -181,7 +184,7 @@ func (s *Server) mySubsPage(w http.ResponseWriter, r *http.Request, u store.User
 			if vm.Project != "" && vm.Project != name {
 				continue
 			}
-			row := vbase.MySubTopic{Value: t.Project.String() + "|" + t.Kind + "|" + t.ID.String(), What: textos.EnjambreAccesoSubCategoria.T(ctx, t.Name), Project: name}
+			row := vbase.MySubTopic{Value: t.Project.String() + "|" + t.Kind + "|" + t.ID.String(), What: textos.EnjambreAccesoSubCategoria.T(ctx, categoryText(ctx, t.Name)), Project: name}
 			query := "?categoria="
 			if t.Kind == "label" {
 				row.What, query = textos.EnjambreAccesoSubEtiqueta.T(ctx, t.Name), "?etiqueta="

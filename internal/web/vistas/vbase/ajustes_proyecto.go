@@ -55,7 +55,7 @@ func paginasProyecto(ctx context.Context, vm ProjectSettingsVM) []ui.TabItem {
 	if vm.Ref.Project.IssuesOff {
 		visibles = sinClave(visibles, "cola")
 	}
-	return withPropertiesTab(vm, withPushTab(ctx, vm, withSiteTab(ctx, b, visibles)))
+	return withPropertiesTab(ctx, vm, withPushTab(ctx, vm, withSiteTab(ctx, b, visibles)))
 }
 
 func sinClave(l []ui.TabItem, clave string) []ui.TabItem {

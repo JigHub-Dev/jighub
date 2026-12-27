@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -38,18 +39,16 @@ type saved struct {
 	scope      string
 }
 
-// Saved es jd con los diffs de p guardados en db. Los permisos los comprueba quien llama, en cada petición; lo guardado va aparte
-// por proyecto de jig y por lo que quien mira puede leer (claves tapadas). Solo en principal: el nombre de otro tronco se puede
-// volver a usar, y entonces su @N es otro cambio.
+// Saved es jd, pidiendo cada cambio de una vez (juntos.go), con los diffs de p guardados en db: sirve para un solo cálculo. Los
+// permisos los comprueba quien llama, en cada petición; lo guardado va aparte por proyecto de jig y por lo que quien mira puede
+// leer (claves tapadas). Solo se guarda en principal: el nombre de otro tronco se puede volver a usar, y entonces su @N es otro
+// cambio.
 func Saved(ctx context.Context, db DiffStore, jd *jigd.Client, p store.Project) MoveSource {
+	src := &joined{wholeSource: jd}
 	if jigd.TrunkOf(ctx) != "" {
-		return jd
+		return src
 	}
-	scope := jigd.ProjectKey(p.ID, p.JigdProject, p.JigdCreatedMs)
-	if jd.ReceiveOnly(ctx, p.JigdProject) { // `jig push` sustituye el @1 de un proyecto recién creado
-		scope += "+push"
-	}
-	return saved{MoveSource: jd, db: db, project: p.ID, scope: scope + jd.Vista(ctx, p.JigdProject)}
+	return saved{MoveSource: src, db: db, project: p.ID, scope: scopeOf(ctx, jd, p)}
 }
 
 // SavedWalk es jd para Walk con la lista de archivos de cada cambio guardada como en Saved: en un cambio grande calcularla cuesta
@@ -129,12 +128,17 @@ func (s saved) load(ctx context.Context, tx uint64, path string, ask func() ([]j
 	return jigd.Diff{Files: files}, nil
 }
 
+// packers reutiliza los compresores: uno nuevo aparta más de 1 MiB, y la primera lectura de una versión guarda decenas de diffs.
+var packers = sync.Pool{New: func() any {
+	w, _ := flate.NewWriter(nil, flate.BestSpeed) // solo falla con un nivel que no existe
+	return w
+}}
+
 func pack(files []jigd.FileDiff) ([]byte, bool) {
 	var out bytes.Buffer
-	w, err := flate.NewWriter(&out, flate.BestSpeed)
-	if err != nil {
-		return nil, false
-	}
+	w := packers.Get().(*flate.Writer)
+	defer packers.Put(w)
+	w.Reset(&out)
 	if json.NewEncoder(w).Encode(files) != nil || w.Close() != nil {
 		return nil, false
 	}

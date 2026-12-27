@@ -256,7 +256,7 @@ func resolveOptions(ctx context.Context, kind string, instance bool) []vbase.Res
 func (s *Server) reportRows(ctx context.Context, rows []moderationRow, instance bool) (open, closed []vbase.ReportRow) {
 	for _, r := range rows {
 		rr := vbase.ReportRow{
-			ID: r.ID.String(), Reason: community.ReasonLabel(r.Reason), ReasonKey: r.Reason, Kind: r.TargetKind, Label: r.TargetLabel, Href: r.TargetHref,
+			ID: r.ID.String(), Reason: community.ReasonLabelIn(ctx, r.Reason), ReasonKey: r.Reason, Kind: r.TargetKind, Label: reportLabel(ctx, r.TargetKind, r.TargetLabel), Href: r.TargetHref,
 			Detail: r.Detail, Reporter: r.Reporter, Target: r.Target, Project: r.Project, State: r.State, Resolution: r.Resolution, Note: r.Note, At: r.At,
 			Open: r.State == "abierto", Options: resolveOptions(ctx, r.TargetKind, instance),
 		}
@@ -267,6 +267,21 @@ func (s *Server) reportRows(ctx context.Context, rows []moderationRow, instance 
 		}
 	}
 	return
+}
+
+// reportLabel pone en el idioma de quien modera la etiqueta de un comentario reportado, que se guarda en español (commentTarget).
+func reportLabel(ctx context.Context, kind, label string) string {
+	if kind != "comment" {
+		return label
+	}
+	es := textos.EntregaAES()
+	if on, ok := strings.CutPrefix(label, textos.OrgDCommentOn.T(es, "")); ok {
+		return textos.OrgDCommentOn.T(ctx, on)
+	}
+	if of, ok := strings.CutPrefix(label, textos.OrgDDescriptionOf.T(es, "")); ok {
+		return textos.OrgDDescriptionOf.T(ctx, of)
+	}
+	return label
 }
 
 // moderationRow unifica las filas de las dos consultas de cola.
@@ -299,12 +314,16 @@ func (s *Server) projectModeration(w http.ResponseWriter, r *http.Request, ref v
 			Reporter: x.ReporterHandle, Target: x.TargetHandle, State: x.State, Resolution: x.Resolution, Note: x.ResolutionNote, At: x.CreatedAt.Time})
 	}
 	vm.Open, vm.Closed = s.reportRows(ctx, mrows, false)
-	vm.Appeals = s.appealRows(ctx, *u, &ref.Project.ID)
+	vm.Appeals, vm.AppealsUnread = s.appealRows(ctx, *u, &ref.Project.ID)
 	if vm.Adv, err = s.loadAdv(ctx, ref, u); err != nil {
 		s.fail(w, r, http.StatusInternalServerError, textos.OrgDModNoRead.T(ctx), err.Error())
 		return
 	}
-	blocks, _ := s.q.ListProjectBlocks(ctx, ref.Project.ID)
+	blocks, err := s.q.ListProjectBlocks(ctx, ref.Project.ID)
+	if err != nil {
+		s.fail(w, r, http.StatusInternalServerError, textos.ErroresHBloqueos.T(ctx), err.Error())
+		return
+	}
 	for _, b := range blocks {
 		row := vbase.BlockRow{ID: b.ID.String(), Handle: b.Handle, Name: b.DisplayName, Kind: b.Kind, Reason: b.Reason, At: b.CreatedAt.Time}
 		if b.ExpiresAt.Valid {
@@ -350,7 +369,7 @@ func (s *Server) instanceModeration(w http.ResponseWriter, r *http.Request, u st
 		}
 	}
 	vm.Open, vm.Closed = s.reportRows(ctx, mrows, true)
-	vm.Appeals = s.appealRows(ctx, u, nil)
+	vm.Appeals, vm.AppealsUnread = s.appealRows(ctx, u, nil)
 	vm.Suspend = r.URL.Query().Get("suspender")
 	vm.OcultarProyecto, vm.VaciarPerfil = r.URL.Query().Get("ocultar"), r.URL.Query().Get("vaciar")
 	vm.VaciarDisenoOrg = r.URL.Query().Get("vaciarorg")

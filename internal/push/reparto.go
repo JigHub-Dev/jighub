@@ -20,6 +20,7 @@ import (
 
 	"jighub/internal/authz"
 	"jighub/internal/avisoref"
+	"jighub/internal/callado"
 	"jighub/internal/idioma"
 	"jighub/internal/notify"
 	"jighub/internal/store"
@@ -280,6 +281,10 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 		return nil, false, err
 	}
 	actor, reader := authz.ActorOf(u), notify.NewReader(s.q)
+	muted, err := callado.Projects(ctx, s.q, d.UserID)
+	if err != nil {
+		return nil, false, err
+	}
 	hidden := []uuid.UUID{} // los que no lee: la tanda siguiente ya no los trae
 	reads := func(project, org uuid.UUID) (bool, error) {
 		if onlyOrg != uuid.Nil && org != onlyOrg {
@@ -315,10 +320,10 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 				break
 			}
 			class, ok := noticeClass[n.Kind]
-			if !ok || !wants(d, class) {
+			if !ok || !wants(d, class) || muted.Mutes(&n.ProjectID, n.Kind) {
 				continue
 			}
-			title, body := n.Title, n.Body
+			title, body := textos.AvisoGuardado(ctx, n.Kind, n.Title), textos.AvisoGuardado(ctx, n.Kind, n.Body)
 			switch n.Kind {
 			case "pregunta": // su título y su cuerpo llevan lo que escribió el agente: no salen
 				title, body = textos.EnjambrePartePushPregunta.T(ctx, n.ByAgent), questionBody(ctx, d.Tz, n.HasFallback, n.ExpiresAt.Time)
@@ -370,7 +375,7 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 				break
 			}
 			class, ok := convClass[n.Kind]
-			if !ok || !wants(d, class) {
+			if !ok || !wants(d, class) || muted.Mutes(&n.ProjectID, n.Kind) {
 				continue
 			}
 			if ok, err := reads(n.ProjectID, n.OrgID); err != nil {
@@ -380,13 +385,14 @@ func (s *Service) pending(ctx context.Context, d store.PushDevice, cutoff pgtype
 			}
 			ref, path := n.SubjectKind+" "+n.SubjectKey, inbox
 			if s.Subject != nil {
-				if r, p := s.Subject(n.SubjectKind, n.SubjectKey); r != "" {
+				if r, p := s.Subject(ctx, n.SubjectKind, n.SubjectKey); r != "" {
 					ref, path = r, "/"+url.PathEscape(n.OrgSlug)+"/"+url.PathEscape(n.ProjectSlug)+p
 					if n.CommentID != nil {
 						path += "#c-" + n.CommentID.String()
 					}
 				}
 			}
+			ref = notify.SubjectName(ctx, n.SubjectKind, n.SubjectKey, ref)
 			verb := textos.EnjambrePartePushPidioRevisar.T(ctx)
 			if n.Kind == "mention" {
 				verb = textos.EnjambrePartePushTeMenciono.T(ctx)

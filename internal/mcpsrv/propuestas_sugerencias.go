@@ -85,7 +85,7 @@ func (s *session) rebaseProposal(ctx context.Context, in rebaseInput) (string, e
 	if err := s.post(ctx, path+route, map[string]any{"version": in.Version}, &out); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s#%d quedó al día sobre @%d, versión %d.", in.Project, in.Proposal, out.BaseTx, out.Version), nil
+	return fmt.Sprintf(s.dice("%s#%d quedó al día sobre @%d, versión %d."), in.Project, in.Proposal, out.BaseTx, out.Version), nil
 }
 
 func (s *session) listSuggestions(ctx context.Context, in suggestionsInput) (string, error) {

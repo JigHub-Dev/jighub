@@ -102,6 +102,9 @@ func (a *API) ownAccessReport(w http.ResponseWriter, r *http.Request, c caller) 
 	}
 	if handle := r.URL.Query().Get("agent"); handle != "" {
 		agent, err := a.d.Q.GetUserByHandle(r.Context(), handle)
+		if sinLeer(w, r, err) {
+			return
+		}
 		if err != nil || agent.Kind != "agent" || agent.DeletedAt.Valid {
 			fail(w, http.StatusNotFound, "not_found", "Esa cuenta no existe o no respondes por ella.")
 			return

@@ -182,15 +182,25 @@ func (a *API) landOwners(ctx context.Context, org store.Organization, p store.Pr
 		out.OwnersUnread = file.CutWhy
 		return nil
 	}
+	var matched []int
+	var names [][]string
 	for i := range out.Paths {
 		rule, found := file.Match(out.Paths[i].Path)
 		if !found {
 			continue
 		}
 		out.Paths[i].Pattern = rule.Pattern
-		if out.Paths[i].Owners, err = a.ownersToday(ctx, org, rule.Owners); err != nil {
-			return err
-		}
+		matched, names = append(matched, i), append(names, rule.Owners)
+	}
+	if len(matched) == 0 {
+		return nil
+	}
+	owners, err := a.ownersToday(ctx, org, names...)
+	if err != nil {
+		return err
+	}
+	for k, i := range matched {
+		out.Paths[i].Owners = owners[k]
 	}
 	return nil
 }

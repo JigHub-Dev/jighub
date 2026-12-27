@@ -99,12 +99,13 @@ func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) 
 
 // namedFiles son los archivos de files cuya ruta lleva todas las palabras de pat, y el nombre alguna. Es un añadido: lo que
 // parece código, y lo que falle aquí, no enseña nada.
-func namedFiles(ctx context.Context, files []codesearch.File, pat string, l vbase.CodeLinks) (out []vcodigo.NamedHit, total int) {
+func namedFiles(ctx context.Context, snap *codesearch.Snapshot, files []codesearch.File, pat string, l vbase.CodeLinks) (out []vcodigo.NamedHit, total int) {
 	words := strings.Fields(pat)
-	if len(pat) < 2 || len(words) > 3 || strings.ContainsAny(pat, "*?(){}[]=;\"'") {
+	if len(pat) < 2 || len(words) == 0 || len(words) > 3 || strings.ContainsAny(pat, "*?(){}[]=;\"'") {
 		return nil, 0
 	}
-	hits, total, err := codesearch.Named(ctx, files, codesearch.NameQuery{Words: words, InName: true}, textNamed)
+	longest := slices.MaxFunc(words, func(a, b string) int { return len(a) - len(b) })
+	hits, total, err := codesearch.Named(ctx, snap.Narrow(files, longest), codesearch.NameQuery{Words: words, InName: true}, textNamed)
 	if err != nil {
 		return nil, 0
 	}
@@ -224,6 +225,27 @@ func indexExtra(files int, m *tope.Memory) int64 {
 	return min(n, max(m.Max()-searchMemory-searchPageMemory-codesearch.ListLimit(m), 0))
 }
 
+// textOmitted son los archivos de un @N que no se indexan, para la nota de la página cuando no se espera al índice.
+func (s *Server) textOmitted(ctx context.Context, p store.Project, snap *codesearch.Snapshot) codesearch.Progress {
+	pr, err := memo(s.cache, fmt.Sprintf("omit:%s:%d", s.ambito(ctx, p), snap.Tx), time.Minute, func() (codesearch.Progress, error) {
+		out, err := codesearch.OmittedIn(context.WithoutCancel(ctx), s.pool, p.ID, snap)
+		return codesearch.Progress{Files: len(snap.Files), Omitted: out}, err
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "búsqueda de texto: sin la cuenta de omitidos", "proyecto", p.Slug, "error", err)
+	}
+	return pr
+}
+
+// searchTree es el tamaño de árbol que se le dice al segundo motor. Si lo único que falta en la lista es poco ruido, se le deja
+// mirar el árbol entero en vez de mandarle todas las rutas en cada búsqueda: lo que sobre se cruza con la lista.
+func searchTree(all, listed, noise int) int {
+	if noise > 0 && all-listed == noise && noise*20 <= all {
+		return listed
+	}
+	return all
+}
+
 // textIndexKey es el principio de las claves con las que se recuerda que un @N ya está indexado. Acaba en separador para que
 // olvidar @5 no olvide @50.
 func textIndexKey(scope string, tx uint64) string {
@@ -300,7 +322,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 		vm.State = "vacio"
 		// Desde una carpeta: la caja viene con su filtro puesto y solo falta escribir qué buscar.
 		if dir, err := cleanPath(q.Get("carpeta")); err == nil && dir != "" && !strings.ContainsRune(dir, '"') {
-			vm.Q = "ruta:" + vcodigo.QuoteFilter(dir+"/**") + " "
+			vm.Q = textos.CodigoBuscaKeyPath.T(r.Context()) + vcodigo.QuoteFilter(dir+"/**") + " "
 		}
 		return vm, nil
 	}
@@ -405,7 +427,7 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 		return vm, err
 	}
 	defer done()
-	files, noise, err := codesearch.Select(ctx, filt, snap.Files)
+	files, noise, err := snap.Select(ctx, filt)
 	if err != nil {
 		return refused(err)
 	}
@@ -444,38 +466,53 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 	}
 	vm.Considered = len(files)
 	if n, err := strconv.Atoi(q.Get("pagina")); !vm.Regex && filt.ByContent() == 0 && (err != nil || n <= 1) {
-		vm.Named, vm.NamedTotal = namedFiles(ctx, files, pat, vbase.CodeLinks{Base: vm.Base, Trunk: vm.Trunk, Tx: vm.Tx})
+		vm.Named, vm.NamedTotal = namedFiles(ctx, snap, files, pat, vbase.CodeLinks{Base: vm.Base, Trunk: vm.Trunk, Tx: vm.Tx})
 		if vm.Trunk == "" {
 			vm.Defs = s.searchDefs(ctx, p, vm.Tx, pat, files, vbase.CodeLinks{Base: vm.Base, Tx: vm.Tx})
 		}
 	}
-	// índice
-	prog, ready := s.textIndex(ctx, p, snap, vm.Trunk == "" && vm.Tx == vm.Tip) // otro tronco no desplaza a la punta
-	vm.Prog = prog
-	if !ready {
-		vm.State = "indexando"
-		vm.PollURL = vm.PollURLV(r)
-		return vm, nil
-	}
 	// búsqueda. Sin singleflight: el «no hay hueco», la cuota o el corte de una petición no se le pasan a las demás.
 	key := fmt.Sprintf("tsearch:%s:%d:%t%t%t:%s", s.ambito(ctx, p), vm.Tx, vm.Regex, vm.Case, vm.Word, raw)
-	res, cached := peek[codesearch.Result](s.cache, key)
-	if !cached {
-		res, err = codesearch.Search(ctx, s.pool, codesearch.Request{Project: p.ID, Files: files, Matcher: m, Context: textContext,
-			Has: filt.Has, HasNot: filt.HasNot, Second: codesearch.SecondFor(s.jd, p.JigdProject, vm.Tx, vm.Trunk, filt)})
-		if err != nil {
+	res, found := peek[codesearch.Result](s.cache, key)
+	req := codesearch.Request{Project: p.ID, Files: files, Matcher: m, Context: textContext,
+		Has: filt.Has, HasNot: filt.HasNot, Second: codesearch.SecondFor(s.jd, p.JigdProject, vm.Tx, vm.Trunk, filt, searchTree(len(snap.Files), len(files), noise))}
+	// El motor nuevo no necesita el índice de PostgreSQL: se le pregunta antes, y si contesta no se espera por él.
+	fresh := false
+	if !found && codesearch.EngineTakes(req) {
+		if res, found, err = codesearch.Engine(ctx, req); err != nil {
 			return refused(err)
 		}
+		fresh, req.Second = found, nil
+	}
+	// índice
+	var prog codesearch.Progress
+	if found && res.Unindexed == 0 && codesearch.EngineAnswers() {
+		prog = s.textOmitted(ctx, p, snap)
+	} else {
+		var ready bool
+		prog, ready = s.textIndex(ctx, p, snap, vm.Trunk == "" && vm.Tx == vm.Tip) // otro tronco no desplaza a la punta
+		if !ready {
+			vm.Prog, vm.State = prog, "indexando"
+			vm.PollURL = vm.PollURLV(r)
+			return vm, nil
+		}
+	}
+	vm.Prog = prog
+	if !found {
+		if res, err = codesearch.Search(ctx, s.pool, req); err != nil {
+			return refused(err)
+		}
+		fresh = true
 		if res.Unindexed > 0 && prog.Left == 0 { // se borró después de indexar: la siguiente búsqueda lo rehace
 			s.cache.drop(textIndexKey(s.ambito(ctx, p), vm.Tx))
 		}
-		if !res.Slow && res.Broken == 0 && vm.Behind == 0 && (res.Unindexed == 0 || prog.Left > 0) {
-			s.cache.put(key, res, 5*time.Minute)
-		}
+	}
+	if fresh && !res.Slow && res.Broken == 0 && vm.Behind == 0 && (res.Unindexed == 0 || prog.Left > 0) {
+		s.cache.put(key, res, 5*time.Minute)
 	}
 	vm.NFiles, vm.NLines, vm.Cut, vm.Elapsed = len(res.Files), res.Lines, res.Cut, res.Elapsed
 	vm.All = res.Files
-	vm.Facets = vm.SearchFacets(res.Files)
+	vm.Facets = vm.SearchFacets(ctx, res.Files)
 	vm.Slow, vm.Broken, vm.Unindexed = res.Slow, res.Broken, res.Unindexed
 	if _, _, anon := tope.Who(ctx); anon && res.Slow {
 		vm.LoginURL = vbase.LoginHref(r.URL.RequestURI())
@@ -510,11 +547,11 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 		dir, name := path.Split(fr.Path)
 		row := vcodigo.TextFileVM{Path: fr.Path, Dir: dir, Name: name, Href: l.PermaFile(fr.Path), Perma: l.PermaFile(fr.Path), Matches: fr.Found.Matches, Capped: fr.Found.Capped, Trimmed: fr.Found.Trimmed, Blocks: fr.Found.Blocks}
 		if rec, ok := pageRecs[int64(fr.LastTx)]; ok {
-			row.Last = &vbase.LastChange{Tx: fr.LastTx, Agent: rec.Agent, Motive: mensaje.EnIdioma(ctx, mensaje.Titulo(rec.Motive)), At: rec.LandedAt.Time}
+			row.Last = &vbase.LastChange{Tx: fr.LastTx, Agent: rec.Agent, Motive: mensaje.EnIdioma(ctx, textos.MotivoGuardado(ctx, mensaje.Titulo(rec.Motive))), At: rec.LandedAt.Time}
 			row.LastHref = vbase.TxHref(vm.Base, fr.LastTx)
 		}
 		if len(res.Files) > 1 {
-			row.OnlyURL = vm.OnlyFileURL(fr.Path)
+			row.OnlyURL = vm.OnlyFileURL(ctx, fr.Path)
 		}
 		vm.Files = append(vm.Files, row)
 	}

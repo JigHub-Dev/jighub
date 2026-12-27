@@ -25,7 +25,7 @@ type SSOLinkVM struct {
 	Domain  string // con qué dominio la buscó, en «Entrar con SSO»
 	Email   string // lo que escribió allí: el formulario lo vuelve a mandar
 	Action  string
-	// AsksFirst: en la nube vincular no suma a nadie; entrar en la organización se acepta aparte.
+	// AsksFirst: en la nube vincular no suma a nadie (entrar en la organización se acepta aparte) y la sesión vale solo en ella.
 	AsksFirst bool
 }
 

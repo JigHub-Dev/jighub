@@ -15,7 +15,7 @@ templ GlobalSavedViews(vm IssueGlobalVM) {
 					<ul role="list">
 						for _, v := range vm.Views {
 							<li>
-								<a class="chip-filtro" href={ templ.SafeURL(IssuesHref("/issues", v.Search)) } title={ v.Search } aria-current={ BoolStr(v.Search == vm.QText) }>
+								<a class="chip-filtro" href={ templ.SafeURL(IssuesHref("/issues", v.Search)) } title={ QueryShown(ctx, v.Search) } aria-current={ BoolStr(v.Search == vm.QText) }>
 									<span>{ v.Name }</span>
 								</a>
 							</li>
@@ -40,7 +40,7 @@ templ GlobalSavedViews(vm IssueGlobalVM) {
 					<div class="iss-menu-panel">
 						<form class="iss-guardar-form" method="post" action="/issues/vistas">
 							<input type="hidden" name="q" value={ vm.QText }/>
-							<p class="campo-ayuda">{ textos.ProyectoVariosSeGuarda.T(ctx) } <code>{ vm.QText }</code>{ textos.ProyectoVariosSoloTu.T(ctx) }</p>
+							<p class="campo-ayuda">{ textos.ProyectoVariosSeGuarda.T(ctx) } <code>{ QueryShown(ctx, vm.QText) }</code>{ textos.ProyectoVariosSoloTu.T(ctx) }</p>
 							<div class="campo">
 								<label for="vista-nombre">{ textos.ComunNombre.T(ctx) }</label>
 								<input class="entrada" id="vista-nombre" name="nombre" required maxlength="60" autocomplete="off"/>

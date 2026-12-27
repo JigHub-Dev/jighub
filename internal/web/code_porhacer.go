@@ -138,7 +138,7 @@ func (s *Server) buildMarksVM(ctx context.Context, r *http.Request, ref vbase.Pr
 		return vm, nil
 	}
 	res, err := codesearch.Search(ctx, s.pool, codesearch.Request{Project: p.ID, Files: porhacer.InDir(files, vm.Dir), Matcher: m,
-		MaxMatches: porhacer.MaxMarks})
+		MaxMatches: porhacer.MaxMarks, Second: codesearch.SecondFor(s.jd, p.JigdProject, vm.Tx, vm.Trunk, codesearch.Filters{}, len(snap.Files))})
 	if err != nil {
 		return busy(err)
 	}

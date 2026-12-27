@@ -16,7 +16,7 @@ var (
 	// antes del token se conservan: lo que se tapa es lo que viene después.
 	secretPath = regexp.MustCompile(`(?i)((?:/|%(?:25)*2f)invitacion(?:/|%(?:25)*2f)(?:/|%(?:25)*2f|\s|%(?:25)*(?:20|09|0a|0d)|(?:\.|%(?:25)*2e){1,2}(?:/|%(?:25)*2f))*)[^/?#&\s"'<>\\]+`)
 	// ?t=, ?clave=…, ?pase= (el de un sitio web), también escapados. El valor llega hasta el siguiente parámetro: uno escapado puede llevar «%».
-	secretQuery = regexp.MustCompile(`(?i)((?:[?&]|%(?:25)*(?:3f|26))(?:t|token|access_token|clave|invitacion|code|state|codigo|user_code|secret|pase)(?:=|%(?:25)*3d))[^&#\s"'<>\\]+`)
+	secretQuery = regexp.MustCompile(`(?i)((?:[?&]|%(?:25)*(?:3f|26))(?:t|token|access_token|clave|invitacion|code|state|codigo|user_code|secret|pase|k)(?:=|%(?:25)*3d))[^&#\s"'<>\\]+`)
 )
 
 // Redact devuelve s sin los secretos de sus direcciones ni los de jighub que lleve sueltos (un error que repite lo que

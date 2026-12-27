@@ -53,7 +53,7 @@ templ ReactionsBar(vm ChangeVM, c conv.Comment, action string) {
 					<summary class="reac" aria-label={ textos.RevisionCompararConvAnadirReaccion.T(ctx) }>@ui.Icon("smile-plus")</summary>
 					<div class="reac-lista" role="group" aria-label={ textos.RevisionCompararConvReacciones.T(ctx) }>
 						for _, e := range vm.X.Emojis {
-							<button class="reac" type="submit" name="emoji" value={ e.Key } title={ e.Label }><span aria-hidden="true">{ e.Glyph }</span><span class="sr">{ e.Label }</span></button>
+							<button class="reac" type="submit" name="emoji" value={ e.Key } title={ e.Name(ctx) }><span aria-hidden="true">{ e.Glyph }</span><span class="sr">{ e.Name(ctx) }</span></button>
 						}
 					</div>
 				</details>

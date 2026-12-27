@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"jighub/internal/web/vistas/vcomunidad"
 	"strings"
 	"testing"
@@ -9,15 +10,16 @@ import (
 // Lo que sale por la API es la misma ayuda de la web: con su texto, sin huecos sin rellenar.
 func TestAyudaParaLaAPI(t *testing.T) {
 	h := helpDocs()
-	src := helpSource(func() *vcomunidad.Help { return h })
-	if got := src.Search(""); len(got) != len(h.Pages) || got[0].Body != "" {
+	src := helpSource(func(context.Context) *vcomunidad.Help { return h })
+	ctx := context.Background()
+	if got := src.Search(ctx, ""); len(got) != len(h.Pages) || got[0].Body != "" {
 		t.Fatalf("índice: %d de %d", len(got), len(h.Pages))
 	}
-	if got := src.Search("token agente"); len(got) == 0 || got[0].Snippet == "" {
+	if got := src.Search(ctx, "token agente"); len(got) == 0 || got[0].Snippet == "" {
 		t.Errorf("búsqueda: %+v", got)
 	}
 	for _, p := range h.Pages {
-		d, ok := src.Page(p.Slug)
+		d, ok := src.Page(ctx, p.Slug)
 		if !ok || strings.TrimSpace(d.Body) == "" {
 			t.Errorf("%s: sin texto", p.Slug)
 		}
@@ -25,7 +27,7 @@ func TestAyudaParaLaAPI(t *testing.T) {
 			t.Errorf("%s: queda un hueco sin rellenar", p.Slug)
 		}
 	}
-	if _, ok := src.Page("no-existe"); ok {
+	if _, ok := src.Page(ctx, "no-existe"); ok {
 		t.Error("una página que no hay")
 	}
 }

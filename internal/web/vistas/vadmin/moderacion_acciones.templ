@@ -64,6 +64,7 @@ templ moderationActionsSection(vm vbase.ModerationVM) {
 				<span>{ textos.OrgDHideAProject.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/ocultar-proyecto">
+				<button type="submit" disabled hidden></button>
 				@ui.TextInput(ui.FieldProps{ID: "oc-proyecto", Name: "proyecto", Label: textos.ComunProyecto.T(ctx), Value: vm.OcultarProyecto, Placeholder: textos.OrgDOrgSlashProj.T(ctx), Required: true})
 				@ui.TextArea(ui.FieldProps{ID: "oc-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDReasonAuditHint.T(ctx)})
 				<div class="form-acciones">
@@ -77,6 +78,7 @@ templ moderationActionsSection(vm vbase.ModerationVM) {
 				<span>{ textos.OrgDRemoveProjText.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/retirar-textos-proyecto">
+				<button type="submit" disabled hidden></button>
 				@ui.TextInput(ui.FieldProps{ID: "rt-proyecto", Name: "proyecto", Label: textos.ComunProyecto.T(ctx), Value: vm.RetirarTextos, Placeholder: textos.OrgDOrgSlashProj.T(ctx), Required: true})
 				@ui.TextArea(ui.FieldProps{ID: "rt-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDRemoveProjTextHint.T(ctx)})
 				<div class="form-acciones">
@@ -90,6 +92,7 @@ templ moderationActionsSection(vm vbase.ModerationVM) {
 				<span>{ textos.OrgDRemoveListName.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/retirar-lista">
+				<button type="submit" disabled hidden></button>
 				@ui.TextInput(ui.FieldProps{ID: "rl-direccion", Name: "direccion", Label: textos.OrgDAddress.T(ctx), Value: vm.RetirarLista, Placeholder: textos.OrgDListPathHint.T(ctx), Required: true})
 				@ui.TextArea(ui.FieldProps{ID: "rl-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDRemoveListHint.T(ctx)})
 				<div class="form-acciones">
@@ -103,6 +106,7 @@ templ moderationActionsSection(vm vbase.ModerationVM) {
 				<span>{ textos.OrgDClearAProfile.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/vaciar-perfil">
+				<button type="submit" disabled hidden></button>
 				@ui.TextInput(ui.FieldProps{ID: "va-cuenta", Name: "cuenta", Label: textos.ComunCuenta.T(ctx), Value: vm.VaciarPerfil, Placeholder: textos.OrgDUsernameHint.T(ctx), Required: true})
 				@ui.TextArea(ui.FieldProps{ID: "va-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDClearProfileHint.T(ctx)})
 				<div class="form-acciones">
@@ -116,6 +120,7 @@ templ moderationActionsSection(vm vbase.ModerationVM) {
 				<span>{ textos.OrgDRemoveOrgDesign.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/vaciar-diseno">
+				<button type="submit" disabled hidden></button>
 				@ui.TextInput(ui.FieldProps{ID: "vd-org", Name: "organizacion", Label: textos.ComunOrganizacion.T(ctx), Value: vm.VaciarDisenoOrg, Placeholder: textos.OrgDOrgNameHint.T(ctx), Required: true})
 				@ui.TextArea(ui.FieldProps{ID: "vd-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDRemoveDesignHint.T(ctx)})
 				<div class="form-acciones">
@@ -129,6 +134,7 @@ templ moderationActionsSection(vm vbase.ModerationVM) {
 				<span>{ textos.OrgDRemoveOrgPage.T(ctx) }</span>
 			</summary>
 			<form class="mod-form" method="post" action="/moderacion/vaciar-pagina-org">
+				<button type="submit" disabled hidden></button>
 				@ui.TextInput(ui.FieldProps{ID: "vp-org", Name: "organizacion", Label: textos.ComunOrganizacion.T(ctx), Value: vm.VaciarPaginaOrg, Placeholder: textos.OrgDOrgNameHint.T(ctx), Required: true})
 				@ui.TextArea(ui.FieldProps{ID: "vp-motivo", Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 3, Required: true, Hint: textos.OrgDRemoveOrgPageHint.T(ctx)})
 				<div class="form-acciones">

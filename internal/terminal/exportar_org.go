@@ -55,14 +55,14 @@ func (p *peticion) orgExportar() error {
 	req.Header.Set("User-Agent", agenteHTTP())
 	cliente := clienteHTTP(s.Servidor, p.e.Transporte)
 	cliente.Timeout = 0 // manda el plazo del contexto
-	res, err := cliente.Do(req)
+	r, err := mandar(ctx, cliente, claseLectura, req, p.tr("No se pudo bajar los datos de la organización."))
 	if err != nil {
-		return fallo(salidaServidor, "No se pudo bajar los datos de la organización.")
+		return err
 	}
+	res := r.abierta
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		cuerpo, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
-		return errorAPI(&respuesta{estado: res.StatusCode, datos: cuerpo, cab: res.Header})
+		return errorAPI(r)
 	}
 	tmp, err := os.CreateTemp(dir, ".jh-bajando-*")
 	if err != nil {
@@ -82,7 +82,7 @@ func (p *peticion) orgExportar() error {
 	}
 	p.diSinJSON("%s", linea(destino))
 	// Por el error estándar: con --json la salida es solo el objeto.
-	p.avisa("No trae los proyectos. Siguiente: jh org exportar-proyectos " + linea(org) + " --en CARPETA. Qué más llevarse: " +
+	p.avisa(p.tr("No trae los proyectos. Siguiente: jh org exportar-proyectos ") + linea(org) + p.tr(" --en CARPETA. Qué más llevarse: ") +
 		s.Servidor + "/ayuda/llevarse-todo")
 	return p.soltarJSON(archivoGuardado{Path: destino})
 }

@@ -161,6 +161,8 @@ templ testFacts(vm TestHistoryVM) {
 				if vm.OwnerName != "" {
 					{ ui.NombreVisible(vm.OwnerName) }
 					<small>{ textos.EntregaDTestClaimedIncident.T(ctx) }</small>
+				} else if vm.OwnerUnread {
+					<span class="mut">{ textos.ErroresR2Dueno.T(ctx) }</span>
 				} else if len(vm.Repairs) == 0 {
 					<span class="mut">{ textos.EntregaDTestNobody.T(ctx) }</span>
 				}

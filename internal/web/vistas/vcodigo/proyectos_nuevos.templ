@@ -2,13 +2,13 @@ package vcodigo
 
 import (
 	"context"
-	"jighub/internal/authz"
 	"jighub/internal/jigd"
 	"jighub/internal/migrate"
 	"jighub/internal/onboarding"
 	"jighub/internal/textos"
 	"jighub/internal/web/ui"
 	"jighub/internal/web/vistas/vbase"
+	"net/url"
 )
 
 // ---------- Nuevo proyecto ----------
@@ -28,10 +28,15 @@ templ NewProjectPage(vm NewProjectVM) {
 				</div>
 			</header>
 			if len(vm.Orgs) == 0 {
-				@ui.EmptyState(textos.ProyectoAjustesNuevoSinDonde.T(ctx), vbase.NoPlaceToCreate(vm.User.Handle, vm.CanCreateOrg), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.ComunOrganizaciones.T(ctx), Href: "/orgs"}))
+				@ui.EmptyState(textos.ProyectoAjustesNuevoSinDonde.T(ctx), vbase.NoPlaceToCreateIn(ctx, vm.User.Handle, vm.CanCreateOrg), ui.LinkButton(ui.ButtonProps{Variant: "primario", Label: textos.ComunOrganizaciones.T(ctx), Href: "/orgs"}))
 			} else {
+				if vm.Notice != "" {
+					@ui.Flash("aviso", vm.Notice)
+				}
 				if vm.Error != "" {
 					@ui.Flash("peligro", vm.Error)
+				} else if vm.Usage != "" {
+					<p class="mut">{ vm.Usage }</p>
 				}
 				<form class="form form-ancho" method="post" action="/nuevo" novalidate autocomplete="off">
 					if vm.CanUpload {
@@ -169,52 +174,76 @@ templ FirstStepsPage(vm FirstStepsVM) {
 			if vbase.ReceiveOnly(ctx) {
 				<section class="seccion" aria-labelledby="fp-recibe">
 					<h2 id="fp-recibe">{ textos.ProyectoAjustesPasosSoloRecibe.T(ctx) }</h2>
-					<p class="mut">{ authz.ReceiveOnlyPhrase }</p>
+					<p class="mut">{ textos.OrgFReceiveOnly.T(ctx) }</p>
 					<p class="mut">{ textos.ProyectoAjustesPasosAqui.T(ctx) } <span class="mono">jig land</span> { textos.ProyectoAjustesPasosRechaza.T(ctx) } <span class="mono">jig push</span> { textos.ProyectoAjustesPasosSin.T(ctx) } <span class="mono">--confirm</span>.</p>
+					if vm.PushCommand != "" {
+						<pre><code class="mono">{ vm.PushCommand }</code></pre>
+					}
 				</section>
+			} else if vm.NeedsFork {
+				if vbase.Derivable(vm.Ref.Project) {
+					<section class="seccion" aria-labelledby="fp-derivar">
+						<h2 id="fp-derivar">{ textos.ProyectoAjustesPasosTrabajar.T(ctx) }</h2>
+						<p>{ textos.ComunidadGenteContribSinRolJig.T(ctx) } <a href={ templ.SafeURL(vm.Ref.Base() + "/derivar") }>{ textos.ComunidadGenteContribDeriva.T(ctx) }</a>{ textos.ComunidadGenteContribSinRolJigCola.T(ctx) }</p>
+					</section>
+				}
 			} else if vm.WebOnly {
-				<section class="seccion" aria-labelledby="fp-web">
-					<h2 id="fp-web">{ textos.ProyectoAjustesPasosAhora.T(ctx) }</h2>
-					<ul class="lista-conocer" role="list">
-						if vm.CanLand {
-							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/subir/") }>{ textos.ProyectoAjustesPasosSube.T(ctx) }</a> { textos.ProyectoAjustesPasosSinInstalar.T(ctx) }</li>
-							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/arbol/") }>{ textos.ProyectoAjustesPasosAbreCodigo.T(ctx) }</a>{ textos.ProyectoAjustesPasosEditar.T(ctx) }</li>
-						} else {
-							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/arbol/") }>{ textos.ProyectoAjustesPasosAbreCodigo.T(ctx) }</a>{ textos.ProyectoAjustesPasosProponer.T(ctx) }</li>
-						}
-						if !vm.Ref.Project.IssuesOff {
-							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/issues") }>{ textos.ProyectoAjustesPasosAnota.T(ctx) }</a> { textos.ProyectoAjustesPasosFalta.T(ctx) }</li>
-						}
-						if vm.Ref.Project.DiscussionsOn {
-							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/discusiones") }>{ textos.ProyectoAjustesPasosDiscusion.T(ctx) }</a> { textos.ProyectoAjustesPasosHablar.T(ctx) }</li>
-						}
-						if vm.CanAccess {
-							<li><a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>{ textos.ProyectoAjustesPasosDaAcceso.T(ctx) }</a> { textos.ProyectoAjustesPasosAOtra.T(ctx) }</li>
-						}
-						if vm.User != nil {
-							<li><a href="/ajustes/conectar">{ textos.ProyectoAjustesPasosConecta.T(ctx) }</a>{ textos.ProyectoAjustesPasosMcp.T(ctx) }</li>
-						}
-					</ul>
-				</section>
-				@vbase.FromYourMachine(vm.User, vm.Ref.Base(), vm.Ref.Project.JigdProject)
+				// Subiendo un repositorio no se ofrece lo que dejaría el proyecto sin poder recibir su historia.
+				if !vm.Repo.Asked {
+					<section class="seccion" aria-labelledby="fp-web">
+						<h2 id="fp-web">{ textos.ProyectoAjustesPasosAhora.T(ctx) }</h2>
+						<ul class="lista-conocer" role="list">
+							if vm.CanLand {
+								<li><a href={ templ.SafeURL(vm.Ref.Base() + "/subir/") }>{ textos.ProyectoAjustesPasosSube.T(ctx) }</a> { textos.ProyectoAjustesPasosSinInstalar.T(ctx) }</li>
+								<li><a href={ templ.SafeURL(vm.Ref.Base() + "/arbol/") }>{ textos.ProyectoAjustesPasosAbreCodigo.T(ctx) }</a>{ textos.ProyectoAjustesPasosEditar.T(ctx) }</li>
+							} else {
+								<li><a href={ templ.SafeURL(vm.Ref.Base() + "/arbol/") }>{ textos.ProyectoAjustesPasosAbreCodigo.T(ctx) }</a>{ textos.ProyectoAjustesPasosProponer.T(ctx) }</li>
+							}
+							if !vm.Ref.Project.IssuesOff {
+								<li><a href={ templ.SafeURL(vm.Ref.Base() + "/issues") }>{ textos.ProyectoAjustesPasosAnota.T(ctx) }</a> { textos.ProyectoAjustesPasosFalta.T(ctx) }</li>
+							}
+							if vm.Ref.Project.DiscussionsOn {
+								<li><a href={ templ.SafeURL(vm.Ref.Base() + "/discusiones") }>{ textos.ProyectoAjustesPasosDiscusion.T(ctx) }</a> { textos.ProyectoAjustesPasosHablar.T(ctx) }</li>
+							}
+							if vm.CanAccess {
+								<li><a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>{ textos.ProyectoAjustesPasosDaAcceso.T(ctx) }</a> { textos.ProyectoAjustesPasosAOtra.T(ctx) }</li>
+							}
+							if vm.User != nil {
+								<li><a href={ templ.SafeURL("/ajustes/conectar?proyecto=" + url.QueryEscape(vm.Ref.Org.Slug+"/"+vm.Ref.Project.Slug)) }>{ textos.ProyectoAjustesPasosConecta.T(ctx) }</a>{ textos.ProyectoAjustesPasosMcp.T(ctx) }</li>
+							}
+						</ul>
+					</section>
+					@vbase.FromYourMachine(vm.User, vm.Ref.Base(), vm.Ref.Project.JigdProject)
+				}
+				if vm.OriginHref != "" {
+					@proposeToOrigin(vm)
+				}
 			} else {
-				<section class="seccion" aria-labelledby="fp-trabajo">
-					<h2 id="fp-trabajo">{ textos.ProyectoAjustesPasosTrabajar.T(ctx) }</h2>
-					<p class="mut">
-						{ textos.ProyectoAjustesPasosSinRamas.T(ctx) }
-						switch vm.Prueba {
-							case jigd.PruebasSolas:
-								{ textos.ProyectoAjustesPasosLargas.T(ctx) }
-							case jigd.PruebasAlConectar:
-								{ jigd.ProbaraAlConectar }
-							case jigd.PruebasNadie:
-								{ jigd.NadiePrueba }
-								@ConectarMaquina(vm.CanSettings)
+				if !vm.Repo.Asked {
+					<section class="seccion" aria-labelledby="fp-trabajo">
+						<h2 id="fp-trabajo">{ textos.ProyectoAjustesPasosTrabajar.T(ctx) }</h2>
+						if vm.OriginHref != "" {
+							<p><a href={ templ.SafeURL(vm.Ref.Base() + "/arbol/") }>{ textos.ProyectoAjustesPasosAbreCodigo.T(ctx) }</a>{ textos.ProyectoAjustesPasosDerivadoWeb.T(ctx) }</p>
 						}
-					</p>
-					@vbase.StepList(vm.Guide.Work)
-				</section>
-				if vm.Guide.Config != nil {
+						<p class="mut">
+							{ textos.ProyectoAjustesPasosSinRamas.T(ctx) }
+							switch vm.Prueba {
+								case jigd.PruebasSolas:
+									{ textos.ProyectoAjustesPasosLargas.T(ctx) }
+								case jigd.PruebasAlConectar:
+									{ jigd.ProbaraAlConectar }
+								case jigd.PruebasNadie:
+									{ jigd.NadiePrueba }
+									@ConectarMaquina(vm.CanSettings)
+							}
+						</p>
+						@vbase.StepList(vm.Guide.Work)
+					</section>
+				}
+				if vm.OriginHref != "" {
+					@proposeToOrigin(vm)
+				}
+				if vm.Guide.Config != nil && !vm.Repo.Asked {
 					<section class="seccion" aria-labelledby="fp-toml">
 						<h2 id="fp-toml">{ textos.ProyectoAjustesPasosFaltaToml.T(ctx) }</h2>
 						<p class="mut">{ textos.ProyectoAjustesPasosSugerencia.T(ctx, onboarding.LangLabelIn(ctx, vm.Guide.Config.Lang)) }</p>
@@ -238,17 +267,28 @@ templ FirstStepsPage(vm FirstStepsVM) {
 				if vm.User != nil {
 					<section class="seccion" aria-labelledby="fp-agentes">
 						<h2 id="fp-agentes">{ textos.ProyectoAjustesPasosAgentes.T(ctx) }</h2>
+						if vm.CanLand || vm.CanAccess {
+							<p><a href={ templ.SafeURL(vbase.AgentSignupHref(vm.Ref)) }>{ textos.CuentasAltaDarDeAlta.T(ctx) }</a>. { textos.CuentasAltaDosEnUno.T(ctx) }</p>
+						}
 						<p class="mut">
-							{ textos.ProyectoAjustesPasosAgenteCuenta.T(ctx) }
-							<a href="/ajustes/agentes">{ textos.ProyectoAjustesCiAjustesAgentes.T(ctx) }</a>,
-							// CanSettings es el permiso de la pantalla de Acceso: sin él, el enlace daría 403.
-							if vm.CanSettings {
-								{ textos.ProyectoAjustesPasosDaleAcceso.T(ctx) }
-								<a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>{ textos.ProyectoAjustesPasosAjustesAcceso.T(ctx) }</a> { textos.ProyectoAjustesPasosEmite.T(ctx) }
+							if vm.CanLand || vm.CanAccess {
+								// CanSettings es el permiso de la pantalla de Acceso: sin él, el enlace daría 403.
+								if vm.CanSettings {
+									{ textos.CuentasAltaYaTienes.T(ctx) }
+									<a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>{ textos.ProyectoAjustesPasosAjustesAcceso.T(ctx) }</a>.
+								}
 							} else {
-								{ textos.ProyectoAjustesPasosPide.T(ctx) }
+								{ textos.ProyectoAjustesPasosAgenteCuenta.T(ctx) }
+								<a href="/ajustes/agentes">{ textos.ProyectoAjustesCiAjustesAgentes.T(ctx) }</a>,
+								// CanSettings es el permiso de la pantalla de Acceso: sin él, el enlace daría 403.
+								if vm.CanSettings {
+									{ textos.ProyectoAjustesPasosDaleAcceso.T(ctx) }
+									<a href={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso") }>{ textos.ProyectoAjustesPasosAjustesAcceso.T(ctx) }</a> { textos.ProyectoAjustesPasosEmite.T(ctx) }
+								} else {
+									{ textos.ProyectoAjustesPasosPide.T(ctx) }
+								}
+								<a href="/ajustes/tokens">{ textos.ProyectoAjustesPasosAjustesTokens.T(ctx) }</a>.
 							}
-							<a href="/ajustes/tokens">{ textos.ProyectoAjustesPasosAjustesTokens.T(ctx) }</a>.
 							if !vbase.JigUnreachable(ctx) {
 								{ textos.ProyectoAjustesPasosKit.T(ctx) }
 							}
@@ -258,6 +298,20 @@ templ FirstStepsPage(vm FirstStepsVM) {
 			}
 		</div>
 	}
+}
+
+// proposeToOrigin es, en un derivado, cómo llega al original lo que entró en él.
+templ proposeToOrigin(vm FirstStepsVM) {
+	<section class="seccion" aria-labelledby="fp-proponer">
+		<h2 id="fp-proponer">{ textos.ProyectoAjustesPasosProponerTitulo.T(ctx, vm.OriginName) }</h2>
+		<p class="mut">
+			{ textos.ProyectoAjustesPasosProponerTexto.T(ctx) }
+			if vm.Jh && !vm.WebOnly {
+				{ textos.ProyectoAjustesPasosProponerJh.T(ctx) }
+			}
+		</p>
+		@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunidadGenteContribProponerA.T(ctx, vm.OriginName), Href: vm.OriginHref, Icon: "git-fork"})
+	</section>
 }
 
 // repoUploadSection es «Traer un repositorio que tienes en tu computadora» (subir_repo.go decide cuándo sale).

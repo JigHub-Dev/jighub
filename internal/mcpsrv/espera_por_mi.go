@@ -43,9 +43,9 @@ func (s *session) snoozeWaiting(ctx context.Context, in snoozeWaitingInput) (str
 		return "", err
 	}
 	if d.SnoozedUntil == "" {
-		return "De vuelta en la lista.", nil
+		return s.dice("De vuelta en la lista."), nil
 	}
-	return "Para después: vuelve el " + d.SnoozedUntil + ".", nil
+	return s.dice("Para después: vuelve el ") + d.SnoozedUntil + ".", nil
 }
 
 type waitingList struct {

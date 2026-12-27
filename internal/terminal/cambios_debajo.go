@@ -100,7 +100,7 @@ func desdeArg(v string) (uint64, error) {
 }
 
 func (p *peticion) pintaDebajo(d debajoResp) {
-	que := debajoDice[d.Verdict]
+	que := p.tr(debajoDice[d.Verdict])
 	if que == "" {
 		que = linea(d.Verdict)
 	}
@@ -117,9 +117,9 @@ func (p *peticion) pintaDebajo(d debajoResp) {
 		if c.Kind == "revert" {
 			clase = "[reversión]"
 		}
-		p.di("%s", partes("@"+n10(c.Tx), clase, quien, linea(c.Motive)))
+		p.di("%s", partes("@"+n10(c.Tx), clase, quien, p.motivoCorto(c.Motive)))
 		for _, f := range c.Files {
-			p.di("  %s", partes(linea(f.Op), linea(f.Path), debajoLineas[f.Lines], linea(strings.Join(f.Symbols, ", "))))
+			p.di("  %s", partes(linea(f.Op), linea(f.Path), p.tr(debajoLineas[f.Lines]), linea(strings.Join(f.Symbols, ", "))))
 		}
 		if c.MoreFiles > 0 {
 			p.di("  y %d archivo(s) más", c.MoreFiles)
@@ -152,7 +152,7 @@ func (p *peticion) cambiosDebajo(base string) error {
 		}
 	}
 	if p.valores["desde"] == "" {
-		return uso("Di desde qué cambio: --desde @N (tu base).")
+		return uso("Di desde qué cambio: --desde @N (tu base). La historia de un archivo o carpeta es con --ruta R.")
 	}
 	n, err := desdeArg(p.valores["desde"])
 	if err != nil {
@@ -230,7 +230,7 @@ func (p *peticion) vigilar() error {
 			return vistazo{}, noSeEntiende()
 		}
 		seguir := func() { p.di("Para seguir: %s", linea(p.vigilarSigue(rutas, d))) }
-		v := vistazo{datos: datos, falta: "un cambio en lo que vigilas posterior a @" + n10(desde), pinta: seguir}
+		v := vistazo{datos: datos, falta: p.tr("un cambio en lo que vigilas posterior a @") + n10(desde), pinta: seguir}
 		if len(d.Changes) > 0 || d.Incomplete {
 			v.acabo = true
 			v.pinta = func() {

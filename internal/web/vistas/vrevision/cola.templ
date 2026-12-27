@@ -118,7 +118,7 @@ templ queueRunning(vm QueueVM) {
 			}
 			<ul class="corridas" role="list">
 				for _, m := range vm.Running.Members {
-					<li>@ui.Agent(m.Agent) <span class="reciente-motivo">{ m.Task }</span></li>
+					<li>@ui.Agent(m.Agent) <span class="reciente-motivo">{ textos.TareaGuardada(ctx, m.Task) }</span></li>
 				}
 			</ul>
 		}
@@ -139,7 +139,7 @@ templ queueWaiting(vm QueueVM) {
 								@ui.PillIcon("aviso", "clock", textos.RevisionCompararColaAtascado.T(ctx))
 							}
 						</p>
-						<p class="cola-tarea">{ w.Task }</p>
+						<p class="cola-tarea">{ textos.TareaGuardada(ctx, w.Task) }</p>
 						<p class="cola-datos mut">
 							<span>{ textos.RevisionCompararColaArchivos.T(ctx, w.Files) }</span>
 							if len(w.Zones) > 0 {
@@ -167,7 +167,7 @@ templ queueBatches(vm QueueVM) {
 				}
 				{ " " }{ textos.RevisionCompararColaLimpiosExplica.T(ctx) }</p>
 			<div class="tabla-envoltura">
-				<table class="tabla tabla-lotes">
+				<table class="tabla tabla-lotes tabla-apilable">
 					<thead>
 						<tr>
 							<th scope="col">{ textos.RevisionCompararColaLote.T(ctx) }</th>
@@ -182,8 +182,8 @@ templ queueBatches(vm QueueVM) {
 						for _, b := range vm.Batches {
 							<tr id={ b.Anchor }>
 								<th scope="row" title={ textos.RevisionCompararColaLoteN.T(ctx, strconv.FormatInt(b.BatchID, 10)) }>{ textos.RevisionCompararColaCambios.T(ctx, b.Size) }</th>
-								<td>@ui.PillIcon(loteKind(b.Outcome), loteIcono(b.Outcome), loteTxt(ctx, b.Outcome))</td>
-								<td>
+								<td data-label={ textos.RevisionCompararColaResultado.T(ctx) }>@ui.PillIcon(loteKind(b.Outcome), loteIcono(b.Outcome), loteTxt(ctx, b.Outcome))</td>
+								<td data-label={ textos.RevisionCompararColaEntraron.T(ctx) }>
 									if len(b.Txs) == 0 {
 										<span class="mut">{ textos.RevisionCompararColaNinguno.T(ctx) }</span>
 									}
@@ -194,7 +194,7 @@ templ queueBatches(vm QueueVM) {
 										<a class="mono" href={ templ.SafeURL(vm.Proj.Base() + "/cambio/" + strconv.FormatUint(tx, 10)) }>{ "@" + strconv.FormatUint(tx, 10) }</a>
 									}
 								</td>
-								<td>
+								<td data-label={ textos.RevisionCompararColaNoEntraron.T(ctx) }>
 									if len(b.Problems) == 0 {
 										<span class="mut">{ textos.RevisionCompararColaTodosEntraron.T(ctx) }</span>
 									}
@@ -207,14 +207,14 @@ templ queueBatches(vm QueueVM) {
 												@ui.PillIcon(loteKind(p.Outcome), loteIcono(p.Outcome), loteTxt(ctx, p.Outcome))
 											</p>
 											if p.Task != "" {
-												<p class="cola-tarea mut">{ p.Task }</p>
+												<p class="cola-tarea mut">{ textos.TareaGuardada(ctx, p.Task) }</p>
 											}
 											<p class="cola-porque">{ p.Why }</p>
 										</div>
 									}
 								</td>
-								<td class="num">{ b.Took }</td>
-								<td>@ui.TimeEl(b.At)</td>
+								<td class="num col-media" data-label={ textos.RevisionCompararColaDuracion.T(ctx) }>{ b.Took }</td>
+								<td class="col-media" data-label={ textos.RevisionCompararColaCuando.T(ctx) }>@ui.TimeEl(b.At)</td>
 							</tr>
 						}
 					</tbody>

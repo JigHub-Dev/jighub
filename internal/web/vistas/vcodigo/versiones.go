@@ -29,6 +29,8 @@ type RelListVM struct {
 	Items   []RelRow
 	CanLand bool
 	Order   string // "nuevas" (por defecto) | "antiguas"
+	// LatestUnread: no se pudo saber cuál es «la última».
+	LatestUnread bool
 	// Prev y Next llevan a las páginas vecinas; vacíos, no hay.
 	Prev, Next string
 }
@@ -76,11 +78,18 @@ type RelVM struct {
 	Base      string
 	R         releases.Release
 	NotesHTML string
+	Procede   map[string]vbase.DeLaPropuesta // de qué propuesta viene cada cambio del resumen (SummaryCtx.De)
 	// Autolinks son las referencias automáticas del proyecto, para el título.
 	Autolinks []md.Autolink
 	Assets    []releases.Asset
 	Attach    []releases.Attachment
 	Latest    bool
+	// LatestUnread: no se pudo saber cuál es la última.
+	LatestUnread bool
+
+	// FilesUnread: no se pudieron leer los archivos o los adjuntos.
+	FilesUnread bool
+
 	LastBase  string // en la última versión, la dirección fija de sus archivos (versiones/ultima/descargar/)
 	CanLand   bool
 	CanChange bool   // título, notas y adjuntos
@@ -170,4 +179,5 @@ type RelCompareVM struct {
 	Sum      releases.Summary
 	Alert    string
 	DiffHref string
+	Procede  map[string]vbase.DeLaPropuesta // como en RelVM
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/idioma"
 	"jighub/internal/issues"
 	"jighub/internal/presupuesto"
@@ -164,18 +165,29 @@ func (s Sources) Load(ctx context.Context, p store.Project, cp conv.Project) (*F
 		now = s.Budgets.Clock()
 	}
 	out := &Forecast{Note: Note, Budgets: []BudgetForecast{}}
-	if s.Issues != nil && !secciones.Off(p, secciones.Issues) {
-		q, err := s.queue(ctx, p, cp, now)
-		if err != nil {
-			return nil, err
-		}
-		out.Queue = q
-	}
 	since := now.Add(-Window)
-	// Un día de margen a cada lado: el día lo pone la máquina que gasta, con su hora.
-	rows, err := s.Q.ForecastSpend(ctx, store.ForecastSpendParams{ProjectID: p.ID, Since: pgtype.Timestamptz{Time: since, Valid: true},
-		SinceDay: pgtype.Date{Time: since.UTC().AddDate(0, 0, -1), Valid: true}, UntilDay: pgtype.Date{Time: now.UTC().AddDate(0, 0, 1), Valid: true},
-		MaxRows: maxRows})
+	var rows []store.ForecastSpendRow
+	var states []presupuesto.State
+	err := db.Juntas(ctx,
+		func(ctx context.Context) (err error) {
+			if s.Issues != nil && !secciones.Off(p, secciones.Issues) {
+				out.Queue, err = s.queue(ctx, p, cp, now)
+			}
+			return err
+		},
+		// Un día de margen a cada lado: el día lo pone la máquina que gasta, con su hora.
+		func(ctx context.Context) (err error) {
+			rows, err = s.Q.ForecastSpend(ctx, store.ForecastSpendParams{ProjectID: p.ID, Since: pgtype.Timestamptz{Time: since, Valid: true},
+				SinceDay: pgtype.Date{Time: since.UTC().AddDate(0, 0, -1), Valid: true}, UntilDay: pgtype.Date{Time: now.UTC().AddDate(0, 0, 1), Valid: true},
+				MaxRows: maxRows})
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			if s.Budgets != nil {
+				states, err = s.Budgets.List(ctx, p)
+			}
+			return err
+		})
 	if err != nil {
 		return nil, err
 	}
@@ -183,10 +195,6 @@ func (s Sources) Load(ctx context.Context, p store.Project, cp conv.Project) (*F
 		out.Spend = spendForecast(sendsOf(rows, nil), now)
 	}
 	if s.Budgets != nil {
-		states, err := s.Budgets.List(ctx, p)
-		if err != nil {
-			return nil, err
-		}
 		for _, st := range states {
 			out.Budgets = append(out.Budgets, budgetForecast(st, sendsOf(rows, st.Agent), now))
 		}
@@ -227,28 +235,38 @@ func (s Sources) queue(ctx context.Context, p store.Project, cp conv.Project, no
 	if err != nil {
 		return nil, err
 	}
-	left, err := s.Q.ForecastQueuePending(ctx, store.ForecastQueuePendingParams{ProjectID: p.ID, MaxTries: int32(limits.Tries)})
-	if err != nil {
-		return nil, err
-	}
-	d := queueData{Pending: int(left.Pending), ForPerson: int(left.ForPerson), Paused: limits.Pause.On()}
 	since := pgtype.Timestamptz{Time: now.Add(-Window), Valid: true}
-	done, err := s.Q.ForecastQueueDone(ctx, store.ForecastQueueDoneParams{ProjectID: p.ID, Since: since})
+	var left store.ForecastQueuePendingRow
+	var done store.ForecastQueueDoneRow
+	var landed store.ForecastQueueLandedRow
+	var halted bool
+	err = db.Juntas(ctx,
+		func(ctx context.Context) (err error) {
+			left, err = s.Q.ForecastQueuePending(ctx, store.ForecastQueuePendingParams{ProjectID: p.ID, MaxTries: int32(limits.Tries)})
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			done, err = s.Q.ForecastQueueDone(ctx, store.ForecastQueueDoneParams{ProjectID: p.ID, Since: since})
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			landed, err = s.Q.ForecastQueueLanded(ctx, store.ForecastQueueLandedParams{ProjectID: p.ID, Since: since})
+			return err
+		},
+		func(ctx context.Context) error {
+			_, err := s.Q.GetProjectHalt(ctx, p.ID)
+			halted = err == nil
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		})
 	if err != nil {
 		return nil, err
 	}
+	d := queueData{Pending: int(left.Pending), ForPerson: int(left.ForPerson), Paused: limits.Pause.On(), Halted: halted}
 	d.add(int(done.Done), done.Started, done.Latest)
-	landed, err := s.Q.ForecastQueueLanded(ctx, store.ForecastQueueLandedParams{ProjectID: p.ID, Since: since})
-	if err != nil {
-		return nil, err
-	}
 	d.add(int(landed.Done), landed.Started, landed.Latest)
-	switch _, err := s.Q.GetProjectHalt(ctx, p.ID); {
-	case err == nil:
-		d.Halted = true
-	case !errors.Is(err, pgx.ErrNoRows):
-		return nil, err
-	}
 	return queueForecast(d, now), nil
 }
 

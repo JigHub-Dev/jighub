@@ -25,22 +25,22 @@ func (p *peticion) relaciones(i issue) {
 		p.di("Fijado.")
 	}
 	if i.Locked {
-		p.di("%s", partes("Conversación bloqueada", linea(i.LockReason)))
+		p.di("%s", partes(p.tr("Conversación bloqueada"), linea(i.LockReason)))
 	}
 	if i.Parent > 0 {
 		p.di("Parte de #%d.", i.Parent)
 	}
 	for _, r := range i.SubIssues {
-		p.di("Sub-issue #%d (%s): %s", r.Number, enClaro(r.State), linea(r.Title))
+		p.di("Sub-issue #%d (%s): %s", r.Number, p.enClaro(r.State), linea(r.Title))
 	}
 	for _, r := range i.BlockedBy {
-		p.di("Lo bloquea #%d (%s): %s", r.Number, enClaro(r.State), linea(r.Title))
+		p.di("Lo bloquea #%d (%s): %s", r.Number, p.enClaro(r.State), linea(r.Title))
 	}
 	p.relacionesFuera(i.Relations)
 	for _, a := range i.PreviousParents {
-		como := "lo sustituyó"
+		como := p.tr("lo sustituyó")
 		if a.Removed {
-			como = "lo quitó"
+			como = p.tr("lo quitó")
 		}
 		p.di("Antes fue sub-issue de %s#%d; %s %s (%s)", linea(a.Project), a.Number, como, linea(a.ReplacedBy), linea(a.ReplacedAt))
 	}
@@ -107,7 +107,7 @@ func (p *peticion) issueDepende() error {
 		for _, r := range i.BlockedBy {
 			de = append(de, "#"+strconv.Itoa(r.Number))
 		}
-		p.di("Al issue #%d lo bloquean: %s", i.Number, enumera(de, ""))
+		p.di("Al issue #%d lo bloquean: %s", i.Number, p.enumera(de, ""))
 	})
 }
 
@@ -140,7 +140,7 @@ func (p *peticion) issueArbol() error {
 			if n.Total > 0 {
 				abajo = " [" + strconv.Itoa(n.Closed) + "/" + strconv.Itoa(n.Total) + "]"
 			}
-			p.di("%s%s#%d (%s)%s %s", strings.Repeat("  ", max(n.Depth-1, 0)), linea(n.Project), n.Number, enClaro(n.State), abajo, linea(n.Title))
+			p.di("%s%s#%d (%s)%s %s", strings.Repeat("  ", max(n.Depth-1, 0)), linea(n.Project), n.Number, p.enClaro(n.State), abajo, linea(n.Title))
 		}
 		if a.Truncated {
 			p.di("Hay más: el árbol está recortado.")
@@ -162,7 +162,7 @@ func (p *peticion) issueOrdenar() error {
 		for _, r := range i.SubIssues {
 			de = append(de, "#"+strconv.Itoa(r.Number))
 		}
-		p.di("Los sub-issues de #%d quedan así: %s", i.Number, enumera(de, ""))
+		p.di("Los sub-issues de #%d quedan así: %s", i.Number, p.enumera(de, ""))
 	})
 }
 
@@ -210,7 +210,7 @@ func (p *peticion) issueMapa() error {
 			}
 			cola := ""
 			if len(espera) > 0 {
-				cola = " (espera a " + enumera(espera, "") + ")"
+				cola = p.tr(" (espera a ") + p.enumera(espera, "") + ")"
 			}
 			p.di("  %s#%d %s%s", linea(n.Project), n.Number, linea(n.Title), cola)
 		}

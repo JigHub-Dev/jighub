@@ -30,6 +30,9 @@ type ImportMilestone struct {
 	Title, Description string
 	Due                *time.Time
 	Closed             bool
+	// CreatedAt y ClosedAt son las fechas del origen; vacías, quedan las del momento de crearlo.
+	CreatedAt time.Time
+	ClosedAt  *time.Time
 }
 
 // ImportComment es un comentario de origen. Body ya lleva su nota de procedencia; Author es el nombre con que se muestra.
@@ -281,6 +284,18 @@ func (s *Service) importMilestoneID(ctx context.Context, p conv.Project, m *Impo
 			return nil, err
 		}
 	}
+	dates := store.SetImportedMilestoneDatesParams{ProjectID: p.ID, ID: created.ID}
+	if !m.CreatedAt.IsZero() {
+		dates.CreatedAt = tstz(m.CreatedAt)
+	}
+	if m.ClosedAt != nil {
+		dates.ClosedAt = tstz(*m.ClosedAt)
+	}
+	if dates.CreatedAt.Valid || dates.ClosedAt.Valid {
+		if err := s.q.SetImportedMilestoneDates(ctx, dates); err != nil {
+			return nil, err
+		}
+	}
 	return &created.ID, nil
 }
 
@@ -479,6 +494,17 @@ func (s *Service) Import(ctx context.Context, p conv.Project, in ImportInput) (I
 			}
 			res.NewComments++
 			res.Changed = true
+		}
+		if !known && (in.Locked || in.Estimate != nil) {
+			at := shapeImport(in).updated
+			for _, c := range in.Comments {
+				if strings.TrimSpace(c.Body) != "" && c.CreatedAt.After(at) {
+					at = c.CreatedAt
+				}
+			}
+			if err := q.SetImportedUpdatedAt(ctx, store.SetImportedUpdatedAtParams{ProjectID: p.ID, Number: iss.Number, UpdatedAt: tstz(at)}); err != nil {
+				return err
+			}
 		}
 		var stored int // lo importado suma al texto del proyecto
 		if !known {

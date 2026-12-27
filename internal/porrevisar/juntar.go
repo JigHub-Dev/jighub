@@ -6,6 +6,7 @@ package porrevisar
 import (
 	"context"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -165,13 +166,16 @@ func (w *waiting) incidents(open []openIncident) error {
 	}
 	for _, o := range open {
 		in := o.in
-		if slices.ContainsFunc(owners, func(x store.IncidentOwner) bool {
-			return x.ProjectID == o.project && x.IncidentID == in.ID && x.UserID != w.actor.ID && !incidentes.Caducada(x.RenewedAt.Time, time.Now())
-		}) {
+		// Solo la toma del principal que sigue dando señales: los troncos de versión numeran sus incidentes aparte.
+		i := slices.IndexFunc(owners, func(x store.IncidentOwner) bool {
+			return x.ProjectID == o.project && x.IncidentID == in.ID && x.Trunk == "" && !incidentes.Caducada(x.RenewedAt.Time, time.Now())
+		})
+		mine := i >= 0 && owners[i].UserID == w.actor.ID
+		if i >= 0 && !mine {
 			continue
 		}
-		it := Item{Kind: KindIncident, Project: o.project, Number: int(in.ID), ID: "incidente", Title: enclaro.RazonDeIncidenteTexto(in.Reason).T(w.ctx), Path: "/verificacion",
-			Detail: &Detail{Suspects: in.Suspects}}
+		it := Item{Kind: KindIncident, Project: o.project, Number: int(in.ID), ID: "incidente", Title: enclaro.RazonDeIncidenteTexto(in.Reason).T(w.ctx), Path: "/incidentes/" + strconv.FormatInt(in.ID, 10),
+			Detail: &Detail{Suspects: in.Suspects, Mine: mine}}
 		if in.OpenedMs > 0 {
 			it.Since = time.UnixMilli(in.OpenedMs)
 		}

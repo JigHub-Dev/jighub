@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/config"
 	"jighub/internal/dbtest"
 	"jighub/internal/store"
 )
@@ -122,8 +123,49 @@ func TestEspaciosPrimerosPasosEnLaNube(t *testing.T) {
 	if !strings.Contains(loc, "/luz/web") {
 		t.Fatalf("crear en el espacio propio: %d %q %.400s", w.Code, loc, w.Body.String())
 	}
-	b = expect(t, e.get(t, loc), 200, "Qué puedes hacer ahora", "Anota un issue", `href="/ajustes/conectar"`)
+	b = expect(t, e.get(t, loc), 200, "Qué puedes hacer ahora", "Anota un issue", `href="/ajustes/conectar?proyecto=luz%2Fweb"`)
 	if strings.Contains(b, "jig start") || strings.Contains(b, "git clone") {
 		t.Errorf("la página del proyecto nuevo promete trabajar desde otra máquina")
+	}
+}
+
+// En una instalación propia, quien puede crear sin ser dueño de ninguna organización (en su espacio, o como mantenedor) ve el
+// paso de crear su primer proyecto; quien no puede crear, no.
+func TestEspaciosPrimerosPasosEnInstalacionPropia(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		nombre, rol      string
+		abiertas, ofrece bool
+	}{
+		{"espacio propio", "", true, true},
+		{"mantenedor", "maintainer", false, true},
+		{"contribuidor", "contributor", false, false},
+		{"sin organización", "", false, false},
+	} {
+		t.Run(c.nombre, func(t *testing.T) {
+			e := newEnv(t, func(cfg *config.Config) { cfg.OpenOrgs = c.abiertas })
+			luz, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "luz", DisplayName: "Luz"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.rol != "" {
+				org, err := e.q.GetOrgBySlug(ctx, "equipo")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := e.q.AddOrgMember(ctx, store.AddOrgMemberParams{OrgID: org.ID, UserID: luz.ID, Role: c.rol}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.sessionFor(t, luz.ID)
+			b := expect(t, e.get(t, "/bienvenida"), 200)
+			// El grupo, no el botón: con un proyecto ya en la organización el paso sale hecho y sin botón.
+			if got := strings.Contains(b, "Tu primer proyecto"); got != c.ofrece {
+				t.Errorf("ofrece crear = %v, se esperaba %v", got, c.ofrece)
+			}
+			if c.abiertas && !strings.Contains(b, `href="/nuevo"`) {
+				t.Error("con su espacio vacío, falta el botón de crear")
+			}
+		})
 	}
 }

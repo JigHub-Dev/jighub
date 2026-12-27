@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"jighub/internal/authz"
 	"jighub/internal/community"
 	"jighub/internal/config"
+	"jighub/internal/db"
 	"jighub/internal/espacio"
 	"jighub/internal/jigd"
 	"jighub/internal/onboarding"
@@ -50,11 +52,10 @@ func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		s.forksUnread(w, r, err)
 		return
 	}
-	var ids []uuid.UUID
-	for _, f := range rows {
-		if s.canViewThere(ctx, store.Project{ID: f.ID, OrgID: f.OrgID, Visibility: f.Visibility, JigdDoubtMs: f.JigdDoubtMs}, u) {
-			ids = append(ids, f.ID)
-		}
+	ids, orgs, err := s.readableForks(ctx, rows, u)
+	if err != nil {
+		s.forksUnread(w, r, err)
+		return
 	}
 	vm.Total = len(ids)
 	// Las tarjetas son de los que ya pasaron authz, cada uno en su organización.
@@ -64,9 +65,43 @@ func (s *Server) forksPage(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		return
 	}
 	vm.Forks = cardVMs(cards)
-	s.forkNetwork(ctx, &vm, cards, rows, ref.Project)
-	vm.CanDerive = u != nil && s.canDerive(ctx, *u, ref)
+	s.forkNetwork(rls.WithOrgs(ctx, append(orgs, ref.Project.OrgID)...), &vm, cards, rows, ref.Project)
+	vm.CanDerive = u != nil && vbase.Derivable(ref.Project) && s.canDerive(ctx, *u, ref)
 	s.render(w, r, http.StatusOK, vcodigo.ForksPageView(vm))
+}
+
+// readableForks son los derivados de rows que u puede leer, en el orden en que vienen, y las organizaciones donde están. Se
+// decide de una vez para todos, sin preguntar uno por uno.
+func (s *Server) readableForks(ctx context.Context, rows []store.ListForksAcrossOrgsRow, u *store.User) (ids, orgs []uuid.UUID, err error) {
+	all := make([]uuid.UUID, len(rows))
+	for i, f := range rows {
+		all[i] = f.ID
+		if !slices.Contains(orgs, f.OrgID) {
+			orgs = append(orgs, f.OrgID)
+		}
+	}
+	if len(all) == 0 {
+		return nil, nil, nil
+	}
+	readable, err := s.authz.ReadableAmong(rls.WithOrgs(ctx, orgs...), actorOf(u), all)
+	if err != nil {
+		return nil, nil, err
+	}
+	may := map[uuid.UUID]bool{}
+	for _, p := range readable {
+		may[p.ID] = true
+	}
+	orgs = nil
+	for _, f := range rows {
+		if !may[f.ID] {
+			continue
+		}
+		ids = append(ids, f.ID)
+		if !slices.Contains(orgs, f.OrgID) {
+			orgs = append(orgs, f.OrgID)
+		}
+	}
+	return ids, orgs, nil
 }
 
 // forksUnread: sin la lista no se pinta la página, que diría que no hay derivados.
@@ -76,7 +111,8 @@ func (s *Server) forksUnread(w http.ResponseWriter, r *http.Request, err error) 
 }
 
 // forkNetwork dice en cada tarjeta cuántos cambios del original le faltan a ese derivado. cards ya pasaron authz y van en el
-// orden de vm.Forks. Si algo falla, la lista sale sin la frase.
+// orden de vm.Forks. ctx ve las organizaciones de todos y la del original: así lo de cada uno cabe en una ida. Si algo falla,
+// la lista sale sin la frase.
 func (s *Server) forkNetwork(ctx context.Context, vm *vcodigo.ForksVM, cards []community.Card, rows []store.ListForksAcrossOrgsRow, origin store.Project) {
 	if len(cards) == 0 || s.props == nil {
 		return
@@ -90,28 +126,30 @@ func (s *Server) forkNetwork(ctx context.Context, vm *vcodigo.ForksVM, cards []c
 	for _, f := range rows {
 		byID[f.ID] = f
 	}
-	for i, c := range cards {
-		if i == proposals.NetworkMax {
-			break
-		}
+	var reads []func(context.Context) error
+	for i, c := range cards[:min(len(cards), proposals.NetworkMax)] {
 		f, ok := byID[c.Project.ID]
 		if !ok {
 			continue
 		}
 		fork := store.Project{ID: f.ID, OrgID: f.OrgID, OriginTx: f.OriginTx, Visibility: f.Visibility}
-		n, known, err := s.props.Behind(rls.WithOrgs(ctx, f.OrgID, origin.OrgID), fork, origin, lr.Tip)
-		if err != nil {
-			slog.WarnContext(ctx, "derivados: no se pudo saber si uno está al día", "proyecto", f.ID, "error", err)
-			continue
-		}
-		if !known {
-			continue
-		}
-		if n == 0 {
-			vm.UpToDate++
-		}
-		vm.Forks[i].Upstream = upstreamText(ctx, n)
+		reads = append(reads, func(ctx context.Context) error {
+			n, known, err := s.props.Behind(ctx, fork, origin, lr.Tip)
+			if err != nil {
+				slog.WarnContext(ctx, "derivados: no se pudo saber si uno está al día", "proyecto", f.ID, "error", err)
+				return nil
+			}
+			if !known {
+				return nil
+			}
+			if n == 0 {
+				vm.UpToDate++
+			}
+			vm.Forks[i].Upstream = upstreamText(ctx, n)
+			return nil
+		})
 	}
+	_ = db.Juntas(ctx, reads...)
 }
 
 func upstreamText(ctx context.Context, behind int) string {
@@ -138,6 +176,16 @@ func (s *Server) visibleOrigin(ctx context.Context, p store.Project, u *store.Us
 		return nil, nil
 	}
 	return o, org
+}
+
+// proposeOriginHref es «proponer al original» para quien escribe en el derivado ref, que ya sabe que ve su original o; vacío si
+// no hay desde dónde o hacia dónde proponer.
+func (s *Server) proposeOriginHref(ctx context.Context, ref vbase.ProjectRef, u *store.User, o store.Project, org store.Organization) string {
+	p := ref.Project
+	if p.ArchivedAt.Valid || o.ArchivedAt.Valid || !s.canWriteThere(ctx, p, u) || s.jd.ReceiveOnly(ctx, o.JigdProject) {
+		return ""
+	}
+	return vbase.ProjectRef{Org: org, Project: o}.Base() + "/propuestas/nueva?derivado=" + url.QueryEscape(ref.Org.Slug+"/"+p.Slug)
 }
 
 // derivableOrgs son las organizaciones donde u puede dejar un derivado. Lo que no es público no sale de la suya.
@@ -190,7 +238,7 @@ func (s *Server) forkForm(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		if vbase.ReceiveOnly(r.Context()) {
 			how = " " + authz.ReceiveOnlyProposalPhrase
 		}
-		vm.NoPlace = vbase.NoPlaceToCreate(u.Handle, s.canCreateOrg(*u)) + how
+		vm.NoPlace = strings.TrimSpace(how) + " " + vbase.NoPlaceToCreateIn(ctx, u.Handle, s.canCreateOrg(*u)) // primero lo que sí puede hacer
 	}
 	s.render(w, r, http.StatusOK, vcodigo.ForkFormView(vm))
 }
@@ -249,7 +297,7 @@ func (s *Server) forkPost(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 	case err != nil:
 		s.finish(w, r, to, copyError(ctx, err), "")
 	default:
-		s.finish(w, r, "/"+org.Slug+"/"+p.Slug+"/derivados", nil, textos.RevisionCompararDerivadosCreado.T(ctx))
+		s.finish(w, r, "/"+org.Slug+"/"+p.Slug+"/primeros-pasos", nil, textos.RevisionCompararDerivadosCreado.T(ctx))
 	}
 }
 

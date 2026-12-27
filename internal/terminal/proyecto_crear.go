@@ -45,7 +45,7 @@ func (p *peticion) proyectoCrear() error {
 			UploadCommand string `json:"upload_command"`
 			UploadNote    string `json:"upload_note"`
 		}) {
-			p.di("Creado %s/%s (%s) %s", linea(r.Project.Org), linea(r.Project.Slug), enClaroVisibilidad(r.Project.Visibility), linea(r.Project.URL))
+			p.di("Creado %s/%s (%s) %s", linea(r.Project.Org), linea(r.Project.Slug), p.enClaroVisibilidad(r.Project.Visibility), linea(r.Project.URL))
 			if r.UploadCommand != "" {
 				p.di("Para subirle tu proyecto de jig:\n  %s", limpiar(r.UploadCommand))
 			}
@@ -76,7 +76,7 @@ func (p *peticion) proyectoDesdePlantilla(org, plantilla string, cuerpo map[stri
 			Skipped   []string `json:"skipped_files"`
 			NotCopied []string `json:"not_copied"`
 		}) {
-			p.di("Creado %s/%s (%s) desde %s %s", linea(r.Project.Org), linea(r.Project.Slug), enClaroVisibilidad(r.Project.Visibility), linea(plantilla), linea(r.Project.URL))
+			p.di("Creado %s/%s (%s) desde %s %s", linea(r.Project.Org), linea(r.Project.Slug), p.enClaroVisibilidad(r.Project.Visibility), linea(plantilla), linea(r.Project.URL))
 			for _, x := range r.Skipped {
 				p.di("  sin copiar: %s", linea(x))
 			}
@@ -108,7 +108,7 @@ func (p *peticion) rolPropio(org, nombre, rol string) {
 	if rol == "" {
 		return
 	}
-	p.di("Tu rol en él: %s. Lo que pida más, y qué falta para ello, con «%s que-puedo %s/%s».", rolDicho(rol), terminalid.Nombre, linea(org), linea(nombre))
+	p.di("Tu rol en él: %s. Lo que pida más, y qué falta para ello, con «%s que-puedo %s/%s».", p.tr(rolDicho(rol)), terminalid.Nombre, linea(org), linea(nombre))
 }
 
 // siguienteDeArranque dice cómo dejar listo un proyecto recién creado; puede son los permisos de quien lo creó en él.

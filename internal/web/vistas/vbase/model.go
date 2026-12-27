@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/url"
+	"strconv"
 	"time"
 
 	"jighub/internal/idioma"
@@ -22,20 +23,24 @@ type Status struct {
 	Unverified int
 	Declared   int // cambios subidos con jig por encima del verde: ni probados aquí ni pendientes
 	Incident   bool
-	Held       int             // cambios retenidos sin revertir (jigd.Held)
-	Back       int             // retenidos ya revertidos de los que volvió parte
-	Red        map[uint64]bool // los que siguen rompiendo las pruebas (retenidos o sospechosos de un incidente): no están «sin probar»
-	Verifying  bool
-	Busy       int
-	Folders    []jigd.Folder
-	Reverts    map[uint64]uint64 // @N revertido -> @N de su reversión en pie
-	Restored   map[uint64]bool   // @N cuya reversión se revirtió: están en pie aunque jig diga `reverted_by`
-	ByVerifier map[uint64]bool   // @N de las reversiones que se sabe que hizo el verificador (jigd.Show.ByVerifier)
-	VerifyOn   bool
-	VerifyMode string       // manual | idle | continuous
-	Prueba     jigd.Pruebas // quién prueba lo que entra; decide qué se puede prometer
+	IncidentID int64 // el abierto, para enlazarlo; 0 si no se sabe
+	// IncidentTrunk es el tronco de ese incidente; "" es principal, que es el único con página de incidente.
+	IncidentTrunk string
+	Held          int             // cambios retenidos sin revertir (jigd.Held)
+	Back          int             // retenidos ya revertidos de los que volvió parte
+	Red           map[uint64]bool // los que siguen rompiendo las pruebas (retenidos o sospechosos de un incidente): no están «sin probar»
+	Verifying     bool
+	Busy          int
+	Folders       []jigd.Folder
+	Reverts       map[uint64]uint64 // @N revertido -> @N de su reversión en pie
+	Restored      map[uint64]bool   // @N cuya reversión se revirtió: están en pie aunque jig diga `reverted_by`
+	ByVerifier    map[uint64]bool   // @N de las reversiones que se sabe que hizo el verificador (jigd.Show.ByVerifier)
+	VerifyOn      bool
+	VerifyMode    string       // manual | idle | continuous
+	Prueba        jigd.Pruebas // quién prueba lo que entra; decide qué se puede prometer
 
 	SinConexion bool // desde esta instalación todavía no se puede conectar ninguna máquina de pruebas
+	SinVerde    bool // las pruebas fallan y nunca hubo verde (jigd.NeverGreen): no hay turno ni culpable
 }
 
 // apply pone sobre lo que dijo el verificador el estado efectivo de las reversiones (deployments.Effective).
@@ -85,6 +90,8 @@ func (st Status) AvisoSinRunnerCtx(ctx context.Context) string {
 // porQueSigueSinProbar explica un @N sin cubrir. Solo con PruebasSolas está en cola: en lo demás no hay turno que esperar.
 func (st Status) porQueSigueSinProbar(ctx context.Context) string {
 	switch {
+	case st.SinVerde:
+		return textos.SinVerdeTodavia.T(ctx)
 	case st.SinRunner():
 		return st.AvisoSinRunnerCtx(ctx)
 	case st.Prueba == jigd.PruebasNadie:
@@ -162,6 +169,31 @@ type TrunkRow struct {
 	Chain    string // cadena de reversión: «@30 → revertido por @34 → arreglado por @42» (vivo.go)
 	// Aparte: en un cambio unido desde una propuesta, quién la unió y quién más aportó (Agent es quien propuso).
 	Aparte string
+	// GitAuthor: en lo subido desde git, el autor de la confirmación; se enseña en vez de Agent, que es quien subió.
+	GitAuthor string
+	// De: en un cambio unido, la propuesta de la que viene (Motive es entonces solo su título).
+	De DeLaPropuesta
+}
+
+// DeLaPropuesta es lo que va al lado del título de un cambio unido. Sin Texto, el cambio no vino de una propuesta.
+type DeLaPropuesta struct {
+	Texto  string
+	Numero int
+	Propia bool   // la propuesta es de este proyecto
+	De     string // «org/proyecto» del original, si es suya y cualquiera lo ve
+}
+
+// Href lleva a la propuesta desde el proyecto de base; vacío si está en un original que no se puede nombrar.
+func (d DeLaPropuesta) Href(base string) string {
+	switch {
+	case d.Numero == 0:
+		return ""
+	case d.Propia:
+		return base + "/propuestas/" + strconv.Itoa(d.Numero)
+	case d.De != "":
+		return "/" + d.De + "/propuestas/" + strconv.Itoa(d.Numero)
+	}
+	return ""
 }
 
 // TrunkPage es una página de la lista del Tronco.
@@ -187,6 +219,7 @@ type TrunkPage struct {
 // Change es todo lo que enseña la página de un cambio @N.
 type Change struct {
 	Show       jigd.Show
+	De         DeLaPropuesta // de qué propuesta viene; Show.Motive es entonces solo su título
 	State      TxState
 	Notes      string // HTML ya seguro (markdown de la nota del agente)
 	NotesRaw   string

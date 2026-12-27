@@ -105,6 +105,20 @@ func (s *Service) SubjectTitle(ctx context.Context, project uuid.UUID, kind, key
 	return k.Label, k.Ref(key), k.Path(key), title
 }
 
+// SubjectTitles son los títulos de SubjectTitle para muchas a la vez: una consulta por proyecto y tipo (Kind.Found).
+func (s *Service) SubjectTitles(ctx context.Context, refs []SubRef) map[SubRef]string {
+	want := asks{}
+	for _, r := range refs {
+		want.add(ctx, r.Project, r.Kind, r.Key)
+	}
+	found := s.titles(want)
+	out := make(map[SubRef]string, len(refs))
+	for _, r := range refs {
+		out[r] = found[askKey{r.Project, r.Kind}][r.Key]
+	}
+	return out
+}
+
 func splitRefs(refs []SubRef) (projects []uuid.UUID, kinds, keys []string) {
 	for _, r := range refs {
 		projects, kinds, keys = append(projects, r.Project), append(kinds, r.Kind), append(keys, r.Key)

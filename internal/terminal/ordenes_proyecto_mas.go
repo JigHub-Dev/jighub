@@ -95,7 +95,7 @@ func (p *peticion) reglaProbar() error {
 	}) {
 		mas := ""
 		if x.Capped {
-			mas = " o más"
+			mas = p.tr(" o más")
 		}
 		p.di("Actuaría sobre %d issues%s.", x.Total, mas)
 		for _, i := range x.Issues {

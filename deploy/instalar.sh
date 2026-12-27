@@ -11,16 +11,52 @@ source "$(dirname "$0")/lib.sh"
 url="" jigd_url="" bind="" port=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --url | --jigd-url | --bind | --port) [ -n "${2:-}" ] || { echo "a $1 le falta su valor (deploy/instalar.sh --help). No se cambió nada." >&2; exit 2; } ;;
+  esac
+  case "$1" in
     --url) url="$2"; shift 2 ;;
     --jigd-url) jigd_url="$2"; shift 2 ;;
     --bind) bind="$2"; shift 2 ;;
     --port) port="$2"; shift 2 ;;
-    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,6p' "$ROOT/deploy/instalar.sh"; exit 0 ;;
     *) echo "opción desconocida: $1" >&2; exit 2 ;;
   esac
 done
+url="${url%/}" jigd_url="${jigd_url%/}"
+for v in "$url" "$jigd_url"; do
+  [ -z "$v" ] || [[ "$v" =~ ^https?://[^/]+$ ]] || { echo "«${v}» no vale: se espera http://nombre o https://nombre, con puerto si lo lleva y sin ruta. No se cambió nada." >&2; exit 2; }
+done
+[ -z "$port" ] || { [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; } || { echo "--port «${port}» no es un puerto. No se cambió nada." >&2; exit 2; }
+
+exigir_curl
+exigir_docker
+if [ -f .env ]; then
+  # Un .env que ya está no se toca: opciones que digan otra cosa se perderían sin que se notara.
+  sin_aplicar=""
+  [ -z "$url" ] || [ "$(env_get JIGHUB_BASE_URL)" = "$url" ] || sin_aplicar+=" JIGHUB_BASE_URL=$url"
+  [ -z "$jigd_url" ] || [ "$(env_get JIGD_PUBLIC_URL)" = "$jigd_url" ] || sin_aplicar+=" JIGD_PUBLIC_URL=$jigd_url"
+  [ -z "$bind" ] || [ "$(env_get JIGHUB_BIND)" = "$bind" ] || sin_aplicar+=" JIGHUB_BIND=$bind"
+  [ -z "$port" ] || [ "$(env_get JIGHUB_PORT)" = "$port" ] || sin_aplicar+=" JIGHUB_PORT=$port"
+  [ -z "$sin_aplicar" ] || { echo "Ya hay .env y las opciones no lo cambian. Edita .env y pon:$sin_aplicar  Después repite sin opciones. No se cambió nada." >&2; exit 1; }
+  exigir_env
+elif docker_cmd volume inspect "${COMPOSE_PROJECT_NAME}_pgdata" >/dev/null 2>&1; then
+  echo "No hay .env, pero sí datos de una instalación anterior (volumen ${COMPOSE_PROJECT_NAME}_pgdata): con secretos nuevos no se abrirían. Copia aquí el .env de esa instalación y repite (si se perdió: docs/DESPLIEGUE.md, «Si se pierde el .env»); para montar otra aparte, COMPOSE_PROJECT_NAME=otro delante. No se cambió nada." >&2
+  exit 1
+fi
+gb=2
+if construye_aqui; then exigir_para_construir; fi
+if falta_imagen jigd; then
+  exigir_codigo_de_jig
+  gb=8
+elif falta_imagen jighub || falta_imagen backup; then
+  gb=5
+fi
+exigir_sitio "$gb"
+JIGHUB_PORT="${JIGHUB_PORT:-$port}" JIGHUB_BIND="${JIGHUB_BIND:-$bind}" exigir_puertos
 
 if [ ! -f .env ]; then
+  # Con solo --port, la dirección local lleva ese puerto: con la del 8080 no habría passkeys.
+  [ -z "$port" ] || [ -n "$url" ] || [ -n "${JIGHUB_BASE_URL:-}" ] || url="http://localhost:$port"
   command -v python3 >/dev/null 2>&1 || { echo "falta python3, que hace falta para crear .env (o créalo a mano: copia deploy/.env.example a .env y rellena POSTGRES_PASSWORD, S3_SECRET_KEY, JIGHUB_METRICS_TOKEN y JIGHUB_SECRET_KEY, esta con «openssl rand -base64 32»)" >&2; exit 1; }
   echo "== creando .env con secretos nuevos"
   # Se arma aparte y se renombra al final: si algo falla no queda un .env a medias, que al repetir se respetaría.
@@ -28,7 +64,7 @@ if [ ! -f .env ]; then
   cp deploy/.env.example .env.nuevo
   chmod 600 .env.nuevo
   python3 - .env.nuevo "$url" "$jigd_url" "$bind" "$port" <<'PY'
-import re, secrets, base64, sys
+import os, re, secrets, base64, sys
 path, url, jigd_url, bind, port = sys.argv[1:6]
 s = open(path).read()
 def put(k, v):
@@ -41,8 +77,10 @@ put('JIGHUB_SECRET_KEY', base64.b64encode(secrets.token_bytes(32)).decode())
 put('JIGHUB_METRICS_TOKEN', secrets.token_urlsafe(24))
 if url: put('JIGHUB_BASE_URL', url.rstrip('/'))
 if jigd_url: put('JIGD_PUBLIC_URL', jigd_url.rstrip('/'))
-if bind: put('JIGHUB_BIND', bind)
-if port: put('JIGHUB_PORT', port)
+# Lo que se dio en el entorno queda en .env: los demás guiones, sin él, tienen que ver la misma instalación.
+for k, v in (('COMPOSE_PROJECT_NAME', ''), ('JIGHUB_BIND', bind), ('JIGHUB_PORT', port), ('JIGD_PORT', ''), ('S3_CONSOLE_PORT', '')):
+    v = v or os.environ.get(k, '')
+    if v: put(k, v)
 open(path, 'w').write(s)
 PY
   mv .env.nuevo .env
@@ -50,6 +88,10 @@ PY
 else
   echo "== .env ya existe: lo dejo como está"
 fi
+al_salir() { # código
+  [ "$1" = 0 ] || echo "La instalación no terminó. Corrige lo de arriba y repite deploy/instalar.sh sin opciones (no toca el .env). Lo que ya arrancó sigue en marcha: «docker compose ps» y «docker compose logs»." >&2
+}
+trap 'al_salir $?' EXIT
 exigir_forma_de_entrar
 
 jigd_image="$(imagen jigd)"
@@ -75,10 +117,18 @@ if [[ "$base" =~ $es_ip ]] && [ "$usuarios" = 0 ]; then
 elif [[ "$base" =~ $es_ip ]]; then
   echo "Ya hay usuarios. La dirección es una IP, así que no hay passkeys: se entra con GitHub, SSO o un enlace (docker compose exec jighub /usr/local/bin/jighub admin enlace <usuario>)."
 elif [ "$usuarios" = 0 ]; then
-  echo "Falta crear al dueño: abre  ${base}/registro  y registra tu passkey (eso cierra el registro)."
+  # La primera cuenta pide un código que solo ve quien tiene el servidor.
+  registro="$(dc exec -T jighub /usr/local/bin/jighub admin codigo-registro 2>/dev/null || true)"
+  echo "Falta crear al dueño: abre  ${registro:-${base}/registro}  y registra tu passkey (eso cierra el registro)."
+  [ -n "$registro" ] || echo "El código que pide esa página: docker compose exec jighub /usr/local/bin/jighub admin codigo-registro"
+  echo "O créalo desde aquí: docker compose exec jighub /usr/local/bin/jighub admin crear-dueno <usuario>"
 else
   echo "Ya hay usuarios: entra por  ${base}/entrar  (si perdiste la passkey: docker compose exec jighub /usr/local/bin/jighub admin enlace)."
 fi
 echo "Estado: ${base}/salud    Métricas: ${base}/metrics (con JIGHUB_METRICS_TOKEN)"
 echo "Qué falta por configurar (correo, jig desde otras máquinas): docker compose exec jighub /usr/local/bin/jighub admin comprobar"
-echo "Respaldo diario a las $(env_get BACKUP_HORA 03:17) UTC en el volumen «backups»."
+respaldos="$(env_get BACKUP_PATH backups)"
+case "$respaldos" in
+  backups) respaldos="el volumen «backups»" ;;
+esac
+echo "Respaldo diario a las $(env_get BACKUP_HORA 03:17) UTC en $respaldos."

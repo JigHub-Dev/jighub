@@ -47,7 +47,7 @@ func (s *session) linkIssue(ctx context.Context, in linkIssueInput) (string, err
 		if err := s.post(ctx, fromChange, map[string]any{"target": issue, "rel": in.Rel}, nil); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Enlazado %s con el issue %s.", change, issue), nil
+		return fmt.Sprintf(s.dice("Enlazado %s con el issue %s."), change, issue), nil
 	}
 	var got manualLinks
 	if err := s.get(ctx, fromChange, &got); err != nil {
@@ -69,9 +69,9 @@ func (s *session) linkIssue(ctx context.Context, in linkIssueInput) (string, err
 		n++
 	}
 	if n == 0 {
-		return fmt.Sprintf("No había un enlace a mano entre %s y %s.", change, issue), nil
+		return fmt.Sprintf(s.dice("No había un enlace a mano entre %s y %s."), change, issue), nil
 	}
-	return fmt.Sprintf("Quitado el enlace entre %s y %s.", change, issue), nil
+	return fmt.Sprintf(s.dice("Quitado el enlace entre %s y %s."), change, issue), nil
 }
 
 type citationsInput struct {

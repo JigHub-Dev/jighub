@@ -9,13 +9,14 @@ import (
 // Las instrucciones y los prompts solo nombran herramientas que existen: un agente nuevo las llama tal como las lee.
 func TestInstruccionesYPromptsNombranHerramientasQueExisten(t *testing.T) {
 	all := toolNames(t, filteredClient(t, filterServer(t), ""))
-	texts := []string{instructions}
+	texts := []string{instructions, saidOnceRules}
 	for _, p := range prompts {
 		texts = append(texts, p.text("acme/web"))
 	}
 	text := strings.Join(texts, "\n")
 	// Lo que lleva guion bajo y no es una herramienta: son campos.
-	fields := map[string]bool{"blocked_by": true, "confirm_private": true, "if_no_answer": true, "max_size": true, "thread_id": true}
+	fields := map[string]bool{"blocked_by": true, "confirm_private": true, "if_no_answer": true, "max_size": true, "thread_id": true,
+		"response_from": true, "text_from": true, "idempotency_key": true}
 	for _, name := range regexp.MustCompile(`\b[a-z]+(?:_[a-z]+)+\b`).FindAllString(text, -1) {
 		if !fields[name] && all[name] == nil {
 			t.Errorf("se nombra %s, que no es una herramienta", name)

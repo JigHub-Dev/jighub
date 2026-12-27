@@ -31,7 +31,8 @@ de valer en cuanto relee.
 ## `JIGHUB_SECRET_KEY`
 
 Hazlo si se filtró o al irse quien la tenía. **Antes, un respaldo**, y guarda la clave vieja: los respaldos anteriores la
-necesitan. Genera la nueva con `openssl rand -base64 32`.
+necesitan. Genera la nueva con `openssl rand -base64 32`. jighub no arranca con una clave que no abre nada de lo guardado: se
+cambia por uno de estos dos caminos.
 
 ### En marcha, sin parar
 

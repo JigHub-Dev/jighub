@@ -52,6 +52,9 @@ func (m Marker) ReasonIn(ctx context.Context) string {
 	if m.Kind == "auto" {
 		return textos.ProyectoBaseBMarcadorServidor.T(ctx)
 	}
+	if tag, ok := strings.CutPrefix(m.Reason, "Versión "); ok && tag == m.Name { // idioma: no (lo guarda releases al publicar)
+		return textos.RevisionTroncoMarcadorVersion.T(ctx, tag)
+	}
 	return m.Reason
 }
 

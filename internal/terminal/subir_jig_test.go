@@ -2,8 +2,12 @@ package terminal
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -92,5 +96,65 @@ func TestSubirPideElInformeConLaOrdenDeJh(t *testing.T) {
 	got := errorDePush(&errorDeJig{msg: "jig push: x", motivo: jigSinLeer}, "tienda --nombre web")
 	if !strings.Contains(got, "subir tienda --nombre web --estado") || strings.Contains(got, "jig push") {
 		t.Error(got)
+	}
+}
+
+// Un proyecto con historia propia no recibe la de otra carpeta: se dice antes de abrirle historia y de sacar el informe.
+func TestSubirAUnProyectoConHistoriaPropiaNoTocaNada(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/user/upload":
+			_, _ = io.WriteString(w, `{"jig_remote":"https://jig.example.com","personal_org":"ana"}`)
+		case "/api/v1/projects/ana/web":
+			_, _ = io.WriteString(w, `{"org":"ana","slug":"web","jig_project":"web","visibility":"private"}`)
+		case "/api/v1/projects/ana/web/tree":
+			_, _ = io.WriteString(w, `{"tx":3,"entries":[{}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	cfg, casa, dir := conSesion(t, srv.URL), t.TempDir(), t.TempDir()
+	var ordenes []string
+	var salida, errores strings.Builder
+	code := Ejecutar(context.Background(), Entorno{Args: []string{"subir", dir, "--nombre", "web"}, Entrada: strings.NewReader(""),
+		Salida: &salida, Errores: &errores,
+		Var: func(k string) string {
+			switch k {
+			case variableConfig:
+				return cfg
+			case "HOME":
+				return casa
+			}
+			return ""
+		},
+		Jig: func(_ context.Context, _ string, a ...string) ([]byte, error) {
+			ordenes = append(ordenes, strings.Join(a, " "))
+			return []byte(`{"ok":true,"result":[]}`), nil
+		}})
+	if code != salidaChoque || !strings.Contains(errores.String(), "historia propia") {
+		t.Fatalf("salió %d: %s%s", code, salida.String(), errores.String())
+	}
+	for _, o := range ordenes {
+		if strings.Contains(o, "init") || strings.Contains(o, "push") {
+			t.Errorf("llamó a jig: %s", o)
+		}
+	}
+}
+
+// Una carpeta con varios repositorios dentro no sube su historia sin que se diga.
+func TestReposDentro(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"uno/.git", "dos"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "uno", ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := reposDentro(dir); !slices.Equal(got, []string{"uno"}) {
+		t.Errorf("%v", got)
 	}
 }

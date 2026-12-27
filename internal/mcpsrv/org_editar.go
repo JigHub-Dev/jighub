@@ -57,5 +57,5 @@ func (s *session) editOrgPage(ctx context.Context, in orgEditInput) (string, err
 	if err := s.call(ifMatch(ctx, in.ETag), http.MethodPatch, base+"/profile", body, nil); err != nil {
 		return "", staleError(err, "org_page")
 	}
-	return "Guardada la página de " + in.Org + ".", nil
+	return s.dice("Guardada la página de ") + in.Org + ".", nil
 }

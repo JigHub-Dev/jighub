@@ -15,7 +15,7 @@ import (
 
 var (
 	// El artículo de un comentario. La descripción no lo es, aunque su menú lleve enlaces /comentarios/{id}/.
-	comentarioID = regexp.MustCompile(`id="c-([0-9a-f-]{36})"`)
+	comentarioID = regexp.MustCompile(`<article [^>]*id="c-([0-9a-f-]{36})"`)
 	versionForm  = regexp.MustCompile(`action="(/equipo/jig/comentarios/[0-9a-f-]{36}/versiones/\d+/borrar)"`)
 )
 

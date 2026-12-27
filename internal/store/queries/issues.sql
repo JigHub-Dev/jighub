@@ -67,6 +67,14 @@ SELECT i.id FROM issues i
 WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
   AND i.number = CASE WHEN ltrim(sqlc.arg(text)::text, '#') ~ '^[1-9][0-9]{0,9}$' THEN ltrim(sqlc.arg(text)::text, '#')::bigint END;
 
+-- Dónde está asignado `name` (vacío: nadie) o alguno de `names` (en minúsculas), hasta max_rows: si son pocos, la lista y la
+-- cuenta parten de ellos (llegan en `text_matches`) en vez de recorrer los issues de los proyectos.
+-- name: IssuesAssignedTo :many
+SELECT a.issue_id FROM issue_assignees a
+WHERE a.org_id = ANY(ARRAY(SELECT p.org_id FROM projects p WHERE p.id = ANY(sqlc.arg(project_ids)::uuid[])))
+  AND a.name_key = ANY(sqlc.arg(names)::text[] || lower(sqlc.arg(name)::text))
+LIMIT sqlc.arg(max_rows);
+
 -- `subject_key = (SELECT i.number::text)` y no `= i.number::text`: la conversión de entero a texto no es «leakproof», y en una tabla
 -- con RLS eso impide usar la clave del índice (project_id, subject_kind, subject_key): se recorrían todos los comentarios del
 -- proyecto por cada fila. Envuelta en una subconsulta llega como parámetro y el índice la usa.
@@ -101,12 +109,12 @@ FROM (
           SELECT 1 FROM issue_types ty JOIN projects tp ON tp.org_id = ty.org_id
           WHERE ty.id = i.type_id AND tp.id = i.project_id AND (sqlc.arg(type_name) = 'ninguno' OR lower(ty.name) = lower(sqlc.arg(type_name)))))
     AND (sqlc.arg(status)::text = '' OR i.status = sqlc.arg(status))
-    AND (sqlc.arg(author)::text = '' OR lower(i.author_name) = lower(sqlc.arg(author)))
+    AND (sqlc.arg(author)::text = '' OR i.author_key = lower(sqlc.arg(author)))
     AND (sqlc.arg(author_kind)::text = '' OR i.author_kind = sqlc.arg(author_kind))
     AND (sqlc.arg(milestone)::text = '' OR (sqlc.arg(milestone) = '*' AND i.milestone_id IS NOT NULL) OR (sqlc.arg(milestone) = 'ninguno' AND i.milestone_id IS NULL) OR EXISTS (SELECT 1 FROM milestones mf WHERE mf.id = i.milestone_id AND lower(mf.title) = lower(sqlc.arg(milestone))))
     AND (sqlc.arg(assignee)::text = '' OR (sqlc.arg(assignee) = 'ninguno' AND NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
          OR (sqlc.arg(assignee) = '*' AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
-         OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = lower(sqlc.arg(assignee))))
+         OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.name_key = lower(sqlc.arg(assignee))))
     AND (sqlc.arg(assignee_kind)::text = '' OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.kind = sqlc.arg(assignee_kind)))
     AND (sqlc.arg(no_label)::boolean = false OR NOT EXISTS (SELECT 1 FROM label_applications la WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text)))
     AND (cardinality(sqlc.arg(label_names)::text[]) = 0 OR NOT EXISTS (
@@ -133,7 +141,8 @@ FROM (
     AND (sqlc.arg(mentioned_user)::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR (i.project_id, i.number::text) IN (
           SELECT n.project_id, n.subject_key FROM conv_notices n WHERE n.recipient_user_id = sqlc.arg(mentioned_user)::uuid
             AND n.kind = 'mention' AND n.subject_kind = 'issue'))
-    -- La búsqueda por texto llega resuelta (IssuesMatchingText): nulo, sin texto. Con pocas coincidencias `= ANY` va por el
+    -- La búsqueda por texto llega resuelta (IssuesMatchingText), y sin texto, el asignado de quien tiene pocos
+    -- (IssuesAssignedTo): nulo, ni lo uno ni lo otro. Con pocas coincidencias `= ANY` va por el
     -- índice; con muchas, el IN las pone en una tabla hash también en un plan genérico, donde `= ANY` las recorrería por fila.
     AND (sqlc.arg(text_matches)::uuid[] IS NULL OR CASE WHEN cardinality(sqlc.arg(text_matches)::uuid[]) <= 1000
          THEN i.id = ANY(sqlc.arg(text_matches)::uuid[]) ELSE i.id IN (SELECT unnest(sqlc.arg(text_matches)::uuid[])) END)
@@ -158,9 +167,9 @@ FROM (
           WHERE NOT EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
                             WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text)
                               AND lower(l.name) = ANY(string_to_array(lower(grp.names), ',')))))
-    AND (cardinality(sqlc.arg(any_authors)::text[]) = 0 OR lower(i.author_name) = ANY(sqlc.arg(any_authors)::text[]))
+    AND (cardinality(sqlc.arg(any_authors)::text[]) = 0 OR i.author_key = ANY(sqlc.arg(any_authors)::text[]))
     AND (cardinality(sqlc.arg(not_authors)::text[]) = 0 OR lower(i.author_name) <> ALL(sqlc.arg(not_authors)::text[]))
-    AND (cardinality(sqlc.arg(any_assignees)::text[]) = 0 OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = ANY(sqlc.arg(any_assignees)::text[])))
+    AND (cardinality(sqlc.arg(any_assignees)::text[]) = 0 OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.name_key = ANY(sqlc.arg(any_assignees)::text[])))
     AND (cardinality(sqlc.arg(not_assignees)::text[]) = 0 OR NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = ANY(sqlc.arg(not_assignees)::text[])))
     AND (cardinality(sqlc.arg(not_milestones)::text[]) = 0 OR NOT EXISTS (SELECT 1 FROM milestones mf WHERE mf.id = i.milestone_id AND lower(mf.title) = ANY(sqlc.arg(not_milestones)::text[])))
     AND (sqlc.narg(created_from)::timestamptz IS NULL OR i.created_at >= sqlc.narg(created_from)::timestamptz)
@@ -229,12 +238,12 @@ WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
         SELECT 1 FROM issue_types ty JOIN projects tp ON tp.org_id = ty.org_id
         WHERE ty.id = i.type_id AND tp.id = i.project_id AND (sqlc.arg(type_name) = 'ninguno' OR lower(ty.name) = lower(sqlc.arg(type_name)))))
   AND (sqlc.arg(status)::text = '' OR i.status = sqlc.arg(status))
-  AND (sqlc.arg(author)::text = '' OR lower(i.author_name) = lower(sqlc.arg(author)))
+  AND (sqlc.arg(author)::text = '' OR i.author_key = lower(sqlc.arg(author)))
   AND (sqlc.arg(author_kind)::text = '' OR i.author_kind = sqlc.arg(author_kind))
   AND (sqlc.arg(milestone)::text = '' OR (sqlc.arg(milestone) = '*' AND i.milestone_id IS NOT NULL) OR (sqlc.arg(milestone) = 'ninguno' AND i.milestone_id IS NULL) OR EXISTS (SELECT 1 FROM milestones mf WHERE mf.id = i.milestone_id AND lower(mf.title) = lower(sqlc.arg(milestone))))
   AND (sqlc.arg(assignee)::text = '' OR (sqlc.arg(assignee) = 'ninguno' AND NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
        OR (sqlc.arg(assignee) = '*' AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id))
-       OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = lower(sqlc.arg(assignee))))
+       OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.name_key = lower(sqlc.arg(assignee))))
   AND (sqlc.arg(assignee_kind)::text = '' OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.kind = sqlc.arg(assignee_kind)))
   AND (sqlc.arg(no_label)::boolean = false OR NOT EXISTS (SELECT 1 FROM label_applications la WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text)))
   AND (cardinality(sqlc.arg(label_names)::text[]) = 0 OR NOT EXISTS (
@@ -283,9 +292,9 @@ WHERE i.project_id = ANY(sqlc.arg(project_ids)::uuid[])
         WHERE NOT EXISTS (SELECT 1 FROM label_applications la JOIN labels l ON l.id = la.label_id
                           WHERE la.project_id = i.project_id AND la.subject_kind = 'issue' AND la.subject_key = (SELECT i.number::text)
                             AND lower(l.name) = ANY(string_to_array(lower(grp.names), ',')))))
-  AND (cardinality(sqlc.arg(any_authors)::text[]) = 0 OR lower(i.author_name) = ANY(sqlc.arg(any_authors)::text[]))
+  AND (cardinality(sqlc.arg(any_authors)::text[]) = 0 OR i.author_key = ANY(sqlc.arg(any_authors)::text[]))
   AND (cardinality(sqlc.arg(not_authors)::text[]) = 0 OR lower(i.author_name) <> ALL(sqlc.arg(not_authors)::text[]))
-  AND (cardinality(sqlc.arg(any_assignees)::text[]) = 0 OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = ANY(sqlc.arg(any_assignees)::text[])))
+  AND (cardinality(sqlc.arg(any_assignees)::text[]) = 0 OR EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND a.name_key = ANY(sqlc.arg(any_assignees)::text[])))
   AND (cardinality(sqlc.arg(not_assignees)::text[]) = 0 OR NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue_id = i.id AND lower(a.name) = ANY(sqlc.arg(not_assignees)::text[])))
   AND (cardinality(sqlc.arg(not_milestones)::text[]) = 0 OR NOT EXISTS (SELECT 1 FROM milestones mf WHERE mf.id = i.milestone_id AND lower(mf.title) = ANY(sqlc.arg(not_milestones)::text[])))
   AND (sqlc.narg(created_from)::timestamptz IS NULL OR i.created_at >= sqlc.narg(created_from)::timestamptz)
@@ -469,6 +478,14 @@ WHERE l.issue_project_id = $1 AND l.issue_number = $2 ORDER BY t.landed_at DESC 
 SELECT t.tx, t.of_tx FROM trunk_index t WHERE t.project_id = $1 AND t.kind = 'revert' AND t.of_tx = ANY($2::bigint[])
 UNION ALL
 SELECT u.tx, u.of_tx FROM proposal_undos u WHERE u.project_id = $1 AND u.of_tx = ANY($2::bigint[]);
+
+-- name: RevertsOfProjects :many
+-- RevertsOf de varios proyectos a la vez. Puede traer el of_tx que se preguntó de otro proyecto: quien llama lo aparta.
+SELECT t.project_id, t.tx, t.of_tx FROM trunk_index t
+WHERE t.project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND t.kind = 'revert' AND t.of_tx = ANY(sqlc.arg(txs)::bigint[])
+UNION ALL
+SELECT u.project_id, u.tx, u.of_tx FROM proposal_undos u
+WHERE u.project_id = ANY(sqlc.arg(project_ids)::uuid[]) AND u.of_tx = ANY(sqlc.arg(txs)::bigint[]);
 
 -- name: TrunkRange :many
 SELECT * FROM trunk_index WHERE project_id = $1 AND tx > $2 AND tx <= $3 ORDER BY tx LIMIT $4;

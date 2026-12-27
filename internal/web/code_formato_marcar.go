@@ -23,7 +23,7 @@ import (
 )
 
 func init() {
-	vbase.AuditLabels["code.format_only"] = textos.CodigoEditarAudSoloFormato.En(idioma.ES)
+	vbase.AuditText("code.format_only", textos.CodigoEditarAudSoloFormato)
 }
 
 func (s *Server) registerFormatoMarcar(p *http.ServeMux) {
@@ -122,7 +122,7 @@ func (s *Server) formatPost(w http.ResponseWriter, r *http.Request, ref vbase.Pr
 		return
 	}
 	req := escritura.Request{Base: tip, Motive: escritura.FormatMotive(vm.Tx, on), Changes: []escritura.Change{change},
-		Task: "Lista de cambios de solo formato", Origin: "Marcado desde la web de jighub."} // idioma: no
+		Task: textos.CodigoEditarTareaFormato.T(ctx), Origin: textos.CodigoEditarNotaFormato.T(ctx)}
 	res, err := s.saveRequest(ctx, ref, u, req, lim, vm.Direct)
 	if err != nil {
 		var full *quota.Exceeded

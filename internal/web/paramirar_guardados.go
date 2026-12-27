@@ -10,53 +10,35 @@ import (
 
 	"github.com/google/uuid"
 
-	"jighub/internal/db"
-	"jighub/internal/notify"
 	"jighub/internal/store"
 	"jighub/internal/web/vistas/vrevision"
 )
 
 const savedPerPage = 50
 
-// loadSaved trae todo lo guardado que la persona todavía puede ver, sin los títulos de los motivos: los pone quien enseña la
-// página (inboxTitles).
-func (s *Server) loadSaved(ctx context.Context, u store.User) ([]vrevision.InboxItem, error) {
-	var rows []store.ListSavedInboxRow
-	var notices []store.ListSavedNoticesRow
-	if err := db.Juntas(ctx,
-		func(ctx context.Context) (err error) { rows, err = s.q.ListSavedInbox(ctx, u.ID); return },
-		func(ctx context.Context) (err error) { notices, err = s.q.ListSavedNotices(ctx, &u.ID); return },
-	); err != nil {
-		return nil, err
+// savedRows y savedNotices son todo lo guardado, con las columnas de la lista; loadInbox quita lo que la persona ya no ve.
+func (s *Server) savedRows(ctx context.Context, user uuid.UUID) ([]store.ListInboxRow, error) {
+	rows, err := s.q.ListSavedInbox(ctx, user)
+	if err != nil {
+		return nil, savedError{err}
 	}
-	readers, me := notify.NewReader(s.q), actorOf(&u)
-	var of []uuid.UUID
-	for _, n := range rows {
-		of = append(of, notify.Named(n.Kind, n.ProjectID, n.Detail)...)
+	out := make([]store.ListInboxRow, len(rows))
+	for i, row := range rows {
+		out[i] = store.ListInboxRow(row)
 	}
-	for _, n := range notices {
-		of = append(of, n.ProjectID)
+	return out, nil
+}
+
+func (s *Server) savedNotices(ctx context.Context, user uuid.UUID) ([]store.ListNoticesForUserRow, error) {
+	rows, err := s.q.ListSavedNotices(ctx, &user)
+	if err != nil {
+		return nil, savedError{err}
 	}
-	readers.Load(ctx, me, of)
-	var items []vrevision.InboxItem
-	for _, row := range rows {
-		n := store.ListInboxRow(row)
-		if readers.Shows(ctx, me, n.Kind, n.ProjectID, n.Detail) {
-			items = append(items, inboxNotification(n))
-		}
+	out := make([]store.ListNoticesForUserRow, len(rows))
+	for i, row := range rows {
+		out[i] = store.ListNoticesForUserRow(row)
 	}
-	named := make([]store.ListNoticesForUserRow, len(notices))
-	for i, row := range notices {
-		named[i] = store.ListNoticesForUserRow(row)
-	}
-	ref := s.noticeRefs(ctx, u, named)
-	for _, n := range named {
-		if readers.Shows(ctx, me, n.Kind, &n.ProjectID, nil) {
-			items = append(items, s.inboxNotice(n, ref))
-		}
-	}
-	sortInbox(items)
-	return items, nil
+	return out, nil
 }
 
 // savedPage da la página de «Guardados» que se enseña y los enlaces a las de al lado. Sin ?pag es la del aviso elegido (sel),

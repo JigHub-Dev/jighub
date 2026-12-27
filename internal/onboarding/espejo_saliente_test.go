@@ -3,10 +3,13 @@ package onboarding_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,11 +19,13 @@ import (
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
 	"jighub/internal/claves"
+	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/onboarding"
 	"jighub/internal/rls"
 	"jighub/internal/store"
 	"jighub/internal/tapado"
+	"jighub/internal/textos"
 )
 
 // Espejo saliente (docs/diseno/ESPEJO-SALIENTE.md): contra un jigd real (con `host_only`) y un destino servido por git http-backend con
@@ -34,6 +39,7 @@ type pushEnv struct {
 	project   store.Project
 	bare, url string
 	sent      []uuid.UUID
+	down      atomic.Bool // el destino contesta 503
 }
 
 // historyProject crea un proyecto con dos cambios en su tronco.
@@ -65,7 +71,16 @@ func newPushEnv(t *testing.T) *pushEnv {
 	}
 	git(t, p.bare, nil, "init", "-q", "--bare", "-b", "main")
 	git(t, p.bare, nil, "config", "http.receivepack", "true")
-	p.url = serveGit(t, served, pushToken).URL + "/copia.git"
+	srv := serveGit(t, served, pushToken)
+	inner := srv.Config.Handler
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p.down.Load() {
+			http.Error(w, "fuera de servicio", http.StatusServiceUnavailable)
+			return
+		}
+		inner.ServeHTTP(w, r)
+	})
+	p.url = srv.URL + "/copia.git"
 	p.svc.PushAllowPrivate = true
 	p.svc.EnqueuePushMirror = func(_ context.Context, _ pgx.Tx, id uuid.UUID) error {
 		p.sent = append(p.sent, id)
@@ -531,6 +546,292 @@ func TestPushMirrorFetchesOnlyTheFilesItNeeds(t *testing.T) {
 	}
 	if head := git(t, p.bare, nil, "rev-parse", "main"); head != second.LastHead {
 		t.Fatalf("el destino quedó en %s", head)
+	}
+	p.noTemporaries()
+}
+
+// due son los envíos que pide el reloj cuando ya les toca.
+func (p *pushEnv) due() []uuid.UUID {
+	p.t.Helper()
+	if _, err := p.db.Exec(p.ctx, "UPDATE project_push_mirrors SET next_run_at = now()"); err != nil {
+		p.t.Fatal(err)
+	}
+	ids, err := p.svc.DuePushMirrors(p.ctx)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return ids
+}
+
+// Un envío que falló sin nada nuevo que mandar (se pidió a mano, con el destino caído) lo vuelve a pedir el reloj.
+func TestPushMirrorRetriesAFailureWithNothingNew(t *testing.T) {
+	p := newPushEnv(t)
+	m := p.enablePush()
+	p.push(m.ID)
+	p.down.Store(true)
+	p.push(m.ID)
+	if got := p.row(); got.Status != onboarding.MirrorActive || got.Error == "" {
+		t.Fatalf("con el destino caído: %+v", got)
+	}
+	p.down.Store(false)
+	if ids := p.due(); !slices.Contains(ids, m.ID) {
+		t.Fatalf("el reloj no lo vuelve a pedir: %v", ids)
+	}
+	if err := p.svc.RunPushMirror(rls.WithOrg(p.ctx, p.org.ID), m.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.row(); got.Error != "" || got.Failures != 0 {
+		t.Fatalf("al volver el destino: %+v", got)
+	}
+	if ids := p.due(); len(ids) != 0 {
+		t.Fatalf("al día no hay nada que pedir: %v", ids)
+	}
+	p.noTemporaries()
+}
+
+// noTip es un jigd que no sabe decir por dónde va el tronco de este proyecto.
+type noTip struct{ onboarding.Jigd }
+
+func (noTip) GitMirror(context.Context, string, bool) (jigd.GitMirrorInfo, error) {
+	return jigd.GitMirrorInfo{}, &jigd.Error{Op: "git_mirror", Code: "Internal"}
+}
+
+func TestPushMirrorSaysWhenItCannotLookAtTheTrunk(t *testing.T) {
+	p := newPushEnv(t)
+	m := p.enablePush()
+	p.push(m.ID)
+	p.svc.JD = noTip{p.svc.JD}
+	if ids := p.due(); !slices.Contains(ids, m.ID) {
+		t.Fatalf("se quedaba sin pedir: %v", ids)
+	}
+	if err := p.svc.RunPushMirror(rls.WithOrg(p.ctx, p.org.ID), m.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.row(); got.Error != textos.EntregaBEnvioNoResponde.En(idioma.ES) || got.Failures != 1 {
+		t.Fatalf("debía anotarlo: %+v", got)
+	}
+}
+
+// Un destino que rechaza explicando que la rama está protegida no es una credencial mala.
+func TestPushMirrorTellsADestinationRuleFromABadCredential(t *testing.T) {
+	p := newPushEnv(t)
+	hook := "#!/bin/sh\necho 'GitLab: You are not allowed to push code to protected branches on this project.'\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(p.bare, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := p.enablePush()
+	p.push(m.ID)
+	if got := p.row(); got.PauseReason != onboarding.PushRefused || got.Error != textos.EntregaBEnvioRechazado.En(idioma.ES) {
+		t.Fatalf("rama protegida: %+v", got)
+	}
+}
+
+// Un destino que no puede guardar lo recibido (aquí, sin permiso en su carpeta; igual con el disco lleno) se reintenta solo.
+func TestPushMirrorRetriesADestinationThatCannotStore(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("como administrador los permisos no frenan")
+	}
+	p := newPushEnv(t)
+	objects := filepath.Join(p.bare, "objects")
+	if err := os.Chmod(objects, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(objects, 0o755) })
+	m := p.enablePush()
+	p.push(m.ID)
+	if got := p.row(); got.Status != onboarding.MirrorActive || got.Error != textos.EntregaBEnvioDestinoNoGuardo.En(idioma.ES) {
+		t.Fatalf("destino sin poder guardar: %+v", got)
+	}
+	if err := os.Chmod(objects, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p.push(m.ID)
+	if got := p.row(); got.Error != "" || got.LastTx != int64(len(p.records())) {
+		t.Fatalf("al arreglarse: %+v", got)
+	}
+}
+
+// fullDisk es la historia que no cabe en el disco del servidor.
+type fullDisk struct{ onboarding.Jigd }
+
+func (fullDisk) GitBundle(_ context.Context, _ string, _ uint64, path string, _ int64) (jigd.GitBundle, error) {
+	return jigd.GitBundle{}, &os.PathError{Op: "write", Path: path, Err: syscall.ENOSPC}
+}
+
+func TestPushMirrorSaysWhenTheServerHasNoSpace(t *testing.T) {
+	p := newPushEnv(t)
+	m := p.enablePush()
+	p.svc.JD = fullDisk{p.svc.JD}
+	p.push(m.ID)
+	if got := p.row(); got.Status != onboarding.MirrorActive || got.Error != textos.EntregaBEnvioDiscoServidor.En(idioma.ES) {
+		t.Fatalf("sin sitio en el servidor: %+v", got)
+	}
+	p.noTemporaries()
+}
+
+// Al borrarse la cuenta que lo configuró, la pantalla dice por qué se paró.
+func TestPushMirrorSaysWhenItsAccountWasDeleted(t *testing.T) {
+	p := newPushEnv(t)
+	p.enablePush()
+	if err := p.q.BajaAccesos(p.ctx, store.BajaAccesosParams{UserID: p.owner.ID, Ids: []uuid.UUID{p.owner.ID}, Orgs: []uuid.UUID{}, Runners: []uuid.UUID{}}); err != nil {
+		t.Fatal(err)
+	}
+	got := p.row()
+	if got.Status != onboarding.MirrorPaused || got.TokenSealed != nil || got.Error != textos.EntregaBEnvioSinCuenta.En(idioma.ES) {
+		t.Fatalf("cuenta borrada: %+v", got)
+	}
+}
+
+// Parado por una regla de la organización, lo sabe quien mantiene el proyecto: una sola vez.
+func TestPushMirrorTellsWhenARuleStopsIt(t *testing.T) {
+	p := newPushEnv(t)
+	m := p.enablePush()
+	rules := accounts.OrgRulesInput{MaxVisibility: authz.VisPublic, ForbidPushMirror: true}
+	if err := accounts.New(p.svc.Pool, p.svc.Authz).SetOrgRules(p.ctx, p.caller(p.owner), p.org, rules); err != nil {
+		t.Fatal(err)
+	}
+	told := func() (n int) {
+		t.Helper()
+		if err := p.db.QueryRow(p.ctx, "SELECT count(*) FROM notifications WHERE user_id = $1 AND subject = $2", p.owner.ID, "envio:"+m.ID.String()).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	p.due()
+	if got := p.row(); told() != 1 || got.Failures != 0 {
+		t.Fatalf("avisos: %d, %+v", told(), got)
+	}
+	p.due()
+	if told() != 1 {
+		t.Fatalf("avisó otra vez: %d", told())
+	}
+}
+
+// Publicar una versión pone su etiqueta en el destino sin que se mueva el tronco, sin pisar la que ya esté allí y sin sacar
+// borradores ni retiradas; lo que no se puede poner queda dicho.
+func TestPushMirrorSendsTheTagsOfPublishedReleases(t *testing.T) {
+	p := newPushEnv(t)
+	git(t, p.bare, nil, "config", "uploadpack.allowFilter", "true")
+	// Con una clave en este mensaje, de aquí en adelante el destino tiene otros nombres que jig.
+	p.jd.srv.Land(p.project.JigdProject, "", "usa "+"AKIA"+"Q7RXM2PL9KD4WZTN", map[string]string{"b.txt": "b\n"})
+	m := p.enablePush()
+	p.push(m.ID)
+	tip := p.row().LastTx
+	if log := git(t, p.bare, nil, "log", "--format=%B", "main"); !strings.Contains(log, "[clave tapada: ") {
+		t.Fatalf("la historia debía salir tapada: %s", log)
+	}
+	ctx := rls.WithOrg(p.ctx, p.org.ID)
+	release := func(tag, trunk, state string, tx int64) store.Release {
+		t.Helper()
+		r, err := p.q.InsertRelease(ctx, store.InsertReleaseParams{ProjectID: p.project.ID, Trunk: trunk, Tag: tag, Tx: tx, Title: tag,
+			Summary: []byte("{}"), State: state, CreatedBy: "ana"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	at := func(rev string) string { return git(t, p.bare, nil, "rev-parse", rev) }
+	tags := func() []string {
+		return strings.Split(git(t, p.bare, nil, "for-each-ref", "--format=%(refname:short) %(objecttype)", "refs/tags"), "\n")
+	}
+	run := func() {
+		t.Helper()
+		if ids := p.due(); !slices.Contains(ids, m.ID) {
+			t.Fatalf("el reloj no lo pide: %v", ids)
+		}
+		if err := p.svc.RunPushMirror(ctx, m.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.row(); got.Status != onboarding.MirrorActive || got.Error != "" || got.Failures != 0 {
+			t.Fatalf("envío: %+v", got)
+		}
+		if ids := p.due(); len(ids) != 0 {
+			t.Fatalf("lo atendido no se vuelve a pedir: %v", ids)
+		}
+	}
+
+	release("v1", "principal", "published", 1)
+	release("v3", "principal", "published", tip)
+	// Publicada antes de crear el envío (o, en uno que ya había, antes de que hubiera etiquetas): no sale sola.
+	old := release("v0", "principal", "published", 1)
+	if _, err := p.db.Exec(p.ctx, "UPDATE releases SET published_at = now() - interval '1 day' WHERE id = $1", old.ID); err != nil {
+		t.Fatal(err)
+	}
+	release("borrador", "principal", "draft", tip)
+	gone := release("retirada", "principal", "published", tip)
+	if _, err := p.q.WithdrawRelease(ctx, store.WithdrawReleaseParams{ID: gone.ID, Reason: "mala"}); err != nil {
+		t.Fatal(err)
+	}
+	release("otro", "estable", "published", 1)
+	run()
+	root := git(t, p.bare, nil, "rev-list", "--max-parents=0", "main")
+	if got := tags(); !slices.Equal(got, []string{"v1 commit", "v3 commit"}) || at("v1") != root || at("v3") != at("main") {
+		t.Fatalf("etiquetas: %v", got)
+	}
+	if got := onboarding.SkippedTags(p.row()); len(got) != 1 || got[0].Tag != "otro" || got[0].Why != onboarding.TagTrunk {
+		t.Fatalf("sin poner: %+v", got)
+	}
+
+	// El destino ya tiene v2 en otra confirmación y v4, anotada, en la buena.
+	git(t, p.bare, nil, "tag", "v2", "main")
+	git(t, p.bare, p.author("2026-03-01T10:00:00Z"), "tag", "-a", "-m", "allí", "v4", "main")
+	annotated := at("v4")
+	release("v2", "principal", "published", tip-1)
+	release("v4", "principal", "published", tip)
+	run()
+	if at("v2") != at("main") || at("v4") != annotated {
+		t.Fatalf("se pisó una etiqueta: v2 %s, v4 %s", at("v2"), at("v4"))
+	}
+	clash := slices.DeleteFunc(onboarding.SkippedTags(p.row()), func(x onboarding.SkippedTag) bool { return x.Tag == "otro" })
+	if len(clash) != 1 || clash[0] != (onboarding.SkippedTag{Tag: "v2", Why: onboarding.TagExists, Here: at("main~1"), There: at("main")}) {
+		t.Fatalf("el choque: %+v", clash)
+	}
+
+	// Quitada allí, el siguiente envío la pone.
+	git(t, p.bare, nil, "tag", "-d", "v2")
+	p.push(m.ID)
+	if at("v2") != at("main~1") || len(onboarding.SkippedTags(p.row())) != 1 {
+		t.Fatalf("v2 en %s, sin poner %+v", at("v2"), onboarding.SkippedTags(p.row()))
+	}
+
+	// Las anteriores, solo si las pide quien puede configurar el envío: un mantenedor no.
+	row := p.row()
+	if n, err := p.svc.EarlierReleases(ctx, p.project.ID, &row); err != nil || n != 1 || slices.Contains(tags(), "v0 commit") {
+		t.Fatalf("antes de pedirlas: %d, %v, %v", n, err, tags())
+	}
+	if err := accounts.New(p.svc.Pool, p.svc.Authz).SetProjectUserRole(p.ctx, p.caller(p.owner), p.project, "lector", authz.RoleMaintainer); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.svc.TagEarlierReleases(ctx, p.caller(p.reader), p.project); !forbiddenKind(err) {
+		t.Fatalf("un mantenedor no las pide: %v", err)
+	}
+	if err := p.svc.TagEarlierReleases(ctx, p.caller(p.owner), p.project); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	row = p.row()
+	if n, err := p.svc.EarlierReleases(ctx, p.project.ID, &row); err != nil || n != 0 || at("v0") != root {
+		t.Fatalf("tras pedirlas: %d, %v, %v", n, err, tags())
+	}
+
+	// Un envío nuevo etiqueta lo ya publicado solo si al crearlo se pide.
+	for _, earlier := range []bool{false, true} {
+		if err := p.svc.DisablePushMirror(p.ctx, p.caller(p.owner), p.project); err != nil {
+			t.Fatal(err)
+		}
+		for _, tag := range strings.Fields(git(t, p.bare, nil, "tag", "-l")) {
+			git(t, p.bare, nil, "tag", "-d", tag)
+		}
+		in := p.request()
+		in.TagEarlier = earlier
+		again, err := p.svc.EnablePushMirror(p.ctx, p.caller(p.owner), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.push(again.ID)
+		if got := p.row(); got.Error != "" || slices.Contains(tags(), "v1 commit") != earlier {
+			t.Fatalf("envío nuevo, anteriores=%v: %+v, %v", earlier, got, tags())
+		}
 	}
 	p.noTemporaries()
 }

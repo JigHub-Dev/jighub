@@ -18,6 +18,7 @@ import (
 	"jighub/internal/ajeno"
 	"jighub/internal/authz"
 	"jighub/internal/codesearch"
+	"jighub/internal/deps/lockfile"
 	"jighub/internal/idioma"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
@@ -313,7 +314,7 @@ func (s Search) manifestsHere(ctx context.Context, p store.Project, family strin
 		names, like = x.manifests, append(like, x.like...)
 	}
 	list, err := s.versions(ctx, `SELECT path, tx FROM path_current
-		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR name_lower LIKE ANY($3::text[]))
+		WHERE project_id = $1 AND live AND (name_lower = ANY($2::text[]) OR (`+lockfile.PorPatron+` AND name_lower LIKE ANY($3::text[])))
 		ORDER BY length(path), path LIMIT $4`, p.ID, names, like, maxManifests+1)
 	if err != nil {
 		return nil, false, err

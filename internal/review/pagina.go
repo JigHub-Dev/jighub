@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/conv"
+	"jighub/internal/db"
 	"jighub/internal/store"
 )
 
@@ -40,8 +41,9 @@ type Paged struct {
 	Any   bool // el cambio tiene alguna revisión: sin ninguna no hay resumen, revisores ni copias que leer
 }
 
-// LoadPage lee el principio, el final, el tramo que pida req, su revisión y los reparos abiertos más nuevos.
-func (s *Service) LoadPage(ctx context.Context, p conv.Project, tx uint64, req PageRequest) (Paged, error) {
+// LoadPage lee el principio, el final, el tramo que pida req, su revisión y los reparos abiertos más nuevos. siHay son lecturas
+// que solo hacen falta si el cambio tiene alguna revisión: van a la vez que los textos.
+func (s *Service) LoadPage(ctx context.Context, p conv.Project, tx uint64, req PageRequest, siHay ...func(context.Context) error) (Paged, error) {
 	skip, span := min(max(req.After, 0), 1<<40), int64(0) // acotado: sumado al tramo no desborda
 	if skip > 0 {
 		span = pageSpan
@@ -59,8 +61,12 @@ func (s *Service) LoadPage(ctx context.Context, p conv.Project, tx uint64, req P
 	for _, r := range rows {
 		ids = append(ids, r.ID)
 	}
-	items, err := s.Read(ctx, p, tx, ids)
-	if err != nil {
+	var items []Item
+	reads := []func(context.Context) error{func(ctx context.Context) (err error) { items, err = s.Read(ctx, p, tx, ids); return err }}
+	if len(rows) > 0 {
+		reads = append(reads, siHay...)
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
 		return Paged{}, err
 	}
 	out := Paged{Items: items, Any: len(rows) > 0}

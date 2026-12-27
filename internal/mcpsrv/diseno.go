@@ -45,19 +45,19 @@ func (s *session) manageDesign(ctx context.Context, in designInput) (string, err
 	t := newText(ctx, textInput{})
 	switch {
 	case v.Withdrawn:
-		t.line("La instalación retiró este diseño: no se ve.")
+		t.line("%s", s.dice("La instalación retiró este diseño: no se ve."))
 	case v.Published:
-		t.line("Se ve el diseño propio.")
+		t.line("%s", s.dice("Se ve el diseño propio."))
 	default:
-		t.line("Se ve el diseño normal.")
+		t.line("%s", s.dice("Se ve el diseño normal."))
 	}
 	if v.Draft {
-		t.line("Hay un borrador guardado.")
+		t.line("%s", s.dice("Hay un borrador guardado."))
 	}
 	if len(v.Warnings) > 0 {
 		t.open()
 		for _, w := range v.Warnings {
-			t.line("Aviso: %s", t.inline(w, 200))
+			t.line(s.dice("Aviso: %s"), t.inline(w, 200))
 		}
 		t.close()
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"jighub/internal/authz"
+	"jighub/internal/jigd"
 	"jighub/internal/proposals"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -110,7 +111,12 @@ func (s *Server) propSplit(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 			return
 		}
 		s.logErr(r, err)
-		s.jigdFail(w, r, err)
+		alert := jigd.PlainIn(r.Context(), err) // el formulario vuelve con lo elegido
+		if jigd.MaybeDone(err) {
+			alert = textos.ProyectoVariosNoSabemosSiSeHizo.T(r.Context()) + ". " + alert
+		}
+		setNotice(w, r, alert)
+		s.propSplitPage(w, r, ref, &u, pr, alert, http.StatusBadGateway)
 		return
 	}
 	s.setFlash(w, "prop-repartida")

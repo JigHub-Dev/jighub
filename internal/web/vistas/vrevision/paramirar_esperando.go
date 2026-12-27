@@ -1,7 +1,10 @@
 package vrevision
 
 import (
+	"context"
 	"strconv"
+
+	"jighub/internal/textos"
 )
 
 // InboxWaiting es una fila de «Se unirán solas».
@@ -15,10 +18,10 @@ type InboxWaiting struct {
 }
 
 // inboxWaitingMeta es la segunda línea de una fila: dónde está, qué versión se pidió y quién la dejó si no fue la persona.
-func inboxWaitingMeta(w InboxWaiting) string {
-	s := w.Project + " #" + strconv.Itoa(w.Number) + ", versión " + strconv.Itoa(w.Version) + ": se une cuando pase la verificación"
+func inboxWaitingMeta(ctx context.Context, w InboxWaiting) string {
+	s := textos.AvisosEsperaFila.T(ctx, w.Project+" #"+strconv.Itoa(w.Number), w.Version)
 	if w.Agent != "" {
-		s += ". La dejó pedida @" + w.Agent
+		s += ". " + textos.AvisosEsperaPedida.T(ctx, w.Agent)
 	}
 	return s
 }

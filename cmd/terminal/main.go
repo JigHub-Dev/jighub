@@ -22,6 +22,7 @@ func main() {
 		Args: os.Args[1:], Entrada: os.Stdin, EntradaEsTerminal: err != nil || entrada.Mode()&os.ModeCharDevice != 0,
 		Salida: os.Stdout, Errores: os.Stderr, Var: os.Getenv,
 		Maquina: maquina, Sistema: runtime.GOOS + " " + runtime.GOARCH,
+		InglesSiNoLoDice: true,
 	})
 	stop()
 	os.Exit(code)

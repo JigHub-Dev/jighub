@@ -145,6 +145,13 @@ templ SecurityPage(vm SecurityVM) {
 						}
 					</ul>
 				}
+				if !vm.CanRemove && len(vm.Identities) > 0 {
+					if len(vm.Linkable) > 0 {
+						<p class="mut aviso-bloque">{ textos.CuentasEntrarUnicaExternaU.T(ctx) }</p>
+					} else {
+						<p class="mut aviso-bloque">{ textos.CuentasEntrarUnicaExterna.T(ctx) }</p>
+					}
+				}
 				if len(vm.Linkable) > 0 {
 					<div class="en-linea aviso-bloque">
 						for _, p := range vm.Linkable {
@@ -160,15 +167,7 @@ templ SecurityPage(vm SecurityVM) {
 				<p class="mut">{ textos.CuentasEntrarAsegurarExplica.T(ctx) } <a href="/ajustes/agentes">{ textos.CuentasEntrarAjustesAgentes.T(ctx) }</a>.</p>
 				<form class="form cerrar-otras" method="post" action="/ajustes/seguridad/asegurar">
 					if vm.CanRemove && len(vm.Passkeys) > 0 {
-						<div class="campo">
-							<label for="asegurar-passkey">{ textos.CuentasEntrarPasskeyAQuitar.T(ctx) }</label>
-							<select class="entrada" id="asegurar-passkey" name="passkey">
-								<option value="">{ textos.CuentasEntrarNingunaPasskey.T(ctx) }</option>
-								for _, k := range vm.Passkeys {
-									<option value={ k.ID }>{ textos.CuentasEntrarNombreCreada.T(ctx, k.Name, cuentasEntrarDia(ctx, k.Created)) }</option>
-								}
-							</select>
-						</div>
+						@removePasskeyField("asegurar-passkey", vm.Passkeys)
 					}
 					@revokeOwnedField("asegurar-nota", vm.Owned)
 					<div>
@@ -180,7 +179,9 @@ templ SecurityPage(vm SecurityVM) {
 				<section class="seccion auditoria" aria-labelledby="act-t">
 					<h2 id="act-t">{ textos.CuentasEntrarActividadReciente.T(ctx) }</h2>
 					<p class="mut">{ textos.CuentasEntrarUltimos30.T(ctx) }</p>
-					if len(vm.Activity) == 0 {
+					if vm.LogUnread {
+						<p class="aviso-bloque" role="alert">{ textos.ErroresHActividad.T(ctx) }</p>
+					} else if len(vm.Activity) == 0 {
 						<p class="mut">{ textos.CuentasEntrarNoHayActividad.T(ctx) }</p>
 					} else {
 						@securityLogRows(vm.Activity)
@@ -254,7 +255,15 @@ templ tokenList(vm vbase.TokensVM) {
 							</div>
 						</div>
 						<div class="fila-datos">
-							<span>{ textos.CuentasEntrarVence.T(ctx, cuentasEntrarDia(ctx, t.Expires)) }</span>
+							if t.Expired {
+								@ui.Pill("neutro", textos.CuentasEntrarCaducado.T(ctx))
+								<span>{ textos.CuentasEntrarVencio.T(ctx, cuentasEntrarDia(ctx, t.Expires)) }</span>
+							} else {
+								if t.Soon {
+									@ui.Pill("aviso", textos.CuentasEntrarVencePronto.T(ctx))
+								}
+								<span>{ textos.CuentasEntrarVence.T(ctx, cuentasEntrarDia(ctx, t.Expires)) }</span>
+							}
 							<span>
 								if t.LastUsed.IsZero() {
 									{ textos.CuentasEntrarSinUsar.T(ctx) }
@@ -264,10 +273,13 @@ templ tokenList(vm vbase.TokensVM) {
 							</span>
 						</div>
 						<div class="fila-acciones">
-							if !t.Replaced {
+							if !t.Replaced && !t.Expired {
 								<form method="post" action={ templ.SafeURL(vm.Base + "/" + t.ID.String() + "/rotar") } hx-boost="false">
 									@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarRotar.T(ctx), Small: true, Type: "submit"})
 								</form>
+							}
+							if strings.HasPrefix(vm.Base, "/ajustes/") {
+								<a href={ templ.SafeURL("/ajustes/registro?credencial=" + t.ID.String()) } aria-label={ textos.CuentasCortarQueHizoDe.T(ctx, t.Name) }>{ textos.CuentasCortarQueHizo.T(ctx) }</a>
 							}
 							<form method="post" action={ templ.SafeURL(vm.Base + "/" + t.ID.String() + "/revocar") }>
 								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunRevocar.T(ctx), Small: true, Type: "submit"})
@@ -284,7 +296,7 @@ templ tokenList(vm vbase.TokensVM) {
 templ tokenForm(vm vbase.TokensVM, title string) {
 	<section class="seccion" aria-labelledby="nuevo-t">
 		<h2 id="nuevo-t">{ title }</h2>
-		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } hx-boost="false" novalidate>
+		<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } hx-boost="false" novalidate data-conserva>
 			@ui.TextInput(ui.FieldProps{ID: "t-nombre", Name: "nombre", Label: textos.ComunNombre.T(ctx), Value: vm.Form.Name, Required: true, Placeholder: textos.CuentasEntrarCIProduccion.T(ctx), Hint: textos.CuentasEntrarParaReconocerlo.T(ctx)})
 			@ui.Field(ui.FieldProps{ID: "t-dias", Label: textos.CuentasEntrarVenceEn.T(ctx)}) {
 				<select class="entrada entrada-corta" id="t-dias" name="dias">
@@ -347,6 +359,9 @@ templ AgentsPage(vm vbase.AgentsVM) {
 				</div>
 			</header>
 			@vbase.SettingsTabs("agentes")
+			if vm.IncomingUnread {
+				@ui.Flash("aviso", textos.ErrATraspasosSinLeer.T(ctx))
+			}
 			@vrevision.IncomingAgentsSection(vm.Incoming)
 			@agentList(vm)
 			@agentCreateForm(vm)
@@ -429,8 +444,11 @@ templ agentList(vm vbase.AgentsVM) {
 										<small>{ pending }</small>
 									}
 								}
+								if a.DayUnread {
+									<small><b>{ textos.ErrAAgenteHoySinLeer.T(ctx) }</b></small>
+								}
 								if a.Day != nil {
-									@agentDayLines(a.Day)
+									@agentDayLines(a.Day, a.DayUnread)
 								}
 							</div>
 						</div>
@@ -462,7 +480,7 @@ templ agentList(vm vbase.AgentsVM) {
 }
 
 // agentDayLines es lo de hoy de un agente: primero lo que pide atención y luego su último cambio.
-templ agentDayLines(d *vbase.AgentDay) {
+templ agentDayLines(d *vbase.AgentDay, unread bool) {
 	for _, stop := range d.Stops {
 		<small><b>{ stop }</b></small>
 	}
@@ -474,10 +492,10 @@ templ agentDayLines(d *vbase.AgentDay) {
 			{ textos.CuentasEntrarUltimoCambio.T(ctx) } <a href={ templ.SafeURL("/" + d.LastProject + "/cambio/" + strconv.FormatInt(d.LastTx, 10)) }>{ textos.CuentasEntrarCambioEn.T(ctx, strconv.FormatInt(d.LastTx, 10), d.LastProject) }</a>
 			{ " · " + cuentasEntrarDiaHora(ctx, d.LastAt) }
 		</small>
-	} else {
+	} else if !unread {
 		<small>{ textos.CuentasEntrarSinCambios7.T(ctx) }</small>
 	}
-	<small>{ vrevision.AgentDayLine(d) }</small>
+	<small>{ vrevision.AgentDayLine(ctx, d) }</small>
 }
 
 // responsableTexto es el nombre del responsable de un agente, con enlace a él cuando quien mira puede abrirlo.
@@ -490,13 +508,16 @@ templ responsableTexto(agente, nombre string) {
 }
 
 templ agentCreateForm(vm vbase.AgentsVM) {
-		<section class="seccion" aria-labelledby="ag-nuevo-t">
+		<section class="seccion" id="ag-nuevo" aria-labelledby="ag-nuevo-t">
 			<h2 id="ag-nuevo-t">{ textos.CuentasEntrarCrearUnAgente.T(ctx) }</h2>
+			if vm.Usage != "" {
+				<p class="mut">{ vm.Usage }</p>
+			}
 			<form class="form form-ancho" method="post" action={ templ.SafeURL(vm.Base) } novalidate>
 				@ui.TextInput(ui.FieldProps{ID: "ag-handle", Name: "handle", Label: textos.CuentasEntrarUsuario.T(ctx), Required: true, Placeholder: textos.CuentasEntrarPHRevisor.T(ctx), Hint: textos.CuentasEntrarAgenteUsuarioPista.T(ctx)})
 				@ui.TextInput(ui.FieldProps{ID: "ag-nombre", Name: "nombre", Label: textos.ComunNombre.T(ctx), Optional: true, Placeholder: textos.CuentasEntrarPHRevisorNombre.T(ctx)})
 				@ui.TextArea(ui.FieldProps{ID: "ag-bio", Name: "bio", Label: textos.CuentasEntrarQueHace.T(ctx), Optional: true, Rows: 2, Hint: textos.CuentasEntrarSeVeEnPerfil.T(ctx)})
-				if vm.Org == nil {
+				if vm.Org == nil && len(vm.Orgs) > 0 {
 					@ui.Field(ui.FieldProps{ID: "ag-resp", Label: textos.CuentasEntrarResponsable.T(ctx), Hint: textos.CuentasEntrarQuienResponde.T(ctx)}) {
 						<select class="entrada" id="ag-resp" name="responsable">
 							<option value="yo" selected>{ textos.CuentasEntrarYo.T(ctx) }</option>
@@ -506,13 +527,16 @@ templ agentCreateForm(vm vbase.AgentsVM) {
 						</select>
 					}
 				}
-				@ui.Field(ui.FieldProps{ID: "ag-rol", Label: textos.CuentasEntrarRolSiOrg.T(ctx), Hint: textos.CuentasEntrarSoloCuentaOrg.T(ctx)}) {
-					<select class="entrada entrada-corta" id="ag-rol" name="rol">
-						for _, r := range vm.Roles {
-							<option value={ string(r) } selected?={ r == authz.RoleContributor }>{ roleName(ctx, r) }</option>
-						}
-					</select>
+				if vm.Org != nil || len(vm.Orgs) > 0 {
+					@ui.Field(ui.FieldProps{ID: "ag-rol", Label: textos.CuentasEntrarRolSiOrg.T(ctx), Hint: textos.CuentasEntrarSoloCuentaOrg.T(ctx)}) {
+						<select class="entrada entrada-corta" id="ag-rol" name="rol">
+							for _, r := range vm.Roles {
+								<option value={ string(r) } selected?={ r == authz.RoleContributor }>{ roleName(ctx, r) }</option>
+							}
+						</select>
+					}
 				}
+				@altaProyecto(vm)
 				<div class="form-acciones">
 					@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.CuentasEntrarBotonCrearAgente.T(ctx), Type: "submit"})
 				</div>
@@ -554,6 +578,9 @@ templ AgentPage(vm vbase.AgentVM) {
 			</header>
 			if vm.Tokens.Secret != "" {
 				@vbase.SecretBox(vm.Tokens.Secret, textos.CuentasEntrarTokenNombre.T(ctx, vm.Tokens.SecretName), textos.CuentasEntrarCopiaToken.T(ctx))
+			}
+			if !vm.Agent.DisabledAt.Valid {
+				@agentConnect(vm)
 			}
 			if vm.OrgBound {
 				<p class="mut">{ textos.CuentasEntrarRespondeOrgPrivada.T(ctx) } <a href="/ajustes/agentes">{ textos.CuentasEntrarCrearPublico.T(ctx) }</a></p>
@@ -619,7 +646,9 @@ templ AgentPage(vm vbase.AgentVM) {
 			@vrevision.AgentTrunksSection(vm.Base, vm.Trunks)
 			@vrevision.AgentQueueRulesSection(vm.Base, vm.Queue)
 			@tokenList(vm.Tokens)
-			@tokenForm(vm.Tokens, textos.CuentasEntrarTokenParaAgente.T(ctx))
+			if !vm.Agent.DisabledAt.Valid {
+				@tokenForm(vm.Tokens, textos.CuentasEntrarTokenParaAgente.T(ctx))
+			}
 		</div>
 	}
 }
@@ -682,6 +711,9 @@ templ OrgsPage(vm OrgsVM) {
 										@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunAceptar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"name": "respuesta", "value": "aceptar"}})
 										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.ComunRechazar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"name": "respuesta", "value": "rechazar"}})
 									</form>
+								}
+								if o.Role != authz.RoleOwner {
+									@leaveOrgForm(o.Org.Slug, vm.User.ID.String())
 								}
 								<form method="post" action={ templ.SafeURL("/orgs/" + o.Org.Slug + "/en-mi-perfil") }>
 									if o.OnProfile {
@@ -888,11 +920,17 @@ templ OrgMembersPage(vm vbase.OrgVM) {
 									}
 									{ textos.CuentasEntrarDesdeFecha.T(ctx, cuentasEntrarDia(ctx, m.Joined)) }
 								</small>
+								if soleOwnerRow(vm, m) {
+									@soleOwnerNote(vm)
+								}
 							</div>
 						</div>
 						<div class="fila-acciones">
 							if m.OwnerPending {
 								@ui.Pill("aviso", textos.CuentasEntrarDuenoSinAceptar.T(ctx))
+							}
+							if vm.CanManage && !m.Self {
+								<a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/accesos/tokens?cuenta=" + m.Handle) } aria-label={ textos.CuentasCortarAccesosDe.T(ctx, m.Handle) }>{ textos.CuentasCortarAccesos.T(ctx) }</a>
 							}
 							if vm.CanManage {
 								<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/" + m.UserID.String() + "/rol") } class="en-linea">
@@ -914,13 +952,15 @@ templ OrgMembersPage(vm vbase.OrgVM) {
 										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasEntrarHacerExterno.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEntrarHacerExternoConf.T(ctx, m.Handle)}})
 									</form>
 								}
-								<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/" + m.UserID.String() + "/quitar") }>
-									if m.Self {
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasEntrarDejarOrg.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEntrarDejarOrgConfirma.T(ctx)}})
-									} else {
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": removeMemberConfirm(ctx, m.Handle, m.Kind)}})
+								if m.Self {
+									if !soleOwnerRow(vm, m) {
+										@leaveOrgForm(vm.Org.Slug, m.UserID.String())
 									}
-								</form>
+								} else {
+									<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/" + m.UserID.String() + "/quitar") }>
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": removeMemberConfirm(ctx, m.Handle, m.Kind)}})
+									</form>
+								}
 							}
 						</div>
 					</li>
@@ -938,6 +978,9 @@ templ OrgMembersPage(vm vbase.OrgVM) {
 					if vm.ByInvite {
 						<h2 id="add-t">{ textos.CuentasEntrarInvitarConCuenta.T(ctx) }</h2>
 						<p class="mut">{ textos.CuentasEntrarEntraAlAceptar.T(ctx) }</p>
+						if vm.InviteUsage != "" {
+							<p class="mut">{ vm.InviteUsage }</p>
+						}
 					} else {
 						<h2 id="add-t">{ textos.CuentasEntrarAnadirConCuenta.T(ctx) }</h2>
 					}
@@ -955,13 +998,34 @@ templ OrgMembersPage(vm vbase.OrgVM) {
 					</form>
 					@orgMembersAddManyForm(vm)
 				</section>
-				@sentInvites(vm.Pending, "/orgs/"+vm.Org.Slug+"/invitados")
+				@unreadInvites(vm.PendingUnread, vm.InvitesUnread)
+				@sentInvites(vm.Pending, "/orgs/"+vm.Org.Slug+"/invitados", "/orgs/"+vm.Org.Slug+"/miembros", vm.AcceptHint)
 				@linkInvites("/orgs/"+vm.Org.Slug+"/invitaciones", vm.Roles[:3], vm.Invites, vm.LinkSignup, false) {
 					@orgRoleIsNotAccess(vm.Org.Slug)
 				}
 			}
 		</div>
 	}
+}
+
+templ leaveOrgForm(slug, userID string) {
+	<form method="post" action={ templ.SafeURL("/orgs/" + slug + "/miembros/" + userID + "/quitar") }>
+		@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasEntrarDejarOrg.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEntrarDejarOrgConfirma.T(ctx, slug)}})
+	</form>
+}
+
+templ soleOwnerNote(vm vbase.OrgVM) {
+	<small>
+		if vm.Alone {
+			{ textos.CuentasEntrarSoloDuenoSinNadie.T(ctx) }
+		} else {
+			{ textos.CuentasEntrarSoloDueno.T(ctx) }
+		}
+		if vm.CanDelete {
+			{ " " }
+			<a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/borrar") }>{ textos.CuentasEntrarOBorraLaOrg.T(ctx) }</a>
+		}
+	</small>
 }
 
 templ orgMembersAddManyForm(vm vbase.OrgVM) {
@@ -1558,7 +1622,7 @@ templ ProjAccessPage(vm vbase.ProjectSettingsVM) {
 								}
 								if vm.CanAccess {
 									<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso/" + x.ID.String() + "/quitar") }>
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit"})
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": removeAccessConfirm(ctx, x.Handle, x.Kind)}})
 									</form>
 								}
 							</div>
@@ -1583,6 +1647,9 @@ templ ProjAccessPage(vm vbase.ProjectSettingsVM) {
 					</p>
 					<p class="mut">{ textos.CuentasEntrarRolCon.T(ctx) } <b>{ textos.CuentasEntrarRolLector.T(ctx) }</b> { textos.CuentasEntrarLectorQue.T(ctx) } <b>{ textos.CuentasEntrarRolContribuidor.T(ctx) }</b>{ textos.CuentasEntrarContribuidorQue.T(ctx) } <b>{ textos.CuentasEntrarRolMantenedor.T(ctx) }</b> { textos.CuentasEntrarMantenedorQue.T(ctx) } <b>{ textos.CuentasEntrarRolDueno.T(ctx) }</b> { textos.CuentasEntrarDuenoQue.T(ctx) }</p>
 					<p class="mut">{ textos.CuentasEntrarSiNoSabes.T(ctx) }</p>
+					if !vm.Ref.Project.ArchivedAt.Valid {
+						<p><a href={ templ.SafeURL(vbase.AgentSignupHref(vm.Ref)) }>{ textos.CuentasAltaDarDeAlta.T(ctx) }</a></p>
+					}
 					<form class="en-linea" method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso/usuario") } novalidate>
 						@ui.TextInput(ui.FieldProps{ID: "acc-usuario", Name: "usuario", Label: textos.CuentasEntrarUsuario.T(ctx), Required: true, Placeholder: textos.CuentasEntrarAnaO.T(ctx)})
 						@ui.Field(ui.FieldProps{ID: "acc-rol", Label: textos.CuentasEntrarRol.T(ctx)}) {
@@ -1593,7 +1660,8 @@ templ ProjAccessPage(vm vbase.ProjectSettingsVM) {
 					</form>
 				</section>
 				@projCustomRoleForms(vm)
-				@sentInvites(vm.Pending, vm.Ref.Base()+"/ajustes/acceso/invitacion")
+				@unreadInvites(vm.PendingUnread, vm.LinksUnread)
+				@sentInvites(vm.Pending, vm.Ref.Base()+"/ajustes/acceso/invitacion", vm.Ref.Base()+"/ajustes/acceso/usuario", vm.AcceptHint)
 				if vm.Ref.Project.ArchivedAt.Valid {
 					<p class="mut">{ textos.CuentasEntrarArchivadoSinEnlace.T(ctx) }</p>
 				} else {
@@ -1639,6 +1707,7 @@ templ accessDateForm(action string, x vbase.ProjectRoleRow) {
 			</span>
 		</summary>
 		<form class="en-linea" method="post" action={ templ.SafeURL(action) } novalidate>
+			<button type="submit" disabled hidden></button>
 			@ui.TextInput(ui.FieldProps{ID: "caduca-" + x.ID.String(), Name: "caduca", Type: "date", Label: textos.CuentasEntrarCampoCaducaEl.T(ctx), Value: x.ExpiresValue, Hint: textos.CuentasEntrarTerminaEseDia.T(ctx)})
 			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarGuardarFecha.T(ctx), Small: true, Type: "submit"})
 		</form>
@@ -1675,7 +1744,11 @@ templ InvitePageV(vm InvitePage) {
 		if vm.Current != nil {
 			if vm.Held != authz.RoleNone {
 				<p>{ textos.CuentasEntrarYaTienesElRol.T(ctx, roleName(ctx, vm.Held)) }</p>
-				<p class="mut acceso-pie"><a href="/proyectos">{ textos.CuentasEntrarIrAProyectos.T(ctx) }</a></p>
+				if vm.Project != nil {
+					<p class="mut acceso-pie"><a href={ templ.SafeURL(vbase.ProjectRef{Org: vm.Org, Project: *vm.Project}.Base() + "/") }>{ textos.ProyectoVariosIrA.T(ctx, vm.Project.Name) }</a></p>
+				} else {
+					<p class="mut acceso-pie"><a href={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/proyectos") }>{ textos.ProyectoVariosIrA.T(ctx, vm.Org.Name) }</a></p>
+				}
 			} else {
 				<form method="post" action={ templ.SafeURL("/invitacion/" + vm.Token + "/aceptar") } hx-boost="false">
 					<div class="form-acciones">
@@ -1699,15 +1772,41 @@ templ InvitePageV(vm InvitePage) {
 // removeMemberConfirm es lo que se pregunta antes de sacar a alguien de la organización.
 func removeMemberConfirm(ctx context.Context, handle, kind string) string {
 	q := textos.CuentasEntrarQuitarAOrg.T(ctx, handle)
-	if kind == "person" {
-		q += " " + textos.CuentasEntrarAnulanEnlaces.T(ctx)
+	if kind != "person" {
+		return q + " " + textos.CuentasEntrarPierdeAgente.T(ctx)
 	}
-	return q
+	return q + " " + textos.CuentasEntrarPierdePersona.T(ctx) + " " + textos.CuentasEntrarAnulanEnlaces.T(ctx)
+}
+
+// soleOwnerRow es la fila de quien mira cuando no puede salir por ser el único dueño.
+func soleOwnerRow(vm vbase.OrgVM, m vbase.MemberRow) bool {
+	return m.Self && vm.SoleOwner && m.Role == authz.RoleOwner
+}
+
+// removeAccessConfirm es lo que se pregunta antes de quitar un acceso a un proyecto.
+func removeAccessConfirm(ctx context.Context, handle, kind string) string {
+	switch kind {
+	case "team":
+		return textos.CuentasEntrarQuitarAccesoDeEquipo.T(ctx, handle)
+	case "agent":
+		return textos.CuentasEntrarQuitarAccesoAgente.T(ctx, handle)
+	}
+	return textos.CuentasEntrarQuitarAccesoPersona.T(ctx, handle)
 }
 
 // newLinkBox enseña, una sola vez, el enlace recién creado.
 templ newLinkBox(link, valid, signup string) {
 	@vbase.SecretBox(link, textos.CuentasEntrarEnlaceDeInvitacion.T(ctx), textos.CuentasEntrarCopiaEnlace.T(ctx) + " " + valid + " " + signup)
+}
+
+// unreadInvites avisa de que lo que falta abajo puede no estar vacío.
+templ unreadInvites(pending, links bool) {
+	if pending {
+		<p class="aviso-bloque" role="alert">{ textos.ErroresHInvitaciones.T(ctx) }</p>
+	}
+	if links {
+		<p class="aviso-bloque" role="alert">{ textos.ErroresHEnlaces.T(ctx) }</p>
+	}
 }
 
 // linkInvites es «Invitar por enlace», de una organización o de un proyecto: crear uno (POST base) y los que siguen sin usar.
@@ -1733,6 +1832,9 @@ templ linkInvites(base string, roles []authz.Role, rows []vbase.InviteRow, signu
 			}
 			@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarCrearInvitacion.T(ctx), Icon: "link", Type: "submit"})
 		</form>
+		if len(rows) > 0 {
+			<p class="mut">{ textos.CuentasInvitarEnlaceNuevoQue.T(ctx) }</p>
+		}
 		<ul class="filas aviso-bloque" role="list">
 			for _, i := range rows {
 				<li class="fila">
@@ -1749,7 +1851,11 @@ templ linkInvites(base string, roles []authz.Role, rows []vbase.InviteRow, signu
 								if i.By != "" {
 									{ textos.CuentasEntrarDeQuien.T(ctx, i.By) }
 								}
-								{ textos.CuentasEntrarVencePunto.T(ctx, cuentasEntrarDia(ctx, i.Expires)) }
+								if i.Expired {
+									{ textos.CuentasInvitarCaduco.T(ctx, cuentasEntrarDia(ctx, i.Expires)) + "." }
+								} else {
+									{ textos.CuentasEntrarVencePunto.T(ctx, cuentasEntrarDia(ctx, i.Expires)) }
+								}
 								if i.Uses > 1 {
 									{ textos.CuentasEntrarDeUsos.T(ctx, i.Used, i.Uses) }
 								}
@@ -1766,7 +1872,13 @@ templ linkInvites(base string, roles []authz.Role, rows []vbase.InviteRow, signu
 						</div>
 					</div>
 					<div class="fila-acciones">
+						if i.Expired {
+							@ui.Pill("aviso", textos.CuentasInvitarCaducado.T(ctx))
+						}
 						@vbase.RolePill(i.Role)
+						<form method="post" action={ templ.SafeURL(base + "/" + i.ID.String() + "/renovar") } hx-boost="false">
+							@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasInvitarEnlaceNuevo.T(ctx), Small: true, Type: "submit"})
+						</form>
 						<form method="post" action={ templ.SafeURL(base + "/" + i.ID.String() + "/revocar") }>
 							@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasEntrarAnular.T(ctx), Small: true, Type: "submit"})
 						</form>

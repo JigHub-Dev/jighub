@@ -85,5 +85,5 @@ func (s *session) markConversationSeen(ctx context.Context, in markSeenInput) (s
 	if err := s.call(ctx, http.MethodPost, path, nil, nil); err != nil {
 		return "", err
 	}
-	return "Apuntado.", nil
+	return s.dice("Apuntado."), nil
 }

@@ -25,7 +25,7 @@ import (
 
 // proposalMotiveRE casa con los motivos sin título que escribe jighub (proposals), solos o dentro de lo que jig escribe sobre
 // ellos. Los anteriores ya llevan el título escrito y se quedan como están.
-var proposalMotiveRE = regexp.MustCompile(`(?:Unir|Copia de prueba) \[jh-([0-9a-f]{12})\] \(propuesta #([0-9]{1,9})(?: de @|, versión )`)
+var proposalMotiveRE = regexp.MustCompile(`(?:Unir|Copia de prueba) \[jh-([0-9a-f]{12})\] \(propuesta #([0-9]{1,9})(?: de (?:@|[a-z]+:)|, versión )`)
 
 // proposalPurposeRE casa con el propósito del tronco corto de una propuesta, que además es el motivo de su primer cambio.
 var proposalPurposeRE = regexp.MustCompile(`^Propuesta #([0-9]{1,9})$`)
@@ -35,6 +35,14 @@ var proposalPurposeRE = regexp.MustCompile(`^Propuesta #([0-9]{1,9})$`)
 type Motivo struct {
 	ProjectV uuid.UUID `json:"-"`
 	Texto    *string
+	// De, si no es nil, recibe de qué propuesta es el título que se puso; se queda como está si no se puso.
+	De *Procedencia `json:"-"`
+}
+
+// Procedencia es la propuesta de la que salió un cambio.
+type Procedencia struct {
+	Numero int
+	Origen uuid.UUID // el original en el que está la propuesta; uuid.Nil si es del proyecto del cambio
 }
 
 // tituloDe es de qué propuesta habla un motivo.
@@ -47,7 +55,7 @@ type tituloDe struct {
 // Titular pone los títulos con una sola consulta para todos; si falla, los motivos se quedan como estaban. Una vez por texto:
 // la segunda lo pondría otra vez.
 func Titular(ctx context.Context, q store.Querier, motives []Motivo) error {
-	wanted := map[tituloDe][]*string{}
+	wanted := map[tituloDe][]Motivo{}
 	var projects []uuid.UUID
 	var numbers []int32
 	var tokens []string
@@ -73,7 +81,7 @@ func Titular(ctx context.Context, q store.Querier, motives []Motivo) error {
 				tokens = append(tokens, token)
 			}
 		}
-		wanted[k] = append(wanted[k], m.Texto)
+		wanted[k] = append(wanted[k], m)
 	}
 	if len(wanted) == 0 {
 		return nil
@@ -89,26 +97,30 @@ func Titular(ctx context.Context, q store.Querier, motives []Motivo) error {
 			titles[tituloDe{r.ProjectID, r.Number, r.Token}] = r.Title
 		}
 	}
-	titularDeOrigenes(ctx, q, wanted, titles)
-	for k, texts := range wanted {
+	origen := titularDeOrigenes(ctx, q, wanted, titles)
+	for k, ms := range wanted {
 		title, ok := titles[k]
 		if !ok {
 			continue
 		}
-		for _, text := range texts {
+		for _, m := range ms {
 			if k.token == "" {
-				*text += ": " + title
-			} else {
-				*text = title + " · " + *text
+				*m.Texto += ": " + title
+				continue
+			}
+			*m.Texto = title + " · " + *m.Texto
+			if m.De != nil {
+				*m.De = Procedencia{Numero: int(k.number), Origen: origen[k]}
 			}
 		}
 	}
 	return nil
 }
 
-// titularDeOrigenes añade a titles los de las marcas que no son de su proyecto y sí de un original público suyo. Si falla, esos
-// motivos se quedan sin título.
-func titularDeOrigenes(ctx context.Context, q store.Querier, wanted map[tituloDe][]*string, titles map[tituloDe]string) {
+// titularDeOrigenes añade a titles los de las marcas que no son de su proyecto y sí de un original público suyo, y dice de cuál
+// es cada uno. Si falla, esos motivos se quedan sin título.
+func titularDeOrigenes(ctx context.Context, q store.Querier, wanted map[tituloDe][]Motivo, titles map[tituloDe]string) map[tituloDe]uuid.UUID {
+	de := map[tituloDe]uuid.UUID{}
 	missing := map[uuid.UUID][]tituloDe{}
 	for k := range wanted {
 		if _, ok := titles[k]; !ok && k.token != "" {
@@ -124,14 +136,15 @@ func titularDeOrigenes(ctx context.Context, q store.Querier, wanted map[tituloDe
 			all := rls.Maintenance(ctx, "autoría: el título en un original público de lo que un derivado copió de él") // idioma: no (solo va al registro)
 			rows, err := q.ListProposalTitles(all, p)
 			if err != nil {
-				return
+				return de
 			}
 			for _, r := range rows {
 				k := tituloDe{project, r.Number, r.Token}
 				if r.Token != "" && slices.Contains(keys, k) {
-					titles[k] = r.Title
+					titles[k], de[k] = r.Title, o.id
 				}
 			}
 		}
 	}
+	return de
 }

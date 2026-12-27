@@ -2,11 +2,9 @@ package notify
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"jighub/internal/authz"
 	"jighub/internal/store"
@@ -68,6 +66,17 @@ func peopleWho(ctx context.Context, q store.Querier, az *authz.Authorizer, p sto
 		}
 	}
 	ctx = authz.WithoutOrigin(authz.WithSession(ctx, nil))
+	// Las cuentas, en una sola lectura; lo que puede cada una lo sigue decidiendo authz.
+	accounts := map[uuid.UUID]store.User{}
+	if len(candidates) > 0 {
+		users, err := q.UsersByIDs(ctx, candidates)
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range users {
+			accounts[u.ID] = u
+		}
+	}
 	seen := map[uuid.UUID]bool{}
 	var out []uuid.UUID
 	for _, id := range candidates {
@@ -75,12 +84,9 @@ func peopleWho(ctx context.Context, q store.Querier, az *authz.Authorizer, p sto
 			continue
 		}
 		seen[id] = true
-		u, err := q.GetUser(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) {
+		u, found := accounts[id]
+		if !found {
 			continue
-		}
-		if err != nil {
-			return nil, err
 		}
 		actor := authz.ActorOf(u)
 		res := authz.ProjectRes(p)

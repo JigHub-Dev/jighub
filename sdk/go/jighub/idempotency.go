@@ -8,13 +8,9 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"time"
 )
 
-const (
-	idempotencyHeader = "Idempotency-Key"
-	networkRetryWait  = time.Second // antes de la única repetición de una creación tras un corte
-)
+const idempotencyHeader = "Idempotency-Key"
 
 // creations son los POST que crean algo y que la API deja repetir con la misma Idempotency-Key sin duplicarlo. Van sin
 // «/api/v1/»; «*» es un trozo. Una que falte aquí solo se queda sin clave: no se añade ninguna de las que no la usan.

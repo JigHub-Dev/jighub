@@ -12,6 +12,7 @@ import (
 
 	"jighub/internal/accounts"
 	"jighub/internal/authz"
+	"jighub/internal/db"
 	"jighub/internal/proposals"
 	"jighub/internal/quota"
 	"jighub/internal/store"
@@ -34,16 +35,34 @@ func (s *Server) proposalRows(ctx context.Context, u store.User, person *uuid.UU
 		return nil, err
 	}
 	slices.SortStableFunc(rows, func(a, b store.ListChargedProposalsRow) int { return a.MergedAt.Time.Compare(b.MergedAt.Time) })
+	// De cada propuesta, su proyecto y si quien mira lo abre, todas a la vez (db.Juntas).
+	type named struct {
+		p    store.Project
+		org  store.Organization
+		open bool
+	}
+	of := make([]named, len(rows))
+	reads := make([]func(context.Context) error, len(rows))
+	for i, r := range rows {
+		reads[i] = func(ctx context.Context) (err error) {
+			p, errP := s.q.GetProjectByID(ctx, r.ProjectID)
+			if errP != nil || !s.authz.Can(ctx, authz.ActorOf(u), authz.ProjectRead, authz.ProjectRes(p)) {
+				return nil
+			}
+			of[i].p, of[i].open = p, true
+			of[i].org, err = s.q.GetOrg(ctx, p.OrgID)
+			return err
+		}
+	}
+	if err := db.Juntas(ctx, reads...); err != nil {
+		return nil, err
+	}
 	out := make([]vadmin.EspacioFila, 0, len(rows))
-	for _, r := range rows {
+	for i, r := range rows {
 		free := min(r.Entered, exempt)
 		exempt -= free
 		f := vadmin.EspacioFila{Name: textos.RevisionUnionEspAjena.T(ctx), Detail: textos.RevisionUnionEspContenido.T(ctx), Bytes: r.Bytes - free}
-		if p, err := s.q.GetProjectByID(ctx, r.ProjectID); err == nil && s.authz.Can(ctx, authz.ActorOf(u), authz.ProjectRead, authz.ProjectRes(p)) {
-			org, err := s.q.GetOrg(ctx, p.OrgID)
-			if err != nil {
-				return nil, err
-			}
+		if p, org := of[i].p, of[i].org; of[i].open {
 			n := strconv.Itoa(int(r.Number))
 			f.Name, f.Href = org.Slug+"/"+p.Slug+" #"+n, "/"+org.Slug+"/"+p.Slug+"/propuestas/"+n
 			f.Detail = r.Title

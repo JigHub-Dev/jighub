@@ -13,7 +13,9 @@ import (
 type DeviceGroup struct {
 	Handle string
 	Own    bool
-	Items  []aparatos.Item
+	// Managed: es de un agente a cargo de quien mira; no, una sesión que aprobó para quien ya no lo está.
+	Managed bool
+	Items   []aparatos.Item
 }
 
 // deviceDetail dice de dónde viene y desde dónde se usó, con lo que haya.

@@ -75,6 +75,9 @@ type target struct {
 // targets genera todos los SDK desde una sola especificación. El de Go lleva además el JSON que usa su prueba.
 func targets(goDir, tsDir, pyDir string) ([]target, error) {
 	sp := buildSpec()
+	if len(sp.Clashes) > 0 {
+		return nil, fmt.Errorf("sdkgen: dos tipos con el mismo nombre de esquema (añade uno a compNames, internal/api/openapi.go):\n%s", strings.Join(sp.Clashes, "\n"))
+	}
 	goFiles, err := generate(sp)
 	if err != nil {
 		return nil, err
