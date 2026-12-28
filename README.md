@@ -138,6 +138,8 @@ Si usas imágenes ya hechas, cambia `JIGHUB_IMAGE`, `JIGD_IMAGE` y `BACKUP_IMAGE
 
 ## Contribuir
 
+Si no tienes permiso de escritura, lee primero [CONTRIBUTING.md](CONTRIBUTING.md): explica cómo mandar una propuesta.
+
 Los fallos y las ideas se reciben en los issues. jighub se desarrolla con jig: el tronco del proyecto en jighub.dev es la
 fuente, sin ramas ni pull requests, y el repositorio de GitHub es una exportación suya. Leer no pide cuenta; hacer `land`
 pide permiso de escritura.

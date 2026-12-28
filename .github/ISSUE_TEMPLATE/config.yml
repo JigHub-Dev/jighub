@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security flaw
+    url: https://github.com/jighub-dev/jighub/security/advisories/new
+    about: Report it privately, never in a public issue. See SECURITY.md.

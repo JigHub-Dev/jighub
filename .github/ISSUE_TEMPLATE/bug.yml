@@ -1,0 +1,42 @@
+name: Bug report
+description: Something in jighub does not work as expected
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Do not paste keys, tokens or other people's data.
+        **Security flaws do not go here:** use [Report a vulnerability](https://github.com/jighub-dev/jighub/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The jighub release or commit you run, or "jighub.dev" if it happened there.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Operating system, browser if it is a web page, and how jighub is installed (containers, from source).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The steps to make it happen again.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The error text, a log fragment or a screenshot.
+    validations:
+      required: true

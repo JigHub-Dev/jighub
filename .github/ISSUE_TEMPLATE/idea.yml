@@ -1,0 +1,16 @@
+name: Idea
+description: Something jighub should do, or do differently
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The situation and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would change
+    validations:
+      required: true
