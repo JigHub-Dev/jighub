@@ -115,9 +115,24 @@ templ arbolLateral(vm *vbase.ArbolVM) {
 			</div>
 			<p class="arbol-nota" data-arbol-nota hidden></p>
 			<p class="sr" role="status" aria-live="polite" data-arbol-aviso></p>
-			<ul class="arbol-ul" role="tree" aria-label={ textos.CodigoVerCarpetasArchivos.T(ctx) } data-arbol>
-				@arbolItems(vm.Root, 1)
+			<ul
+				class="arbol-ul"
+				role="tree"
+				aria-label={ textos.CodigoVerCarpetasArchivos.T(ctx) }
+				data-arbol
+				if vm.Pide != "" {
+					data-pide={ vm.Pide }
+				}
+			>
+				if vm.Pide != "" {
+					<li class="arbol-carga" role="none">{ textos.InicioCargando.T(ctx) }</li>
+				} else {
+					@arbolItems(vm.Root, 1)
+				}
 			</ul>
+			if vm.Pide != "" {
+				<noscript><p class="arbol-nota"><a href={ templ.SafeURL(vm.Carpeta) }>{ textos.ComunArchivos.T(ctx) }</a></p></noscript>
+			}
 			<div class="arbol-asa" role="separator" aria-orientation="vertical" aria-label={ textos.CodigoVerArbolAncho.T(ctx) } aria-valuemin="200" aria-valuemax="480" aria-valuenow="272" tabindex="0" data-arbol-asa></div>
 		</aside>
 		<div class="arbol-fondo" data-arbol-conmutar aria-hidden="true"></div>

@@ -1,7 +1,7 @@
 // La lógica de los avisos en la página (push.js y reata.js), sin navegador. Se corre con: node --test web/test/
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DUENO, REATADO, aBytes, aTexto, envia, estado, huella, nombre, suscribe } from '../src/js/push.js'
+import { DUENO, REATADO, VISTO, aBytes, aTexto, envia, estado, huella, nombre, suscribe, tocaReatar } from '../src/js/push.js'
 import { reata } from '../src/js/reata.js'
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
@@ -140,4 +140,15 @@ test('el reatado lo dice y, si el dispositivo se dio de baja, deja de intentarlo
   assert.equal(cuerpoVisto.anterior, undefined)
   assert.equal(dado, true)
   assert.equal(e.local.getItem(DUENO), null)
+})
+
+test('el código del reatado solo se pide donde hay algo que hacer', () => {
+  const con = almacen({ [DUENO]: 'ana' })
+  assert.equal(tocaReatar('ana', con, almacen({})), true)
+  assert.equal(tocaReatar('ana', con, almacen({ [REATADO]: 'ana' })), false)
+  assert.equal(tocaReatar('ana', almacen({}), almacen({})), false)
+  assert.equal(tocaReatar('otra', con, almacen({})), false)
+  assert.equal(tocaReatar('', con, almacen({})), false)
+  assert.equal(tocaReatar('', con, almacen({ [REATADO]: 'ana' })), true)
+  assert.equal(tocaReatar('', con, almacen({ [VISTO]: 'x' })), true)
 })

@@ -90,8 +90,8 @@ func (s *Service) sourceAuthors(ctx context.Context, src SourceInput) ([]string,
 }
 
 // noteContributors anota en la propuesta a quien sube la versión, a quien responde por su token (quien lanzó un agente) y a
-// extra (quienes escribieron lo que se trae o editaron la sugerencia).
-func noteContributors(ctx context.Context, q store.Querier, proposal uuid.UUID, u store.User, extra []string) error {
+// extra (quienes escribieron lo que se trae) y, aparte, a suggesters (quienes sugirieron o editaron lo que se aplica).
+func noteContributors(ctx context.Context, q store.Querier, proposal uuid.UUID, u store.User, extra, suggesters []string) error {
 	names := append([]string{"user:" + u.ID.String()}, extra...)
 	if who, ok := authz.ActorFrom(ctx); ok {
 		for _, id := range []uuid.UUID{who.ID, tokens.Backer(who)} {
@@ -100,5 +100,5 @@ func noteContributors(ctx context.Context, q store.Querier, proposal uuid.UUID, 
 			}
 		}
 	}
-	return q.AddProposalContributors(ctx, store.AddProposalContributorsParams{ID: proposal, Names: names})
+	return q.AddProposalContributors(ctx, store.AddProposalContributorsParams{ID: proposal, Names: names, Suggesters: suggesters})
 }

@@ -1,35 +1,21 @@
 //! Caps and garbage.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use find_symbols::{Kind, Lang, Limits, Parser, Status};
 
-const ALL: [Lang; 19] = [
-    Lang::Rust,
-    Lang::Go,
-    Lang::C,
-    Lang::Cpp,
-    Lang::Header,
-    Lang::Python,
-    Lang::JavaScript,
-    Lang::TypeScript,
-    Lang::Tsx,
-    Lang::Java,
-    Lang::CSharp,
-    Lang::Ruby,
-    Lang::Php,
-    Lang::Bash,
-    Lang::Lua,
-    Lang::Zig,
-    Lang::Kotlin,
-    Lang::Swift,
-    Lang::Templ,
-];
+/// What this thread has worked: unlike the clock, a busy machine does not add to it.
+fn worked() -> Duration {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` is a valid `timespec` to write to.
+    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) }, 0);
+    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+}
 
 /// Every query compiles against its grammar.
 #[test]
 fn empty_file_in_every_language() {
-    for lang in ALL {
+    for lang in Lang::ALL {
         let mut p = Parser::new();
         assert!(p.defs(lang, b"").is_empty(), "{lang:?}");
         assert_eq!(p.status(), Status::Complete, "{lang:?}");
@@ -83,6 +69,15 @@ fn c_macros_and_prototypes() {
     assert_eq!(cpp.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Foo", "Foo"]);
 }
 
+/// A name starting with a digit is what is left of a parse that went wrong.
+#[test]
+fn no_name_starts_with_a_digit() {
+    let src = "SYSCALL_DEFINE6(32_mmap2, unsigned long, addr)\n{\n\treturn 0;\n}\nint ok(void) { return 1; }\n";
+    let defs = Parser::new().defs(Lang::C, src.as_bytes());
+    assert!(defs.iter().any(|d| d.name == "ok"), "{defs:?}");
+    assert!(!defs.iter().any(|d| d.name.starts_with(|c: char| c.is_ascii_digit())), "{defs:?}");
+}
+
 #[test]
 fn size_cap() {
     let mut p = Parser::with_limits(Limits { max_bytes: 16, ..Limits::default() });
@@ -92,21 +87,34 @@ fn size_cap() {
     assert_eq!(p.status(), Status::Complete);
 }
 
+/// The cap that counts is on work: a file that takes long, as this one does without optimizing, gives all it
+/// has, and one that is cut short is cut at the same place whatever the machine is doing.
 #[test]
-fn time_cap_and_reuse() {
+fn work_cap_not_clock() {
     let big = "fn f() { let x = 1; }\n".repeat(40_000);
-    let mut p = Parser::with_limits(Limits {
-        max_bytes: usize::MAX,
-        timeout: Duration::from_millis(1),
-    });
-    let t = Instant::now();
-    p.defs(Lang::Rust, big.as_bytes());
-    assert_eq!(p.status(), Status::TimedOut);
-    assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
+    let mut p = Parser::new();
+    assert_eq!(p.defs(Lang::Rust, big.as_bytes()).len(), 40_000);
+    assert_eq!(p.status(), Status::Complete);
+    p.limits = Limits { steps: 10, steps_per_kib: 0, ..Limits::default() };
+    assert!(p.defs(Lang::Rust, big.as_bytes()).is_empty());
+    assert_eq!(p.status(), Status::Exhausted);
     // The interrupted parse must not leak into the next one.
-    p.limits.timeout = Duration::from_secs(5);
+    p.limits = Limits::default();
     let defs = p.defs(Lang::Rust, b"fn after() {}");
     assert_eq!(defs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["after"]);
+    assert_eq!(p.status(), Status::Complete);
+}
+
+/// Past its time a file gives nothing, however little work was counted, and the next one is whole.
+#[test]
+fn time_cap() {
+    let big = "fn f() { let x = 1; }\n".repeat(40_000);
+    let no_time = Limits { time: Duration::ZERO, time_per_kib: Duration::ZERO, ..Limits::default() };
+    let mut p = Parser::with_limits(no_time);
+    assert!(p.defs(Lang::Rust, big.as_bytes()).is_empty());
+    assert_eq!(p.status(), Status::Exhausted);
+    p.limits = Limits::default();
+    assert_eq!(p.defs(Lang::Rust, b"fn after() {}").len(), 1);
     assert_eq!(p.status(), Status::Complete);
 }
 
@@ -144,8 +152,8 @@ fn garbage_never_panics_or_hangs() {
                 src.extend_from_slice(WORDS[rand(WORDS.len())].as_bytes());
             }
         }
-        let lang = ALL[round % ALL.len()];
-        let t = Instant::now();
+        let lang = Lang::ALL[round % Lang::ALL.len()];
+        let before = worked();
         let defs = p.defs(lang, &src);
         let lines = src.split(|&b| b == b'\n').count() as u32;
         for (i, d) in defs.iter().enumerate() {
@@ -153,7 +161,8 @@ fn garbage_never_panics_or_hangs() {
             assert!(d.name_line <= d.end_line && d.end_line <= lines, "{lang:?} {d:?}");
             assert!(d.parent.is_none_or(|x| (x as usize) < i), "{lang:?} {d:?}");
         }
-        assert!(t.elapsed() < Duration::from_secs(2), "{lang:?} {:?}", t.elapsed());
+        let took = worked() - before;
+        assert!(took < Duration::from_secs(2), "{lang:?} {took:?}");
     }
 }
 
@@ -170,10 +179,12 @@ fn hostile_shapes() {
         format!("x = [{}]", "0,".repeat(500_000)),
     ] {
         for lang in [Lang::Rust, Lang::C, Lang::Go, Lang::JavaScript, Lang::Ruby] {
-            let t = Instant::now();
+            let before = worked();
             p.defs(lang, src.as_bytes());
-            // Loose: debug builds compile the C code without optimizing.
-            assert!(t.elapsed() < Duration::from_secs(if cfg!(debug_assertions) { 8 } else { 1 }), "{lang:?} {:?}", t.elapsed());
+            let took = worked() - before;
+            // The parse, and as much again to walk the tree and free it.
+            let most = p.limits.time_of(src.len()) * 2;
+            assert!(took < most, "{lang:?} {took:?}, {most:?} at most");
         }
     }
 }

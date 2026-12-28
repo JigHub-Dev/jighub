@@ -22,6 +22,14 @@ Areas under `vistas`: `vadmin`, `vapi`, `vbase` (shared types), `vcodigo`, `vcom
 
 Code identifiers and comments are mostly Spanish, mixed with English.
 
+## Narrow screens
+
+The file page's side tree is hidden at `max-width: 900px`, so it is not sent there. `web/src/js/shell.js` stores which side of
+that media query the window is on in the `jighub_pantalla` cookie (`estrecho` or `ancho`, nothing else). With `estrecho` the
+panel arrives without entries and `web/src/islands/arbol.js` asks for them in one request when it is shown: the sheet is
+opened, or the window becomes wide. Without the cookie (first visit, no JavaScript) the tree is in the HTML. Pages are
+`no-store`, so no cached copy can serve the wrong width.
+
 ## Language
 
 The interface is in English and Spanish. What decides, in order: the choice saved in the account, the one made in this browser
@@ -85,14 +93,14 @@ An island is an element:
 
 `web/build.mjs` uses esbuild. It writes hashed files, a manifest and precompressed copies into a `dist` folder inside `internal/web/static/`, which is embedded in the binary. In templates, link an asset by its logical name with `static.URL("app.css")`. Hashed files are cached as immutable; `static.Conservar` keeps the previous version's files for a while after an upgrade.
 
-The build has a size budget per kind of page, in gzip KB, set in `PRESUPUESTO`:
+What matters is that pages feel fast; weight is one part of that. The build has a size target per kind of page, in gzip KB, set in `PRESUPUESTO`:
 
 | Kind of page | JavaScript | CSS |
 |---|---|---|
 | normal | 50 | 60 |
 | work pages (diff, editor, board) | 150 | 60 |
 
-The build fails when a page goes over. `PAGINAS` says which islands each page can load; `ALUSARLA` lists what loads only on use. An island in neither is measured as its own normal page.
+Going over the target only warns, naming the page, how far over it is and its heaviest file. The build fails at one and a half times the target (75 KB of JavaScript on a normal page), which is what a library added by mistake looks like. Do not split code just to get under the number: each extra file is another request the reader waits for. `PAGINAS` says which islands each page can load; `ALUSARLA` lists what loads only on use. An island in neither is measured as its own normal page.
 
 ## CSS before the first paint
 

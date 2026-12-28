@@ -98,25 +98,45 @@ pub(super) fn directo(proyecto: &Arc<Project>) -> Option<Motor> {
     })
 }
 
-/// Pone el índice al día y devuelve lo que ocupa el texto de la punta. Con `parar` vuelve antes, y lo que ya
-/// estaba guardado sigue sirviendo.
+pub(super) struct Hecho {
+    /// Lo que ocupa el texto de la punta.
+    pub texto: u64,
+    /// Por qué no se pudieron sacar definiciones, si no se pudo: el índice queda con el texto.
+    pub sin_definiciones: Option<String>,
+}
+
+/// Pone el índice al día. Con `parar` vuelve antes, y lo que ya estaba guardado sigue sirviendo.
 pub(super) fn actualizar(
     carpeta: &Path,
     proyecto: &Arc<Project>,
     parar: &AtomicBool,
-) -> anyhow::Result<u64> {
+) -> anyhow::Result<Hecho> {
     let fuente = StoreSource::new(Fuente(proyecto.clone()))?;
     let opciones = BuildOptions {
         threads: HILOS,
-        definitions: Some(&SymbolDefinitions),
+        definitions: Some(&SymbolDefinitions(parar)),
         ..BuildOptions::default()
     };
-    if !Shelf::update(carpeta, &fuente, &identidad(proyecto), opciones, parar)? {
-        return Ok(0);
-    }
+    let sin_definiciones =
+        match Shelf::update(carpeta, &fuente, &identidad(proyecto), opciones, parar) {
+            Ok(true) => None,
+            Ok(false) => {
+                return Ok(Hecho {
+                    texto: 0,
+                    sin_definiciones: None,
+                });
+            }
+            Err(e) if matches!(e.downcast_ref(), Some(Error::Definitions)) => {
+                Some(format!("{:#}", e.root_cause()))
+            }
+            Err(e) => return Err(e),
+        };
     // Lo que no se busca tampoco está en el índice.
     let tamanos = fuente.files(fuente.tip())?.into_iter().map(|f| f.2);
-    Ok(tamanos.filter(|&t| t <= LARGEST).sum())
+    Ok(Hecho {
+        texto: tamanos.filter(|&t| t <= LARGEST).sum(),
+        sin_definiciones,
+    })
 }
 
 impl Motor {

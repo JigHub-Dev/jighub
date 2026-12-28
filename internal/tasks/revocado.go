@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"jighub/internal/accounts"
 	"jighub/internal/audit"
 	"jighub/internal/authz"
 	"jighub/internal/jigd"
@@ -67,7 +68,8 @@ func (s *Runs) requeue(ctx context.Context, p store.Project, run store.TaskRun, 
 		if err := q.LockTaskRuns(ctx, p.ID); err != nil {
 			return err
 		}
-		n, err := q.FinishTaskRun(ctx, store.FinishTaskRunParams{ID: run.ID, State: RunCanceled, Detail: revokedDetail})
+		n, err := q.FinishTaskRun(ctx, store.FinishTaskRunParams{ID: run.ID, State: RunCanceled, Detail: revokedDetail,
+			Stops: accounts.StoppedRunDetails()})
 		if err != nil || n == 0 { // otra petición llegó antes
 			return err
 		}

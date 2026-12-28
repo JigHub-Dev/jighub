@@ -3,7 +3,7 @@
 
 import { tx } from './idioma.js'
 
-export function pregunta(texto, { aceptar = tx('Continue', 'Continuar'), peligro = false } = {}) {
+export function pregunta(texto, { aceptar = tx('Continue', 'Continuar'), peligro = false, detalle = null } = {}) {
   return new Promise((resuelve) => {
     const d = document.createElement('dialog')
     d.className = 'dialogo dialogo-pregunta'
@@ -25,7 +25,11 @@ export function pregunta(texto, { aceptar = tx('Continue', 'Continuar'), peligro
     }
     const cancelar = pon(tx('Cancel', 'Cancelar'), '', '')
     pon(aceptar, peligro ? 'btn-peligro' : 'btn-primario', 'si')
-    d.append(p, acciones)
+    // `detalle` es el id de un <template> de la página con lo que hay que saber antes de contestar (enlaces para revisarlo).
+    const mas = detalle && document.getElementById(detalle)
+    d.append(p)
+    if (mas) d.append(mas.content.cloneNode(true))
+    d.append(acciones)
     d.addEventListener('close', () => {
       d.remove()
       resuelve(d.returnValue === 'si')
@@ -43,6 +47,7 @@ export function opcionesDelBoton(boton) {
   return {
     aceptar: rotulo && rotulo.length <= 40 ? rotulo : tx('Continue', 'Continuar'),
     peligro: Boolean(boton?.classList?.contains('btn-peligro')),
+    detalle: boton?.getAttribute?.('data-detalle') || null,
   }
 }
 

@@ -29,11 +29,13 @@ type Firma struct {
 	UnidaPor  string // quien la unió; vacío si es quien propuso
 	// Con son quienes además subieron versiones o hicieron sugerencias que se aplicaron.
 	Con []string
+	// AprobadaPorSugerencia son quienes la aprobaron habiendo sugerido parte, porque no había nadie más que pudiera.
+	AprobadaPorSugerencia []string
 }
 
 // Aparte es lo que va al lado de la autora: «unida por @carmen · con @beto».
 func (f Firma) Aparte() string {
-	return firmado.Otros{MergedBy: f.UnidaPor, CoAuthors: f.Con}.Aparte()
+	return firmado.Otros{MergedBy: f.UnidaPor, CoAuthors: f.Con, ApprovedBySuggester: f.AprobadaPorSugerencia}.Aparte()
 }
 
 // suggestedRE es la nota de una versión que aplica sugerencias, de una persona o de varias (proposals.ApplySuggestion).
@@ -108,7 +110,7 @@ func firmar(out map[uint64]Firma, rows []store.ListMergedSignaturesRow) {
 		tx := uint64(r.Tx)
 		f, ok := out[tx]
 		if !ok {
-			f = Firma{Propuesta: int(r.Number), Autor: r.AuthorName}
+			f = Firma{Propuesta: int(r.Number), Autor: r.AuthorName, AprobadaPorSugerencia: r.ApprovedBySuggester}
 			if !strings.EqualFold(r.MergedBy, r.AuthorName) {
 				f.UnidaPor = r.MergedBy
 			}

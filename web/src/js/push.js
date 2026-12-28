@@ -1,11 +1,16 @@
 // Web Push en el navegador (docs/diseno/telefono.md): lo que comparten Ajustes → Teléfono (telefono.js) y el reatado de
-// app.js (reata.js). El service worker no se empaqueta y repite lo mínimo: internal/web/pwa/sw.js.
+// cada página (reata.js). El service worker no se empaqueta y repite lo mínimo: internal/web/pwa/sw.js.
 
 import { tx } from './idioma.js'
 
 export const DUENO = 'jighub:push:cuenta' // localStorage: la cuenta que activó los avisos en este navegador
 export const REATADO = 'jighub:push:reatado' // sessionStorage: ya se reató en esta pestaña
 export const VISTO = 'jighub:push:en-lista' // sessionStorage: la huella de este dispositivo cuando salió en la lista
+
+// tocaReatar dice si hay algo que hacer: atar de nuevo lo de la cuenta que activó los avisos aquí, o, ya sin sesión, olvidar
+// lo apuntado. Va aparte de reata.js para que ese código solo se descargue entonces.
+export const tocaReatar = (usuario, local, sesion) =>
+  usuario ? local.getItem(DUENO) === usuario && sesion.getItem(REATADO) !== usuario : Boolean(sesion.getItem(REATADO) || sesion.getItem(VISTO))
 
 export function aBytes(texto) {
   const b = atob(texto.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (texto.length % 4)) % 4))

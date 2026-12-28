@@ -143,7 +143,7 @@ func (s *Server) anonProfile(ctx context.Context, who store.User) (vbase.PublicP
 	vm.PhotoHash = s.photosNow(ctx)[strings.ToLower(who.Handle)].Hash
 	vm.Joined = desdeEn(ctx, who.CreatedAt.Time)
 	s.profileIdentity(ctx, &vm, nil, who, fam, ids)
-	vm.Intro = s.accountIntro(ctx, nil, who)
+	vm.Intro = s.accountIntro(withoutImageSizes(ctx), nil, who)
 	s.profileSummary(ctx, &vm, who, fam, handles, ids, byID)
 	vm.Logros = s.logrosOf(ctx, who, fam, handles, projects, ids, &vm.Stats)
 	vm.Logros = slices.DeleteFunc(vm.Logros, func(l vbase.LogroVM) bool { return l.Key == "cuenta-desde" })

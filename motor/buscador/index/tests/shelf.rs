@@ -292,7 +292,7 @@ impl Definitions for Names {
         1
     }
     fn worker(&self) -> Worker<'_> {
-        Box::new(|_, _, _| {})
+        Box::new(|_, _, _| Ok(()))
     }
 }
 

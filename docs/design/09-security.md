@@ -86,6 +86,15 @@ jig can hold a change that touches a protected zone. One rule decides who approv
 the agent that wrote it. The decision is written to the audit log. An organization or a project can also require
 review; then exchanged tokens carry no `land` scope for that project.
 
+"Another person approves it" has one exception (`internal/approvals/excepcion.go`): a person whose only part in a
+proposal is having suggested or edited a suggestion may approve it, and the zone that holds its merge, when no
+other person could. It takes a web session (never a token or an agent), is recorded and is shown next to the
+change. It does not reach the author, whoever is responsible for the authoring agent, or anyone who uploaded a
+version. jig still refuses an approval by whoever pressed merge. Someone who already holds an approval that counts
+cannot give another, so they are not "another person who could"; but if someone else's approval counts and none is
+missing (or none is required), the exception stays closed. What the history and the audit log name is what
+counted at merge time: an approval dropped by a new version or withdrawn is not listed.
+
 ## Tokens
 
 | Token | Prefix or format | Lifetime | Used for |

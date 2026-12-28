@@ -90,6 +90,8 @@ struct Comun {
     /// La construcción en curso: cómo pararla y de quién es.
     actual: Mutex<Option<(Arc<AtomicBool>, String, Identity)>>,
     parar: AtomicBool,
+    /// Ya se dijo que no se pueden sacar definiciones.
+    avisado: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -123,6 +125,7 @@ impl Indices {
             bytes: Mutex::default(),
             actual: Mutex::default(),
             parar: AtomicBool::new(false),
+            avisado: AtomicBool::new(false),
         });
         let otro = c.clone();
         // Sin hilo no hay índices y toda búsqueda lee los archivos; el servidor sigue.

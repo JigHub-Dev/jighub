@@ -165,13 +165,13 @@ type Event struct {
 
 // Backlink es una referencia de otro objeto hacia este.
 type Backlink struct {
-	At          time.Time
-	Label       string // «@14», «#7», «acuario@3»
-	Href        string
-	Title       string
-	KindLabel   string // «cambio», «issue»
-	OtherProj   string // nombre del proyecto si no es el mismo
-	FromComment bool // escrita en un comentario o en una descripción, no en el motivo de un cambio
+	At            time.Time
+	Label         string // «@14», «#7», «acuario@3»
+	Href          string
+	Title         string
+	KindLabel     string // «cambio», «issue»
+	OtherProj     string // nombre del proyecto si no es el mismo
+	FromComment   bool   // escrita en un comentario o en una descripción, no en el motivo de un cambio
 	InDescription bool
 }
 

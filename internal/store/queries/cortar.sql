@@ -165,3 +165,11 @@ WHERE a.id = c.app_id AND (a.owner_user_id = sqlc.arg(user_id)::uuid OR a.owner_
 -- name: CortarDispositivosDeApps :exec
 DELETE FROM device_codes c USING oauth_apps a
 WHERE a.id = c.app_id AND (a.owner_user_id = sqlc.arg(user_id)::uuid OR a.owner_org_id = ANY(sqlc.arg(orgs)::uuid[]));
+
+-- name: CortarTareas :many
+-- Pide cancelar las ejecuciones sin terminar que lanzaron esas cuentas; las de otras cuentas, aunque compartan máquina, no.
+UPDATE task_runs r SET cancel_at = now(),
+    detail = CASE WHEN r.actor_id = sqlc.arg(user_id)::uuid THEN sqlc.arg(detail)::text ELSE sqlc.arg(detail_agents)::text END
+FROM projects p
+WHERE p.id = r.project_id AND r.actor_id = ANY(sqlc.arg(ids)::uuid[]) AND r.state IN ('queued', 'running') AND r.cancel_at IS NULL
+RETURNING r.id, r.task, r.tx, p.org_id, p.slug;

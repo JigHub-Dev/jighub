@@ -24,6 +24,9 @@ type Cut struct {
 	Reason string
 	// KeepDirectRoles: con Org, la cuenta conserva sus accesos directos a proyectos (pasa a colaboradora externa); sus agentes no.
 	KeepDirectRoles bool
+	// Stop es el motivo que queda en las tareas que se paran porque la cuenta deja de estar activa (una de StoppedRunDetails);
+	// vacío, el corte no para tareas. StopAgents es el de las tareas de los agentes a su cargo, si es otro.
+	Stop, StopAgents string
 }
 
 // CutDone es lo que se cortó.
@@ -38,6 +41,8 @@ type CutDone struct {
 	scoped, kept bool
 	// Runners revocados: hay que avisar a jigd (Service.NotifyRevokedRunners) cuando la transacción esté hecha.
 	Runners []uuid.UUID
+	// Runs son las tareas a las que se pidió parar; con ellas se llama a OnRunsStopped tras confirmar.
+	Runs []uuid.UUID
 }
 
 // detail añade a un evento de auditoría las cuentas de lo cortado, sin identificadores. Al salir de una organización son
@@ -50,7 +55,7 @@ func (d CutDone) detail(into map[string]any) map[string]any {
 	into["sesiones_cerradas"], into[tokens] = d.Sessions, d.Tokens
 	for k, n := range map[string]int64{grants: d.Grants, "runners_revocados": int64(len(d.Runners)),
 		"invitaciones_anuladas": d.Invitations, "tokens_scim_revocados": d.ScimTokens, "accesos_a_proyectos_quitados": d.ProjectRoles,
-		"politicas_ci_caducadas": d.CIPolicies} {
+		"politicas_ci_caducadas": d.CIPolicies, "tareas_paradas": int64(len(d.Runs))} {
 		if n > 0 {
 			into[k] = n
 		}
@@ -158,7 +163,10 @@ func RevokeAccess(ctx context.Context, q *store.Queries, c Cut) (CutDone, error)
 	if d.ScimTokens, err = q.CortarTokensScim(ctx, store.CortarTokensScimParams{Revoker: c.By, UserID: c.User, OrgID: c.Org}); err != nil {
 		return d, err
 	}
-	d.CIPolicies, err = q.CortarPoliticasCI(ctx, store.CortarPoliticasCIParams{UserID: c.User, Ids: ids, OrgID: c.Org})
+	if d.CIPolicies, err = q.CortarPoliticasCI(ctx, store.CortarPoliticasCIParams{UserID: c.User, Ids: ids, OrgID: c.Org}); err != nil {
+		return d, err
+	}
+	d.Runs, err = stopTasks(ctx, q, c, ids)
 	return d, err
 }
 

@@ -197,9 +197,16 @@ fn construir(c: &Comun, nombre: &str, proyecto: &Arc<Project>) {
     if parar.load(Ordering::SeqCst) {
         return;
     }
-    let Ok(texto) = hecho else {
+    let Ok(hecho) = hecho else {
         return fallo(c, nombre, proyecto);
     };
+    if let Some(motivo) = hecho.sin_definiciones
+        && !c.avisado.swap(true, Ordering::SeqCst)
+    {
+        eprintln!(
+            "jighubd: no se pueden sacar definiciones ({motivo}); el texto se indexa y se busca igual"
+        );
+    }
     let ms = inicio.elapsed().as_millis() as u64;
     let ocupa: u64 = fs::read_dir(&dir).map_or(0, |d| {
         d.flatten()
@@ -207,7 +214,7 @@ fn construir(c: &Comun, nombre: &str, proyecto: &Arc<Project>) {
             .map(|m| m.len())
             .sum()
     });
-    let excede = ocupa > SIEMPRE_CABE.max(texto.saturating_mul(2));
+    let excede = ocupa > SIEMPRE_CABE.max(hecho.texto.saturating_mul(2));
     {
         let mut cuentas = lock(&c.cuentas);
         cuentas.construcciones += 1;

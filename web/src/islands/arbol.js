@@ -6,6 +6,8 @@
 //  - panel plegable (se recuerda) y de ancho ajustable (se recuerda); en móvil, hoja que abre el botón «Archivos».
 // Los manejadores van en el documento y se instalan una sola vez: la navegación de htmx no toca el panel mientras apunte al mismo @N
 // (web/src/js/morph.js), así que las carpetas abiertas siguen abiertas; después de cada navegación solo se marca la ruta actual.
+// En pantallas estrechas el panel llega sin entradas (data-pide): se piden enteras, de una vez, con la página ya cargada y en un
+// rato libre (o al empezar el toque en «Archivos»), y se ponen por tandas para no dejar sin responder a quien toca.
 
 import { tx, txn } from '../js/idioma.js'
 
@@ -78,8 +80,17 @@ const aviso = (texto) => {
   r.textContent = ''
   requestAnimationFrame(() => (r.textContent = texto))
 }
+const cargando = (grupo) => {
+  grupo.textContent = ''
+  const c = document.createElement('li')
+  c.className = 'arbol-carga'
+  c.setAttribute('role', 'none')
+  c.textContent = tx('Loading…', 'Cargando…')
+  grupo.append(c)
+}
+// li es la carpeta que falló, o null si es el árbol entero.
 const falla = (li, grupo) => {
-  li.setAttribute('aria-expanded', 'true')
+  li?.setAttribute('aria-expanded', 'true')
   grupo.textContent = ''
   const f = document.createElement('li')
   f.className = 'arbol-error'
@@ -93,7 +104,7 @@ const falla = (li, grupo) => {
   b.dataset.arbolReintentar = '1'
   f.append(t, b)
   grupo.append(f)
-  aviso(tx('Couldn’t load the folder ', 'No se pudo cargar la carpeta ') + li.getAttribute('aria-label'))
+  if (li || abierto()) aviso(li ? tx('Couldn’t load the folder ', 'No se pudo cargar la carpeta ') + li.getAttribute('aria-label') : t.textContent)
 }
 const abre = async (li) => {
   if (!li || !esCarpeta(li)) return
@@ -104,12 +115,7 @@ const abre = async (li) => {
   li.dataset.cargando = '1'
   li.setAttribute('aria-busy', 'true')
   li.setAttribute('aria-expanded', 'true')
-  grupo.textContent = ''
-  const c = document.createElement('li')
-  c.className = 'arbol-carga'
-  c.setAttribute('role', 'none')
-  c.textContent = tx('Loading…', 'Cargando…')
-  grupo.append(c)
+  cargando(grupo)
   try {
     await window.htmx.ajax('GET', li.dataset.url, { target: grupo, swap: 'innerHTML' })
   } catch {}
@@ -125,6 +131,98 @@ const cierra = (li) => {
   if (li && esCarpeta(li)) li.setAttribute('aria-expanded', 'false')
 }
 const alterna = (li) => (li.getAttribute('aria-expanded') === 'true' ? cierra(li) : abre(li))
+
+// ---------- el árbol que no vino ----------
+const TANDA = 25 // entradas por tarea: un toque entre dos tandas se atiende enseguida
+let turno = 0
+let quiere = false // lo abrió la persona: el foco va a la ruta actual al terminar
+let pedido // { url, html, corta }: la única petición del panel, adelantada o no
+const ocioso = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 2000 }) : setTimeout(f, 50))
+const descarta = () => {
+  pedido?.corta.abort()
+  pedido = undefined
+}
+const pide = (url) => {
+  if (pedido?.url === url) return pedido.html
+  descarta()
+  const corta = new AbortController()
+  const mio = (pedido = { url, corta })
+  mio.html = fetch(url, { headers: { 'HX-Request': 'true' }, signal: corta.signal })
+    .then((r) => (r.ok && !r.redirected && r.headers.get('content-type')?.startsWith('text/html') ? r.text() : null))
+    .catch(() => null)
+    .then((html) => {
+      if (html === null && pedido === mio) pedido = undefined
+      return html
+    })
+  return mio.html
+}
+// Cada <li> con su carpeta vacía, en el orden del documento: así se ponen (y htmx los prepara) de unos pocos en unos pocos.
+const trocea = (desde, hacia, cola = []) => {
+  for (const li of [...desde.children]) {
+    cola.push([hacia, li])
+    const g = grupoDe(li)
+    if (g) {
+      trocea(g, g, cola)
+      g.textContent = ''
+    }
+  }
+  return cola
+}
+// aPedido: lo abrió la persona. Solo así se reintenta tras un fallo.
+const llena = async (aPedido) => {
+  const a = arbol()
+  if (!a?.dataset.pide) return
+  if (aPedido) {
+    quiere = true
+    delete a.dataset.fallo
+  }
+  if (a.dataset.cargando || a.dataset.fallo) return
+  const mio = String(++turno)
+  a.dataset.cargando = mio // al navegar, el panel nuevo llega sin esta marca y lo que venía en camino ya no se pone
+  a.setAttribute('aria-busy', 'true')
+  cargando(a)
+  const html = await pide(a.dataset.pide)
+  if (a.dataset.cargando !== mio) return
+  const molde = document.createElement('template')
+  molde.innerHTML = html ?? ''
+  if (!$('[role=treeitem]', molde.content)) {
+    delete a.dataset.cargando
+    a.removeAttribute('aria-busy')
+    a.dataset.fallo = '1'
+    return falla(null, a)
+  }
+  const cola = trocea(molde.content, a)
+  a.textContent = ''
+  for (let i = 0; i < cola.length; i += TANDA) {
+    if (i) await new Promise((ok) => (abierto() ? setTimeout(ok) : ocioso(ok)))
+    if (a.dataset.cargando !== mio) return
+    for (const [donde, li] of cola.slice(i, i + TANDA)) {
+      donde.append(li)
+      window.htmx.process(li)
+    }
+  }
+  delete a.dataset.cargando
+  delete a.dataset.pide
+  a.removeAttribute('aria-busy')
+  pedido = undefined
+  prepara(a)
+  filtra()
+  await marca()
+  const f = document.activeElement
+  if (quiere && abierto() && (f === document.body || f.matches('[data-arbol-conmutar]'))) enfocaActual()
+  quiere = false
+}
+// A la vista se pide ya; oculto, con la página cargada y en un rato libre, salvo con ahorro de datos (entonces, al tocar).
+const revisa = () => {
+  const a = arbol()
+  if (pedido && pedido.url !== a?.dataset.pide) descarta() // cambió de archivo o de @N
+  if (!a?.dataset.pide) return
+  if (abierto()) return llena()
+  if (navigator.connection?.saveData) return
+  const ya = () => ocioso(() => llena())
+  if (document.readyState === 'complete') ya()
+  else addEventListener('load', ya, { once: true })
+}
 
 // ---------- ruta actual ----------
 // Lee la ruta de la dirección (/org/proy/arbol/[@N/]ruta, /archivo/… o la portada) y la marca; abre lo que haga falta para verla.
@@ -226,6 +324,7 @@ const pinta = () => {
   const p = panel()
   if (asa && p && !movil()) asa.setAttribute('aria-valuenow', String(Math.round(p.getBoundingClientRect().width)))
 }
+const enfocaActual = () => enfoca($('[aria-current=page]', panel()) || visibles()[0])
 const abreHoja = () => {
   const p = panel()
   if (!p) return
@@ -233,7 +332,9 @@ const abreHoja = () => {
   const m = principal()
   if (m) m.inert = true
   pinta()
-  enfoca($('[aria-current=page]', p) || visibles()[0])
+  if (!arbol().dataset.pide) return enfocaActual()
+  $('.arbol-cerrar', p)?.focus()
+  llena(true)
 }
 const cierraHoja = (devuelveFoco) => {
   const p = panel()
@@ -255,7 +356,9 @@ const conmuta = () => {
   guarda(CLAVE_ABIERTO, cerrar ? '0' : '1')
   pinta()
   aviso(cerrar ? tx('File tree hidden', 'Árbol de archivos oculto') : tx('File tree visible', 'Árbol de archivos visible'))
-  if (!cerrar) enfoca($('[aria-current=page]', panel()) || visibles()[0])
+  if (cerrar) return
+  if (arbol().dataset.pide) llena(true)
+  else enfocaActual()
 }
 
 // ---------- ancho ----------
@@ -284,7 +387,7 @@ const alClic = (e) => {
       delete li.dataset.cargado
       delete li.dataset.cargando
       abre(li)
-    }
+    } else llena(true)
     return
   }
   const fila = t.closest('.arbol-fila')
@@ -360,6 +463,11 @@ const alTecla = (e) => {
   }
   if (ok) e.preventDefault()
 }
+// El toque en «Archivos» ya pide lo que no haya llegado, sin esperar al clic.
+const alTocar = (e) => {
+  const url = arbol()?.dataset.pide
+  if (url && e.target.closest?.('[data-arbol-conmutar]')) pide(url)
+}
 const alEscribir = (e) => {
   if (e.target?.matches?.('[data-arbol-filtro]')) filtra()
 }
@@ -406,11 +514,12 @@ export function montar() {
     document.addEventListener('keydown', alTeclaAsa)
     document.addEventListener('input', alEscribir)
     document.addEventListener('pointerdown', alBajar)
+    document.addEventListener('pointerdown', alTocar)
     document.addEventListener('pointermove', alMover)
     document.addEventListener('pointerup', alSoltar)
     document.addEventListener('pointercancel', alSoltar)
     document.addEventListener('htmx:afterSettle', () => {
-      if (!panel()) return
+      if (!panel()) return descarta()
       prepara(arbol())
       pinta()
       if (location.pathname !== ruta) {
@@ -418,11 +527,14 @@ export function montar() {
         cierraHoja(false)
         marca()
       }
+      revisa()
     })
     matchMedia(MOVIL).addEventListener('change', () => {
       cierraHoja(false)
       pinta()
+      revisa() // se ensanchó con el panel vacío: ahora se ve
     })
+    addEventListener('pageshow', revisa) // atrás y adelante pueden volver con otro ancho
   }
   ruta = location.pathname
   const w = +lee(CLAVE_ANCHO)
@@ -431,5 +543,6 @@ export function montar() {
   prepara(arbol())
   pinta()
   marca()
+  revisa()
 }
 export function desmontar() {}

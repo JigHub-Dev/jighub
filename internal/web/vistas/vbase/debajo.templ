@@ -68,7 +68,7 @@ templ underResult(vm UnderVM, x debajo.Under) {
 							</p>
 							<p class="prop-meta">
 								<span>{ c.Agent }</span>
-								if a := textos.ProyectoBaseAAparte(ctx, c.MergedBy, c.CoAuthors); a != "" {
+								if a := textos.ProyectoBaseAAparte(ctx, c.MergedBy, c.CoAuthors, c.ApprovedBySuggester); a != "" {
 									<span>{ a }</span>
 								}
 								if c.Human != nil && *c.Human != "" && *c.Human != c.Agent {

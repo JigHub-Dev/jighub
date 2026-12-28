@@ -8,8 +8,10 @@
 // Lo usa morph.js: verdadero si el nodo viejo es una isla montada que el nuevo repite tal cual (nombre, data-src y hx-get). Solo
 // una isla con fuente (data-src o hx-get) es dueña de su DOM; las demás mejoran HTML del servidor, que hay que repintar.
 // `vivo-sse` no es dueña de nada: su hx-get trae HTML del servidor para repintar lo que se ve.
+// Tampoco la que aún no pidió lo suyo (data-pide, el árbol en pantallas estrechas): vale la de la página nueva.
 export const conservaIsla = (viejo, nuevo) =>
   Boolean(viejo.dataset && viejo.dataset.montada && nuevo.dataset) &&
+  !viejo.querySelector?.('[data-pide]') &&
   (nuevo.dataset.src !== undefined || nuevo.getAttribute('hx-get') !== null) &&
   nuevo.dataset.island === viejo.dataset.island &&
   nuevo.dataset.island !== 'vivo-sse' &&

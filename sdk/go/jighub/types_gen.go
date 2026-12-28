@@ -1215,24 +1215,25 @@ type Blame struct {
 
 // BlameRange es el esquema `BlameRange` de la API.
 type BlameRange struct {
-	From           int64      `json:"from"`
-	To             int64      `json:"to"`
-	Tx             *int64     `json:"tx"`
-	Agent          string     `json:"agent"`
-	Model          *string    `json:"model,omitempty"`
-	Human          *string    `json:"human,omitempty"`
-	Task           string     `json:"task,omitempty"`
-	Motive         string     `json:"motive,omitempty"`
-	CreatedAt      *time.Time `json:"created_at,omitempty"`
-	GitAuthor      string     `json:"git_author,omitempty"`
-	Skipped        *int64     `json:"skipped,omitempty"`
-	MovedIn        *int64     `json:"moved_in,omitempty"`
-	MovedFrom      string     `json:"moved_from,omitempty"`
-	RestoredIn     *int64     `json:"restored_in,omitempty"`
-	RevertedChange *int64     `json:"reverted_change,omitempty"`
-	Proposal       int64      `json:"proposal,omitempty"`
-	MergedBy       string     `json:"merged_by,omitempty"`
-	CoAuthors      []string   `json:"co_authors,omitempty"`
+	From                int64      `json:"from"`
+	To                  int64      `json:"to"`
+	Tx                  *int64     `json:"tx"`
+	Agent               string     `json:"agent"`
+	Model               *string    `json:"model,omitempty"`
+	Human               *string    `json:"human,omitempty"`
+	Task                string     `json:"task,omitempty"`
+	Motive              string     `json:"motive,omitempty"`
+	CreatedAt           *time.Time `json:"created_at,omitempty"`
+	GitAuthor           string     `json:"git_author,omitempty"`
+	Skipped             *int64     `json:"skipped,omitempty"`
+	MovedIn             *int64     `json:"moved_in,omitempty"`
+	MovedFrom           string     `json:"moved_from,omitempty"`
+	RestoredIn          *int64     `json:"restored_in,omitempty"`
+	RevertedChange      *int64     `json:"reverted_change,omitempty"`
+	Proposal            int64      `json:"proposal,omitempty"`
+	MergedBy            string     `json:"merged_by,omitempty"`
+	CoAuthors           []string   `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string   `json:"approved_by_suggester,omitempty"`
 }
 
 // Block es el esquema `Block` de la API.
@@ -1364,33 +1365,34 @@ type ChainLink struct {
 
 // Change es el esquema `Change` de la API.
 type Change struct {
-	Tx             int64           `json:"tx"`
-	Parent         int64           `json:"parent"`
-	Kind           string          `json:"kind"`
-	Reverts        *int64          `json:"reverts,omitempty"`
-	Agent          string          `json:"agent"`
-	Model          *string         `json:"model,omitempty"`
-	Human          *string         `json:"human,omitempty"`
-	Motive         string          `json:"motive"`
-	Task           string          `json:"task,omitempty"`
-	Files          int64           `json:"files"`
-	HasNotes       bool            `json:"has_notes"`
-	CreatedAt      *time.Time      `json:"created_at,omitempty"`
-	URL            string          `json:"url"`
-	Labels         []Label         `json:"labels"`
-	Comments       int64           `json:"comments"`
-	Review         string          `json:"review"`
-	Checks         CheckSummary    `json:"checks"`
-	Paths          []TouchedPath   `json:"paths,omitempty"`
-	PathsTotal     int64           `json:"paths_total,omitempty"`
-	Area           string          `json:"area,omitempty"`
-	State          string          `json:"state,omitempty"`
-	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
-	Omitted        []string        `json:"omitted,omitempty"`
-	Unpublished    bool            `json:"unpublished,omitempty"`
-	Proposal       int64           `json:"proposal,omitempty"`
-	MergedBy       string          `json:"merged_by,omitempty"`
-	CoAuthors      []string        `json:"co_authors,omitempty"`
+	Tx                  int64           `json:"tx"`
+	Parent              int64           `json:"parent"`
+	Kind                string          `json:"kind"`
+	Reverts             *int64          `json:"reverts,omitempty"`
+	Agent               string          `json:"agent"`
+	Model               *string         `json:"model,omitempty"`
+	Human               *string         `json:"human,omitempty"`
+	Motive              string          `json:"motive"`
+	Task                string          `json:"task,omitempty"`
+	Files               int64           `json:"files"`
+	HasNotes            bool            `json:"has_notes"`
+	CreatedAt           *time.Time      `json:"created_at,omitempty"`
+	URL                 string          `json:"url"`
+	Labels              []Label         `json:"labels"`
+	Comments            int64           `json:"comments"`
+	Review              string          `json:"review"`
+	Checks              CheckSummary    `json:"checks"`
+	Paths               []TouchedPath   `json:"paths,omitempty"`
+	PathsTotal          int64           `json:"paths_total,omitempty"`
+	Area                string          `json:"area,omitempty"`
+	State               string          `json:"state,omitempty"`
+	DeclaredOrigin      *DeclaredOrigin `json:"declared_origin,omitempty"`
+	Omitted             []string        `json:"omitted,omitempty"`
+	Unpublished         bool            `json:"unpublished,omitempty"`
+	Proposal            int64           `json:"proposal,omitempty"`
+	MergedBy            string          `json:"merged_by,omitempty"`
+	CoAuthors           []string        `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string        `json:"approved_by_suggester,omitempty"`
 }
 
 // ChangeApplied es el esquema `ChangeApplied` de la API.
@@ -1417,35 +1419,36 @@ type ChangeCommentFound struct {
 
 // ChangeDetail es el esquema `ChangeDetail` de la API.
 type ChangeDetail struct {
-	Tx             int64           `json:"tx"`
-	Parent         int64           `json:"parent"`
-	Kind           string          `json:"kind"`
-	Reverts        *int64          `json:"reverts,omitempty"`
-	Agent          string          `json:"agent"`
-	Model          *string         `json:"model,omitempty"`
-	Human          *string         `json:"human,omitempty"`
-	Motive         string          `json:"motive"`
-	Task           string          `json:"task,omitempty"`
-	Files          int64           `json:"files"`
-	HasNotes       bool            `json:"has_notes"`
-	CreatedAt      *time.Time      `json:"created_at,omitempty"`
-	URL            string          `json:"url"`
-	Labels         []Label         `json:"labels"`
-	Comments       int64           `json:"comments"`
-	Review         string          `json:"review"`
-	Checks         CheckSummary    `json:"checks"`
-	Paths          []TouchedPath   `json:"paths,omitempty"`
-	PathsTotal     int64           `json:"paths_total,omitempty"`
-	Area           string          `json:"area,omitempty"`
-	State          string          `json:"state,omitempty"`
-	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
-	Omitted        []string        `json:"omitted,omitempty"`
-	Unpublished    bool            `json:"unpublished,omitempty"`
-	Proposal       int64           `json:"proposal,omitempty"`
-	MergedBy       string          `json:"merged_by,omitempty"`
-	CoAuthors      []string        `json:"co_authors,omitempty"`
-	Trunk          string          `json:"trunk,omitempty"`
-	AgentSays      struct {
+	Tx                  int64           `json:"tx"`
+	Parent              int64           `json:"parent"`
+	Kind                string          `json:"kind"`
+	Reverts             *int64          `json:"reverts,omitempty"`
+	Agent               string          `json:"agent"`
+	Model               *string         `json:"model,omitempty"`
+	Human               *string         `json:"human,omitempty"`
+	Motive              string          `json:"motive"`
+	Task                string          `json:"task,omitempty"`
+	Files               int64           `json:"files"`
+	HasNotes            bool            `json:"has_notes"`
+	CreatedAt           *time.Time      `json:"created_at,omitempty"`
+	URL                 string          `json:"url"`
+	Labels              []Label         `json:"labels"`
+	Comments            int64           `json:"comments"`
+	Review              string          `json:"review"`
+	Checks              CheckSummary    `json:"checks"`
+	Paths               []TouchedPath   `json:"paths,omitempty"`
+	PathsTotal          int64           `json:"paths_total,omitempty"`
+	Area                string          `json:"area,omitempty"`
+	State               string          `json:"state,omitempty"`
+	DeclaredOrigin      *DeclaredOrigin `json:"declared_origin,omitempty"`
+	Omitted             []string        `json:"omitted,omitempty"`
+	Unpublished         bool            `json:"unpublished,omitempty"`
+	Proposal            int64           `json:"proposal,omitempty"`
+	MergedBy            string          `json:"merged_by,omitempty"`
+	CoAuthors           []string        `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string        `json:"approved_by_suggester,omitempty"`
+	Trunk               string          `json:"trunk,omitempty"`
+	AgentSays           struct {
 		Motive string `json:"motive"`
 		Task   string `json:"task,omitempty"`
 		Notes  string `json:"notes,omitempty"`
@@ -1539,22 +1542,23 @@ type ChangeSearch struct {
 
 // ChangeSearchItem es el esquema `ChangeSearchItem` de la API.
 type ChangeSearchItem struct {
-	Tx             int64           `json:"tx"`
-	Kind           string          `json:"kind"`
-	Reverts        *int64          `json:"reverts,omitempty"`
-	Agent          string          `json:"agent"`
-	Motive         string          `json:"motive"`
-	Task           string          `json:"task,omitempty"`
-	CreatedAt      *time.Time      `json:"created_at,omitempty"`
-	URL            string          `json:"url"`
-	InNotes        bool            `json:"in_notes,omitempty"`
-	State          string          `json:"state,omitempty"`
-	DeclaredOrigin *DeclaredOrigin `json:"declared_origin,omitempty"`
-	Omitted        []string        `json:"omitted,omitempty"`
-	Unpublished    bool            `json:"unpublished,omitempty"`
-	Proposal       int64           `json:"proposal,omitempty"`
-	MergedBy       string          `json:"merged_by,omitempty"`
-	CoAuthors      []string        `json:"co_authors,omitempty"`
+	Tx                  int64           `json:"tx"`
+	Kind                string          `json:"kind"`
+	Reverts             *int64          `json:"reverts,omitempty"`
+	Agent               string          `json:"agent"`
+	Motive              string          `json:"motive"`
+	Task                string          `json:"task,omitempty"`
+	CreatedAt           *time.Time      `json:"created_at,omitempty"`
+	URL                 string          `json:"url"`
+	InNotes             bool            `json:"in_notes,omitempty"`
+	State               string          `json:"state,omitempty"`
+	DeclaredOrigin      *DeclaredOrigin `json:"declared_origin,omitempty"`
+	Omitted             []string        `json:"omitted,omitempty"`
+	Unpublished         bool            `json:"unpublished,omitempty"`
+	Proposal            int64           `json:"proposal,omitempty"`
+	MergedBy            string          `json:"merged_by,omitempty"`
+	CoAuthors           []string        `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string        `json:"approved_by_suggester,omitempty"`
 }
 
 // ChangeSearchProject es el esquema `ChangeSearchProject` de la API.
@@ -1708,13 +1712,14 @@ type CodeSearchFile struct {
 
 // CodeSearchLast es el esquema `CodeSearchLast` de la API.
 type CodeSearchLast struct {
-	Tx        int64     `json:"tx"`
-	Agent     string    `json:"agent"`
-	Motive    string    `json:"motive"`
-	At        time.Time `json:"at"`
-	Proposal  int64     `json:"proposal,omitempty"`
-	MergedBy  string    `json:"merged_by,omitempty"`
-	CoAuthors []string  `json:"co_authors,omitempty"`
+	Tx                  int64     `json:"tx"`
+	Agent               string    `json:"agent"`
+	Motive              string    `json:"motive"`
+	At                  time.Time `json:"at"`
+	Proposal            int64     `json:"proposal,omitempty"`
+	MergedBy            string    `json:"merged_by,omitempty"`
+	CoAuthors           []string  `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string  `json:"approved_by_suggester,omitempty"`
 }
 
 // CodeSearchLine es el esquema `CodeSearchLine` de la API.
@@ -2122,13 +2127,14 @@ type ConsumptionList struct {
 
 // ContextChange es el esquema `ContextChange` de la API.
 type ContextChange struct {
-	Tx        int64     `json:"tx"`
-	Agent     string    `json:"agent"`
-	Human     string    `json:"human,omitempty"`
-	Motive    string    `json:"motive"`
-	At        time.Time `json:"at"`
-	MergedBy  string    `json:"merged_by,omitempty"`
-	CoAuthors []string  `json:"co_authors,omitempty"`
+	Tx                  int64     `json:"tx"`
+	Agent               string    `json:"agent"`
+	Human               string    `json:"human,omitempty"`
+	Motive              string    `json:"motive"`
+	At                  time.Time `json:"at"`
+	MergedBy            string    `json:"merged_by,omitempty"`
+	CoAuthors           []string  `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string  `json:"approved_by_suggester,omitempty"`
 }
 
 // ContribFile es el esquema `ContribFile` de la API.
@@ -2444,17 +2450,18 @@ type Def struct {
 
 // DeletedFile es el esquema `DeletedFile` de la API.
 type DeletedFile struct {
-	Path      string     `json:"path"`
-	Tx        int64      `json:"tx"`
-	LastRef   int64      `json:"last_ref"`
-	Agent     string     `json:"agent"`
-	Human     string     `json:"human,omitempty"`
-	Motive    string     `json:"motive"`
-	At        *time.Time `json:"at,omitempty"`
-	MovedTo   string     `json:"moved_to,omitempty"`
-	Proposal  int64      `json:"proposal,omitempty"`
-	MergedBy  string     `json:"merged_by,omitempty"`
-	CoAuthors []string   `json:"co_authors,omitempty"`
+	Path                string     `json:"path"`
+	Tx                  int64      `json:"tx"`
+	LastRef             int64      `json:"last_ref"`
+	Agent               string     `json:"agent"`
+	Human               string     `json:"human,omitempty"`
+	Motive              string     `json:"motive"`
+	At                  *time.Time `json:"at,omitempty"`
+	MovedTo             string     `json:"moved_to,omitempty"`
+	Proposal            int64      `json:"proposal,omitempty"`
+	MergedBy            string     `json:"merged_by,omitempty"`
+	CoAuthors           []string   `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string   `json:"approved_by_suggester,omitempty"`
 }
 
 // Deletion es el esquema `Deletion` de la API.
@@ -3140,15 +3147,16 @@ type Entry struct {
 
 // EntryChange es el esquema `EntryChange` de la API.
 type EntryChange struct {
-	Tx        int64      `json:"tx"`
-	Kind      string     `json:"kind"`
-	Agent     string     `json:"agent"`
-	Human     string     `json:"human,omitempty"`
-	Motive    string     `json:"motive"`
-	At        *time.Time `json:"at,omitempty"`
-	Proposal  int64      `json:"proposal,omitempty"`
-	MergedBy  string     `json:"merged_by,omitempty"`
-	CoAuthors []string   `json:"co_authors,omitempty"`
+	Tx                  int64      `json:"tx"`
+	Kind                string     `json:"kind"`
+	Agent               string     `json:"agent"`
+	Human               string     `json:"human,omitempty"`
+	Motive              string     `json:"motive"`
+	At                  *time.Time `json:"at,omitempty"`
+	Proposal            int64      `json:"proposal,omitempty"`
+	MergedBy            string     `json:"merged_by,omitempty"`
+	CoAuthors           []string   `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string   `json:"approved_by_suggester,omitempty"`
 }
 
 // Environment es el esquema `Environment` de la API.
@@ -5709,28 +5717,29 @@ type Line struct {
 
 // LineChange es el esquema `LineChange` de la API.
 type LineChange struct {
-	Tx             int64      `json:"tx"`
-	Agent          string     `json:"agent"`
-	Model          *string    `json:"model,omitempty"`
-	Human          *string    `json:"human,omitempty"`
-	Task           string     `json:"task,omitempty"`
-	Motive         string     `json:"motive,omitempty"`
-	CreatedAt      *time.Time `json:"created_at,omitempty"`
-	Path           string     `json:"path"`
-	OldPath        string     `json:"old_path,omitempty"`
-	From           int64      `json:"from"`
-	To             int64      `json:"to"`
-	Added          int64      `json:"added"`
-	Removed        int64      `json:"removed"`
-	Born           bool       `json:"born"`
-	RevertedChange *int64     `json:"reverted_change,omitempty"`
-	MovedFrom      *LineMoved `json:"moved_from,omitempty"`
-	FormatOnly     bool       `json:"format_only,omitempty"`
-	Rows           []LineRow  `json:"rows"`
-	MoreRows       int64      `json:"more_rows,omitempty"`
-	Proposal       int64      `json:"proposal,omitempty"`
-	MergedBy       string     `json:"merged_by,omitempty"`
-	CoAuthors      []string   `json:"co_authors,omitempty"`
+	Tx                  int64      `json:"tx"`
+	Agent               string     `json:"agent"`
+	Model               *string    `json:"model,omitempty"`
+	Human               *string    `json:"human,omitempty"`
+	Task                string     `json:"task,omitempty"`
+	Motive              string     `json:"motive,omitempty"`
+	CreatedAt           *time.Time `json:"created_at,omitempty"`
+	Path                string     `json:"path"`
+	OldPath             string     `json:"old_path,omitempty"`
+	From                int64      `json:"from"`
+	To                  int64      `json:"to"`
+	Added               int64      `json:"added"`
+	Removed             int64      `json:"removed"`
+	Born                bool       `json:"born"`
+	RevertedChange      *int64     `json:"reverted_change,omitempty"`
+	MovedFrom           *LineMoved `json:"moved_from,omitempty"`
+	FormatOnly          bool       `json:"format_only,omitempty"`
+	Rows                []LineRow  `json:"rows"`
+	MoreRows            int64      `json:"more_rows,omitempty"`
+	Proposal            int64      `json:"proposal,omitempty"`
+	MergedBy            string     `json:"merged_by,omitempty"`
+	CoAuthors           []string   `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string   `json:"approved_by_suggester,omitempty"`
 }
 
 // LineHistory es el esquema `LineHistory` de la API.
@@ -7442,14 +7451,15 @@ type PathAuthors struct {
 
 // PathChange es el esquema `PathChange` de la API.
 type PathChange struct {
-	Tx        int64     `json:"tx"`
-	Kind      string    `json:"kind"`
-	Agent     string    `json:"agent"`
-	Motive    string    `json:"motive"`
-	LandedAt  time.Time `json:"landed_at"`
-	Proposal  int64     `json:"proposal,omitempty"`
-	MergedBy  string    `json:"merged_by,omitempty"`
-	CoAuthors []string  `json:"co_authors,omitempty"`
+	Tx                  int64     `json:"tx"`
+	Kind                string    `json:"kind"`
+	Agent               string    `json:"agent"`
+	Motive              string    `json:"motive"`
+	LandedAt            time.Time `json:"landed_at"`
+	Proposal            int64     `json:"proposal,omitempty"`
+	MergedBy            string    `json:"merged_by,omitempty"`
+	CoAuthors           []string  `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string  `json:"approved_by_suggester,omitempty"`
 }
 
 // PathFailureChange es el esquema `PathFailureChange` de la API.
@@ -10521,14 +10531,15 @@ type ReviewLands struct {
 
 // ReviewOut es el esquema `ReviewOut` de la API.
 type ReviewOut struct {
-	Version           int64     `json:"version"`
-	Required          bool      `json:"required"`
-	DismissOnPush     bool      `json:"dismiss_on_push"`
-	Approvals         int64     `json:"approvals"`
-	RequiredApprovals int64     `json:"required_approvals"`
-	Blocking          []string  `json:"blocking"`
-	Missing           string    `json:"missing,omitempty"`
-	Verdicts          []Verdict `json:"verdicts"`
+	Version                 int64     `json:"version"`
+	Required                bool      `json:"required"`
+	DismissOnPush           bool      `json:"dismiss_on_push"`
+	Approvals               int64     `json:"approvals"`
+	RequiredApprovals       int64     `json:"required_approvals"`
+	Blocking                []string  `json:"blocking"`
+	Missing                 string    `json:"missing,omitempty"`
+	Verdicts                []Verdict `json:"verdicts"`
+	ZoneApprovedBySuggester string    `json:"zone_approved_by_suggester,omitempty"`
 }
 
 // ReviewProposals es el esquema `ReviewProposals` de la API.
@@ -11795,15 +11806,16 @@ type SymbolCandidate struct {
 
 // SymbolChange es el esquema `SymbolChange` de la API.
 type SymbolChange struct {
-	Tx        int64     `json:"tx"`
-	Agent     string    `json:"agent"`
-	Human     string    `json:"human,omitempty"`
-	Motive    string    `json:"motive"`
-	At        time.Time `json:"at"`
-	WholeFile bool      `json:"whole_file"`
-	Proposal  int64     `json:"proposal,omitempty"`
-	MergedBy  string    `json:"merged_by,omitempty"`
-	CoAuthors []string  `json:"co_authors,omitempty"`
+	Tx                  int64     `json:"tx"`
+	Agent               string    `json:"agent"`
+	Human               string    `json:"human,omitempty"`
+	Motive              string    `json:"motive"`
+	At                  time.Time `json:"at"`
+	WholeFile           bool      `json:"whole_file"`
+	Proposal            int64     `json:"proposal,omitempty"`
+	MergedBy            string    `json:"merged_by,omitempty"`
+	CoAuthors           []string  `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string  `json:"approved_by_suggester,omitempty"`
 }
 
 // SymbolDefinition es el esquema `SymbolDefinition` de la API.
@@ -12363,21 +12375,22 @@ type TestSlowList struct {
 
 // TextChange es el esquema `TextChange` de la API.
 type TextChange struct {
-	Tx        int64      `json:"tx"`
-	Agent     string     `json:"agent"`
-	Model     *string    `json:"model,omitempty"`
-	Human     *string    `json:"human,omitempty"`
-	Task      string     `json:"task,omitempty"`
-	Motive    string     `json:"motive,omitempty"`
-	CreatedAt *time.Time `json:"created_at,omitempty"`
-	Effect    string     `json:"effect"`
-	Added     int64      `json:"added"`
-	Removed   int64      `json:"removed"`
-	Files     []TextFile `json:"files"`
-	MoreFiles int64      `json:"more_files,omitempty"`
-	Proposal  int64      `json:"proposal,omitempty"`
-	MergedBy  string     `json:"merged_by,omitempty"`
-	CoAuthors []string   `json:"co_authors,omitempty"`
+	Tx                  int64      `json:"tx"`
+	Agent               string     `json:"agent"`
+	Model               *string    `json:"model,omitempty"`
+	Human               *string    `json:"human,omitempty"`
+	Task                string     `json:"task,omitempty"`
+	Motive              string     `json:"motive,omitempty"`
+	CreatedAt           *time.Time `json:"created_at,omitempty"`
+	Effect              string     `json:"effect"`
+	Added               int64      `json:"added"`
+	Removed             int64      `json:"removed"`
+	Files               []TextFile `json:"files"`
+	MoreFiles           int64      `json:"more_files,omitempty"`
+	Proposal            int64      `json:"proposal,omitempty"`
+	MergedBy            string     `json:"merged_by,omitempty"`
+	CoAuthors           []string   `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string   `json:"approved_by_suggester,omitempty"`
 }
 
 // TextFile es el esquema `TextFile` de la API.
@@ -12816,19 +12829,20 @@ type Under struct {
 
 // UnderChange es el esquema `UnderChange` de la API.
 type UnderChange struct {
-	Tx        int64       `json:"tx"`
-	Kind      string      `json:"kind"`
-	Reverts   *int64      `json:"reverts,omitempty"`
-	Agent     string      `json:"agent"`
-	Human     *string     `json:"human,omitempty"`
-	Motive    string      `json:"motive"`
-	Task      string      `json:"task,omitempty"`
-	CreatedAt *time.Time  `json:"created_at,omitempty"`
-	Files     []UnderFile `json:"files"`
-	MoreFiles int64       `json:"more_files,omitempty"`
-	Proposal  int64       `json:"proposal,omitempty"`
-	MergedBy  string      `json:"merged_by,omitempty"`
-	CoAuthors []string    `json:"co_authors,omitempty"`
+	Tx                  int64       `json:"tx"`
+	Kind                string      `json:"kind"`
+	Reverts             *int64      `json:"reverts,omitempty"`
+	Agent               string      `json:"agent"`
+	Human               *string     `json:"human,omitempty"`
+	Motive              string      `json:"motive"`
+	Task                string      `json:"task,omitempty"`
+	CreatedAt           *time.Time  `json:"created_at,omitempty"`
+	Files               []UnderFile `json:"files"`
+	MoreFiles           int64       `json:"more_files,omitempty"`
+	Proposal            int64       `json:"proposal,omitempty"`
+	MergedBy            string      `json:"merged_by,omitempty"`
+	CoAuthors           []string    `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string    `json:"approved_by_suggester,omitempty"`
 }
 
 // UnderFile es el esquema `UnderFile` de la API.
@@ -13003,12 +13017,13 @@ type Upstream struct {
 
 // UpstreamChange es el esquema `UpstreamChange` de la API.
 type UpstreamChange struct {
-	Tx        int64    `json:"tx"`
-	Agent     string   `json:"agent"`
-	Motive    string   `json:"motive"`
-	Proposal  int64    `json:"proposal,omitempty"`
-	MergedBy  string   `json:"merged_by,omitempty"`
-	CoAuthors []string `json:"co_authors,omitempty"`
+	Tx                  int64    `json:"tx"`
+	Agent               string   `json:"agent"`
+	Motive              string   `json:"motive"`
+	Proposal            int64    `json:"proposal,omitempty"`
+	MergedBy            string   `json:"merged_by,omitempty"`
+	CoAuthors           []string `json:"co_authors,omitempty"`
+	ApprovedBySuggester []string `json:"approved_by_suggester,omitempty"`
 }
 
 // UpstreamFile es el esquema `UpstreamFile` de la API.
@@ -13231,14 +13246,15 @@ type UserQueueTaken struct {
 
 // Verdict es el esquema `Verdict` de la API.
 type Verdict struct {
-	ID        string    `json:"id"`
-	Reviewer  Assignee  `json:"reviewer"`
-	Version   int64     `json:"version"`
-	Verdict   string    `json:"verdict"`
-	CommentID string    `json:"comment_id,omitempty"`
-	At        time.Time `json:"at"`
-	Counts    bool      `json:"counts"`
-	Why       string    `json:"why,omitempty"`
+	ID          string    `json:"id"`
+	Reviewer    Assignee  `json:"reviewer"`
+	Version     int64     `json:"version"`
+	Verdict     string    `json:"verdict"`
+	CommentID   string    `json:"comment_id,omitempty"`
+	At          time.Time `json:"at"`
+	Counts      bool      `json:"counts"`
+	Why         string    `json:"why,omitempty"`
+	BySuggester bool      `json:"by_suggester,omitempty"`
 }
 
 // VerdictCommentInput es el esquema `VerdictCommentInput` de la API.

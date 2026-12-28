@@ -654,10 +654,11 @@ impl Definitions for Fns {
     fn version(&self) -> u32 {
         self.0
     }
-    fn worker(&self) -> Box<dyn FnMut(&str, &[u8], &mut Vec<Place>) + '_> {
+    fn worker(&self) -> Box<dyn FnMut(&str, &[u8], &mut Vec<Place>) -> Result<()> + '_> {
         Box::new(|path, content, out| {
             assert!(path.ends_with(".txt"));
             out.extend(fn_places(content));
+            Ok(())
         })
     }
 }

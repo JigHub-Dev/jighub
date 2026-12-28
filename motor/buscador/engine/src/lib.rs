@@ -19,7 +19,7 @@ use anyhow::{Result, ensure};
 use find_index::Index;
 
 pub use definitions::SymbolDefinitions;
-pub use find_symbols::Kind;
+pub use find_symbols::{Kind, Program, run_apart, serve as serve_definitions};
 pub use read::{Contents, Scratch};
 
 /// What is looked for.
@@ -183,6 +183,8 @@ pub enum Error {
     At,
     Source,
     Index,
+    /// The process that takes out the definitions cannot be started.
+    Definitions,
     /// The index has to be thrown away and built again.
     Damaged,
 }
@@ -195,6 +197,7 @@ impl fmt::Display for Error {
             Error::At => "there is no such change",
             Error::Source => "the project could not be read",
             Error::Index => "the index could not be read",
+            Error::Definitions => "the definitions could not be taken out",
             Error::Damaged => "the index is damaged",
         })
     }

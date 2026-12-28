@@ -153,7 +153,10 @@ WHERE id = sqlc.arg(id) AND state IN ('queued', 'running');
 -- name: FinishTaskRun :execrows
 UPDATE task_runs SET state = sqlc.arg(state), exit_code = sqlc.narg(exit_code), timed_out = sqlc.arg(timed_out),
     duration_ms = sqlc.narg(duration_ms), output = sqlc.arg(output), finished_at = now(), delivered = NULL,
-    detail = CASE WHEN sqlc.arg(detail)::text = '' THEN detail ELSE sqlc.arg(detail)::text END
+    -- stops: los motivos de una parada por desactivar la cuenta. La cancelada los conserva; la que acabó antes, los suelta.
+    detail = CASE WHEN cancel_at IS NOT NULL AND detail = ANY(sqlc.arg(stops)::text[])
+                  THEN CASE WHEN sqlc.arg(state) = 'canceled' THEN detail ELSE sqlc.arg(detail)::text END
+                  WHEN sqlc.arg(detail)::text = '' THEN detail ELSE sqlc.arg(detail)::text END
 WHERE id = sqlc.arg(id) AND state IN ('queued', 'running');
 
 -- name: RequestTaskCancel :execrows
@@ -171,7 +174,8 @@ UPDATE task_runs SET delivered = sqlc.arg(delivered) WHERE id = sqlc.arg(id) AND
 DELETE FROM task_runs WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id) AND state NOT IN ('queued', 'running');
 
 -- name: SetTaskRunDetail :exec
-UPDATE task_runs SET detail = sqlc.arg(detail) WHERE id = sqlc.arg(id);
+-- El motivo de una cancelación ya pedida no se pisa.
+UPDATE task_runs SET detail = sqlc.arg(detail) WHERE id = sqlc.arg(id) AND (cancel_at IS NULL OR detail = '');
 
 -- name: AddTaskLogChunk :execrows
 INSERT INTO task_run_log (run_id, pos, data) VALUES (sqlc.arg(run_id), sqlc.arg(pos), sqlc.arg(data)) ON CONFLICT DO NOTHING;

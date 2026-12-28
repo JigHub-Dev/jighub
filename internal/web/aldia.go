@@ -205,7 +205,7 @@ func (s *Server) signPull(ctx context.Context, origin uuid.UUID, changes []jigd.
 	signed := map[uint64]string{}
 	autoria.Firmar(ctx, s.q, origin, changes, func(c *jigd.Record) uint64 { return c.Tx }, func(c *jigd.Record, f autoria.Firma) {
 		signed[c.Tx] = f.Autor
-		if a := textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con); a != "" {
+		if a := textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con, f.AprobadaPorSugerencia); a != "" {
 			signed[c.Tx] += " (" + a + ")"
 		}
 	})

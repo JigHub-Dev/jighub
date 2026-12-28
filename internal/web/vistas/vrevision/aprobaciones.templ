@@ -130,16 +130,35 @@ templ ApprovalsLive(vm ApprovalsVM) {
 								</div>
 							}
 							<footer class="aprobacion-pie">
-								if a.Withdraw {
+								if a.BySuggestion {
+									<span class="mut">{ textos.RevisionTroncoSugirioPuedes.T(ctx) }</span>
+									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones/" + a.ID + "/aprobar") } hx-boost="false" data-conserva={ a.Key() }>
+										@approvalTrunk(a.Trunk)
+										@ui.Button(ui.ButtonProps{Variant: "primario", Label: textos.ComunAprobar.T(ctx), Icon: "check", Type: "submit", Small: true})
+									</form>
+									if a.Withdraw {
+										<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones/" + a.ID + "/retirar") } hx-boost="false">
+											@approvalTrunk(a.Trunk)
+											@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesAprobRetirarVersion.T(ctx), Icon: "x", Type: "submit", Small: true})
+										</form>
+									}
+								} else if a.Withdraw {
 									@ui.PillIcon("neutro", "lock", textos.RevisionAgentesAprobNoAprobarPropio.T(ctx))
 									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones/" + a.ID + "/retirar") } hx-boost="false">
 										@approvalTrunk(a.Trunk)
 										@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.RevisionAgentesAprobRetirarVersion.T(ctx), Icon: "x", Type: "submit", Small: true})
 									</form>
 									<span class="mut">{ textos.RevisionAgentesAprobRetirarExplica.T(ctx, textos.RevisionAgentesAprobSiguientePaso.T(ctx)) }</span>
+									if a.SuggesterWhy != "" {
+										<span class="mut">{ a.SuggesterWhy }</span>
+									}
 								} else if a.Mine {
 									@ui.PillIcon("neutro", "lock", textos.RevisionAgentesAprobNoDecidirPropio.T(ctx))
-									<span class="mut">{ vbase.Capitalize(textos.RevisionAgentesAprobSiguientePaso.T(ctx)) }.</span>
+									if a.SuggesterWhy != "" {
+										<span class="mut">{ a.SuggesterWhy }</span>
+									} else {
+										<span class="mut">{ vbase.Capitalize(textos.RevisionAgentesAprobSiguientePaso.T(ctx)) }.</span>
+									}
 								} else if vm.CanApprove {
 									<form method="post" action={ templ.SafeURL(vm.Proj.Base() + "/aprobaciones/" + a.ID + "/aprobar") } hx-boost="false" data-conserva={ a.Key() }>
 										@approvalTrunk(a.Trunk)

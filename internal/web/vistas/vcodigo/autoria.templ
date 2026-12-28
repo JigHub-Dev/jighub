@@ -66,6 +66,9 @@ templ FirmasDeCambio(r jigd.Record, a vbase.AutoriaCambio) {
 	if len(a.Con) > 0 {
 		<span>{ textos.RevisionAgentesAutoriaCon.T(ctx, "@"+strings.Join(a.Con, ", @")) }</span>
 	}
+	for _, who := range a.AprobadaPorSugerencia {
+		<span>{ textos.RevisionTroncoAprobadoPorQuienSugirio.T(ctx, "@"+who) }</span>
+	}
 }
 
 templ cuentaDeCambio(c vbase.CuentaFirma) {

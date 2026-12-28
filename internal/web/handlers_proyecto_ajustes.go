@@ -244,6 +244,20 @@ func (s *Server) renderProjAccess(w http.ResponseWriter, r *http.Request, ref vb
 		}
 		vm.Roles = append(vm.Roles, row)
 	}
+	if vm.CanAccess {
+		var ids []uuid.UUID
+		for _, x := range rows {
+			if x.UserID != nil {
+				ids = append(ids, *x.UserID)
+			}
+		}
+		left := s.leftBehind(ctx, authz.ActorOf(*u), leftQuery{Accounts: ids, Org: &ref.Org.ID, Project: &ref.Project.ID, Keys: true})
+		for i, x := range rows {
+			if x.UserID != nil {
+				vm.Roles[i].Left = left[*x.UserID]
+			}
+		}
+	}
 	if teamsErr == nil {
 		for _, t := range teams {
 			vm.Teams = append(vm.Teams, store.Team{ID: t.ID, OrgID: t.OrgID, Slug: t.Slug, Name: t.Name, Description: t.Description})

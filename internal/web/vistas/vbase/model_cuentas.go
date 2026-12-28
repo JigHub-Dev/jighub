@@ -116,8 +116,9 @@ type AgentVM struct {
 	Queue  string // qué puede tomar de las colas (agent_queue_rules.go)
 	Page
 	Agent     store.User
-	Base      string // ruta base de la gestión del agente
-	Resp      string // descripción del responsable
+	Left      []LeftItem // desactivado: los webhooks suyos que siguen enviando y quien mira puede abrir
+	Base      string     // ruta base de la gestión del agente
+	Resp      string     // descripción del responsable
 	Access    []AgentRoleRow
 	Tokens    TokensVM
 	Org       *store.Organization
@@ -205,6 +206,7 @@ type MemberRow struct {
 	OwnerPending bool
 	// FromDirectory: la puso el directorio; desde aquí no se quita.
 	FromDirectory bool
+	Left          []LeftItem // lo que deja puesto si se la quita (dejado.go)
 }
 
 // InviteRow es una invitación pendiente.
@@ -351,6 +353,7 @@ type ProjectRoleRow struct {
 	Expires, ExpiresValue string
 	Next                  authz.Role // a qué rol vuelve al vencer; vacío si a ninguno
 	Custom                string     // nombre del rol propio que tiene encima de Role (roles_propios.go)
+	Left                  []LeftItem // lo que deja puesto en este proyecto si se le quita (dejado.go)
 }
 
 func ItoaN(n int) string { return strconv.Itoa(n) }

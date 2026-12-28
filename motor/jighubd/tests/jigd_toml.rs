@@ -1,5 +1,6 @@
 //! `jighubd` acepta entero el `jigd.toml` que escribe `jighub-servidor.sh` (todas sus claves, con las lecturas sin
-//! cuenta encendidas) y lo que jig 309 deja añadir a la red (`send_window_s`, `send_min_kb`, `dpop_proofs`).
+//! cuenta encendidas), lo que jig 309 deja añadir a la red (`send_window_s`, `send_min_kb`, `dpop_proofs`) y lo de la 316
+//! (`history_objects_max` y `[auto_photos]`, que aquí no hace nada).
 
 mod comun;
 
@@ -79,6 +80,7 @@ import_max_mb = 2048
 new_project_quota_mb = 2048
 apply_max = 1
 history_upload_ttl_s = 3600
+history_objects_max = 1000000
 disk_full_file = "MARCA"
 history_pending_per_identity_mb = 2048
 staging_slack_mb = 512
@@ -90,6 +92,17 @@ files_per_project = 15000
 [memory]
 manifest_cache_mb = 16
 index_cache_mb = 64
+
+[auto_photos]
+quiet_ms = 5000
+max_gap_ms = 60000
+min_gap_ms = 10000
+keep = 40
+keep_h = 24
+max_mb = 256
+min_free_mb = 2048
+max_watches = 1000
+poll_ms = 60000
 "#;
 
 #[test]

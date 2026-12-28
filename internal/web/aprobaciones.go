@@ -85,6 +85,9 @@ func (s *Server) approvalsVM(w http.ResponseWriter, r *http.Request, ref vbase.P
 		if row.Mine {
 			row.Withdraw, _ = rule.CanWithdraw(tctx, p, actor, a) // ante la duda, no
 		}
+		if st.Own && err == nil && a.Pending() {
+			s.suggesterRow(tctx, p, actor, rule, a, &row)
+		}
 		switch {
 		case a.Pending():
 			vm.Counts.Pending++
@@ -286,5 +289,23 @@ func (s *Server) withdraw(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 func (s *Server) approvalDecided(ctx context.Context, p store.Project, id string) {
 	if s.vivo.hub != nil {
 		s.vivo.hub.Resolve(ctx, p, notify.KindApproval, id)
+	}
+}
+
+// suggesterRow abre la aprobación a quien solo sugirió y no tiene a nadie más, o dice por qué todavía no (approvals.ZoneException).
+// Ante un error, la fila se queda sin botones.
+func (s *Server) suggesterRow(ctx context.Context, p store.Project, actor authz.Actor, rule approvals.Service, a jigd.Approval, row *vrevision.ApprovalRow) {
+	x, err := rule.ZoneException(ctx, p, actor, a)
+	if err != nil {
+		slog.WarnContext(ctx, "no se pudo mirar quién más puede aprobar", "proyecto", p.ID, "aprobación", a.ID, "error", err)
+		return
+	}
+	if x.Allowed {
+		row.Mine, row.BySuggestion = false, true
+		return
+	}
+	why, err := rule.Why(ctx, p, x, s.authz.Can(ctx, actor, authz.OrgRead, authz.OrgRes(p.OrgID)))
+	if err == nil && why != nil {
+		row.SuggesterWhy = why(ctx)
 	}
 }

@@ -56,7 +56,7 @@ func signRows[T any](ctx context.Context, a *API, project uuid.UUID, rows []T, o
 			*x.agent = f.Autor
 		}
 		if x.signed != nil {
-			*x.signed = signedJSON{Proposal: f.Propuesta, Otros: firmado.Otros{MergedBy: f.UnidaPor, CoAuthors: f.Con}}
+			*x.signed = signedJSON{Proposal: f.Propuesta, Otros: firmado.Otros{MergedBy: f.UnidaPor, CoAuthors: f.Con, ApprovedBySuggester: f.AprobadaPorSugerencia}}
 		}
 	})
 }

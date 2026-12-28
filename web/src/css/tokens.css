@@ -10,11 +10,24 @@
 @font-face { font-family: 'Geist Mono'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('../fonts/geist-mono.woff2') format('woff2-variations') }
 @font-face { font-family: 'Bricolage Grotesque'; font-style: normal; font-weight: 200 800; font-display: swap; src: url('../fonts/bricolage.woff2') format('woff2-variations') }
 
+/*
+ * Respaldo de Geist mientras llega: una fuente del sistema escalada a su ancho (size-adjust) y con sus alturas, para que el
+ * texto no se recoloque al cambiar. Arial (igual de ancha que Liberation Sans y Arimo) cubre Apple y Windows; Roboto,
+ * Android; DejaVu, el resto de Linux. unicode-range se queda dentro de lo que trae Geist: los demás caracteres siguen
+ * saliendo de la fuente del sistema, igual que sin este respaldo. Alturas: las de Geist (100,5 y 29,5 %) entre size-adjust.
+ */
+@font-face { font-family: 'Geist respaldo'; font-weight: 100 500; src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans'), local('Arimo'); size-adjust: 102%; ascent-override: 98.5%; descent-override: 28.9%; line-gap-override: 0%; unicode-range: U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+20AC, U+2122, U+2191, U+2193, U+2212 }
+@font-face { font-family: 'Geist respaldo'; font-weight: 600 900; src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'), local('LiberationSans-Bold'), local('Arimo Bold'); size-adjust: 100%; ascent-override: 100.5%; descent-override: 29.5%; line-gap-override: 0%; unicode-range: U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+20AC, U+2122, U+2191, U+2193, U+2212 }
+@font-face { font-family: 'Geist respaldo Roboto'; font-weight: 100 500; src: local('Roboto'), local('Roboto-Regular'); size-adjust: 103%; ascent-override: 97.6%; descent-override: 28.6%; line-gap-override: 0%; unicode-range: U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+20AC, U+2122, U+2191, U+2193, U+2212 }
+@font-face { font-family: 'Geist respaldo Roboto'; font-weight: 600 900; src: local('Roboto Bold'), local('Roboto-Bold'); size-adjust: 106%; ascent-override: 94.8%; descent-override: 27.8%; line-gap-override: 0%; unicode-range: U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+20AC, U+2122, U+2191, U+2193, U+2212 }
+@font-face { font-family: 'Geist respaldo DejaVu'; font-weight: 100 500; src: local('DejaVu Sans'), local('DejaVuSans'); size-adjust: 90.3%; ascent-override: 111.3%; descent-override: 32.7%; line-gap-override: 0%; unicode-range: U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+20AC, U+2122, U+2191, U+2193, U+2212 }
+@font-face { font-family: 'Geist respaldo DejaVu'; font-weight: 600 900; src: local('DejaVu Sans Bold'), local('DejaVuSans-Bold'); size-adjust: 83.8%; ascent-override: 119.9%; descent-override: 35.2%; line-gap-override: 0%; unicode-range: U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+20AC, U+2122, U+2191, U+2193, U+2212 }
+
 :root {
   color-scheme: light dark;
 
   /* ---------- tipografía por función ---------- */
-  --f-ui: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --f-ui: 'Geist', 'Geist respaldo', 'Geist respaldo Roboto', 'Geist respaldo DejaVu', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --f-titulo: 'Bricolage Grotesque', 'Geist', ui-sans-serif, system-ui, sans-serif;
   --f-codigo: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 

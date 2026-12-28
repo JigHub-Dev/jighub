@@ -39,6 +39,26 @@ func Admins(ctx context.Context, q store.Querier, az *authz.Authorizer, p store.
 
 // peopleWho son las personas activas con acceso al proyecto que pueden todo lo de need.
 func peopleWho(ctx context.Context, q store.Querier, az *authz.Authorizer, p store.Project, need ...authz.Action) ([]uuid.UUID, error) {
+	accounts, err := Reachable(ctx, q, p)
+	if err != nil {
+		return nil, err
+	}
+	ctx = authz.WithoutOrigin(authz.WithSession(ctx, nil))
+	var out []uuid.UUID
+	for _, u := range accounts {
+		actor := authz.ActorOf(u)
+		res := authz.ProjectRes(p)
+		if u.DisabledAt.Valid || !actor.IsHuman() || slices.ContainsFunc(need, func(a authz.Action) bool { return !az.Can(ctx, actor, a, res) }) {
+			continue
+		}
+		out = append(out, u.ID)
+	}
+	return out, nil
+}
+
+// Reachable son las cuentas que llegan al proyecto por la organización, un rol directo o un equipo, cada una una vez y sin mirar
+// qué puede cada cual.
+func Reachable(ctx context.Context, q store.Querier, p store.Project) ([]store.User, error) {
 	var candidates []uuid.UUID
 	members, err := q.ListOrgMemberIDs(ctx, p.OrgID)
 	if err != nil {
@@ -65,7 +85,6 @@ func peopleWho(ctx context.Context, q store.Querier, az *authz.Authorizer, p sto
 			}
 		}
 	}
-	ctx = authz.WithoutOrigin(authz.WithSession(ctx, nil))
 	// Las cuentas, en una sola lectura; lo que puede cada una lo sigue decidiendo authz.
 	accounts := map[uuid.UUID]store.User{}
 	if len(candidates) > 0 {
@@ -77,23 +96,12 @@ func peopleWho(ctx context.Context, q store.Querier, az *authz.Authorizer, p sto
 			accounts[u.ID] = u
 		}
 	}
-	seen := map[uuid.UUID]bool{}
-	var out []uuid.UUID
+	var out []store.User
 	for _, id := range candidates {
-		if seen[id] {
-			continue
+		if u, found := accounts[id]; found {
+			out = append(out, u)
+			delete(accounts, id)
 		}
-		seen[id] = true
-		u, found := accounts[id]
-		if !found {
-			continue
-		}
-		actor := authz.ActorOf(u)
-		res := authz.ProjectRes(p)
-		if u.DisabledAt.Valid || !actor.IsHuman() || slices.ContainsFunc(need, func(a authz.Action) bool { return !az.Can(ctx, actor, a, res) }) {
-			continue
-		}
-		out = append(out, id)
 	}
 	return out, nil
 }

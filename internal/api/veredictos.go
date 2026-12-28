@@ -54,6 +54,8 @@ type verdictJSON struct {
 	// Counts dice si hoy vale para la unión; Why, por qué no (solo a miembros).
 	Counts bool   `json:"counts"`
 	Why    string `json:"why,omitempty"`
+	// BySuggester: quien lo dio había sugerido parte del cambio y no había nadie más que pudiera.
+	BySuggester bool `json:"by_suggester,omitempty"`
 }
 
 type reviewOut struct {
@@ -67,10 +69,12 @@ type reviewOut struct {
 	// Missing dice por qué los veredictos no dejan unir; vacío si dejan.
 	Missing  string        `json:"missing,omitempty"`
 	Verdicts []verdictJSON `json:"verdicts"`
+	// ZoneApprovedBySuggester: quien aprobó la zona que retenía la unión habiendo sugerido parte, porque no había nadie más.
+	ZoneApprovedBySuggester string `json:"zone_approved_by_suggester,omitempty"`
 }
 
 func verdictView(v proposals.Verdict, member bool) verdictJSON {
-	j := verdictJSON{ID: v.ID.String(), Reviewer: assigneeJSON{Handle: v.Handle, Kind: kindOf(v.Kind)}, Version: v.Version, Verdict: v.Verdict, At: v.At, Counts: v.Counts}
+	j := verdictJSON{ID: v.ID.String(), Reviewer: assigneeJSON{Handle: v.Handle, Kind: kindOf(v.Kind)}, Version: v.Version, Verdict: v.Verdict, At: v.At, Counts: v.Counts, BySuggester: v.BySuggestion}
 	if v.CommentID != nil {
 		j.CommentID = v.CommentID.String()
 	}
@@ -102,6 +106,11 @@ func (a *API) propVerdicts(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	for _, v := range st.Standing {
 		out.Verdicts = append(out.Verdicts, verdictView(v, member))
+	}
+	if id := pr.ZoneBySuggester; id != nil {
+		if who, err := a.d.Q.GetUser(r.Context(), *id); err == nil {
+			out.ZoneApprovedBySuggester = who.Handle
+		}
 	}
 	ok(w, out)
 }

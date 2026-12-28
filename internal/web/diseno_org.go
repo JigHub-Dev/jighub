@@ -96,7 +96,7 @@ const orgDesignCookie = "jighub_diseno_org"
 
 // Si algo no se puede leer no hay documento: se guarda para todos, y saldría como si la organización no lo tuviera.
 func (s *Server) anonOrg(ctx context.Context, org store.Organization) (vbase.OrgDesignDocVM, error) {
-	vm := vbase.OrgDesignDocVM{Org: org, Intro: s.orgIntro(ctx, nil, org)}
+	vm := vbase.OrgDesignDocVM{Org: org, Intro: s.orgIntro(withoutImageSizes(ctx), nil, org)}
 	var err error
 	if vm.Members, err = s.orgPeople(ctx, org); err != nil {
 		return vm, err

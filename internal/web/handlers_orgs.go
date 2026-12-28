@@ -277,6 +277,16 @@ func (s *Server) renderMembers(w http.ResponseWriter, r *http.Request, u store.U
 	vm.CanVeto = c.Actor.IsHuman() && s.authz.Can(ctx, c.Actor, authz.OrgSettings, authz.OrgRes(org.ID)) &&
 		s.authz.Can(ctx, c.Actor, authz.OrgMembersManage, authz.OrgRes(org.ID))
 	vm.Providers = s.providerLinks("")
+	if vm.CanManage || vm.CanVeto {
+		ids := make([]uuid.UUID, len(vm.Members))
+		for i, m := range vm.Members {
+			ids[i] = m.UserID
+		}
+		left := s.leftBehind(ctx, c.Actor, leftQuery{Accounts: ids, Org: &org.ID, Keys: true})
+		for i := range vm.Members {
+			vm.Members[i].Left = left[vm.Members[i].UserID]
+		}
+	}
 	if vm.CanManage {
 		pending, err := s.q.ListOrgMemberInvites(ctx, org.ID)
 		if err != nil {

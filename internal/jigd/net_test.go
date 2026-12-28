@@ -474,3 +474,24 @@ func TestCallMetrics(t *testing.T) {
 		}
 	}
 }
+
+// La comprobación de que el motor busca código espera un rechazo: no cuenta como fallo suyo.
+func TestServesCodeSearchIsNotAnError(t *testing.T) {
+	c, _, _ := newNet(t, func(s *netServer, m *http.ServeMux) {
+		m.HandleFunc("POST /v1/code_search", func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := s.check(w, r); !ok {
+				return
+			}
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"id":"1","ok":false,"error":{"code":"NotFound","message":"no existe"}}`))
+		})
+	})
+	if serves, err := c.ServesCodeSearch(context.Background()); err != nil || !serves {
+		t.Fatalf("serves %v, err %v", serves, err)
+	}
+	var b strings.Builder
+	obs.Default.Write(&b, "t", nil)
+	if out := b.String(); strings.Contains(out, `jighub_jigd_errors_total{op="code_search"`) {
+		t.Errorf("la comprobación cuenta como fallo:\n%s", out)
+	}
+}

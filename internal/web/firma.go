@@ -20,28 +20,28 @@ import (
 func (s *Server) signTrunk(ctx context.Context, project uuid.UUID, rows []vbase.TrunkRow) {
 	autoria.Firmar(ctx, s.q, project, rows, func(r *vbase.TrunkRow) uint64 { return r.Tx },
 		func(r *vbase.TrunkRow, f autoria.Firma) {
-			r.Agent, r.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con)
+			r.Agent, r.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con, f.AprobadaPorSugerencia)
 		})
 }
 
 func (s *Server) signHist(ctx context.Context, project uuid.UUID, rows []vcodigo.HistRow) {
 	autoria.Firmar(ctx, s.q, project, rows, func(r *vcodigo.HistRow) uint64 { return r.Tx },
 		func(r *vcodigo.HistRow, f autoria.Firma) {
-			r.Agent, r.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con)
+			r.Agent, r.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con, f.AprobadaPorSugerencia)
 		})
 }
 
 func (s *Server) signBlame(ctx context.Context, project uuid.UUID, lines []vbase.BlameLine) {
 	autoria.Firmar(ctx, s.q, project, lines, func(l *vbase.BlameLine) uint64 { return l.Tx },
 		func(l *vbase.BlameLine, f autoria.Firma) {
-			l.Agent, l.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con)
+			l.Agent, l.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con, f.AprobadaPorSugerencia)
 		})
 }
 
 func (s *Server) signGlobal(ctx context.Context, project uuid.UUID, rows []vbase.GlobalChangeRow) {
 	autoria.Firmar(ctx, s.q, project, rows, func(r *vbase.GlobalChangeRow) uint64 { return r.Tx },
 		func(r *vbase.GlobalChangeRow, f autoria.Firma) {
-			r.Agent, r.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con)
+			r.Agent, r.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con, f.AprobadaPorSugerencia)
 		})
 }
 
@@ -64,6 +64,7 @@ func (s *Server) signChange(ctx context.Context, project uuid.UUID, vm *vbase.Ch
 	autoria.Firmar(ctx, s.q, project, one, func(v **vbase.ChangeVM) uint64 { return (*v).Show.Tx },
 		func(v **vbase.ChangeVM, f autoria.Firma) {
 			(*v).Show.Agent, (*v).Show.MergedBy, (*v).Autoria.Con = f.Autor, nil, f.Con
+			(*v).Autoria.AprobadaPorSugerencia = f.AprobadaPorSugerencia
 			if f.UnidaPor != "" {
 				(*v).Show.MergedBy = &f.UnidaPor
 			}
@@ -83,6 +84,6 @@ func (s *Server) signLast(ctx context.Context, project uuid.UUID, last ...*vbase
 	last = slices.DeleteFunc(last, func(c *vbase.LastChange) bool { return c == nil })
 	autoria.Firmar(ctx, s.q, project, last, func(c **vbase.LastChange) uint64 { return (*c).Tx },
 		func(c **vbase.LastChange, f autoria.Firma) {
-			(*c).Agent, (*c).Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con)
+			(*c).Agent, (*c).Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con, f.AprobadaPorSugerencia)
 		})
 }

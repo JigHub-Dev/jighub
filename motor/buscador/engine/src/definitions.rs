@@ -1,9 +1,10 @@
 //! What a content defines: for the index's definition terms and places, and back from them.
 
-use std::time::Duration;
+use std::io::{self, ErrorKind};
+use std::sync::atomic::AtomicBool;
 
 use find_index::{Definitions, Place, Worker};
-use find_symbols::{Def, Kind, Lang, Parser, Status};
+use find_symbols::{Def, Extractor, Kind, Lang, Status};
 
 use crate::Error;
 
@@ -43,13 +44,18 @@ fn code(kind: Kind) -> u8 {
 }
 
 /// The definitions as answers list them: by the line of the name.
-pub(crate) fn parse(parser: &mut Parser, lang: Lang, content: &[u8]) -> Vec<Def> {
-    let mut defs = parser.defs(lang, content);
-    if parser.status() == Status::TooLarge {
-        return Vec::new();
+pub(crate) fn parse(
+    extractor: &mut Extractor,
+    lang: Lang,
+    content: &[u8],
+    stop: &AtomicBool,
+) -> io::Result<Vec<Def>> {
+    let mut defs = extractor.defs(lang, content, stop)?;
+    if extractor.status() == Status::TooLarge {
+        return Ok(Vec::new());
     }
     defs.sort_by_key(|d| d.name_line);
-    defs
+    Ok(defs)
 }
 
 /// What `parse` gave, from the places the index kept of it. Lines of names and parents are not kept.
@@ -72,24 +78,26 @@ pub(crate) fn stored(content: &[u8], places: &[Place]) -> Result<Vec<Def>, Error
     places.iter().map(|p| def(p).ok_or(Error::Damaged)).collect()
 }
 
-/// Definitions as `find-symbols` sees them.
-pub struct SymbolDefinitions;
+/// Definitions as `find-symbols` sees them. The flag is that of who builds, so that a file is not waited for.
+/// Without a process to take them out the error is `Error::Definitions`, and the index has the text already.
+pub struct SymbolDefinitions<'a>(pub &'a AtomicBool);
 
-impl Definitions for SymbolDefinitions {
+impl Definitions for SymbolDefinitions<'_> {
     fn version(&self) -> u32 {
-        1
+        2
     }
 
     fn worker(&self) -> Worker<'_> {
-        // Only the size cap may stop it: a loaded machine must give the same places.
-        let mut parser = Parser::with_limits(find_symbols::Limits {
-            max_bytes: 1 << 20,
-            timeout: Duration::from_secs(3600),
-        });
+        let mut extractor = Extractor::new();
         Box::new(move |path, content, places| {
             let first = content.split(|&b| b == b'\n').next().unwrap_or_default();
             if let Some(lang) = Lang::of(path, first) {
-                places.extend(parse(&mut parser, lang, content).into_iter().map(|d| Place {
+                let defs = parse(&mut extractor, lang, content, self.0)
+                    .map_err(|e| match e.kind() {
+                        ErrorKind::Interrupted => e.into(),
+                        _ => anyhow::Error::new(e).context(Error::Definitions),
+                    })?;
+                places.extend(defs.into_iter().map(|d| Place {
                     at: d.name_bytes.start,
                     len: d.name_bytes.end - d.name_bytes.start,
                     first_line: d.start_line,
@@ -97,6 +105,7 @@ impl Definitions for SymbolDefinitions {
                     kind: code(d.kind),
                 }));
             }
+            Ok(())
         })
     }
 }

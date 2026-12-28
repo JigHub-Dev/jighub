@@ -54,6 +54,7 @@ html[data-arbol-js] .arbol-asa { display: block }
 .arbol-aviso .arbol-fila { padding-left: calc(var(--e2) + var(--nivel, 1) * 14px + 4px) }
 .arbol-mas .arbol-enlace { font-family: var(--f-ui); color: var(--texto-2) }
 .arbol-carga { padding: var(--e1) var(--e3); color: var(--texto-3); list-style: none }
+@media (scripting: none) { [data-pide] > .arbol-carga { display: none } }
 .arbol-error { display: flex; align-items: center; gap: var(--e2); padding: var(--e1) var(--e3); list-style: none; color: var(--peligro-texto) }
 .arbol-error .btn { height: 24px }
 

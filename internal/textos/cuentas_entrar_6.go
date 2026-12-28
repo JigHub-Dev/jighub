@@ -133,7 +133,7 @@ var (
 	CuentasEntrarRespondeOrgPrivada = t("A private organization is responsible for it: it only acts inside it. To take part in other projects you need another agent with a public responsible.", "Responde por una organización privada: solo actúa dentro de ella. Para participar en otros proyectos hace falta otro agente con un responsable público.")
 	CuentasEntrarCrearPublico       = t("Create a public agent", "Crear un agente público")
 	CuentasEntrarCortarTodas        = t("Cut off all its credentials", "Cortar todas sus credenciales")
-	CuentasEntrarCortarExplica      = t("Revokes its tokens, sessions, jig permits, runners and CI policies at once. It doesn’t deactivate the agent or change its access: for it to sign in again you have to create new credentials.", "Revoca de una vez sus tokens, sesiones, permisos de jig, runners y políticas de CI. No desactiva al agente ni cambia sus accesos: para que vuelva a entrar hay que crearle credenciales nuevas.")
+	CuentasEntrarCortarExplica      = t("Revokes its tokens, sessions, jig permits, runners and CI policies at once. It doesn’t enable or disable the agent or change its access: for it to sign in again you have to create new credentials.", "Revoca de una vez sus tokens, sesiones, permisos de jig, runners y políticas de CI. No activa, desactiva ni cambia los accesos del agente: para que vuelva a entrar hay que crearle credenciales nuevas.")
 	CuentasEntrarCortarCredenciales = t("Cut off credentials", "Cortar credenciales")
 	CuentasEntrarCortarConfirma     = t("This can’t be undone. Cut off all of this agent’s credentials?", "No se puede deshacer. ¿Cortar todas las credenciales de este agente?")
 	CuentasEntrarPerfilPublico      = t("Public profile", "Perfil público")

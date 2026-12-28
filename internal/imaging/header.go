@@ -3,7 +3,41 @@ package imaging
 import (
 	"bytes"
 	"encoding/binary"
+	"image"
+	"image/jpeg"
+	"image/png"
 )
+
+// ShownSize es el ancho y el alto con que un navegador enseña un PNG, JPEG, GIF o WebP (con la orientación EXIF ya puesta),
+// leyendo solo head: el principio de un archivo de size bytes. 0, 0 si no se puede saber.
+func ShownSize(head []byte, size int64) (width, height int) {
+	var cfg image.Config
+	orientation := 1
+	switch {
+	case bytes.HasPrefix(head, []byte("\x89PNG\r\n\x1a\n")):
+		cfg, _ = png.DecodeConfig(bytes.NewReader(head))
+	case bytes.HasPrefix(head, []byte("\xff\xd8\xff")):
+		cfg, _ = jpeg.DecodeConfig(bytes.NewReader(head))
+		orientation = exifOrientation(head)
+	default:
+		w, h, format, ok := HeaderSize(head)
+		if !ok {
+			return 0, 0
+		}
+		cfg.Width, cfg.Height = w, h
+		// En un WebP el EXIF va al final: si dice que lo lleva y no se leyó entero, no se sabe cómo se gira.
+		if format == "webp" && string(head[12:16]) == "VP8X" && head[20]&0x08 != 0 {
+			if int64(len(head)) < size {
+				return 0, 0
+			}
+			orientation = webpInfo(head).orientation
+		}
+	}
+	if orientation >= 5 {
+		return cfg.Height, cfg.Width
+	}
+	return cfg.Width, cfg.Height
+}
 
 // HeaderSize lee el ancho y el alto de un GIF o un WebP solo de su cabecera, sin su decodificador. Los dos decodificadores
 // entran en el programa (aparte.go), pero solo se llaman en el proceso aparte.

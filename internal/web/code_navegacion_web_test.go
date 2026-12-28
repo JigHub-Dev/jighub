@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"html"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -382,6 +384,57 @@ func TestFragmentoDelArbolLateral(t *testing.T) {
 	}
 	if w := e.get(t, "/equipo/jig/arbol-lateral/src/../.."); w.Code == 200 && strings.Contains(body(w), "data-ruta") {
 		t.Error("una ruta con .. no debe servirse")
+	}
+}
+
+// getAncho es un GET como el de un navegador que ya dijo cómo de ancha es su ventana.
+func (e *env) getAncho(t *testing.T, path, ancho string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "http://localhost:8080"+path, nil)
+	r.AddCookie(e.cookie)
+	r.AddCookie(&http.Cookie{Name: "jighub_pantalla", Value: ancho})
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	return w
+}
+
+func TestArbolLateralNoViajaEnPantallaEstrecha(t *testing.T) {
+	e := newNavEnv(t, true)
+	dentro := regexp.MustCompile(`(?s)<ul class="arbol-ul"[^>]*>(.*)</ul>(?:<noscript>.*?</noscript>)?<div class="arbol-asa"`)
+	entradas := func(pagina string) string {
+		m := dentro.FindStringSubmatch(pagina)
+		if m == nil {
+			t.Fatal("la página no trae el panel")
+		}
+		return m[1]
+	}
+	for _, c := range []struct{ pagina, pide string }{
+		{"/equipo/jig/archivo/solo/uno/dos/hola.go", "/equipo/jig/arbol-lateral/@3/?actual=solo%2Funo%2Fdos%2Fhola.go&punta=1"},
+		{"/equipo/jig/archivo/@1/src/a.go", "/equipo/jig/arbol-lateral/@1/?actual=src%2Fa.go"},
+	} {
+		w := e.getAncho(t, c.pagina, "estrecho")
+		b := body(w)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d", c.pagina, w.Code)
+		}
+		mustContain(t, "panel vacío", b, `id="arbol-lateral"`, `data-arbol-filtro`, `role="tree"`, `data-pide="`+html.EscapeString(c.pide)+`"`)
+		navNoContiene(t, "panel vacío", b, `role="treeitem"`)
+		// nada puede servir esta respuesta a otra anchura
+		if cc, vary := w.Header().Get("Cache-Control"), strings.Join(w.Header().Values("Vary"), ", "); cc != "no-store" || !strings.Contains(vary, "Cookie") {
+			t.Errorf("%s: Cache-Control %q, Vary %q", c.pagina, cc, vary)
+		}
+		// lo que se pide después es lo que pinta la página a quien no dijo su ancho, o dijo que es ancha
+		entera := entradas(body(e.get(t, c.pagina)))
+		if !strings.Contains(entera, `aria-current="page"`) {
+			t.Fatalf("%s: la página entera no marca el archivo", c.pagina)
+		}
+		if ancha := entradas(body(e.getAncho(t, c.pagina, "ancho"))); ancha != entera {
+			t.Errorf("%s: con la ventana ancha cambia el árbol", c.pagina)
+		}
+		w = e.get(t, c.pide)
+		if got := body(w); w.Code != 200 || got != entera {
+			t.Errorf("%s: la petición del panel (%d) no da lo que pintaba la página:\n%s\n---\n%s", c.pagina, w.Code, got, entera)
+		}
 	}
 }
 

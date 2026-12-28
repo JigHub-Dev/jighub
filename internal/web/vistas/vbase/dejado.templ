@@ -1,0 +1,22 @@
+package vbase
+
+import "jighub/internal/textos"
+
+// LeftList son los enlaces a lo que una cuenta deja puesto.
+templ LeftList(items []LeftItem) {
+	<ul class="lista-dejado">
+		for _, it := range items {
+			<li><a href={ templ.SafeURL(it.Href) }>{ it.Text }</a></li>
+		}
+	</ul>
+}
+
+// LeftDetail es lo que se añade a la pregunta de un botón con data-detalle={ id } (web/src/js/pregunta.js).
+templ LeftDetail(id, handle string, items []LeftItem) {
+	if len(items) > 0 {
+		<template id={ id }>
+			<p>{ textos.CuentasDejadoQueda.T(ctx, "@"+handle) }</p>
+			@LeftList(items)
+		</template>
+	}
+}

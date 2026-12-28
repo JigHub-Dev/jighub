@@ -26,21 +26,17 @@ export async function reata({ usuario, local, sesion, nav, permiso, pide = fetch
   await sus.unsubscribe()
 }
 
-if (typeof document !== 'undefined') {
-  const mira = () => {
-    try {
-      reata({
-        usuario: document.querySelector('[data-island=paleta]')?.dataset.usuario || '',
-        local: localStorage,
-        sesion: sessionStorage,
-        nav: navigator,
-        permiso: () => window.Notification?.permission,
-      }).catch(() => {})
-    } catch {
-      /* sin almacenamiento no hay nada que reatar */
-    }
+// shell.js solo pide este archivo donde toca (push.js, tocaReatar).
+export function mira() {
+  try {
+    reata({
+      usuario: document.querySelector('[data-island=paleta]')?.dataset.usuario || '',
+      local: localStorage,
+      sesion: sessionStorage,
+      nav: navigator,
+      permiso: () => window.Notification?.permission,
+    }).catch(() => {})
+  } catch {
+    /* sin almacenamiento no hay nada que reatar */
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mira)
-  else mira()
-  document.addEventListener('htmx:afterSettle', mira) // entrar puede no recargar la página
 }

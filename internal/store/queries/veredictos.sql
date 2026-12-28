@@ -1,15 +1,15 @@
 -- Veredictos de las propuestas (internal/proposals/veredictos.go).
 
 -- name: InsertProposalVerdict :one
-INSERT INTO proposal_verdicts (project_id, proposal_id, reviewer_id, rev, verdict, comment_id, token_id, limited)
-VALUES (sqlc.arg(project_id), sqlc.arg(proposal_id), sqlc.arg(reviewer_id), sqlc.arg(rev), sqlc.arg(verdict), sqlc.narg(comment_id), sqlc.narg(token_id), sqlc.arg(limited))
+INSERT INTO proposal_verdicts (project_id, proposal_id, reviewer_id, rev, verdict, comment_id, token_id, limited, by_suggestion)
+VALUES (sqlc.arg(project_id), sqlc.arg(proposal_id), sqlc.arg(reviewer_id), sqlc.arg(rev), sqlc.arg(verdict), sqlc.narg(comment_id), sqlc.narg(token_id), sqlc.arg(limited), sqlc.arg(by_suggestion))
 RETURNING *;
 
 -- De cada persona, en cada propuesta pedida, su último veredicto que no es «solo comentario», retirado o no: retirar el último no
 -- revive el anterior. Vale para una propuesta y para una página de la lista.
 -- name: ListLatestProposalVerdicts :many
 SELECT DISTINCT ON (v.proposal_id, v.reviewer_id) v.id, v.proposal_id, v.reviewer_id, u.handle, u.kind, v.rev, v.verdict, v.comment_id,
-       v.token_id, v.limited, v.created_at, v.closed_at, v.related
+       v.token_id, v.limited, v.created_at, v.closed_at, v.related, v.by_suggestion
 FROM proposal_verdicts v JOIN users u ON u.id = v.reviewer_id
 WHERE v.project_id = sqlc.arg(project_id) AND v.proposal_id = ANY(sqlc.arg(proposal_ids)::uuid[]) AND v.verdict <> 'comment'
 ORDER BY v.proposal_id, v.reviewer_id, v.created_at DESC, v.id DESC;

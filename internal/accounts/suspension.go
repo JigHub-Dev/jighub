@@ -132,7 +132,8 @@ func (s *Service) Suspend(ctx context.Context, c Caller, handle, reason string) 
 		if err := q.SaveSuspension(all, store.SaveSuspensionParams{UserID: u.ID, SuspendedBy: &c.Actor.ID, Reason: reason, Hidden: raw}); err != nil {
 			return err
 		}
-		if cut, err = RevokeAccess(all, q, Cut{User: u.ID, By: &c.Actor.ID, Reason: "cuenta suspendida"}); err != nil { // idioma: no (se guarda y va a la auditoría)
+		stop, theirs := stopsFor(u.Kind)
+		if cut, err = RevokeAccess(all, q, Cut{User: u.ID, By: &c.Actor.ID, Reason: "cuenta suspendida", Stop: stop, StopAgents: theirs}); err != nil { // idioma: no (se guarda y va a la auditoría)
 			return err
 		}
 		if u.Kind == "person" {
@@ -149,6 +150,7 @@ func (s *Service) Suspend(ctx context.Context, c Caller, handle, reason string) 
 		return u, err
 	}
 	s.NotifyRevokedRunners(ctx, cut.Runners, "cuenta suspendida") // idioma: no (se guarda y va a la auditoría)
+	s.stopRuns(ctx, cut.Runs)
 	// Desde aquí se cierra: nada se detiene en lo primero que falle, y cerrar la pestaña no lo corta.
 	ctx = context.WithoutCancel(ctx)
 	// Las organizaciones se miran con la cuenta ya desactivada: de dos dueñas suspendidas a la vez, la que llega después ve a

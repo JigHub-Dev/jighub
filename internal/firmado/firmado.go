@@ -37,6 +37,8 @@ func Corto(motivo, de string) string {
 type Otros struct {
 	MergedBy  string   `json:"merged_by,omitempty"`
 	CoAuthors []string `json:"co_authors,omitempty"`
+	// ApprovedBySuggester son quienes la aprobaron habiendo sugerido parte, porque no había nadie más que pudiera.
+	ApprovedBySuggester []string `json:"approved_by_suggester,omitempty"`
 }
 
 // Aparte es lo que va al lado del autor; vacío si no hay nada que añadir.
@@ -47,6 +49,9 @@ func (c Otros) Aparte() string {
 	}
 	if len(c.CoAuthors) > 0 {
 		parts = append(parts, "con @"+strings.Join(c.CoAuthors, ", @")) // idioma: no
+	}
+	for _, who := range c.ApprovedBySuggester {
+		parts = append(parts, "aprobado por @"+who+", que sugirió parte del cambio") // idioma: no
 	}
 	return strings.Join(parts, " · ")
 }

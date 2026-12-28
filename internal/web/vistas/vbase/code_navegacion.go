@@ -37,6 +37,8 @@ type ArbolVM struct {
 	Src     string // identidad del panel: si no cambia entre páginas, la navegación no lo toca (morph.js)
 	Current string // ruta que se mira
 	Root    ArbolNivel
+	Pide    string // pantalla estrecha: el panel va sin entradas y aquí se piden; "" si las trae
+	Carpeta string // con Pide: la carpeta del archivo, para quien no tiene JavaScript
 }
 
 // arbolURL es la dirección del fragmento con las entradas de una carpeta.

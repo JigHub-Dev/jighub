@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
@@ -10,6 +11,8 @@ use find_index::{BuildOptions, Index, build};
 use find_source::{ChangeInfo, FileChange, HasStore, Hash, Source, StoreSource};
 use jig_store::{Store, TrunkMeta};
 use jig_types::{Author, Change, ChangeOp, Dossier, Entry, EntryKind, Manifest, RelPath, TxId, TxKind, TxRecord};
+
+static NEVER: AtomicBool = AtomicBool::new(false);
 
 pub struct Open(Arc<Store>);
 
@@ -107,7 +110,7 @@ impl Project {
     /// An index of the history as it is now.
     pub fn index(&self) -> Index {
         let options = BuildOptions {
-            definitions: Some(&SymbolDefinitions),
+            definitions: Some(&SymbolDefinitions(&NEVER)),
             ..BuildOptions::default()
         };
         self.build("seg", options)

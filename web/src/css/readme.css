@@ -14,6 +14,22 @@
 /* Hueco reservado para lo que no dice su tamaño (insignias), y que la página no salte. */
 .prosa img:not([height]):not([width]) { min-width: 1.25em; min-height: 1.25em }
 .prosa picture { display: inline-block; max-width: 100% }
+/* Un ancho en porcentaje no reserva sitio: la <img> trae las medidas del archivo y el porcentaje pasa a estas clases
+   (internal/web/readme_imagenes.go). :where no pesa más que el atributo al que sustituyen. */
+:where(.prosa img.md-ancho-25) { width: 25% }
+:where(.prosa img.md-ancho-30) { width: 30% }
+:where(.prosa img.md-ancho-33) { width: 33% }
+:where(.prosa img.md-ancho-40) { width: 40% }
+:where(.prosa img.md-ancho-45) { width: 45% }
+:where(.prosa img.md-ancho-48) { width: 48% }
+:where(.prosa img.md-ancho-49) { width: 49% }
+:where(.prosa img.md-ancho-50) { width: 50% }
+:where(.prosa img.md-ancho-60) { width: 60% }
+:where(.prosa img.md-ancho-70) { width: 70% }
+:where(.prosa img.md-ancho-75) { width: 75% }
+:where(.prosa img.md-ancho-80) { width: 80% }
+:where(.prosa img.md-ancho-90) { width: 90% }
+:where(.prosa img.md-ancho-100) { width: 100% }
 .prosa video { max-width: 100%; height: auto; border-radius: var(--r-fila); background: var(--sup-panel-2) }
 .prosa kbd { padding: 1px 6px; border: 1px solid var(--borde-fuerte); border-bottom-width: 2px; border-radius: 5px; background: var(--sup-panel-2); font: 500 .8em/1.6 var(--f-codigo) }
 .prosa mark { padding: 0 2px; border-radius: 3px; background: var(--aviso-fondo); color: var(--aviso-texto) }

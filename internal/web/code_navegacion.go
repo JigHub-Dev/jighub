@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strconv"
@@ -349,9 +350,18 @@ func (s *Server) arbolNivel(ctx context.Context, p store.Project, l vbase.CodeLi
 	return nv, nil
 }
 
-// arbolFor arma el árbol lateral de la página de rel. En una carpeta, la carpeta misma viene abierta; en un archivo, sus carpetas.
-// Si no se puede leer la raíz devuelve nil: la página sigue sin panel.
-func (s *Server) arbolFor(ctx context.Context, p store.Project, l vbase.CodeLinks, rel string, isFile bool) *vbase.ArbolVM {
+// screenCookie la pone el navegador (web/src/js/shell.js) con la media query de arbol.css: «estrecho» o «ancho». Con
+// «estrecho» el árbol lateral va oculto y la página no lo manda.
+const screenCookie = "jighub_pantalla"
+
+func narrowScreen(r *http.Request) bool {
+	c, err := r.Cookie(screenCookie)
+	return err == nil && c.Value == "estrecho"
+}
+
+// arbolRaiz es la raíz del árbol con el camino de rel abierto. En una carpeta, la carpeta misma viene abierta; en un archivo,
+// sus carpetas.
+func (s *Server) arbolRaiz(ctx context.Context, p store.Project, l vbase.CodeLinks, rel string, isFile bool) (vbase.ArbolNivel, error) {
 	open := map[string]bool{}
 	if rel != "" {
 		parts := strings.Split(rel, "/")
@@ -364,19 +374,43 @@ func (s *Server) arbolFor(ctx context.Context, p store.Project, l vbase.CodeLink
 			open[acc] = true
 		}
 	}
-	root, err := s.arbolNivel(ctx, p, l, "", rel, open)
-	if err != nil {
-		return nil
-	}
+	return s.arbolNivel(ctx, p, l, "", rel, open)
+}
+
+// arbolFor arma el árbol lateral de la página de rel. Si no se puede leer la raíz devuelve nil: la página sigue sin panel.
+// Con estrecho no lee ninguna carpeta: el panel va sin entradas y con la dirección que las pide.
+func (s *Server) arbolFor(ctx context.Context, p store.Project, l vbase.CodeLinks, rel string, isFile, estrecho bool) *vbase.ArbolVM {
 	src := l.Base + "|" + l.Trunk + "|punta"
 	if !l.AtTip {
 		src = l.Base + "|" + l.Trunk + "|@" + strconv.FormatUint(l.Tx, 10)
 	}
-	return &vbase.ArbolVM{Base: l.Base, Src: src, Current: rel, Root: root}
+	vm := &vbase.ArbolVM{Base: l.Base, Src: src, Current: rel}
+	if estrecho {
+		// Siempre con el @N de la página; «punta» dice que sus enlaces van sin él, como los que pintaría ella.
+		fijo := l
+		fijo.AtTip = false
+		vm.Pide = fijo.ArbolURL("") + "?actual=" + url.QueryEscape(rel)
+		if l.AtTip {
+			vm.Pide += "&punta=1"
+		}
+		dir := path.Dir(rel)
+		if dir == "." {
+			dir = ""
+		}
+		vm.Carpeta = l.Tree(dir)
+		return vm
+	}
+	root, err := s.arbolRaiz(ctx, p, l, rel, isFile)
+	if err != nil {
+		return nil
+	}
+	vm.Root = root
+	return vm
 }
 
 // arbolLateral responde con las entradas de una carpeta como fragmento HTML (`<li>` listos para el `<ul role="group">` del panel).
-// `/arbol-lateral/[@N/]ruta`; sin @N, la punta.
+// `/arbol-lateral/[@N/]ruta`; sin @N, la punta. La raíz con `?actual=archivo` es el panel entero de la página de ese archivo,
+// para el que llegó vacío; con `punta=1` sus enlaces van sin @N.
 func (s *Server) arbolLateral(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
 	ctx, ref, cr, ok := s.codeRefOf(w, r, ref, r.PathValue("path"))
 	if !ok {
@@ -398,7 +432,15 @@ func (s *Server) arbolLateral(w http.ResponseWriter, r *http.Request, ref vbase.
 		return
 	}
 	l := vbase.CodeLinks{Base: ref.Base(), Trunk: ref.Trunk, Tx: rf.Tx, AtTip: rf.AtTip}
-	nv, err := s.arbolNivel(ctx, ref.Project, l, rel, "", nil)
+	q := r.URL.Query()
+	entero := rel == "" && q.Has("actual")
+	var nv vbase.ArbolNivel
+	if entero {
+		l.AtTip = l.AtTip || q.Get("punta") == "1"
+		nv, err = s.arbolRaiz(ctx, ref.Project, l, q.Get("actual"), true)
+	} else {
+		nv, err = s.arbolNivel(ctx, ref.Project, l, rel, "", nil)
+	}
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			s.jigdFail(w, r, err)
@@ -406,7 +448,7 @@ func (s *Server) arbolLateral(w http.ResponseWriter, r *http.Request, ref vbase.
 		}
 		nv = vbase.ArbolNivel{Missing: textos.CodigoVerCarpetaNoExiste.T(ctx, rf.Tx)}
 	}
-	if hasRef { // la punta se queda con lo de cualquier página de sesión
+	if hasRef && !entero { // la punta y el panel entero se quedan con lo de cualquier página de sesión
 		w.Header().Set("Cache-Control", cacheSoloPublico(ref.Project, cacheInmutable))
 	}
 	nivel := 1

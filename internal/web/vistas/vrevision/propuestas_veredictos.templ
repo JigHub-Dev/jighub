@@ -69,6 +69,9 @@ templ propReviewBox(vm vbase.PropVM) {
 							if vm.P.State == proposals.StateOpen && v.Version < vm.P.Rev {
 								<p class="mut prop-porque">{ textos.RevisionPropuestasCambioDespues.T(ctx, strconv.Itoa(vm.P.Rev)) }</p>
 							}
+							if v.BySuggestion {
+								<p class="prop-porque">{ textos.RevisionTroncoAprobadoPorQuienSugirio.T(ctx, "@"+v.Handle) }</p>
+							}
 							if vm.P.State == proposals.StateOpen && !v.Counts && v.Why != "" {
 								<p class="mut prop-porque">{ textos.RevisionPropuestasNoCuentaParaUnir.T(ctx, v.WhyIn(ctx)) }</p>
 							}
@@ -87,6 +90,9 @@ templ propReviewBox(vm vbase.PropVM) {
 						</li>
 					}
 				</ul>
+			}
+			if vm.Rev.ZoneBy != "" {
+				<p class="prop-porque">{ textos.RevisionTroncoAprobadoPorQuienSugirio.T(ctx, "@"+vm.Rev.ZoneBy) }</p>
 			}
 			if vm.P.State == proposals.StateOpen && vm.Rev.State.Required && vm.Rev.State.MissingIn(ctx, false) != "" {
 				<p class="prop-aviso">@ui.Icon("info")<span>{ vm.Rev.State.MissingIn(ctx, false) }</span></p>
@@ -127,8 +133,12 @@ templ propVerdictForm(vm vbase.PropVM) {
 					<label class="prop-borrar"><input type="radio" name="veredicto" value={ proposals.VerdictChanges } checked?={ vm.Rev.Verdict == proposals.VerdictChanges }/> <span>{ textos.RevisionPropuestasPedirCambios.T(ctx) }</span></label>
 					<label class="prop-borrar"><input type="radio" name="veredicto" value={ proposals.VerdictComment } checked?={ vm.Rev.Verdict != proposals.VerdictApprove && vm.Rev.Verdict != proposals.VerdictChanges }/> <span>{ textos.RevisionPropuestasSoloComentar.T(ctx) }</span></label>
 				</fieldset>
-				if vm.Rev.NoApprove {
+				if vm.Rev.SuggesterWhy != "" {
+					<p class="mut prop-porque">{ vm.Rev.SuggesterWhy }</p>
+				} else if vm.Rev.NoApprove {
 					<p class="mut prop-porque">{ textos.RevisionPropuestasNoPuedesVistoBueno.T(ctx) }</p>
+				} else if vm.Rev.BySuggestion {
+					<p class="mut prop-porque">{ textos.RevisionTroncoSugirioPuedes.T(ctx) }</p>
 				}
 			}
 			<div class="form-acciones">

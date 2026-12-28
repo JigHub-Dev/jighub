@@ -584,6 +584,9 @@ func (s *Server) agentVMFor(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	vm.Tokens = tv
 	vm.Limits = s.agentLimitsVM(ctx, a)
+	if a.DisabledAt.Valid {
+		vm.Left = s.leftBehind(ctx, c.Actor, leftQuery{Accounts: []uuid.UUID{a.ID}, Sending: true})[a.ID]
+	}
 	s.conexionDeAgente(r, u, c, a, &vm)
 	return vm, true
 }

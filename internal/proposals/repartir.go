@@ -585,7 +585,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			if err != nil {
 				return err
 			}
-			if err := noteContributors(ctx, q, made.ID, u, contributors); err != nil {
+			if err := noteContributors(ctx, q, made.ID, u, contributors, nil); err != nil {
 				return err
 			}
 			if err := s.insertRevision(ctx, q, made, 1, uint64(now.BaseTx), u.Handle, fmt.Sprintf("Repartida de #%d", number), part, pay, // idioma: no (se guarda con la versión)
@@ -631,7 +631,7 @@ func (s *Service) Split(ctx context.Context, p store.Project, u store.User, numb
 			if err != nil {
 				return err
 			}
-			if err := noteContributors(ctx, q, bumped.ID, u, nil); err != nil {
+			if err := noteContributors(ctx, q, bumped.ID, u, nil, nil); err != nil {
 				return err
 			}
 			if err := s.insertRevision(ctx, q, bumped, int(bumped.Rev), uint64(now.BaseTx), u.Handle, "Repartida en "+numberList(numbers), rest, pay, // idioma: no (se guarda con la versión)

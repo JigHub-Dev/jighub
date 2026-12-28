@@ -15,20 +15,23 @@ import (
 // ApprovalRow es una aprobación de zona con lo que hace falta para decidir.
 type ApprovalRow struct {
 	jigd.Approval
-	Trunk       string // donde espera; vacío es principal
-	At          time.Time
-	Mine        bool // el visitante es el autor o responde en persona por el agente: no puede decidirla
-	Withdraw    bool // es en parte suyo y puede escribir: puede retirarlo
-	Decided     bool
-	StateTxt    string
-	ZoneNames   []string
-	Matched     []string // rutas que dispararon la zona (hasta 12 por zona)
-	MoreMatched int
-	DecidedBy   string // quien decidió: la persona autenticada si la hay, si no quien lo declaró
-	DecidedAt   time.Time
-	Reason      string
-	Proposal    int  // la propuesta cuya unión retuvo jig: en ella se ve el contenido; 0 si no viene de ninguna
-	Visible     bool // jigd da el contenido de lo retenido (sin propuesta): se enlaza a sus cambios
+	Trunk    string // donde espera; vacío es principal
+	At       time.Time
+	Mine     bool // el visitante es el autor o responde en persona por el agente: no puede decidirla
+	Withdraw bool // es en parte suyo y puede escribir: puede retirarlo
+	// Solo sugirió y no hay nadie más: puede aprobarlo (BySuggestion) o todavía no y por qué (SuggesterWhy).
+	BySuggestion bool
+	SuggesterWhy string
+	Decided      bool
+	StateTxt     string
+	ZoneNames    []string
+	Matched      []string // rutas que dispararon la zona (hasta 12 por zona)
+	MoreMatched  int
+	DecidedBy    string // quien decidió: la persona autenticada si la hay, si no quien lo declaró
+	DecidedAt    time.Time
+	Reason       string
+	Proposal     int  // la propuesta cuya unión retuvo jig: en ella se ve el contenido; 0 si no viene de ninguna
+	Visible      bool // jigd da el contenido de lo retenido (sin propuesta): se enlaza a sus cambios
 }
 
 // ApprovalsVM es el dato de la pantalla Aprobaciones.

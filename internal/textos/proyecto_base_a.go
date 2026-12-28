@@ -292,13 +292,16 @@ var (
 
 // ProyectoBaseAAparte es firmado.Otros.Aparte en el idioma de ctx: quién unió el cambio y quién más aportó. firmado no puede
 // traducirlo (jh lo importa y va sin dependencias).
-func ProyectoBaseAAparte(ctx context.Context, mergedBy string, with []string) string {
+func ProyectoBaseAAparte(ctx context.Context, mergedBy string, with, suggesterApproved []string) string {
 	var parts []string
 	if mergedBy != "" {
 		parts = append(parts, ProyectoBaseAUnidaPor.T(ctx)+mergedBy)
 	}
 	if len(with) > 0 {
 		parts = append(parts, ProyectoBaseACon.T(ctx)+strings.Join(with, ", @"))
+	}
+	for _, who := range suggesterApproved {
+		parts = append(parts, RevisionTroncoAprobadoPorQuienSugirio.T(ctx, "@"+who))
 	}
 	return strings.Join(parts, " · ")
 }

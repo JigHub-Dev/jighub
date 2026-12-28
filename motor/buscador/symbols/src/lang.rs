@@ -1,6 +1,8 @@
 use std::sync::OnceLock;
 
-use tree_sitter::{Language, Query};
+use tree_sitter::Language;
+
+use crate::pattern::Table;
 
 /// A supported language. `Header` is a `.h` file: C or C++, decided by content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,6 +31,29 @@ pub enum Lang {
 const GRAMMARS: usize = 19;
 
 impl Lang {
+    /// All of them, in order.
+    pub const ALL: [Lang; GRAMMARS] = [
+        Lang::Rust,
+        Lang::Go,
+        Lang::C,
+        Lang::Cpp,
+        Lang::Header,
+        Lang::Python,
+        Lang::JavaScript,
+        Lang::TypeScript,
+        Lang::Tsx,
+        Lang::Java,
+        Lang::CSharp,
+        Lang::Ruby,
+        Lang::Php,
+        Lang::Bash,
+        Lang::Lua,
+        Lang::Zig,
+        Lang::Kotlin,
+        Lang::Swift,
+        Lang::Templ,
+    ];
+
     /// Guesses the language from the file name, then from a `#!` first line.
     pub fn of(path: &str, first_line: &[u8]) -> Option<Lang> {
         let file = path.rsplit('/').next().unwrap_or(path);
@@ -172,21 +197,9 @@ impl Lang {
         })
     }
 
-    /// The compiled query, built once per process.
-    pub(crate) fn query(self) -> &'static Query {
-        static CACHE: [OnceLock<Query>; GRAMMARS] = [const { OnceLock::new() }; GRAMMARS];
-        CACHE[self as usize].get_or_init(|| {
-            let source = self.query_sources().join("\n");
-            let mut query = Query::new(&self.grammar(), &source)
-                .unwrap_or_else(|e| panic!("bad query for {self:?}: {e}"));
-            // Drop references, and the comment-quantified patterns that ours replace.
-            for i in 0..query.pattern_count() {
-                let text = &source[query.start_byte_for_pattern(i)..query.end_byte_for_pattern(i)];
-                if !text.contains("@definition.") || text.contains("@doc") {
-                    query.disable_pattern(i);
-                }
-            }
-            query
-        })
+    /// The patterns of the queries, compiled once per process.
+    pub(crate) fn table(self) -> &'static Table {
+        static CACHE: [OnceLock<Table>; GRAMMARS] = [const { OnceLock::new() }; GRAMMARS];
+        CACHE[self as usize].get_or_init(|| Table::new(&self.grammar(), self.query_sources()))
     }
 }

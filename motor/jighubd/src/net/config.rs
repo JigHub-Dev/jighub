@@ -1,5 +1,5 @@
 // Copiado de jig 311, crates/jig-server/src/net/config.rs (Apache-2.0).
-// Cambios: sin `host_only`, `agent_reads`, `[resolver]`, `unconfined` ni los cargadores que jig publica
+// Cambios: sin `host_only`, `agent_reads`, `[resolver]`, `[auto_photos]`, `unconfined` ni los cargadores que jig publica
 // (`load_memory`, `load_delegates`…); los tipos de los topes son los del motor. El archivo se acepta entero, como en `jigd`, aunque aquí
 // esas claves no hagan nada. `public_reads` va apagado por omisión.
 
@@ -92,6 +92,23 @@ struct FileConfig {
     projects: BTreeMap<String, ProjectSection>,
     #[serde(default)]
     memory: MemorySection,
+    #[serde(default)]
+    auto_photos: AutoPhotosSection,
+}
+
+/// `[auto_photos]`: when `jigd` photographs an open folder by itself. There are none here.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct AutoPhotosSection {
+    quiet_ms: Option<u64>,
+    max_gap_ms: Option<u64>,
+    min_gap_ms: Option<u64>,
+    keep: Option<usize>,
+    keep_h: Option<u64>,
+    max_mb: Option<u64>,
+    min_free_mb: Option<u64>,
+    max_watches: Option<usize>,
+    poll_ms: Option<u64>,
 }
 
 /// `[memory]`: the ceilings of what the server keeps parsed, for all projects together.

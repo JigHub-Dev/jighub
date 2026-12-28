@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -62,6 +63,8 @@ type Verdict struct {
 	Counts bool
 	Why    string
 	why    idioma.Texto // Why en los dos idiomas
+	// BySuggestion: se dio por la excepción de quien sugirió (excepcion.go).
+	BySuggestion bool
 }
 
 // WhyIn es Why en el idioma de ctx; "" si Why está vacío.
@@ -308,7 +311,7 @@ func (s *Service) weigh(ctx context.Context, p store.Project, pr Proposal, set R
 		if err != nil {
 			return false, none, err
 		}
-		_, related, err := s.ReviewRelation(ctx, p, u, pr)
+		related, err := s.verdictBlocked(ctx, p, u, pr, v.BySuggestion)
 		if err != nil {
 			return false, none, err
 		}
@@ -326,6 +329,12 @@ func (s *Service) counts(ctx context.Context, p store.Project, v store.ListLates
 	if err != nil || why != none {
 		return why, err
 	}
+	return s.mayApprove(ctx, p, u, actor)
+}
+
+// mayApprove dice por qué el visto bueno de u, con el alcance de actor, no pesa hoy en la unión; "" si pesa.
+func (s *Service) mayApprove(ctx context.Context, p store.Project, u store.User, actor authz.Actor) (idioma.Texto, error) {
+	var none idioma.Texto
 	if s.community != nil {
 		blocked, err := s.community.BlockedInProject(ctx, p.ID, u)
 		if err != nil {
@@ -375,7 +384,7 @@ func (s *Service) markRelatedVerdicts(ctx context.Context, p store.Project, numb
 			if err != nil {
 				return err
 			}
-			_, related, err := s.ReviewRelation(ctx, p, u, pr)
+			related, err := s.verdictBlocked(ctx, p, u, pr, r.BySuggestion)
 			if err != nil {
 				return err
 			}
@@ -425,7 +434,8 @@ func (s *Service) reviewer(ctx context.Context, v store.ListLatestProposalVerdic
 }
 
 func verdictOf(v store.ListLatestProposalVerdictsRow) Verdict {
-	return Verdict{ID: v.ID, ReviewerID: v.ReviewerID, Handle: v.Handle, Kind: v.Kind, Version: int(v.Rev), Verdict: v.Verdict, CommentID: v.CommentID, At: v.CreatedAt.Time}
+	return Verdict{ID: v.ID, ReviewerID: v.ReviewerID, Handle: v.Handle, Kind: v.Kind, Version: int(v.Rev), Verdict: v.Verdict, CommentID: v.CommentID, At: v.CreatedAt.Time,
+		BySuggestion: v.BySuggestion}
 }
 
 func (s *Service) latestVerdicts(ctx context.Context, p store.Project, ids ...uuid.UUID) ([]store.ListLatestProposalVerdictsRow, error) {
@@ -455,6 +465,15 @@ func (s *Service) ReviewState(ctx context.Context, p store.Project, pr Proposal)
 				return st, err
 			}
 			v.sayWhy(why)
+		}
+		// Uno por la excepción que ya no vale no se presenta como tal: abierta, el que hoy cuenta; unida, el que valía al unir.
+		switch pr.State {
+		case StateOpen:
+			v.BySuggestion = v.BySuggestion && v.Counts
+		case StateMerged:
+			v.BySuggestion = v.BySuggestion && slices.Contains(pr.MergedBySuggester, v.ReviewerID)
+		default:
+			v.BySuggestion = v.BySuggestion && !(set.DismissOnPush && v.Version < pr.Rev)
 		}
 		switch {
 		case v.Counts && v.Verdict == VerdictApprove:
@@ -619,8 +638,28 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 	if own && in.Verdict != VerdictComment {
 		return Verdict{}, diTexto(textos.RevisionTroncoVeredictoPropio)
 	}
+	actor := in.Actor
+	if actor.ID != u.ID {
+		actor = actorFor(ctx, u)
+	}
+	// La excepción se mira aquí, con el cerrojo de versión puesto (excepcion.go).
+	bySuggestion := false
 	if related && in.Verdict == VerdictApprove {
-		return Verdict{}, diTexto(textos.RevisionTroncoVeredictoImplicado)
+		x, err := s.SuggesterException(ctx, p, actor, pr)
+		if err != nil {
+			return Verdict{}, err
+		}
+		if !x.Allowed {
+			why, err := s.WhyNotYet(ctx, p, actor, x)
+			if err != nil {
+				return Verdict{}, err
+			}
+			if why != nil {
+				return Verdict{}, decir(why)
+			}
+			return Verdict{}, diTexto(textos.RevisionTroncoVeredictoImplicado)
+		}
+		bySuggestion = true
 	}
 	sub := Subject(s.cp(ctx, p), number)
 	if err := s.conv.Writable(ctx, sub); err != nil {
@@ -638,11 +677,7 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 	case body == "" && pending == 0 && in.Verdict == VerdictComment:
 		return Verdict{}, diTexto(textos.RevisionTroncoVeredictoEscribeComentario)
 	}
-	arg := store.InsertProposalVerdictParams{ProjectID: p.ID, ProposalID: pr.ID, ReviewerID: u.ID, Rev: int32(pr.Rev), Verdict: in.Verdict}
-	actor := in.Actor
-	if actor.ID != u.ID {
-		actor = actorFor(ctx, u)
-	}
+	arg := store.InsertProposalVerdictParams{ProjectID: p.ID, ProposalID: pr.ID, ReviewerID: u.ID, Rev: int32(pr.Rev), Verdict: in.Verdict, BySuggestion: bySuggestion}
 	if t := actor.Token; t != nil {
 		if t.ID != uuid.Nil {
 			id := t.ID
@@ -711,6 +746,9 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 	arg.CommentID = commentID
 	ev := audit.Event{OrgID: &p.OrgID, Action: audit.ProposalVerdict, ResourceKind: "project", ResourceID: p.Slug, IP: audit.IPFrom(ctx),
 		Detail: map[string]any{"proyecto": p.Slug, "propuesta": number, "version": pr.Rev, "veredicto": in.Verdict}}.By(actor)
+	if arg.BySuggestion {
+		ev.Detail["por_sugerencia"] = true
+	}
 	var row store.ProposalVerdict
 	if err := s.inTx(ctx, func(tx context.Context, q store.Querier) error {
 		var err error
@@ -732,7 +770,7 @@ func (s *Service) SubmitVerdict(ctx context.Context, p store.Project, u store.Us
 	}
 	_ = s.conv.RecordEvent(ctx, sub, by, "proposal_verdict", map[string]any{"verdict": in.Verdict, "version": pr.Rev})
 	seen := store.ListLatestProposalVerdictsRow{ID: row.ID, ProposalID: pr.ID, ReviewerID: u.ID, Handle: u.Handle, Kind: u.Kind, Rev: row.Rev,
-		Verdict: row.Verdict, CommentID: row.CommentID, TokenID: row.TokenID, Limited: row.Limited, CreatedAt: row.CreatedAt}
+		Verdict: row.Verdict, CommentID: row.CommentID, TokenID: row.TokenID, Limited: row.Limited, CreatedAt: row.CreatedAt, BySuggestion: row.BySuggestion}
 	v := verdictOf(seen)
 	if in.Verdict != VerdictComment {
 		set, err := s.ReviewSettings(ctx, p)

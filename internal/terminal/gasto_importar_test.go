@@ -74,7 +74,7 @@ func TestImportarGastoPoneElCambioSoloSiSeSabe(t *testing.T) {
 			pide("m3", 100, `jig release`) + contesta("m3", "suelta") + pide("m4", 1000, ""),
 		"b.jsonl": pide("m5", 1, `jig start "otra"`) + contesta("m5", "/w") + pide("m6", 20, `jig land "x"`) + contesta("m6", entro("6")),
 		"c.jsonl": pide("m7", 1, `jig start "a"`) + contesta("m7", "/w") + pide("m8", 1, `jig start "b"`) + contesta("m8", "/w2") +
-			pide("m9", 30, `jig land "x"`) + contesta("m9", "Landed @7 (3 files: 3 modified).\n"),
+			pide("m9", 30, `jig land "x"`) + contesta("m9", "Landed @7  x\n  3 files: 3 modified\n"),
 	} {
 		if err := os.WriteFile(filepath.Join(claude, "projects", "p", nombre), []byte(texto), 0o600); err != nil {
 			t.Fatal(err)

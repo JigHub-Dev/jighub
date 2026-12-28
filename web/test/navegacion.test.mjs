@@ -24,6 +24,13 @@ test('una isla montada se conserva solo si la nueva es la misma isla con la mism
   assert.equal(conservaIsla({}, nodo({})), false, 'los nodos de texto no tienen dataset')
 })
 
+test('el árbol que aún no pidió sus entradas no se conserva: se quedaría vacío o con la dirección de otra página', () => {
+  const arbol = (pendiente) => ({ ...nodo({ island: 'arbol', src: '/p|punta', montada: '1' }), querySelector: (s) => (s === '[data-pide]' && pendiente ? {} : null) })
+  const nuevo = nodo({ island: 'arbol', src: '/p|punta' })
+  assert.equal(conservaIsla(arbol(true), nuevo), false)
+  assert.equal(conservaIsla(arbol(false), nuevo), true, 'ya lleno se queda, aunque la página nueva lo traiga vacío')
+})
+
 test('una isla sin fuente se repinta: lo que trae el servidor es la única forma de actualizarla', () => {
   assert.equal(conservaIsla(nodo({ island: 'simbolos', montada: '1' }), nodo({ island: 'simbolos' })), false)
   assert.equal(conservaIsla(nodo({ island: 'paleta', montada: '1' }, '/x'), nodo({ island: 'paleta' }, '/x')), true, 'con hx-get sí hay fuente')

@@ -294,6 +294,9 @@ func readmeName(entries []vcodigo.Entry) string {
 // texto sale tal cual (code_readme_texto.go).
 func (s *Server) readme(ctx context.Context, p store.Project, tx uint64, file, dir string, l vbase.CodeLinks) string {
 	key := fmt.Sprintf("md:%s:%s:%d:%s", highlight.ClassPrefix, s.ambito(ctx, p), tx, file) + visitorKey(ctx) + ":" + string(idioma.Actual(ctx)) // el texto lleva avisos en su idioma
+	if unsized(ctx) {
+		key += ":sin-medidas"
+	}
 	v, err := memoPainted(ctx, s.cache, key, func() (readmeOut, error) {
 		b, _, err := s.jd.ReadFile(ctx, p.JigdProject, tx, file, 512<<10)
 		if err != nil {
@@ -327,7 +330,11 @@ func (s *Server) readme(ctx context.Context, p store.Project, tx uint64, file, d
 
 			FrontMatter: !asMarkup,
 		})
-		return readmeResult(out, err)
+		res, err := readmeResult(out, err)
+		if err != nil {
+			return res, err
+		}
+		return s.sizedReadme(ctx, p, tx, l.RawBase(tx), res), nil
 	})
 	if err != nil {
 		return ""
@@ -486,7 +493,8 @@ func (s *Server) codeFile(w http.ResponseWriter, r *http.Request, ref vbase.Proj
 		vm.ConfigMal = s.configProblems(ctx, p, rf.Tx, tip, rel)
 	}
 	vm.Edit = s.editAccess(ctx, ref, u, rf, rel, vm.Kind, false)
-	vm.Arbol = s.arbolFor(ctx, p, l, rel, true)
+	w.Header().Add("Vary", "Cookie") // el árbol va o no según screenCookie
+	vm.Arbol = s.arbolFor(ctx, p, l, rel, true, narrowScreen(r))
 	if slices.ContainsFunc(vm.Lines, func(line string) bool { return strings.ContainsRune(line, '\t') }) {
 		vm.EditorConfig = s.editorConfigs(ctx, p, l, rel)
 	}
@@ -602,7 +610,11 @@ func (s *Server) fillFile(ctx context.Context, vm *vbase.FileVM, p store.Project
 
 				FrontMatter: !vbase.IsMarkup(rel),
 			})
-			return readmeResult(out, err)
+			res, err := readmeResult(out, err)
+			if err != nil {
+				return res, err
+			}
+			return s.sizedReadme(ctx, p, vm.Ref.Tx, l.RawBase(vm.Ref.Tx), res), nil
 		})
 		vm.Waiting = err == nil && md.Waiting(v.HTML)
 		if err == nil && v.HTML != "" && !v.Text { // con solo el texto, mejor la vista del código

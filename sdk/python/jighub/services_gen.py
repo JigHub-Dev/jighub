@@ -5628,7 +5628,7 @@ class ProposalsService(Service):
     def create_verdict(self, org: str, project: str, number: str, body: T.VerdictInput, *, options: Optional[RequestOptions] = None) -> T.Verdict:
         """Revisar una propuesta.
 
-        `verdict` es `approve`, `request_changes` o `comment`; `body` es obligatorio salvo en `approve`. `version` es obligatoria: la que revisaste. Si la propuesta ya va por otra, 409 `version_changed` con `error.details` `{seen, version, changed}` y no se guarda nada. Quien la propuso solo comenta; quien puso algo en ella no da el visto bueno (422 `invalid`). `comments` (hasta 50, cada uno con `path`, `body`, `line` —sin ella, el comentario es sobre el archivo entero— y, si hace falta, `side` y `start`) se publican con el veredicto como una sola revisión; con ellos `body` puede faltar. Si alguno no cae en el diff de esa versión, no se guarda nada.
+        `verdict` es `approve`, `request_changes` o `comment`; `body` es obligatorio salvo en `approve`. `version` es obligatoria: la que revisaste. Si la propuesta ya va por otra, 409 `version_changed` con `error.details` `{seen, version, changed}` y no se guarda nada. Quien la propuso solo comenta; quien puso algo en ella no da el visto bueno (422 `invalid`). Quien solo sugirió o editó una sugerencia puede darlo si no hay ninguna otra persona que pueda, pero en la web con su sesión, no con un token, y no si otra persona ya lo aprobó sin que falte ningún visto bueno; queda con `by_suggester` mientras cuenta. `comments` (hasta 50, cada uno con `path`, `body`, `line` —sin ella, el comentario es sobre el archivo entero— y, si hace falta, `side` y `start`) se publican con el veredicto como una sola revisión; con ellos `body` puede faltar. Si alguno no cae en el diff de esa versión, no se guarda nada.
 
         POST /api/v1/projects/{org}/{project}/proposals/{number}/verdicts. Permiso del token: `project.comment`.
         """
@@ -6631,7 +6631,7 @@ class VerificationService(Service):
     def approve_approval(self, org: str, project: str, id: str, *, trunk: Optional[str] = None, options: Optional[RequestOptions] = None) -> T.Decision:
         """Aprobar un cambio retenido.
 
-        Solo una **persona** (un token de agente recibe 403) que no sea quien escribió el cambio ni responda en persona por el agente que lo escribió (`own_change`); de un agente de una organización deciden sus dueños y los mantenedores del proyecto. Repetirlo no cambia nada (`already: true`); si ya se rechazó, 409 `already_decided`. Queda quién decidió en jig y en la auditoría.
+        Solo una **persona** (un token de agente recibe 403) que no sea quien escribió el cambio ni responda en persona por el agente que lo escribió (`own_change`); de un agente de una organización deciden sus dueños y los mantenedores del proyecto. Única excepción: quien solo sugirió parte de la propuesta que espera, si no hay ninguna otra persona que pueda, y en la web con su sesión (con un token sigue siendo `own_change`, con el porqué en el mensaje). Repetirlo no cambia nada (`already: true`); si ya se rechazó, 409 `already_decided`. Queda quién decidió en jig y en la auditoría.
 
         `trunk`: Tronco de la aprobación, si no es principal.
 

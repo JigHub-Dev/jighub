@@ -5,6 +5,7 @@ import { tx } from './idioma.js'
 import { anclaDeHash } from './ancla.js'
 import { enfocaError, errorTrasEnvio } from './navegacion.js'
 import { estilosListos } from './estilos.js'
+import { tocaReatar } from './push.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const $$ = (s, r = document) => [...r.querySelectorAll(s)]
@@ -45,6 +46,17 @@ const fuentesPorTema = () => {
 }
 addEventListener('htmx:load', fuentesPorTema)
 jighub.tema = guardaTema
+
+// ---------- ancho de la pantalla: el servidor no manda lo que va oculto ----------
+// La cookie solo dice «estrecho» o «ancho», con la media query de arbol.css. Se reescribe antes de cada petición: con dos
+// ventanas de anchos distintos, cada una pide lo suyo.
+const estrecho = matchMedia('(max-width: 900px)')
+const apuntaAncho = () => {
+  document.cookie = `jighub_pantalla=${estrecho.matches ? 'estrecho' : 'ancho'}; path=/; max-age=31536000; SameSite=Lax`
+}
+apuntaAncho()
+estrecho.addEventListener('change', apuntaAncho)
+document.addEventListener('htmx:beforeSend', apuntaAncho)
 
 // ---------- atajos de una sola tecla (WCAG 2.1.4): se pueden apagar desde el diálogo de ayuda ----------
 // Los demás archivos preguntan jighub.atajos() antes de reaccionar a una letra o símbolo sin modificadores.
@@ -512,6 +524,16 @@ addEventListener('hashchange', anclaDeComentario)
 addEventListener('DOMContentLoaded', anclaDeComentario)
 document.addEventListener('htmx:afterSettle', anclaDeComentario)
 
+// ---------- avisos del dispositivo: atarlos otra vez al volver a entrar ----------
+const miraReatar = () => {
+  try {
+    if (tocaReatar($('[data-island=paleta]')?.dataset.usuario || '', localStorage, sessionStorage)) cargaIsla('reata').then((m) => m.mira(), () => {})
+  } catch {
+    /* sin almacenamiento no hay nada que reatar */
+  }
+}
+document.addEventListener('htmx:afterSettle', miraReatar) // entrar puede no recargar la página
+
 // ---------- arranque ----------
 const arranque = () => {
   pintaTema()
@@ -522,6 +544,7 @@ const arranque = () => {
   montaIslas()
   anotaVisita()
   cargaPorPagina()
+  miraReatar()
   enfocaError(document) // un envío sin boost recarga la página con sus errores
   new MutationObserver(() => (miraDiagramas(), miraCitas())).observe(H, { childList: true, subtree: true })
   miraDiagramas()

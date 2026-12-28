@@ -591,13 +591,21 @@ templ AgentPage(vm vbase.AgentVM) {
 			if !vm.Agent.DisabledAt.Valid {
 				@vrevision.AgentPauseSection(vm)
 			}
-			<section class="seccion" aria-labelledby="cortar-t">
-				<h2 id="cortar-t">{ textos.CuentasEntrarCortarTodas.T(ctx) }</h2>
-				<p class="mut">{ textos.CuentasEntrarCortarExplica.T(ctx) }</p>
-				<form method="post" action={ templ.SafeURL(vm.Base + "/cortar") }>
-					@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarCortarCredenciales.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEntrarCortarConfirma.T(ctx)}})
-				</form>
-			</section>
+			if len(vm.Left) > 0 {
+				<section class="seccion" aria-labelledby="dejado-t">
+					<h2 id="dejado-t">{ textos.CuentasDejadoAgente.T(ctx, len(vm.Left)) }</h2>
+					@vbase.LeftList(vm.Left)
+				</section>
+			}
+			if !vm.Agent.DisabledAt.Valid {
+				<section class="seccion" aria-labelledby="cortar-t">
+					<h2 id="cortar-t">{ textos.CuentasEntrarCortarTodas.T(ctx) }</h2>
+					<p class="mut">{ textos.CuentasEntrarCortarExplica.T(ctx) }</p>
+					<form method="post" action={ templ.SafeURL(vm.Base + "/cortar") }>
+						@ui.Button(ui.ButtonProps{Variant: "secundario", Label: textos.CuentasEntrarCortarCredenciales.T(ctx), Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEntrarCortarConfirma.T(ctx)}})
+					</form>
+				</section>
+			}
 			if vm.Transferable {
 				@vrevision.AgentTransferSection(vm)
 			}
@@ -944,12 +952,12 @@ templ OrgMembersPage(vm vbase.OrgVM) {
 							if m.FromDirectory && !m.Self && vm.CanManage {
 								<span class="mut">{ textos.CuentasEntrarGestionaDirectorio.T(ctx) }</span>
 								if vm.CanVeto {
-									@vetoForm(templ.SafeURL("/orgs/"+vm.Org.Slug+"/miembros/"+m.UserID.String()+"/vetar"), m.Handle)
+									@vetoForm(templ.SafeURL("/orgs/"+vm.Org.Slug+"/miembros/"+m.UserID.String()+"/vetar"), m.Handle, m.Left)
 								}
 							} else if vm.CanManage || m.Self {
 								if vm.CanManage && !m.Self && m.Kind == "person" && m.Role != "owner" {
 									<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/" + m.UserID.String() + "/externo") }>
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasEntrarHacerExterno.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": textos.CuentasEntrarHacerExternoConf.T(ctx, m.Handle)}})
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.CuentasEntrarHacerExterno.T(ctx), Small: true, Type: "submit", Attrs: vbase.ConfirmAttrs(textos.CuentasEntrarHacerExternoConf.T(ctx, m.Handle), "dejado-"+m.UserID.String(), m.Left)})
 									</form>
 								}
 								if m.Self {
@@ -958,8 +966,9 @@ templ OrgMembersPage(vm vbase.OrgVM) {
 									}
 								} else {
 									<form method="post" action={ templ.SafeURL("/orgs/" + vm.Org.Slug + "/miembros/" + m.UserID.String() + "/quitar") }>
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": removeMemberConfirm(ctx, m.Handle, m.Kind)}})
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit", Attrs: vbase.ConfirmAttrs(removeMemberConfirm(ctx, m.Handle, m.Kind), "dejado-"+m.UserID.String(), m.Left)})
 									</form>
+									@vbase.LeftDetail("dejado-"+m.UserID.String(), m.Handle, m.Left)
 								}
 							}
 						</div>
@@ -1273,7 +1282,7 @@ templ OrgTeamPage(vm vbase.OrgVM) {
 							if vm.Team.SelfFed && m.FromDirectory {
 								if vm.Team.CanVeto {
 									<span class="mut">{ textos.CuentasEntrarGestionaDirectorio.T(ctx) }</span>
-									@vetoForm(templ.SafeURL("/orgs/"+vm.Org.Slug+"/equipos/"+vm.Team.Team.Slug+"/miembros/"+m.ID.String()+"/vetar"), m.Handle)
+									@vetoForm(templ.SafeURL("/orgs/"+vm.Org.Slug+"/equipos/"+vm.Team.Team.Slug+"/miembros/"+m.ID.String()+"/vetar"), m.Handle, nil)
 								} else if vm.Team.CanMembers {
 									<span class="mut">{ textos.CuentasEntrarGestionaYVetar.T(ctx) }</span>
 								}
@@ -1622,8 +1631,9 @@ templ ProjAccessPage(vm vbase.ProjectSettingsVM) {
 								}
 								if vm.CanAccess {
 									<form method="post" action={ templ.SafeURL(vm.Ref.Base() + "/ajustes/acceso/" + x.ID.String() + "/quitar") }>
-										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit", Attrs: templ.Attributes{"hx-confirm": removeAccessConfirm(ctx, x.Handle, x.Kind)}})
+										@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit", Attrs: vbase.ConfirmAttrs(removeAccessConfirm(ctx, x.Handle, x.Kind), "dejado-"+x.ID.String(), x.Left)})
 									</form>
+									@vbase.LeftDetail("dejado-"+x.ID.String(), x.Handle, x.Left)
 								}
 							</div>
 							if vm.CanAccess && x.Kind != "team" && x.Role != authz.RoleOwner {
@@ -1960,10 +1970,14 @@ templ inviteSignup(vm InvitePage) {
 }
 
 // vetoForm es lo que se ofrece donde la web no quita a quien puso el directorio.
-templ vetoForm(action templ.SafeURL, handle string) {
+templ vetoForm(action templ.SafeURL, handle string, left []vbase.LeftItem) {
 	<details class="editor">
 		<summary class="btn btn-fantasma btn-pequeno"><span>{ textos.CuentasEntrarVetarEnOrg.T(ctx) }</span></summary>
 		<form class="mod-form" method="post" action={ action }>
+			if len(left) > 0 {
+				<p>{ textos.CuentasDejadoQueda.T(ctx, "@"+handle) }</p>
+				@vbase.LeftList(left)
+			}
 			@ui.TextArea(ui.FieldProps{ID: "veto-" + handle, Name: "motivo", Label: textos.ComunMotivo.T(ctx), Rows: 2, Required: true, Hint: textos.CuentasEntrarVetoPista.T(ctx)})
 			<div class="form-acciones">
 				@ui.Button(ui.ButtonProps{Variant: "peligro", Label: textos.CuentasEntrarVetarA.T(ctx, handle), Type: "submit"})

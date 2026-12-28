@@ -49,6 +49,7 @@ func (s *Server) wireTaskRuns() {
 		Space: s.space, Quota: s.quota, BaseURL: s.cfg.BaseURL, DataDir: s.cfg.DataDir})
 	runs.Purged = purgados.In(s.cfg.DataDir) // una ejecución borrada no vuelve al restaurar (purgados.go)
 	s.wireTaskNotices(runs)
+	s.accounts.OnRunsStopped = runs.StopRequested // al desactivar una cuenta, sus tareas se paran sin esperar al reloj
 	s.taskRuns, s.taskState = runs, runs
 }
 

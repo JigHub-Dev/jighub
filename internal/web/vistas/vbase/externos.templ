@@ -84,8 +84,9 @@ templ outsideAccount(org string, o OutsideRow, roles []authz.Role) {
 				}
 				<form method="post" action={ templ.SafeURL("/orgs/" + org + "/externos/" + o.UserID.String() + "/quitar") }>
 					@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ProyectoAjustesExtQuitarTodo.T(ctx), Small: true, Type: "submit",
-						Attrs: templ.Attributes{"hx-confirm": textos.ProyectoAjustesExtQuitarTodoPregunta.T(ctx, o.Handle)}})
+						Attrs: ConfirmAttrs(textos.ProyectoAjustesExtQuitarTodoPregunta.T(ctx, o.Handle), "dejado-"+o.UserID.String(), o.Left)})
 				</form>
+				@LeftDetail("dejado-"+o.UserID.String(), o.Handle, o.Left)
 			</div>
 		</div>
 		<ul role="list">
@@ -108,9 +109,11 @@ templ outsideAccount(org string, o OutsideRow, roles []authz.Role) {
 						</div>
 						<div class="fila-acciones">
 							@RolePill(a.Role)
+							@LeftDetail("dejado-"+a.RoleID.String(), o.Handle, leftIn(o.Left, a.Href))
 							<form method="post" action={ templ.SafeURL("/orgs/" + org + "/externos/" + o.UserID.String() + "/acceso/" + a.RoleID.String() + "/quitar") }>
 								@ui.Button(ui.ButtonProps{Variant: "fantasma", Label: textos.ComunQuitar.T(ctx), Small: true, Type: "submit",
-									Attrs: templ.Attributes{"aria-label": textos.ProyectoAjustesExtQuitarDe.T(ctx, o.Handle, a.Project), "hx-confirm": textos.ProyectoAjustesExtQuitarDePregunta.T(ctx, o.Handle, a.Project)}})
+									Attrs: withLabel(ConfirmAttrs(textos.ProyectoAjustesExtQuitarDePregunta.T(ctx, o.Handle, a.Project), "dejado-"+a.RoleID.String(), leftIn(o.Left, a.Href)),
+										textos.ProyectoAjustesExtQuitarDe.T(ctx, o.Handle, a.Project))})
 							</form>
 						</div>
 					</div>

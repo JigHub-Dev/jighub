@@ -1,12 +1,12 @@
 -- name: ListProposalContributors :many
 -- Quién puso algo en un cambio retenido: en la propuesta que espera esa aprobación de zona, en la del tronco corto en el que
 -- está retenido, en las que nombra su motivo y en lo traído del original. Solo sirve para quitar el derecho a aprobarlo.
-SELECT r.by_name, r.note, pr.contributors FROM proposal_revisions r JOIN proposals pr ON pr.id = r.proposal_id
+SELECT r.by_name, r.note, pr.contributors, pr.suggest_only FROM proposal_revisions r JOIN proposals pr ON pr.id = r.proposal_id
 WHERE pr.project_id = $1 AND (pr.pending_approval = sqlc.arg(approval)::text
    OR pr.number = ANY(sqlc.arg(numbers)::int[])
    OR pr.id IN (SELECT t.proposal_id FROM proposal_trunks t WHERE t.name = sqlc.arg(trunk)::text))
 UNION ALL
-SELECT ''::text, ''::text, u.contributors FROM upstream_pulls u
+SELECT ''::text, ''::text, u.contributors, '{}'::text[] FROM upstream_pulls u
 WHERE u.project_id = $1 AND (u.approval <> '' AND u.approval = sqlc.arg(approval)::text
    -- apuntado antes del land y aún sin saber en qué quedó: se reconoce por el motivo
    OR u.approval = '' AND u.tx IS NULL AND u.motive = sqlc.arg(motive)::text);
@@ -26,7 +26,13 @@ WHERE c.agent_id = ANY(sqlc.arg(agents)::uuid[])
   AND (c.ended_at IS NULL OR c.ended_at >= now() - interval '10 minutes');
 
 -- name: AddProposalContributors :exec
-UPDATE proposals SET contributors = ARRAY(SELECT DISTINCT unnest(contributors || sqlc.arg(names)::text[])) WHERE id = sqlc.arg(id);
+-- names son quienes pusieron algo; suggesters, quienes entran por haber sugerido o editado una sugerencia. suggest_only se queda
+-- con quienes están solo por eso: quien además entra de otra forma sale de la lista y no vuelve, y quien ya estaba no entra.
+UPDATE proposals SET
+    contributors = ARRAY(SELECT DISTINCT unnest(contributors || coalesce(sqlc.arg(names)::text[], '{}') || coalesce(sqlc.arg(suggesters)::text[], '{}'))),
+    suggest_only = ARRAY(SELECT DISTINCT n FROM unnest(suggest_only || coalesce(sqlc.arg(suggesters)::text[], '{}')) AS n
+        WHERE n <> ALL(coalesce(sqlc.arg(names)::text[], '{}')) AND (n = ANY(suggest_only) OR n <> ALL(contributors)))
+WHERE id = sqlc.arg(id);
 
 -- name: ListMergedProposalContributors :many
 -- Quién puso algo en las propuestas que entraron en el tronco en ese rango: lo que se trae a otro proyecto los sigue teniendo.

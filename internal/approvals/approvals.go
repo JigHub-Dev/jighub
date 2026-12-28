@@ -172,6 +172,23 @@ type Service struct {
 	OnDecided func(ctx context.Context, p store.Project, id string)
 	// Gate, si no es nil, vuelve a mirar lo retenido antes de aprobarlo (recheck.go). Quien aprueba lo tiene que poner.
 	Gate Gate
+	// forgive: se mira sin contar lo que la persona puso solo sugiriendo (excepcion.go).
+	forgive bool
+}
+
+// ownChange es ErrOwnChange con por qué todavía no puede quien solo sugirió.
+type ownChange struct{ why func(context.Context) string }
+
+func (e *ownChange) Error() string                      { return e.why(idioma.Con(context.Background(), "es")) }
+func (e *ownChange) Mensaje(ctx context.Context) string { return e.why(ctx) }
+func (e *ownChange) Is(target error) bool               { return target == ErrOwnChange }
+
+// withSuggestion deja en la auditoría que se aprobó por la excepción.
+func withSuggestion(yes bool, detail map[string]any) map[string]any {
+	if yes {
+		detail["por_sugerencia"] = true
+	}
+	return detail
 }
 
 // Standing es la relación de una persona con el autor de un cambio retenido.
@@ -239,7 +256,7 @@ func (s *Service) contributed(ctx context.Context, p store.Project, actor authz.
 		names[name] = false
 	}
 	for _, r := range rows {
-		addProposal(names, r.ByName, r.Note, r.Contributors)
+		s.addRow(ctx, actor, names, r)
 	}
 	if trunk != "" {
 		if err := s.grafted(ctx, p, actor, a, names, st); err != nil {
@@ -513,8 +530,38 @@ func (s *Service) Decide(ctx context.Context, actor authz.Actor, p store.Project
 	if err != nil {
 		return Result{}, err
 	}
+	// La excepción es solo para aprobar (excepcion.go). La propuesta que espera se busca antes de decidir: al entrar se borra.
+	bySuggestion, proposal := false, int32(0)
 	if st.Own {
-		return Result{}, ErrOwnChange
+		if !approve || !a.Pending() {
+			return Result{}, ErrOwnChange
+		}
+		x, err := s.ZoneException(ctx, p, actor, a)
+		if err != nil {
+			return Result{}, err
+		}
+		if !x.Allowed {
+			why, err := s.Why(ctx, p, x, s.Authz.Can(ctx, actor, authz.OrgRead, authz.OrgRes(p.OrgID)))
+			if err != nil {
+				return Result{}, err
+			}
+			if why == nil {
+				return Result{}, ErrOwnChange
+			}
+			return Result{}, &ownChange{why}
+		}
+		waiting, err := s.Q.ListPendingProposals(ctx, p.ID)
+		if err != nil {
+			return Result{}, err
+		}
+		for _, pr := range waiting {
+			if pr.PendingApproval != nil && *pr.PendingApproval == id {
+				bySuggestion, proposal = true, pr.Number
+			}
+		}
+		if !bySuggestion { // la excepción es de una propuesta: sin ella no hay dónde dejarlo dicho
+			return Result{}, ErrOwnChange
+		}
 	}
 	if !a.Pending() {
 		s.settlePulled(ctx, p, id, a)
@@ -556,7 +603,7 @@ func (s *Service) Decide(ctx context.Context, actor authz.Actor, p store.Project
 		result = audit.Failed
 	}
 	audit.New(s.Q).Log(ctx, audit.Event{OrgID: &p.OrgID, Action: action, ResourceKind: "approval", ResourceID: p.Slug + "/" + Subject(jigd.TrunkOf(ctx), id), Result: result, IP: ip,
-		Detail: onTrunk(ctx, map[string]any{"proyecto": p.Slug, "agente": a.Agent, "zonas": a.Zones(), "calidad": s.capacity(ctx, p, actor, st), "responsable": st.Responsible})}.By(actor))
+		Detail: onTrunk(ctx, withSuggestion(bySuggestion, map[string]any{"proyecto": p.Slug, "agente": a.Agent, "zonas": a.Zones(), "calidad": s.capacity(ctx, p, actor, st), "responsable": st.Responsible}))}.By(actor))
 	switch {
 	case jigd.IsOwnApproval(err):
 		return Result{}, ErrOwnChange
@@ -569,6 +616,11 @@ func (s *Service) Decide(ctx context.Context, actor authz.Actor, p store.Project
 			return Result{}, lost(now)
 		}
 		return Result{}, err
+	}
+	if bySuggestion {
+		if err := s.Q.SetProposalZoneSuggester(ctx, store.SetProposalZoneSuggesterParams{ProjectID: p.ID, Number: proposal, Account: actor.ID}); err != nil {
+			slog.ErrorContext(ctx, "no se pudo apuntar que aprobó quien sugirió", "proyecto", p.ID, "propuesta", proposal, "error", err)
+		}
 	}
 	if s.OnDecided != nil {
 		s.OnDecided(ctx, p, Subject(jigd.TrunkOf(ctx), id))

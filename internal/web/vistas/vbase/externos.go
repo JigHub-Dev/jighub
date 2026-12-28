@@ -24,6 +24,7 @@ type OutsideRow struct {
 	Agent    bool
 	Disabled bool
 	Access   []OutsideAccessRow
+	Left     []LeftItem // lo que deja puesto en la organización si se le quita todo (dejado.go)
 }
 
 // OutsideAccessRow es un rol a su nombre en un proyecto.

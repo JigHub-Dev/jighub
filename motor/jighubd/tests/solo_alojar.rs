@@ -133,7 +133,9 @@ fn no_crea_carpetas_ni_ejecuta_nada_del_proyecto() {
     server.shutdown();
 }
 
-/// El programa no tiene de dónde lanzar un proceso: ni para saber si otro vive.
+/// El programa no tiene de dónde lanzar un proceso: ni para saber si otro vive. El único es él mismo, para que el
+/// buscador saque las definiciones sin arriesgar el servidor, y lo lanza `find-symbols` (`apart.rs`): sin entorno y sin
+/// nada del proyecto en sus argumentos.
 #[test]
 fn el_codigo_de_jighubd_no_lanza_procesos() {
     let mut pendientes = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];

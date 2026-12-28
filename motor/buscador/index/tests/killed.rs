@@ -81,6 +81,7 @@ impl Definitions for Names {
                 out.push(Place { at: at + 3, len, first_line: line, last_line: line, kind: 0 });
                 at += len + 4;
             }
+            Ok(())
         })
     }
 }

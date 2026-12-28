@@ -229,6 +229,7 @@ func (s *Service) PlanClosing(ctx context.Context, c Caller, instanceOrg uuid.UU
 // la cuenta sigue y repetir lo termina) y después todo lo demás en una sola transacción.
 func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (Closed, error) {
 	var done Closed
+	var stopped []uuid.UUID
 	plan, err := s.PlanClosing(ctx, c, in.InstanceOrg)
 	if err != nil {
 		return done, err
@@ -365,10 +366,11 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 			return err
 		}
 		// El corte común a salir, ser desactivada y borrar la cuenta (cortar.go); después, lo que solo pasa al borrarla.
-		cut, err := RevokeAccess(all, q, Cut{User: c.Actor.ID, By: &c.Actor.ID, Reason: "cuenta borrada"}) // idioma: no, se guarda
+		cut, err := RevokeAccess(all, q, Cut{User: c.Actor.ID, By: &c.Actor.ID, Reason: "cuenta borrada", Stop: StoppedDeleted}) // idioma: no, se guarda
 		if err != nil {
 			return err
 		}
+		stopped = cut.Runs
 		done.Runners, err = q.BajaRevocarRunners(all, store.BajaRevocarRunnersParams{UserID: c.Actor.ID, Ids: cl.ids, Orgs: cl.orgIDs})
 		if err != nil {
 			return err
@@ -462,6 +464,9 @@ func (s *Service) CloseAccount(ctx context.Context, c Caller, in ClosingInput) (
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return done, errFijo(KindNotFound, textos.OrgBErrCuentaNoExiste)
+	}
+	if err == nil {
+		s.stopRuns(ctx, stopped)
 	}
 	return done, err
 }

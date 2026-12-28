@@ -231,7 +231,8 @@ func (s *Service) setDisabled(ctx context.Context, c Caller, handle string, disa
 				id := c.Actor.ID
 				by = &id
 			}
-			if cut, err = RevokeAccess(ctx, q, Cut{User: cur.ID, By: by, Reason: reason}); err != nil {
+			stop, agents := stopsFor(cur.Kind)
+			if cut, err = RevokeAccess(ctx, q, Cut{User: cur.ID, By: by, Reason: reason, Stop: stop, StopAgents: agents}); err != nil {
 				return err
 			}
 			if cur.Kind == "person" { // con un enlace sin usar volvería con otra cuenta
@@ -253,6 +254,7 @@ func (s *Service) setDisabled(ctx context.Context, c Caller, handle string, disa
 	})
 	if err == nil {
 		s.NotifyRevokedRunners(ctx, cut.Runners, reason)
+		s.stopRuns(ctx, cut.Runs)
 	}
 	return target, err
 }

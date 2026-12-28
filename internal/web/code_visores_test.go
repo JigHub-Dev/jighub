@@ -29,6 +29,9 @@ import (
 	"jighub/internal/web"
 )
 
+// onVisorInline, si está, ve cada `cat` con contenido: la ruta y cuántos bytes se piden.
+var onVisorInline func(path string, length int)
+
 // visoresJigd es un jigd de juguete con un proyecto `jig` de un solo cambio (@1) que crea todos los archivos dados.
 // Habla lo justo de P4 para la vista de archivo: `cat` con inline (utf8 o base64), `show` con los cambios y lo demás vacío.
 func visoresJigd(t *testing.T, files map[string][]byte) *jigd.Client {
@@ -86,6 +89,9 @@ func visoresJigd(t *testing.T, files map[string][]byte) *jigd.Client {
 			}
 			info := map[string]any{"tx": 1, "path": p, "kind": "file", "size": len(b), "hash": "v" + p, "mode": "0644"}
 			if args["inline"] == true {
+				if onVisorInline != nil {
+					onVisorInline(p, int(num(args["length"])))
+				}
 				off := min(int(num(args["offset"])), len(b))
 				end := min(off+int(num(args["length"])), len(b))
 				chunk := b[off:end]

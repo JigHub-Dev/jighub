@@ -276,6 +276,7 @@ var CuentasRegistroClaves = map[string]idioma.Texto{
 	"sujeto":                             t("subject", "sujeto"),                                                  // idioma: no, clave guardada
 	"suspension":                         t("suspension", "suspension"),                                           // idioma: no, clave guardada
 	"tipo":                               t("type", "tipo"),                                                       // idioma: no, clave guardada
+	"tareas_paradas":                     t("tasks stopped", "tareas paradas"),                                    // idioma: no, clave guardada
 	"titular":                            t("owner", "titular"),                                                   // idioma: no, clave guardada
 	"titulo":                             t("title", "titulo"),                                                    // idioma: no, clave guardada
 	"todo_lo_abierto":                    t("everything open", "todo lo abierto"),                                 // idioma: no, clave guardada

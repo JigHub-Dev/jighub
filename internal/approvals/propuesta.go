@@ -18,7 +18,7 @@ func (s *Service) OwnProposal(ctx context.Context, p store.Project, actor authz.
 	}
 	names := map[string]bool{}
 	for _, r := range rows {
-		addProposal(names, r.ByName, r.Note, r.Contributors)
+		s.addRow(ctx, actor, names, r)
 	}
 	var st Standing
 	err = s.addNames(ctx, p, actor, names, 0, &st)

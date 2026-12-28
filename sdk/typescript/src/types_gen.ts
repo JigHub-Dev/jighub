@@ -1229,6 +1229,7 @@ export interface BlameRange {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `Block` de la API. */
@@ -1387,6 +1388,7 @@ export interface Change {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `ChangeApplied` de la API. */
@@ -1440,6 +1442,7 @@ export interface ChangeDetail {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
   trunk?: string;
   agent_says: { motive: string; task?: string; notes?: string };
   server_saw: { check?: ServerCheck | null; batch_size?: number; verified?: unknown; reverted_by?: unknown; approved_by?: unknown; zones?: unknown; warnings?: string[] };
@@ -1536,6 +1539,7 @@ export interface ChangeSearchItem {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `ChangeSearchProject` de la API. */
@@ -1696,6 +1700,7 @@ export interface CodeSearchLast {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `CodeSearchLine` de la API. */
@@ -2110,6 +2115,7 @@ export interface ContextChange {
   at: string;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `ContribFile` de la API. */
@@ -2436,6 +2442,7 @@ export interface DeletedFile {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `Deletion` de la API. */
@@ -3130,6 +3137,7 @@ export interface EntryChange {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `Environment` de la API. */
@@ -5712,6 +5720,7 @@ export interface LineChange {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `LineHistory` de la API. */
@@ -7432,6 +7441,7 @@ export interface PathChange {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `PathFailureChange` de la API. */
@@ -10512,6 +10522,7 @@ export interface ReviewOut {
   blocking: string[];
   missing?: string;
   verdicts: Verdict[];
+  zone_approved_by_suggester?: string;
 }
 
 /** Esquema `ReviewProposals` de la API. */
@@ -11788,6 +11799,7 @@ export interface SymbolChange {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `SymbolDefinition` de la API. */
@@ -12362,6 +12374,7 @@ export interface TextChange {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `TextFile` de la API. */
@@ -12814,6 +12827,7 @@ export interface UnderChange {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `UnderFile` de la API. */
@@ -12994,6 +13008,7 @@ export interface UpstreamChange {
   proposal?: number;
   merged_by?: string;
   co_authors?: string[];
+  approved_by_suggester?: string[];
 }
 
 /** Esquema `UpstreamFile` de la API. */
@@ -13224,6 +13239,7 @@ export interface Verdict {
   at: string;
   counts: boolean;
   why?: string;
+  by_suggester?: boolean;
 }
 
 /** Esquema `VerdictCommentInput` de la API. */

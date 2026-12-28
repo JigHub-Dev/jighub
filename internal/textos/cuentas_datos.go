@@ -118,7 +118,7 @@ var (
 	CuentasDatosNoLeerAjustesTuyos  = t("We couldn’t read your settings", "No pudimos leer tus ajustes")
 	CuentasDatosNoLeerProyectos     = t("We couldn’t read your projects", "No pudimos leer tus proyectos")
 	CuentasDatosFormIlegible        = t("Unreadable form", "Formulario ilegible")
-	CuentasDatosCorreoInvalido      = t("That email address doesn’t look valid.", "Ese correo no parece válido.")
+	CuentasDatosCorreoInvalido      = t("Everything was saved except the email address: it doesn’t look valid.", "Se guardó todo menos el correo: no parece válido.")
 	CuentasDatosGuardado            = t("Saved.", "Guardado.")
 	CuentasDatosGuardadoDireccion   = t("Saved. The address changes when you open the link we sent to the new one; it’s valid for one day.", "Guardado. La dirección cambia cuando abras el enlace que enviamos a la nueva; vale un día.")
 	CuentasDatosBajaNoVale          = t("This unsubscribe link doesn’t work", "Este enlace de baja no vale")

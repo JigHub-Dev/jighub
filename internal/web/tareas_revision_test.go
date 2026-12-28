@@ -36,6 +36,8 @@ type tareasFalsas struct {
 	otras      map[string]map[string]any // más tareas, además de `revisar`, iguales en todos los @N
 	salidas    map[string]int            // id de trabajo → código con el que ya terminó
 	changed    []string                  // archivos que contesta `diff` entre cualquier par de @N distintos
+	estados    map[string]string         // id de trabajo → lo que contesta job_status, si no es `state`
+	maquina    string                    // quién dice jig que tiene los trabajos
 }
 
 func (f *tareasFalsas) hook(op string, args map[string]any) (any, *jigd.Error, bool) {
@@ -95,7 +97,11 @@ func (f *tareasFalsas) hook(op string, args map[string]any) (any, *jigd.Error, b
 		if code, ok := f.salidas[fmt.Sprint(args["job_id"])]; ok {
 			return map[string]any{"state": "done", "exit_code": code}, nil, true
 		}
-		return map[string]any{"state": f.state}, nil, true
+		state := f.state
+		if s := f.estados[fmt.Sprint(args["job_id"])]; s != "" {
+			state = s
+		}
+		return map[string]any{"state": state, "runner": f.maquina}, nil, true
 	case "job_cancel":
 		f.cancels = append(f.cancels, args["job_id"].(string))
 		return map[string]any{}, nil, true
@@ -116,7 +122,7 @@ func newRevision(t *testing.T, table map[string]any) *revision {
 	t.Helper()
 	e := newEnv(t)
 	f := &tareasFalsas{tip: 3, state: "queued", jobs: map[string]string{}, needs: map[string]string{}, defs: map[uint64]map[string]any{0: table},
-		otras: map[string]map[string]any{}, salidas: map[string]int{}}
+		otras: map[string]map[string]any{}, salidas: map[string]int{}, estados: map[string]string{}}
 	lastJigd.mu.Lock()
 	lastJigd.hook = f.hook
 	lastJigd.mu.Unlock()

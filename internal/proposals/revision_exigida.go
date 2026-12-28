@@ -97,13 +97,33 @@ func (s *Service) underReview(ctx context.Context, p store.Project, merger store
 		return ctx, diTexto(textos.RevisionTroncoRevisionExigidaAgente)
 	}
 	own, err := approvals.ActsForAuthor(ctx, s.q, merger.ID, pr.Author.ID)
-	if err == nil && !own {
-		own, err = (&approvals.Service{Q: s.q}).OwnProposal(ctx, p, authz.ActorOf(merger), pr.Number)
-	}
 	if err != nil {
 		return ctx, err // ante la duda, no se une
 	}
 	if own {
+		return ctx, diTexto(textos.RevisionTroncoRevisionExigidaPropia)
+	}
+	put, err := (&approvals.Service{Q: s.q}).OwnProposal(ctx, p, authz.ActorOf(merger), pr.Number)
+	if err != nil {
+		return ctx, err
+	}
+	if put {
+		// La excepción de quien sugirió cubre también la unión, en persona: con su visto bueno por ella, une (excepcion.go).
+		actor := actorFor(ctx, merger)
+		if actor.Token == nil {
+			if ok, err := s.approvedBySuggestion(ctx, p, merger, pr); err != nil {
+				return ctx, err
+			} else if ok {
+				return jigd.Reviewed(ctx), nil
+			}
+		}
+		x, err := s.SuggesterException(ctx, p, actor, pr)
+		if err != nil {
+			return ctx, err
+		}
+		if x.Allowed || x.NeedsWeb {
+			return ctx, diTexto(textos.RevisionTroncoRevisionExigidaSugirio)
+		}
 		return ctx, diTexto(textos.RevisionTroncoRevisionExigidaPropia)
 	}
 	return jigd.Reviewed(ctx), nil

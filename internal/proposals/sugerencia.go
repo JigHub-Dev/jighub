@@ -433,7 +433,7 @@ func (s *Service) ApplySuggestion(ctx context.Context, p store.Project, u store.
 		note += ": " + why
 	}
 	return s.AddRevision(ctx, p, u, number, Input{
-		BaseTx: pr.BaseTx, Files: files, expectRev: pr.Rev, who: who, keepPayer: true, uncut: true, contributors: contributorsOf(sgs),
+		BaseTx: pr.BaseTx, Files: files, expectRev: pr.Rev, who: who, keepPayer: true, uncut: true, suggesters: contributorsOf(sgs),
 		Note: note,
 	})
 }

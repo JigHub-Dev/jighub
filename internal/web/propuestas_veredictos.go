@@ -32,6 +32,11 @@ func (s *Server) propReviewVM(ctx context.Context, ref vbase.ProjectRef, u *stor
 	}
 	vm.Rev.State = st
 	vm.NoAuto = st.Missing(true) != ""
+	if id := vm.P.ZoneBySuggester; id != nil {
+		if who, err := s.q.GetUser(ctx, *id); err == nil {
+			vm.Rev.ZoneBy = who.Handle
+		}
+	}
 	if u == nil || vm.P.State != proposals.StateOpen || ref.Project.ArchivedAt.Valid {
 		return nil
 	}
@@ -42,7 +47,21 @@ func (s *Server) propReviewVM(ctx context.Context, ref vbase.ProjectRef, u *stor
 	if vm.Rev.Pending, err = s.conv.PendingCount(ctx, propSubject(s, ctx, ref, vm.P.Number), u.ID); err != nil {
 		return err
 	}
-	vm.Rev.OnlyComment, vm.Rev.NoApprove, err = s.props.ReviewRelation(ctx, ref.Project, *u, vm.P)
+	if vm.Rev.OnlyComment, vm.Rev.NoApprove, err = s.props.ReviewRelation(ctx, ref.Project, *u, vm.P); err != nil || vm.Rev.OnlyComment || !vm.Rev.NoApprove {
+		return err
+	}
+	x, err := s.props.SuggesterException(ctx, ref.Project, reopenActor(ctx, u), vm.P)
+	if err != nil {
+		return err
+	}
+	if x.Allowed {
+		vm.Rev.NoApprove, vm.Rev.BySuggestion = false, true
+		return nil
+	}
+	why, err := s.props.WhyNotYet(ctx, ref.Project, reopenActor(ctx, u), x)
+	if why != nil {
+		vm.Rev.SuggesterWhy = why(ctx)
+	}
 	return err
 }
 

@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 
+use memchr::memmem;
+
 const ANNOTATIONS: &[&[u8]] = &[
     b"__init",
     b"__exit",
@@ -44,23 +46,30 @@ fn is_export_macro(word: &[u8], before: &[u8]) -> bool {
 
 pub(crate) fn blank(content: &[u8]) -> Cow<'_, [u8]> {
     let mut out = Cow::Borrowed(content);
-    let mut i = 0;
-    while i < content.len() {
-        if !is_word(content[i]) {
-            i += 1;
-            continue;
+    let mut wipe = |start: usize, end: usize| {
+        // Not where the macro itself is being defined.
+        let before = content[..start].trim_ascii_end();
+        if !before.ends_with(b"define") && !before.ends_with(b"ifdef") {
+            out.to_mut()[start..end].fill(b' ');
         }
-        let start = i;
-        while i < content.len() && is_word(content[i]) {
-            i += 1;
+    };
+    let word_end = |from: usize| from + content[from..].iter().take_while(|&&b| is_word(b)).count();
+    let starts_word = |at: usize| at == 0 || !is_word(content[at - 1]);
+    for start in memmem::find_iter(content, b"__").filter(|&at| starts_word(at)) {
+        let end = word_end(start);
+        if ANNOTATIONS.contains(&&content[start..end]) {
+            wipe(start, end);
         }
-        let word = &content[start..i];
-        let annotation = word.starts_with(b"__") && ANNOTATIONS.contains(&word);
-        if annotation || is_export_macro(word, &content[..start]) {
-            // Not where the macro itself is being defined.
-            let before = content[..start].trim_ascii_end();
-            if !before.ends_with(b"define") && !before.ends_with(b"ifdef") {
-                out.to_mut()[start..i].fill(b' ');
+    }
+    for suffix in [&b"_API"[..], b"_EXPORT"] {
+        for at in memmem::find_iter(content, suffix) {
+            let end = at + suffix.len();
+            if content.get(end).is_some_and(|&b| is_word(b)) {
+                continue;
+            }
+            let start = at - content[..at].iter().rev().take_while(|&&b| is_word(b)).count();
+            if is_export_macro(&content[start..end], &content[..start]) {
+                wipe(start, end);
             }
         }
     }

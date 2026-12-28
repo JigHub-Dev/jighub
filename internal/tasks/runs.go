@@ -32,6 +32,7 @@ import (
 	"jighub/internal/jigd"
 	"jighub/internal/purgados"
 	"jighub/internal/quota"
+	"jighub/internal/rls"
 	"jighub/internal/secretbox"
 	"jighub/internal/store"
 	"jighub/internal/textos"
@@ -952,7 +953,7 @@ func (s *Runs) finish(ctx context.Context, p store.Project, run store.TaskRun, o
 		exit = &v
 	}
 	n, err := s.q.FinishTaskRun(ctx, store.FinishTaskRunParams{ID: run.ID, State: o.state, ExitCode: exit, TimedOut: o.timedOut,
-		DurationMs: o.duration, Output: o.output, Detail: o.detail})
+		DurationMs: o.duration, Output: o.output, Detail: o.detail, Stops: accounts.StoppedRunDetails()})
 	if err == nil && n > 0 && o.state == RunOK && run.Environment != "" {
 		err = s.q.SetDeployMark(ctx, store.SetDeployMarkParams{ProjectID: p.ID, Task: run.Task, Environment: run.Environment, Tx: run.Tx})
 	}
@@ -1113,6 +1114,14 @@ func (s *Runs) follow(ctx context.Context, p store.Project, run store.TaskRun) e
 		}
 		return s.finish(ctx, p, run, o)
 	case jigd.JobLost:
+		// Al desactivar una cuenta también se van sus máquinas: el trabajo perdido en una de ellas es el que se paró.
+		if run.CancelAt.Valid && slices.Contains(accounts.StoppedRunDetails(), run.Detail) {
+			if gone, err := s.takenAway(ctx, run, st); err != nil {
+				return err
+			} else if gone {
+				return s.finish(ctx, p, run, outcome{state: RunCanceled})
+			}
+		}
 		return s.finish(ctx, p, run, outcome{state: RunLost, detail: "La máquina dejó de responder. No se repite sola: revisa qué quedó hecho antes de lanzarla otra vez."}) // idioma: no (se guarda con la ejecución)
 	case jigd.JobCanceled:
 		o := outcome{state: RunCanceled}
@@ -1178,6 +1187,31 @@ func (s *Runs) Cancel(ctx context.Context, p store.Project, actor authz.Actor, i
 	}
 	// Quién puede pedirlo ya lo comprobó jighub: cortar en jig es cosa suya.
 	return s.stop(authz.AsSystem(ctx), p, run, "")
+}
+
+// StopRequested corta ya las ejecuciones a las que un corte de cuentas pidió cancelar (accounts.Service.OnRunsStopped), por el
+// mismo camino que «Cancelar». La que no se pueda cortar ahora la cierra el reloj.
+func (s *Runs) StopRequested(ctx context.Context, ids []uuid.UUID) {
+	for _, id := range ids {
+		if err := s.stopRequested(ctx, id); err != nil {
+			slog.WarnContext(ctx, "tareas: no se pudo parar una ejecución; lo repite el reloj", "ejecución", id, "error", err)
+		}
+	}
+}
+
+func (s *Runs) stopRequested(ctx context.Context, id uuid.UUID) error {
+	run, err := s.q.GetTaskRun(rls.Maintenance(ctx, "tareas: saber de qué proyecto es una ejecución parada"), id) // idioma: no (registro)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !run.CancelAt.Valid {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ctx, p, err := s.inOrg(ctx, run.ProjectID)
+	if err != nil {
+		return err
+	}
+	return s.stop(ctx, p, run, "")
 }
 
 // stop corta en jig una ejecución a la que ya se le pidió cancelar. La que solo esperaba queda cancelada al momento; la que

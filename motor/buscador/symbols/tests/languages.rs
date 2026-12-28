@@ -17,7 +17,7 @@ fn check(lang: Lang, src: &str, want: &[Want]) {
         })
         .collect();
     assert_eq!(got, want, "{lang:?}");
-    assert_ne!(parser.status(), Status::TimedOut);
+    assert_ne!(parser.status(), Status::Exhausted);
 }
 
 #[test]

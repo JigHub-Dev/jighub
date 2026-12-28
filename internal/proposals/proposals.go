@@ -257,6 +257,10 @@ type Proposal struct {
 	PendingApproval string
 	PendingBy       string
 	PendingAt       time.Time
+	// ZoneBySuggester: quien aprobó esa zona por haber sugerido y no haber nadie más (excepcion.go).
+	ZoneBySuggester *uuid.UUID
+	// MergedBySuggester: de una unida, quienes tenían al unirla un visto bueno por la excepción.
+	MergedBySuggester []uuid.UUID
 
 	// Puesta al día de la cadena que no se pudo hacer: para qué versión de la de abajo y por qué (puesta_al_dia.go); cuántas
 	// veces se intentó así y cuándo toca volver a probar (cero: ya no).
@@ -380,6 +384,7 @@ type Input struct {
 	onLatest     bool       // en una revisión: sobre la versión actual de la de abajo, no sobre la de antes
 	unstack      bool       // en una revisión: deja de ir encima de otra
 	contributors []string   // quienes pusieron algo sin firmar la versión (contribuyentes.go)
+	suggesters   []string   // quienes sugirieron o editaron lo que aplica: constan aparte (excepcion.go)
 	expectRev    int        // en una revisión calculada sobre otra: falla si la propuesta ya no está en esa versión
 	who          *uploader  // quien la calculó ya contó la petición antes de leer (countRevision)
 	keepPayer    bool       // vuelve a guardar la versión anterior: paga payerOfResave y lo idéntico no se cobra otra vez
@@ -1109,7 +1114,7 @@ func (s *Service) Create(ctx context.Context, p store.Project, u store.User, in 
 		if err != nil {
 			return err
 		}
-		if err := noteContributors(ctx, q, row.ID, u, in.contributors); err != nil {
+		if err := noteContributors(ctx, q, row.ID, u, in.contributors, in.suggesters); err != nil {
 			return err
 		}
 		if err := s.insertRevision(ctx, q, row, 1, base, u.Handle, "Primera versión", changes, pay, !who.member, limited, revSource(p, in.Source)); err != nil { // idioma: no (se guarda con la versión)
@@ -1416,7 +1421,7 @@ func (s *Service) AddRevision(ctx context.Context, p store.Project, u store.User
 		if err != nil {
 			return err
 		}
-		if err := noteContributors(ctx, q, row.ID, u, in.contributors); err != nil {
+		if err := noteContributors(ctx, q, row.ID, u, in.contributors, in.suggesters); err != nil {
 			return err
 		}
 		if in.Source != nil { // el origen que se muestra es el de la última versión que lo trajo de otro proyecto
@@ -1636,6 +1641,8 @@ func fromRow(r store.Proposal) Proposal {
 		pr.PendingBy = *r.PendingByName
 	}
 	pr.PendingAt = r.PendingAt.Time
+	pr.ZoneBySuggester = r.ZoneBySuggester
+	pr.MergedBySuggester = r.MergedBySuggester
 	return pr
 }
 

@@ -129,7 +129,9 @@ SELECT (
 -- (declared_at) es la historia del origen: no se vuelve a firmar.
 -- name: ListMergedSignatures :many
 SELECT p.merged_tx::bigint AS tx, p.number, p.author_name, COALESCE(p.merged_by_name, '')::text AS merged_by,
-       COALESCE(r.by_name, '')::text AS by_name, COALESCE(r.note, '')::text AS note, p.contributors
+       COALESCE(r.by_name, '')::text AS by_name, COALESCE(r.note, '')::text AS note, p.contributors,
+       -- quienes la aprobaron habiendo sugerido parte, porque no había nadie más
+       ARRAY(SELECT u.handle FROM users u WHERE u.id = ANY(p.merged_by_suggester) OR u.id = p.zone_by_suggester ORDER BY u.handle)::text[] AS approved_by_suggester
 FROM proposals p
 LEFT JOIN proposal_revisions r ON r.proposal_id = p.id
 WHERE p.project_id = sqlc.arg(project_id)::uuid AND p.state = 'merged' AND p.merged_tx = ANY(sqlc.arg(txs)::bigint[])

@@ -11,4 +11,6 @@ type CuentaFirma struct {
 type AutoriaCambio struct {
 	Autor, Unio CuentaFirma
 	Con         []string // quienes además aportaron a la propuesta de la que vino
+	// AprobadaPorSugerencia: quienes la aprobaron habiendo sugerido parte, porque no había nadie más.
+	AprobadaPorSugerencia []string
 }

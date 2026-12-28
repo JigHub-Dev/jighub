@@ -101,8 +101,9 @@ func lacksCodeSearch(err error) bool {
 
 // ServesCodeSearch dice si el motor atiende `code_search` por donde le habla jighub. Con error no se sabe.
 func (c *Client) ServesCodeSearch(ctx context.Context) (bool, error) {
-	// Sin nada que buscar: quien la conoce rechaza la petición, exista o no el proyecto.
-	err := c.Call(ctx, "code_search", map[string]any{"project": "jighub-comprobacion"}, nil)
+	// Sin nada que buscar: quien la conoce rechaza la petición, exista o no el proyecto. Va sin medir (call y no Call) porque ese
+	// rechazo es la respuesta buena, no un fallo del motor.
+	err := c.call(ctx, "code_search", map[string]any{"project": "jighub-comprobacion"}, nil)
 	var e *Error
 	switch {
 	case lacksCodeSearch(err):

@@ -71,6 +71,11 @@ func (s *Server) outsideList(w http.ResponseWriter, r *http.Request, u store.Use
 		return
 	}
 	vm.More = more
+	ids := make([]uuid.UUID, len(rows))
+	for i, o := range rows {
+		ids[i] = o.ID
+	}
+	left := s.leftBehind(ctx, c.Actor, leftQuery{Accounts: ids, Org: &org.ID, Keys: true})
 	for _, o := range rows {
 		row := vbase.OutsideRow{UserID: o.ID, Handle: o.Handle, Name: o.DisplayName, Agent: o.Kind == "agent", Disabled: o.DisabledAt.Valid}
 		switch {
@@ -86,6 +91,7 @@ func (s *Server) outsideList(w http.ResponseWriter, r *http.Request, u store.Use
 			row.Access = append(row.Access, vbase.OutsideAccessRow{RoleID: a.RoleID, Project: a.Name, Href: "/" + org.Slug + "/" + a.Slug,
 				Role: authz.Role(a.Role), Since: a.CreatedAt.Time, By: a.GrantedBy, Expires: until})
 		}
+		row.Left = left[o.ID]
 		vm.Rows = append(vm.Rows, row)
 	}
 	for _, i := range named {

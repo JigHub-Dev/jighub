@@ -110,8 +110,13 @@ func (s Service) Party(ctx context.Context, actor authz.Actor, p store.Project, 
 	switch {
 	case it.held != nil:
 		rule := approvals.Service{Q: s.Q, Authz: s.Authz, JD: s.JD}
-		st, err := rule.Standing(jigd.WithTrunk(ctx, it.held.Trunk), p, actor, it.held.Approval)
-		return err != nil || st.Own, nil
+		ctx = jigd.WithTrunk(ctx, it.held.Trunk)
+		st, err := rule.Standing(ctx, p, actor, it.held.Approval)
+		if err != nil || !st.Own {
+			return err != nil, nil
+		}
+		x, err := rule.ZoneException(ctx, p, actor, it.held.Approval) // quien solo sugirió y no tiene a nadie más, decide
+		return err != nil || !x.Allowed, nil
 	case it.party != nil:
 		return deployments.WroteIncoming(ctx, s.Q, p, it.party.env, it.Tx, actor)
 	}

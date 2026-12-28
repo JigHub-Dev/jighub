@@ -272,7 +272,7 @@ func (s *Server) search(ctx context.Context, ref vbase.ProjectRef, st vbase.Stat
 	res.ChangeDe = titleListed(ctx, s, p.ID, res.Changes, func(h *vcodigo.ChangeHit) uint64 { return h.Tx }, func(h *vcodigo.ChangeHit) *string { return &h.Motive })
 	autoria.Firmar(ctx, s.q, p.ID, res.Changes, func(h *vcodigo.ChangeHit) uint64 { return h.Tx },
 		func(h *vcodigo.ChangeHit, f autoria.Firma) {
-			h.Agent, h.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con)
+			h.Agent, h.Aparte = f.Autor, textos.ProyectoBaseAAparte(ctx, f.UnidaPor, f.Con, f.AprobadaPorSugerencia)
 		})
 	for i := range res.Code {
 		res.Code[i].Href = vbase.CodeLinks{Base: ref.Base(), Tx: st.Tip}.PermaFile(res.Code[i].Path) + "#" + lineRange(res.Code[i].Start, res.Code[i].End)

@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { confirmaEnvio, confirmaHtmx } from '../src/js/confirmar.js'
-import { opcionesDelBoton } from '../src/js/pregunta.js'
+import { opcionesDelBoton, pregunta, preguntaPorBoton } from '../src/js/pregunta.js'
 
 function envio(atributos) {
   const e = {
@@ -84,4 +84,30 @@ test('el botón de aceptar dice lo que se va a hacer, no el estado que enseña e
   const estrella = { textContent: ' Destacado  1 ', getAttribute: (a) => (a === 'data-aceptar' ? 'Quitar la estrella' : null) }
   assert.equal(opcionesDelBoton(estrella).aceptar, 'Quitar la estrella')
   assert.equal(opcionesDelBoton({ textContent: ' Borrar  la lista ', getAttribute: () => null }).aceptar, 'Borrar la lista')
+})
+
+// Un documento de mentira: lo justo para ver qué se mete en el diálogo.
+function documentoFalso(plantillas) {
+  const dialogos = []
+  const nodo = (tag) => ({ tag, hijos: [], setAttribute() {}, addEventListener() {}, focus() {}, showModal() {}, append(...n) { this.hijos.push(...n) } })
+  globalThis.document = {
+    documentElement: { lang: 'es' },
+    createElement: nodo,
+    getElementById: (id) => plantillas[id] ?? null,
+    body: { append: (d) => dialogos.push(d) },
+  }
+  return dialogos
+}
+
+test('la pregunta de un botón con data-detalle lleva lo de su plantilla, antes de los botones', () => {
+  const lista = { tag: 'ul' }
+  const dialogos = documentoFalso({ 'dejado-1': { content: { cloneNode: (hondo) => (assert.equal(hondo, true), lista) } } })
+  preguntaPorBoton('¿Quitar?', { textContent: 'Quitar', getAttribute: (a) => (a === 'data-detalle' ? 'dejado-1' : null) })
+  const [p, medio, acciones] = dialogos[0].hijos
+  assert.equal(p.textContent, '¿Quitar?')
+  assert.equal(medio, lista)
+  assert.equal(acciones.className, 'form-acciones')
+  pregunta('¿Sin más?')
+  assert.equal(dialogos[1].hijos.length, 2)
+  delete globalThis.document
 })

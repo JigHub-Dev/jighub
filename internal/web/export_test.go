@@ -33,6 +33,11 @@ func (s *Server) TituloListadoForTest(ctx context.Context, project uuid.UUID, mo
 	return motive, de
 }
 
+// SizeImagesForTest es lo que se le hace con sus imágenes a un README recién pintado.
+func (s *Server) SizeImagesForTest(ctx context.Context, p store.Project, tx uint64, rawBase, doc string) (string, bool) {
+	return s.sizeImages(ctx, p, tx, rawBase, doc)
+}
+
 // ShortenUploadsForTest acorta lo que se espera a quien sube y fija cuántas subidas de adjuntos admiten una dirección y una
 // organización; devuelve cómo dejarlo.
 func ShortenUploadsForTest(wait time.Duration, shared int) (restore func()) {

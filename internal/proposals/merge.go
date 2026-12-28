@@ -348,7 +348,7 @@ func (s *Service) Checks(ctx context.Context, p store.Project, pr Proposal) ([]C
 		return nil, err
 	}
 	if need, err := s.reviewRequired(ctx, p); err == nil && need {
-		out = append(out, trunkCheck("revision", "info", textos.RevisionUnionRevisionExigida, says(textos.RevisionUnionLaUneOtro)))
+		out = append(out, trunkCheck("revision", "info", textos.RevisionUnionRevisionExigida, says(s.whoMergesReviewed(ctx, p, pr))))
 	}
 	if need, n, err := s.openThreads(ctx, p, pr.Number); err == nil && need && pr.State == StateOpen {
 		if n > 0 {
@@ -830,7 +830,18 @@ func (s *Service) afterMerge(ctx context.Context, p store.Project, merger store.
 	if auto {
 		ev.Detail["automatica"] = true
 	}
-	row, err := s.markMerged(ctx, p, store.MergeProposalParams{ProjectID: p.ID, Number: int32(pr.Number), MergedTx: &t, MergedByID: &merger.ID, MergedByName: &by, Authorship: &authorship}, ev)
+	arg := store.MergeProposalParams{ProjectID: p.ID, Number: int32(pr.Number), MergedTx: &t, MergedByID: &merger.ID, MergedByName: &by, Authorship: &authorship}
+	// Lo que valía al unir queda con la unión y con su línea de auditoría.
+	if rows, err := s.suggesterApprovals(ctx, p, pr); err != nil {
+		slog.Warn("propuestas: no se pudo anotar quién la aprobó habiendo sugerido", "proyecto", p.Slug, "propuesta", pr.Number, "error", err)
+	} else if len(rows) > 0 {
+		who := make([]string, len(rows))
+		for i, r := range rows {
+			who[i], arg.BySuggester = r.Handle, append(arg.BySuggester, r.ReviewerID)
+		}
+		ev.Detail["aprobado_por_sugerencia"] = who
+	}
+	row, err := s.markMerged(ctx, p, arg, ev)
 	if err != nil {
 		s.auditUnmarked(ctx, p, merger, pr.Number, tx, approval, err) // en el tronco ya entró
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -133,41 +133,71 @@ func (s *Server) visorSVG(ctx context.Context, vm *vbase.FileVM, p store.Project
 // svgSize lee el elemento raíz: devuelve el viewBox tal cual, y el ancho y alto en píxeles (de width/height o, si no hay, del viewBox).
 // ok es false si no hay un <svg> al principio.
 func svgSize(head []byte) (viewBox string, w, h int, ok bool) {
+	viewBox, aw, ah, ok := svgRoot(head)
+	if !ok {
+		return "", 0, 0, false
+	}
+	w, h = svgLength(aw), svgLength(ah)
+	if f := strings.Fields(viewBox); len(f) == 4 && (w == 0 || h == 0) {
+		vw, e1 := strconv.ParseFloat(f[2], 64)
+		vh, e2 := strconv.ParseFloat(f[3], 64)
+		if e1 == nil && e2 == nil && vw > 0 && vh > 0 {
+			w, h = int(vw+.5), int(vh+.5)
+		}
+	}
+	return viewBox, w, h, true
+}
+
+// svgOwnSize es el tamaño que un SVG se da a sí mismo (width y height en píxeles; el viewBox solo no cuenta: el navegador no
+// lo toma por tamaño). 0, 0 si no lo dice o si el archivo, leído entero, está mal formado.
+func svgOwnSize(head []byte, size int64) (int, int) {
+	_, aw, ah, ok := svgRoot(head)
+	w, h := svgLength(aw), svgLength(ah)
+	if !ok || w == 0 || h == 0 {
+		return 0, 0
+	}
+	if int64(len(head)) >= size {
+		dec := xml.NewDecoder(bytes.NewReader(head))
+		dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
+		for {
+			if _, err := dec.Token(); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				return 0, 0
+			}
+		}
+	}
+	return w, h
+}
+
+// svgRoot lee del elemento raíz el viewBox y los atributos width y height, tal como están escritos.
+func svgRoot(head []byte) (viewBox, width, height string, ok bool) {
 	dec := xml.NewDecoder(bytes.NewReader(head))
 	dec.Strict = false
 	dec.CharsetReader = func(_ string, in io.Reader) (io.Reader, error) { return in, nil }
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return "", 0, 0, false
+			return "", "", "", false
 		}
 		se, isStart := tok.(xml.StartElement)
 		if !isStart {
 			continue
 		}
 		if !strings.EqualFold(se.Name.Local, "svg") {
-			return "", 0, 0, false
+			return "", "", "", false
 		}
-		var aw, ah string
 		for _, a := range se.Attr {
 			switch strings.ToLower(a.Name.Local) {
 			case "viewbox":
 				viewBox = strings.Join(strings.FieldsFunc(a.Value, func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\n' }), " ")
 			case "width":
-				aw = a.Value
+				width = a.Value
 			case "height":
-				ah = a.Value
+				height = a.Value
 			}
 		}
-		w, h = svgLength(aw), svgLength(ah)
-		if f := strings.Fields(viewBox); len(f) == 4 && (w == 0 || h == 0) {
-			vw, e1 := strconv.ParseFloat(f[2], 64)
-			vh, e2 := strconv.ParseFloat(f[3], 64)
-			if e1 == nil && e2 == nil && vw > 0 && vh > 0 {
-				w, h = int(vw+.5), int(vh+.5)
-			}
-		}
-		return viewBox, w, h, true
+		return viewBox, width, height, true
 	}
 }
 

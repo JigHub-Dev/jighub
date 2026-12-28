@@ -1,39 +1,15 @@
 use std::collections::HashMap;
-use std::ops::{ControlFlow, Range};
-use std::time::Instant;
+use std::ops::Range;
 
-use tree_sitter::{Node, Query, QueryCursor, QueryCursorOptions, StreamingIterator, Tree};
+use tree_sitter::{Node, Tree};
 
+use crate::pattern::{Found, Matcher, Table};
 use crate::{Def, Kind};
 
 const MAX_NAME: usize = 512;
-const MAX_CHILDREN: usize = 100_000;
-
-/// The query is quadratic in the children of one node, and does not check the
-/// clock meanwhile. Only a long node can have that many, so this is cheap.
-fn too_wide(root: Node) -> bool {
-    let mut long = vec![root];
-    while let Some(node) = long.pop() {
-        if node.child_count() as usize > MAX_CHILDREN {
-            return true;
-        }
-        let mut cursor = node.walk();
-        long.extend(node.children(&mut cursor).filter(|c| c.byte_range().len() > MAX_CHILDREN));
-    }
-    false
-}
-
-/// A `@definition.*` / `@name` pair from the query.
-struct Hit<'t> {
-    pattern: usize,
-    kind: Kind,
-    name: Node<'t>,
-    node_id: usize,
-    /// Start byte of that node.
-    start: usize,
-    /// Where the definition ends, when it spills into the next node.
-    end: Option<Node<'t>>,
-}
+/// Nodes the walk may look at, per byte of content: an ordinary file needs a few, and only a shape
+/// that would blow up the matching needs more.
+const WALK_STEPS_PER_BYTE: u64 = 32;
 
 /// A definition with its context resolved, before comments and parents.
 struct Raw {
@@ -47,18 +23,46 @@ struct Raw {
     end_byte: usize,
 }
 
-pub(crate) fn defs(
-    tree: &Tree,
-    query: &Query,
-    doc_kinds: &[bool],
-    content: &[u8],
-    deadline: Instant,
-) -> (Vec<Def>, bool) {
-    if too_wide(tree.root_node()) {
-        return (Vec::new(), true);
-    }
-    let (hits, timed_out) = matches(tree, query, content, deadline);
-    let (mut raws, comments) = walk(tree, hits, doc_kinds, content);
+/// The definitions of a tree, and whether the walk had to stop short. One pass: matches the patterns
+/// at each node, resolves each with its ancestors at hand (asking a node for its parent is slow) and
+/// notes the comment lines.
+pub(crate) fn defs(tree: &Tree, table: &Table, doc_kinds: &[bool], content: &[u8]) -> (Vec<Def>, bool) {
+    let mut matcher = Matcher::new(tree.root_node(), WALK_STEPS_PER_BYTE * content.len() as u64 + 10_000);
+    // Name start -> pattern and definition: one per name, the latest pattern wins.
+    let mut hits: HashMap<usize, (usize, Option<Raw>)> = HashMap::new();
+    // Last row of a comment or attribute -> its first row.
+    let mut comments = HashMap::new();
+    let mut stack: Vec<Node> = Vec::new();
+    let mut cursor = tree.walk();
+    let cut = 'walk: loop {
+        let node = cursor.node();
+        if doc_kinds.get(node.kind_id() as usize) == Some(&true) && is_doc(node, content) {
+            comments.entry(end_row(node)).or_insert(node.start_position().row);
+        }
+        // Resolving a match climbs its ancestors: deeply nested ones would make that quadratic.
+        let mut climbed = 1;
+        for &pattern in table.at(node.kind_id()) {
+            table.matches(pattern, &mut matcher, node, content, &mut |found| {
+                climbed += stack.len() as u64;
+                record(pattern, found, &mut stack, content, &mut hits);
+            });
+        }
+        matcher.work = matcher.work.saturating_sub(climbed);
+        if matcher.work == 0 {
+            break true;
+        }
+        if cursor.goto_first_child() {
+            stack.push(node);
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                break 'walk false;
+            }
+            stack.pop();
+        }
+    };
+    let mut raws: Vec<Raw> = hits.into_values().filter_map(|(_, raw)| raw).collect();
 
     // Extend each definition over the comments and attributes stuck above it.
     for r in &mut raws {
@@ -77,138 +81,45 @@ pub(crate) fn defs(
         }
         r.start_row = row;
     }
-    (finish(raws), timed_out)
+    (finish(raws), cut)
 }
 
-fn kind_of(capture: &str) -> Option<Kind> {
-    Some(match capture.strip_prefix("definition.")? {
-        "function" => Kind::Function,
-        "method" => Kind::Method,
-        "struct" => Kind::Struct,
-        "class" => Kind::Class,
-        "enum" => Kind::Enum,
-        "trait" => Kind::Trait,
-        "interface" => Kind::Interface,
-        "type" => Kind::Type,
-        "constant" => Kind::Const,
-        "variable" => Kind::Var,
-        "macro" => Kind::Macro,
-        "module" => Kind::Module,
-        "field" | "property" => Kind::Field,
-        _ => return None,
-    })
-}
-
-/// Runs the query. One hit per name; the latest pattern wins.
-fn matches<'t>(
-    tree: &'t Tree,
-    query: &Query,
+/// Keeps what a match defines, unless a later pattern already named it. `stack` holds the
+/// ancestors of the root of the match.
+fn record<'t>(
+    pattern: usize,
+    found: &Found<'t>,
+    stack: &mut Vec<Node<'t>>,
     content: &[u8],
-    deadline: Instant,
-) -> (HashMap<usize, Hit<'t>>, bool) {
-    let mut hits: HashMap<usize, Hit> = HashMap::new();
-    let names = query.capture_names();
-    let mut timed_out = false;
-    let mut expired = |_: &tree_sitter::QueryCursorState| {
-        if Instant::now() >= deadline {
-            timed_out = true;
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
+    hits: &mut HashMap<usize, (usize, Option<Raw>)>,
+) {
+    let (Some(mut name), Some((node, mut kind))) = (found.name, found.def) else {
+        return;
     };
-    let mut cursor = QueryCursor::new();
-    cursor.set_match_limit(1024);
-    let options = QueryCursorOptions::new().progress_callback(&mut expired);
-    let mut it = cursor.matches_with_options(query, tree.root_node(), content, options);
-    while let Some(m) = it.next() {
-        let (mut name, mut def, mut arg, mut end) = (None, None, None, None);
-        for c in m.captures() {
-            let capture = names[c.index as usize];
-            if capture == "name" {
-                name = Some(c.node);
-            } else if capture == "arg" {
-                arg = Some(c.node);
-            } else if capture == "end" {
-                end = Some(c.node);
-            } else if let Some(kind) = kind_of(capture) {
-                def = Some((c.node, kind));
-            }
+    // `a::b::c` and `f<T>` are named by their last part.
+    while matches!(name.kind(), "qualified_identifier" | "template_function") {
+        if name.kind() == "qualified_identifier" && kind == Kind::Function {
+            kind = Kind::Method;
         }
-        let (Some(mut name), Some((node, mut kind))) = (name, def) else {
-            continue;
-        };
-        // `a::b::c` and `f<T>` are named by their last part.
-        while matches!(name.kind(), "qualified_identifier" | "template_function") {
-            if name.kind() == "qualified_identifier" && kind == Kind::Function {
-                kind = Kind::Method;
-            }
-            match name.child_by_field_name("name") {
-                Some(inner) => name = inner,
-                None => break,
-            }
-        }
-        // `SYSCALL_DEFINE3(read, …)` defines `read`, not the macro.
-        if let Some(arg) = arg
-            && content[name.byte_range()].starts_with(b"SYSCALL_DEFINE")
-        {
-            name = arg;
-        }
-        let hit = Hit { pattern: m.pattern_index, kind, name, node_id: node.id(), start: node.start_byte(), end };
-        match hits.get(&name.start_byte()) {
-            Some(old) if old.pattern > hit.pattern => {}
-            _ => {
-                hits.insert(name.start_byte(), hit);
-            }
+        match name.child_by_field_name("name") {
+            Some(inner) => name = inner,
+            None => break,
         }
     }
-    drop(it);
-    (hits, timed_out)
-}
-
-/// One pass over the tree: resolves each hit with its ancestors at hand (asking
-/// a node for its parent is slow) and notes the comment lines.
-fn walk(
-    tree: &Tree,
-    hits: HashMap<usize, Hit>,
-    doc_kinds: &[bool],
-    content: &[u8],
-) -> (Vec<Raw>, HashMap<usize, usize>) {
-    // Sorted by where the node starts, to be met in the same order as the walk.
-    let mut pending: Vec<Hit> = hits.into_values().collect();
-    pending.sort_by_key(|h| (h.start, h.node_id));
-    let mut next = 0;
-    let mut raws = Vec::new();
-    // Last row of a comment or attribute -> its first row.
-    let mut comments = HashMap::new();
-    let mut stack: Vec<Node> = Vec::new();
-    let mut cursor = tree.walk();
-    loop {
-        let node = cursor.node();
-        if doc_kinds.get(node.kind_id() as usize) == Some(&true) && is_doc(node, content) {
-            comments.entry(end_row(node)).or_insert(node.start_position().row);
-        }
-        let start = node.start_byte();
-        while pending.get(next).is_some_and(|h| h.start < start) {
-            next += 1;
-        }
-        // Several hits may share a node, and several nodes a start byte.
-        for hit in pending[next..].iter().take_while(|h| h.start == start) {
-            if hit.node_id == node.id() {
-                raws.extend(resolve(hit, node, &stack, content));
-            }
-        }
-        if cursor.goto_first_child() {
-            stack.push(node);
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return (raws, comments);
-            }
-            stack.pop();
-        }
+    // `SYSCALL_DEFINE3(read, …)` defines `read`, not the macro.
+    if let Some(arg) = found.arg
+        && content[name.byte_range()].starts_with(b"SYSCALL_DEFINE")
+    {
+        name = arg;
     }
+    if hits.get(&name.start_byte()).is_some_and(|&(old, _)| old > pattern) {
+        return;
+    }
+    let below = stack.len();
+    stack.extend_from_slice(&found.above);
+    let raw = resolve(kind, name, found.end, node, stack, content);
+    stack.truncate(below);
+    hits.insert(name.start_byte(), (pattern, raw));
 }
 
 /// Whether a comment, attribute or decorator is alone at the start of its line.
@@ -233,8 +144,14 @@ fn end_row(node: Node) -> usize {
     if end.column == 0 && end.row > start.row { end.row - 1 } else { end.row }
 }
 
-fn resolve(hit: &Hit, node: Node, stack: &[Node], content: &[u8]) -> Option<Raw> {
-    let mut kind = hit.kind;
+fn resolve(
+    mut kind: Kind,
+    name_node: Node,
+    end: Option<Node>,
+    node: Node,
+    stack: &[Node],
+    content: &[u8],
+) -> Option<Raw> {
     let mut outer = node;
     // `depth` ancestors remain above `outer`.
     let mut depth = stack.len();
@@ -290,32 +207,36 @@ fn resolve(hit: &Hit, node: Node, stack: &[Node], content: &[u8]) -> Option<Raw>
         }
     }
 
-    let range = hit.name.byte_range();
+    let range = name_node.byte_range();
     let name = &content[range.clone()];
-    if name.is_empty() || name.len() > MAX_NAME {
+    // What starts with a digit comes from a broken parse, except a numeric key (`number`, JavaScript)
+    // or a shell function (`word`).
+    let numbered = name.first().is_some_and(u8::is_ascii_digit) && !matches!(name_node.kind(), "number" | "word");
+    if name.is_empty() || numbered || name.len() > MAX_NAME {
         return None;
     }
     Some(Raw {
         name: String::from_utf8_lossy(name).into_owned(),
         kind,
         name_bytes: range.start as u32..range.end as u32,
-        name_line: hit.name.start_position().row as u32 + 1,
+        name_line: name_node.start_position().row as u32 + 1,
         start_row: outer.start_position().row,
-        end_row: end_row(hit.end.unwrap_or(outer)),
+        end_row: end_row(end.unwrap_or(outer)),
         start_byte: outer.start_byte(),
-        end_byte: hit.end.unwrap_or(outer).end_byte(),
+        end_byte: end.unwrap_or(outer).end_byte(),
     })
 }
 
 /// Sorts outer before inner and links each definition to its parent.
 fn finish(mut raws: Vec<Raw>) -> Vec<Def> {
     raws.sort_by(|a, b| {
-        (a.start_row, a.start_byte, b.end_byte, a.name_line, &a.name).cmp(&(
+        (a.start_row, a.start_byte, b.end_byte, a.name_line, &a.name, a.name_bytes.start).cmp(&(
             b.start_row,
             b.start_byte,
             a.end_byte,
             b.name_line,
             &b.name,
+            b.name_bytes.start,
         ))
     });
     // Indexes of the definitions still open.

@@ -166,7 +166,9 @@ UPDATE proposals SET rev = rev + 1, base_tx = $3, checks_approved_by = NULL, upd
 
 -- name: MergeProposal :one
 UPDATE proposals SET state = 'merged', merged_tx = $3, merged_by_id = $4, merged_by_name = $5, merged_at = now(), authorship = $6, updated_at = now(),
-       draft = false, pending_approval = NULL, pending_by_id = NULL, pending_by_name = NULL, pending_at = NULL
+       draft = false, pending_approval = NULL, pending_by_id = NULL, pending_by_name = NULL, pending_at = NULL,
+       -- los vistos buenos por la excepción que valían al unir: lo que caducó o se retiró no figura después, cambie lo que cambie
+       merged_by_suggester = COALESCE(sqlc.narg(by_suggester)::uuid[], '{}')
 WHERE project_id = $1 AND number = $2 AND state = 'open' RETURNING *;
 
 -- name: CloseProposal :one
@@ -181,8 +183,13 @@ WHERE project_id = $1 AND number = $2 AND state = 'closed' RETURNING *;
 UPDATE proposals SET draft = $3, updated_at = now() WHERE project_id = $1 AND number = $2 AND state = 'open' AND draft <> $3 AND pending_approval IS NULL RETURNING *;
 
 -- name: SetProposalPending :one
-UPDATE proposals SET pending_approval = $3, pending_by_id = $4, pending_by_name = $5, pending_at = now(), updated_at = now()
+UPDATE proposals SET pending_approval = $3, pending_by_id = $4, pending_by_name = $5, pending_at = now(), updated_at = now(),
+       zone_by_suggester = NULL
 WHERE project_id = $1 AND number = $2 AND state = 'open' AND pending_approval IS NULL RETURNING *;
+
+-- name: SetProposalZoneSuggester :exec
+-- Quién aprobó la zona que retenía la unión por haber sugerido y no haber nadie más (approvals.Excepcion).
+UPDATE proposals SET zone_by_suggester = sqlc.arg(account)::uuid WHERE project_id = sqlc.arg(project_id) AND number = sqlc.arg(number);
 
 -- name: ClearProposalPending :one
 UPDATE proposals SET pending_approval = NULL, pending_by_id = NULL, pending_by_name = NULL, pending_at = NULL, updated_at = now()

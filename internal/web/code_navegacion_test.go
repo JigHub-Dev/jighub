@@ -9,6 +9,7 @@ import (
 
 	"jighub/internal/blame"
 	"jighub/internal/jigd"
+	"jighub/internal/store"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
 )
@@ -204,6 +205,18 @@ func TestChainCrumbsLlevanElEnlaceDeCadaTramo(t *testing.T) {
 	row := vcodigo.EntryRow{Entry: tCarpeta("a"), Chain: got}
 	if row.ChainPath() != "a/b" {
 		t.Errorf("ruta de la cadena: %q", row.ChainPath())
+	}
+}
+
+// En pantalla estrecha el árbol no se arma: un Server sin motor ni memoria se rompería al leer cualquier carpeta.
+func TestArbolEnPantallaEstrechaNoLeeCarpetas(t *testing.T) {
+	l := vbase.CodeLinks{Base: "/equipo/jig", Tx: 7, AtTip: true}
+	vm := (&Server{}).arbolFor(context.Background(), store.Project{}, l, "a b/c.go", true, true)
+	if vm == nil || len(vm.Root.Nodes) != 0 {
+		t.Fatalf("panel: %+v", vm)
+	}
+	if vm.Pide != "/equipo/jig/arbol-lateral/@7/?actual=a+b%2Fc.go&punta=1" || vm.Carpeta != "/equipo/jig/arbol/a%20b" || vm.Src != "/equipo/jig||punta" {
+		t.Errorf("Pide %q, Carpeta %q, Src %q", vm.Pide, vm.Carpeta, vm.Src)
 	}
 }
 

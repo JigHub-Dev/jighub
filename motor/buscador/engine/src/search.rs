@@ -1,6 +1,7 @@
 //! One query at one change, for one reader.
 
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::ops::{ControlFlow, Range};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -9,7 +10,7 @@ use std::time::Instant;
 use anyhow::{Result, ensure};
 use find_index::{Index, Place};
 use find_source::{Hash, is_text};
-use find_symbols::Parser;
+use find_symbols::Extractor;
 use grep_regex::RegexMatcher;
 use grep_searcher::Searcher;
 use regex_syntax::hir::Hir;
@@ -131,35 +132,39 @@ impl Checker<'_> {
         }))
     }
 
-    /// The definitions whose name is the one asked, or starts with it. Without `places` the content is parsed.
+    /// The definitions whose name is the one asked, or starts with it. Without `places` the content is parsed. `None` if stopped.
     fn definitions(
         &self,
         searcher: &mut Searcher,
-        parser: &mut Parser,
+        extractor: &mut Extractor,
         path: &str,
         data: &[u8],
         places: Option<&[Place]>,
-    ) -> Result<Found> {
+    ) -> Result<Option<Found>> {
         let mut found = Found::default();
         if !self.contains.has_all(data)? || !check::has_match(searcher, self.matcher, data)? {
-            return Ok(found);
+            return Ok(Some(found));
         }
         let first = data.split(|&b| b == b'\n').next().unwrap_or_default();
         let Some(lang) = find_symbols::Lang::of(path, first) else {
-            return Ok(found);
+            return Ok(Some(found));
         };
         let fold = |s: &str| if self.query.case { s.to_string() } else { s.to_lowercase() };
         let wanted = fold(&self.query.pattern);
         let mut defs = match places {
             Some(places) => definitions::stored(data, places)?,
-            None => definitions::parse(parser, lang, data),
+            None => match definitions::parse(extractor, lang, data, self.stopped) {
+                Ok(defs) => defs,
+                Err(e) if e.kind() == ErrorKind::Interrupted => return Ok(None),
+                Err(_) => return Err(Error::Definitions.into()),
+            },
         };
         defs.retain(|d| {
             let name = fold(&d.name);
             if self.query.word { name == wanted } else { name.starts_with(&wanted) }
         });
         if !defs.is_empty() && !self.contains.has_none(data)? {
-            return Ok(found);
+            return Ok(Some(found));
         }
         found.more = defs.len() > self.limits.per_file;
         defs.truncate(self.limits.per_file);
@@ -186,7 +191,7 @@ impl Checker<'_> {
                 clipped,
             });
         }
-        Ok(found)
+        Ok(Some(found))
     }
 }
 
@@ -406,8 +411,8 @@ impl<S: Contents> Engine<S> {
             limits,
             stopped: &stopped,
         };
-        let check_one = |state: &mut (read::Scratch, Vec<u8>, Searcher, Parser), i: usize| -> Result<Option<Found>> {
-            let (scratch, data, searcher, parser) = state;
+        let check_one = |state: &mut (read::Scratch, Vec<u8>, Searcher, Extractor), i: usize| -> Result<Option<Found>> {
+            let (scratch, data, searcher, extractor) = state;
             let f = candidates[i] as usize;
             let hash = &tree.hashes[f];
             if without.contains(&candidates[i]) {
@@ -425,7 +430,7 @@ impl<S: Contents> Engine<S> {
             let found = if tree.doc(f).is_none() && !is_text(data) {
                 Some(Found::default())
             } else if query.kind == Target::Definitions {
-                Some(checker.definitions(searcher, parser, tree.path(f), data, places.as_deref())?)
+                checker.definitions(searcher, extractor, tree.path(f), data, places.as_deref())?
             } else {
                 // Of a big content, only the chunks the index points to are matched.
                 let ranges = match (&hits, tree.doc(f)) {
@@ -437,7 +442,7 @@ impl<S: Contents> Engine<S> {
             read::shrink(data);
             Ok(found)
         };
-        let state = || (bounds.scratch(), Vec::new(), check::searcher(), Parser::new());
+        let state = || (bounds.scratch(), Vec::new(), check::searcher(), Extractor::new());
         // Up to where they have been asked for, and how many go next.
         let ahead = Mutex::new((0, AHEAD));
         let asked_to = AtomicUsize::new(0);

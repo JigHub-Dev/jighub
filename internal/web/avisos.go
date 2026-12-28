@@ -152,14 +152,14 @@ func (s *Server) avisosSave(w http.ResponseWriter, r *http.Request, u store.User
 		s.fail(w, r, http.StatusBadRequest, textos.CuentasDatosFormIlegible.T(ctx), err.Error())
 		return
 	}
-	email := strings.TrimSpace(r.PostForm.Get("email"))
+	// Un correo mal escrito no tira los demás cambios: se guarda todo menos la dirección y se dice al final.
+	email, badEmail := strings.TrimSpace(r.PostForm.Get("email")), false
 	if email != "" {
-		a, err := mail.ParseAddress(email)
-		if err != nil {
-			s.finish(w, r, "/ajustes/avisos", errString(textos.CuentasDatosCorreoInvalido.T(ctx)), "")
-			return
+		if a, err := mail.ParseAddress(email); err != nil {
+			badEmail = true
+		} else {
+			email = a.Address
 		}
-		email = a.Address
 	}
 	digest := r.PostForm.Get("resumen")
 	if digest != "nunca" && digest != "hora" && digest != "dia" {
@@ -181,6 +181,9 @@ func (s *Server) avisosSave(w http.ResponseWriter, r *http.Request, u store.User
 	if err != nil {
 		s.finish(w, r, "/ajustes/avisos", err, "")
 		return
+	}
+	if badEmail {
+		email = current
 	}
 	// Antes de guardar nada: si cambia la dirección, hay que confirmar quién la cambia.
 	if !strings.EqualFold(email, current) && !s.requireConfirmed(w, r, u) {
@@ -234,6 +237,10 @@ func (s *Server) avisosSave(w http.ResponseWriter, r *http.Request, u store.User
 		if res == accounts.NoticeEmailPending {
 			msg = textos.CuentasDatosGuardadoDireccion.T(ctx)
 		}
+	}
+	if badEmail {
+		s.finish(w, r, "/ajustes/avisos", errString(textos.CuentasDatosCorreoInvalido.T(ctx)), "")
+		return
 	}
 	s.finish(w, r, "/ajustes/avisos", nil, msg)
 }

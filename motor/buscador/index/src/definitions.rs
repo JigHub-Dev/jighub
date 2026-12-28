@@ -29,8 +29,8 @@ pub struct Place {
     pub kind: u8,
 }
 
-/// Gets `(path, content, places)`.
-pub type Worker<'a> = Box<dyn FnMut(&str, &[u8], &mut Vec<Place>) + 'a>;
+/// Gets `(path, content, places)`. An error is not about the content: nothing is written, and it is to be tried again.
+pub type Worker<'a> = Box<dyn FnMut(&str, &[u8], &mut Vec<Place>) -> Result<()> + 'a>;
 
 /// Finds what a content defines. The index does not know how: the caller brings the parser.
 pub trait Definitions: Sync {
@@ -47,7 +47,7 @@ pub trait Definitions: Sync {
 /// The terms of one document, sorted and without repeats, and its places as they are written.
 pub(crate) fn analyse(define: &mut Worker<'_>, path: &str, content: &[u8]) -> Result<(Vec<Gram>, Box<[u8]>)> {
     let mut places = Vec::new();
-    define(path, content, &mut places);
+    define(path, content, &mut places)?;
     let mut terms = Vec::with_capacity(places.len());
     for p in &places {
         let name = p.at.checked_add(p.len).and_then(|end| content.get(p.at as usize..end as usize));

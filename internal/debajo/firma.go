@@ -32,6 +32,6 @@ func Firmar(ctx context.Context, q store.Querier, project uuid.UUID, changes []U
 		}
 	}
 	autoria.Firmar(ctx, q, project, changes, func(c *UnderChange) uint64 { return c.Tx }, func(c *UnderChange, f autoria.Firma) {
-		c.Agent, c.Proposal, c.Otros = f.Autor, f.Propuesta, firmado.Otros{MergedBy: f.UnidaPor, CoAuthors: f.Con}
+		c.Agent, c.Proposal, c.Otros = f.Autor, f.Propuesta, firmado.Otros{MergedBy: f.UnidaPor, CoAuthors: f.Con, ApprovedBySuggester: f.AprobadaPorSugerencia}
 	})
 }

@@ -264,6 +264,8 @@ type Service struct {
 	OnHalt func(ctx context.Context, n HaltNotice)
 	// OnAgentState se llama tras parar, reanudar, pausar o quitar la pausa, para contarlo fuera. nil: no se cuenta.
 	OnAgentState func(ctx context.Context, n AgentStateNotice)
+	// OnRunsStopped para ya las tareas a las que un corte pidió cancelar. nil: las cierra el reloj de tareas.
+	OnRunsStopped func(ctx context.Context, ids []uuid.UUID)
 	// MaxAccounts es el tope de cuentas de la instalación (0: sin tope); lo aplica NewDirectoryAccount.
 	MaxAccounts int
 	// SignupsPerDay es el tope de altas por día (0: sin tope); también lo aplica NewDirectoryAccount.
@@ -1686,7 +1688,8 @@ func (s *Service) SetAgentDisabled(ctx context.Context, c Caller, agent store.Us
 		return err
 	}
 	ctx = cutEverywhere(ctx)
-	return s.tx(ctx, nil, func(q *store.Queries) error {
+	var stopped []uuid.UUID
+	err := s.tx(ctx, nil, func(q *store.Queries) error {
 		at := pgtype.Timestamptz{}
 		if disabled {
 			if err := lockOut(ctx, q, agent.ID); err != nil {
@@ -1704,13 +1707,17 @@ func (s *Service) SetAgentDisabled(ctx context.Context, c Caller, agent store.Us
 		detail := map[string]any{"desactivado": disabled}
 		if disabled {
 			by := c.Actor.ID
-			cut, err := RevokeAccess(ctx, q, Cut{User: agent.ID, By: &by, Reason: "agente desactivado"})
+			cut, err := RevokeAccess(ctx, q, Cut{User: agent.ID, By: &by, Reason: "agente desactivado", Stop: StoppedAgent})
 			if err != nil {
 				return err
 			}
-			detail = cut.detail(detail)
+			detail, stopped = cut.detail(detail), cut.Runs
 		}
 		return audit.Write(ctx, q, audit.Event{OrgID: agent.ResponsibleOrgID, Action: audit.AgentDisabled, ResourceKind: "agent", ResourceID: agent.Handle, IP: c.IP,
 			Detail: detail}.By(c.Actor))
 	})
+	if err == nil {
+		s.stopRuns(ctx, stopped)
+	}
+	return err
 }

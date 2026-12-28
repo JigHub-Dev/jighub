@@ -5,6 +5,7 @@
 //! `--replan-limit`, `--activity-max-bytes`, `--idle-exit`), salvo `--dash`: el tablero es de la persona.
 //! `--version` imprime `jig @N`. `JIG_DIE_WITH_PID=<pid>` (pruebas): sale cuando ese proceso deja de existir.
 //! `--check [proyecto…]` no sirve: comprueba lo guardado y sale (`check.rs`).
+//! `--definitions` tampoco sirve: es el proceso aparte en el que el buscador saca las definiciones (`Program`).
 //! La red está apagada mientras `jigd.toml` no tenga `[net]`, y el buscador sin `JIGHUBD_CODE_SEARCH=true`.
 
 mod check;
@@ -16,8 +17,25 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use find_engine::{Program, run_apart, serve_definitions};
 use jighubd::buscador::Indices;
 use jighubd::{Ajustes, Buscador, JIG_N, MARCA, Server, abrir, servir_red};
+
+/// Lo que lanza el buscador para tener ese proceso: este mismo programa. En Linux por el que está corriendo, aunque una
+/// actualización ya haya cambiado el archivo.
+const DEFINICIONES: &str = "--definitions";
+
+fn aparte() -> std::io::Result<Program> {
+    let path = if cfg!(target_os = "linux") {
+        PathBuf::from("/proc/self/exe")
+    } else {
+        std::env::current_exe()?
+    };
+    Ok(Program {
+        path,
+        args: vec![DEFINICIONES.into()],
+    })
+}
 
 enum Orden {
     Version,
@@ -143,6 +161,12 @@ fn watch_socket(server: &Arc<Server>, grace: Duration) {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq([DEFINICIONES]) {
+        return match serve_definitions() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::from(1),
+        };
+    }
     // Antes de cualquier hilo: lo que glibc retiene de la memoria liberada crece con sus arenas.
     jig_fs::limit_heap_arenas();
     let (ajustes, idle_exit) = match parse_args() {
@@ -185,6 +209,15 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    if con_buscador {
+        match aparte() {
+            Ok(programa) => run_apart(programa),
+            Err(e) => {
+                eprintln!("jighubd: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    }
     eprintln!("jighubd: solo aloja ({MARCA})");
     let server = match abrir(&ajustes) {
         Ok(s) => s,

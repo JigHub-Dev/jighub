@@ -340,6 +340,9 @@ func (s *Service) refresh(ctx context.Context, app store.OauthApp, f url.Values,
 			return zero, serverErr()
 		}
 	}
+	if app.Builtin && app.ClientID != ClientTerminal && s.trasElCorte(ctx, secret.Hash(raw)) != nil { // antes de tomar filas: puede esperar
+		return zero, serverErr()
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return zero, serverErr()

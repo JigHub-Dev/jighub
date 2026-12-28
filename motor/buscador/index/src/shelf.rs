@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 use find_source::{Hash, Source};
@@ -82,7 +82,8 @@ impl Shelf {
         }
         let done = match written {
             Ok(()) => true,
-            Err(e) if e.is::<Stopped>() => false,
+            // Or whoever takes out the definitions was told so too.
+            Err(e) if e.is::<Stopped>() || stop.load(Ordering::Relaxed) => false,
             Err(e) => return Err(e),
         };
         clean(dir)?;

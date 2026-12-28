@@ -1535,7 +1535,7 @@ class Blame(_BlameRequired, total=False):
 
 
 # Esquema `BlameRange` de la API.
-BlameRange = TypedDict("BlameRange", {"from": "int", "to": "int", "tx": "Optional[int]", "agent": "str", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "git_author": "str", "skipped": "Optional[int]", "moved_in": "Optional[int]", "moved_from": "str", "restored_in": "Optional[int]", "reverted_change": "Optional[int]", "proposal": "int", "merged_by": "str", "co_authors": "List[str]"}, total=False)
+BlameRange = TypedDict("BlameRange", {"from": "int", "to": "int", "tx": "Optional[int]", "agent": "str", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "git_author": "str", "skipped": "Optional[int]", "moved_in": "Optional[int]", "moved_from": "str", "restored_in": "Optional[int]", "reverted_change": "Optional[int]", "proposal": "int", "merged_by": "str", "co_authors": "List[str]", "approved_by_suggester": "List[str]"}, total=False)
 
 
 class Block(TypedDict):
@@ -1738,6 +1738,7 @@ class Change(_ChangeRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 class _ChangeAppliedRequired(TypedDict):
@@ -1805,6 +1806,7 @@ class ChangeDetail(_ChangeDetailRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
     trunk: str
     description: Optional[str]
     jig_notes: List[JigNote]
@@ -1943,6 +1945,7 @@ class ChangeSearchItem(_ChangeSearchItemRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 class _ChangeSearchProjectRequired(TypedDict):
@@ -2154,6 +2157,7 @@ class CodeSearchLast(_CodeSearchLastRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 class _CodeSearchLineRequired(TypedDict):
@@ -2637,6 +2641,7 @@ class ContextChange(_ContextChangeRequired, total=False):
     human: str
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 # Esquema `ContribFile` de la API.
@@ -3025,6 +3030,7 @@ class DeletedFile(_DeletedFileRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 class _DeletionRequired(TypedDict):
@@ -3842,6 +3848,7 @@ class EntryChange(_EntryChangeRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 class _EnvironmentRequired(TypedDict):
@@ -6980,7 +6987,7 @@ class Line(TypedDict):
 
 
 # Esquema `LineChange` de la API.
-LineChange = TypedDict("LineChange", {"tx": "int", "agent": "str", "path": "str", "from": "int", "to": "int", "added": "int", "removed": "int", "born": "bool", "rows": "List[LineRow]", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "old_path": "str", "reverted_change": "Optional[int]", "moved_from": "Optional[LineMoved]", "format_only": "bool", "more_rows": "int", "proposal": "int", "merged_by": "str", "co_authors": "List[str]"}, total=False)
+LineChange = TypedDict("LineChange", {"tx": "int", "agent": "str", "path": "str", "from": "int", "to": "int", "added": "int", "removed": "int", "born": "bool", "rows": "List[LineRow]", "model": "Optional[str]", "human": "Optional[str]", "task": "str", "motive": "str", "created_at": "Optional[str]", "old_path": "str", "reverted_change": "Optional[int]", "moved_from": "Optional[LineMoved]", "format_only": "bool", "more_rows": "int", "proposal": "int", "merged_by": "str", "co_authors": "List[str]", "approved_by_suggester": "List[str]"}, total=False)
 
 
 # Esquema `LineHistory` de la API.
@@ -9102,6 +9109,7 @@ class PathChange(_PathChangeRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 class _PathFailureChangeRequired(TypedDict):
@@ -12743,6 +12751,7 @@ class ReviewOut(_ReviewOutRequired, total=False):
     """Esquema `ReviewOut` de la API."""
 
     missing: str
+    zone_approved_by_suggester: str
 
 
 class ReviewProposals(TypedDict):
@@ -14341,6 +14350,7 @@ class SymbolChange(_SymbolChangeRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 class _SymbolDefinitionRequired(TypedDict):
@@ -15039,6 +15049,7 @@ class TextChange(_TextChangeRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 class _TextFileRequired(TypedDict):
@@ -15594,6 +15605,7 @@ class UnderChange(_UnderChangeRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 class _UnderFileRequired(TypedDict):
@@ -15800,6 +15812,7 @@ class UpstreamChange(_UpstreamChangeRequired, total=False):
     proposal: int
     merged_by: str
     co_authors: List[str]
+    approved_by_suggester: List[str]
 
 
 class _UpstreamFileRequired(TypedDict):
@@ -16066,6 +16079,7 @@ class Verdict(_VerdictRequired, total=False):
 
     comment_id: str
     why: str
+    by_suggester: bool
 
 
 class _VerdictCommentInputRequired(TypedDict):
