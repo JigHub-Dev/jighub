@@ -10,6 +10,7 @@ Ocupa el sitio de `jigd`: mismo hogar, socket, `jigd.toml` y argumentos (salvo `
 
 ```sh
 JIGHUBD_JIG_N=316 cargo build -j 3 --release --locked
+cargo fetch --locked   # las pruebas leen sin red las dependencias de todas las plataformas
 cargo test -j 3 --locked -- --test-threads=3
 ```
 
