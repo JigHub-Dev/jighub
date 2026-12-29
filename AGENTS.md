@@ -55,6 +55,7 @@ node --test web/test/         # front-end JS tests
 
 cd motor                      # the Rust engine
 JIGHUBD_JIG_N=<tag> cargo build -j 3 --release --locked
+cargo fetch --locked   # the tests read the dependencies of every platform offline
 cargo test -j 3 --locked -- --test-threads=3
 ```
 

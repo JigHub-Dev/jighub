@@ -3,6 +3,17 @@
 Lo que hay que hacer a mano al actualizar una instalación de jighub. Lo demás (migraciones de la base) se aplica solo al arrancar.
 Lo más nuevo va arriba.
 
+## La búsqueda en el código pasa al motor (con corte)
+
+La búsqueda de texto ya solo la contesta `jighubd`, hablándole por red (`JIGHUB_JIGD_URL`). Con el `jigd` de jig, o por el
+socket (`JIGHUB_JIGD_SOCKET`), no se puede buscar en el código: antes de actualizar, mira cuál usas. Compose, Coolify y Helm ya
+van por red. Los pasos para pasar del socket a la red están en `docs/DESPLIEGUE.md`, «Búsqueda de código».
+
+- Quita `JIGHUB_CODE_SEARCH`, `JIGHUB_MAX_INDEXING`, `JIGHUB_SEARCH_INDEX_MB`, `JIGHUB_SEARCH_INDEX_TOTAL_MB` y
+  `JIGHUBD_CODE_SEARCH` si los tienes puestos.
+- **Con corte.** Se quitan los datos del buscador anterior: sus trabajos pendientes se cancelan y sus tablas (`code_file` y
+  `code_index_state`) se borran. Solo guardaban copias de lo que hay en jig. Volver atrás las crea vacías.
+
 ## La base y la clave se comprueban al arrancar
 
 No hay que hacer nada: con su base y su clave, jighub arranca como siempre.
@@ -252,10 +263,7 @@ Por proceso; durante una actualización puede haber el doble. Para un servidor d
 | `JIGHUB_OSV_URL` | `https://osv-vulnerabilities.storage.googleapis.com` | De dónde se descarga `<url>/<ecosistema>/all.zip`; puede ser un espejo propio en la red interna |
 | `JIGHUB_OSV_MAX_MB` | 1024 | Tope de cada descarga y de lo que ocupan las tablas de todos los ecosistemas; el que no cabe conserva lo anterior |
 | `JIGHUB_OSV_DB_MAX_MB` | 2048 | Tope de lo que ocupan en disco las tablas de OSV, medido en la base antes de cada tanda; al pasarlo queda lo anterior. En el disco de PostgreSQL deben quedar 2 GiB libres |
-| `JIGHUB_MAX_INDEXING` | 1 | Proyectos indexándose a la vez para la búsqueda |
-| `JIGHUB_SEARCH_INDEX_MB` | 256 | Texto que guarda en PostgreSQL el índice de búsqueda de cada proyecto (donde el rol de la base es superusuario hay además un índice de trigramas, que ocupa aparte; con seguridad por filas no se puede usar y se quita). Lo que no cabe no se indexa, los archivos más grandes primero, y la búsqueda lo dice |
 | `JIGHUB_SYMBOLS_MAX_MB` | 256 | Código de cada proyecto que entra al índice de símbolos, por orden de ruta (además, como mucho 50.000 archivos). Lo que queda fuera se cuenta en la página de símbolos, la API y el MCP |
-| `JIGHUB_SEARCH_INDEX_TOTAL_MB` | 10240 en `cloud`, 0 en `single` | Texto que guarda ese índice entre todos los proyectos. Al llegar no se indexan proyectos nuevos y su búsqueda lo dice; los que ya estaban siguen, cada uno con su tope. 0, sin tope |
 | `JIGHUB_SEARCH_VISITOR_SECONDS` | 2 | Segundos que dura como mucho una búsqueda de código sin sesión (hasta 10). Pasado, se enseña lo encontrado como resultado parcial |
 | `JIGHUB_SEARCH_VISITOR_WAIT_SECONDS` | 5 | Segundos que una búsqueda sin sesión hace cola antes de un 503 con `Retry-After` (hasta 60). Conviene al menos el doble del anterior más uno |
 | `JIGHUB_SEARCH_VISITOR_QUEUE` | 64 | Búsquedas sin sesión que pueden esperar turno (hasta 1000), una por dirección; con la cola llena, la siguiente recibe el 503 |

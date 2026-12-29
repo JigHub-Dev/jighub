@@ -3,20 +3,18 @@ package jigd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
-// `code_search` es la búsqueda indexada de `jighubd`. Un motor que no la conoce no es un error para quien busca: se contesta
-// CodeSearchUnsupported y no se le vuelve a preguntar durante codeSearchForget.
+// `code_search` es la búsqueda de texto de `jighubd`.
 func init() { readOnlyOps["code_search"] = true }
 
-const codeSearchForget = 5 * time.Minute
+// ErrNoCodeSearch dice que por donde se habla con el motor no hay `code_search`: no es cosa de repetirlo.
+var ErrNoCodeSearch = errors.New("jigd: el motor no atiende la búsqueda de código") // idioma: no: la web pone su texto
 
-// Estados de CodeSearchResult.
-const (
-	CodeSearchReady       = "ready"
-	CodeSearchUnsupported = "unsupported" // los demás: «building» y «off»
-)
+// CodeSearchReady es el estado de una respuesta que vale.
+const CodeSearchReady = "ready"
 
 // CodeSearchArgs es una búsqueda en el @N At del tronco que fije WithTrunk.
 type CodeSearchArgs struct {
@@ -65,10 +63,6 @@ type CodeSearchLine struct {
 
 // CodeSearch pregunta al motor por un proyecto que quien llama ya comprobó que se puede leer.
 func (c *Client) CodeSearch(ctx context.Context, project string, a CodeSearchArgs) (CodeSearchResult, error) {
-	absent := CodeSearchResult{State: CodeSearchUnsupported}
-	if time.Now().UnixNano() < c.noCodeSearch.Load() {
-		return absent, nil
-	}
 	var out CodeSearchResult
 	args := map[string]any{
 		"project": project, "at": a.At, "query": a.Query, "regex": a.Regex, "case": a.Case,
@@ -86,8 +80,7 @@ func (c *Client) CodeSearch(ctx context.Context, project string, a CodeSearchArg
 	}
 	err := c.Call(ctx, "code_search", args, &out)
 	if lacksCodeSearch(err) {
-		c.noCodeSearch.Store(time.Now().Add(codeSearchForget).UnixNano())
-		return absent, nil
+		return out, fmt.Errorf("%w: %w", ErrNoCodeSearch, err)
 	}
 	return out, err
 }

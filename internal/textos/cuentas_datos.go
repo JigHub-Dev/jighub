@@ -36,7 +36,6 @@ var (
 // Reemplazar en el código (internal/reemplazo).
 var (
 	CuentasDatosReempNoUTF8        = t("It isn’t UTF-8 (latin1, for example): it wasn’t checked and isn’t changed.", "No está en UTF-8 (por ejemplo latin1): no se miró ni se cambia.")
-	CuentasDatosReempNoDioTiempo   = t("There was no time to check it: it isn’t changed.", "No dio tiempo a mirarlo: no se cambia.")
 	CuentasDatosReempSinCambiar    = idioma.Nuevo2[int, string]("Unchanged, %d: %s", "Sin cambiar, %d: %s")
 	CuentasDatosReempYMas          = idioma.Nuevo1[int]("; and %d more", "; y %d más")
 	CuentasDatosReempTardaba       = t("It was taking too long: limit the paths and try again.", "Se tardaba demasiado: limita las rutas (paths) y repite.")

@@ -6,11 +6,10 @@
 //! `--version` imprime `jig @N`. `JIG_DIE_WITH_PID=<pid>` (pruebas): sale cuando ese proceso deja de existir.
 //! `--check [proyecto…]` no sirve: comprueba lo guardado y sale (`check.rs`).
 //! `--definitions` tampoco sirve: es el proceso aparte en el que el buscador saca las definiciones (`Program`).
-//! La red está apagada mientras `jigd.toml` no tenga `[net]`, y el buscador sin `JIGHUBD_CODE_SEARCH=true`.
+//! La red está apagada mientras `jigd.toml` no tenga `[net]`. El buscador de código va siempre.
 
 mod check;
 
-use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -113,15 +112,6 @@ fn parse_args() -> Result<Orden, String> {
     Ok(Orden::Servir(Box::new(ajustes), idle_exit))
 }
 
-/// El interruptor del buscador de código.
-fn encendido(valor: Option<OsString>) -> Result<bool, &'static str> {
-    match valor.as_deref().map(OsStr::to_str) {
-        None | Some(Some("" | "false")) => Ok(false),
-        Some(Some("true")) => Ok(true),
-        _ => Err("JIGHUBD_CODE_SEARCH es true o false"),
-    }
-}
-
 /// Termina el proceso cuando `pid` ya no está. Se mira sin lanzar nada (`jigd` usa `kill -0`).
 fn die_with(pid: u32) {
     std::thread::spawn(move || {
@@ -202,20 +192,11 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let con_buscador = match encendido(std::env::var_os("JIGHUBD_CODE_SEARCH")) {
-        Ok(v) => v,
+    match aparte() {
+        Ok(programa) => run_apart(programa),
         Err(e) => {
             eprintln!("jighubd: {e}");
             return ExitCode::from(1);
-        }
-    };
-    if con_buscador {
-        match aparte() {
-            Ok(programa) => run_apart(programa),
-            Err(e) => {
-                eprintln!("jighubd: {e}");
-                return ExitCode::from(1);
-            }
         }
     }
     eprintln!("jighubd: solo aloja ({MARCA})");
@@ -240,13 +221,12 @@ fn main() -> ExitCode {
     }
     eprintln!("jighubd: escuchando en {}", socket.display());
     watch_socket(&server, grace);
-    let buscador =
-        con_buscador.then(|| Arc::new(Indices::nuevo(&ajustes.home)) as Arc<dyn Buscador>);
+    let buscador = Arc::new(Indices::nuevo(&ajustes.home)) as Arc<dyn Buscador>;
     match servir_red(
         &server,
         &ajustes.home,
         ajustes.net_config.as_deref(),
-        buscador,
+        Some(buscador),
     ) {
         Ok(None) => {}
         Ok(Some((https, http))) => {
@@ -278,21 +258,4 @@ fn main() -> ExitCode {
     }
     server.serve(listener);
     ExitCode::SUCCESS
-}
-
-#[cfg(test)]
-mod pruebas {
-    use super::*;
-
-    #[test]
-    fn el_buscador_solo_se_enciende_con_true() {
-        let con = |v: Option<&str>| encendido(v.map(OsString::from));
-        assert_eq!(con(None), Ok(false));
-        assert_eq!(con(Some("")), Ok(false));
-        assert_eq!(con(Some("false")), Ok(false));
-        assert_eq!(con(Some("true")), Ok(true));
-        for mala in ["1", "TRUE", "si", "true "] {
-            assert!(con(Some(mala)).is_err(), "{mala}");
-        }
-    }
 }

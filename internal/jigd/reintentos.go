@@ -29,7 +29,7 @@ const DefaultWait = 15 * time.Second
 func (c *Client) WaitFor(d time.Duration) { c.wait = d }
 
 // sinEspera son las operaciones que no se repiten: las sondas tienen que decir la verdad de ahora, y quien sigue el diario de
-// eventos ya reintenta por su cuenta; `code_search` tiene a quién acudir (PostgreSQL) sin esperar.
+// eventos ya reintenta por su cuenta; `code_search` tiene plazo propio y quien busca puede volver a pedirlo.
 var sinEspera = map[string]bool{"ping": true, "events": true, "code_search": true}
 
 // Is hace que el 502/503/504 de un proxy delante de jigd cuente como que jigd no responde, y que «no queda sitio en el disco»,

@@ -33,7 +33,6 @@ type jobScope struct {
 var jobScopes = map[string]jobScope{
 	RefreshTrunkArgs{}.Kind():    {arg: "project_id", orgOf: store.Querier.OrgOfProject},
 	BlameFileArgs{}.Kind():       {arg: "project_id", orgOf: store.Querier.OrgOfProject},
-	IndexCodeArgs{}.Kind():       {arg: "project_id", orgOf: store.Querier.OrgOfProject},
 	ScanSecretsArgs{}.Kind():     {arg: "project_id", orgOf: store.Querier.OrgOfProject},
 	IndexSymbolsArgs{}.Kind():    {arg: "project_id", orgOf: store.Querier.OrgOfProject},
 	DepsArgs{}.Kind():            {arg: "project_id", orgOf: store.Querier.OrgOfProject},

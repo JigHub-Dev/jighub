@@ -190,7 +190,6 @@ type options struct {
 	push           *push.Service
 	tasks          TaskClock
 	maxImports     int
-	maxIndexing    int
 	issuer         string // el `iss` de jighub; vacío: sin repaso de organizaciones
 	audit          *auditstream.Service
 	updateURL      string // vacía: no se pregunta por versiones nuevas
@@ -286,7 +285,6 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	if o.scimGroups != nil {
 		periodic = append(periodic, registerScimGroups(workers, o.scimGroups))
 	}
-	registerBusqueda(workers, indexQ, pool, jd)
 	registerRevocation(workers, pool, jd, o.cuts) // revocar_jigd.go
 	periodic = append(periodic, registerDeps(workers, indexQ, pool, jd, o.hub, o.osv != nil))
 	if o.issuer != "" {
@@ -313,7 +311,7 @@ func New(pool *pgxpool.Pool, q store.Querier, jd *jigd.Client, opts ...Option) (
 	}
 	queues := map[string]river.QueueConfig{}
 	maxImports := max(o.maxImports, 1)
-	for _, l := range QueueLimits(o.maxIndexing) {
+	for _, l := range QueueLimits() {
 		queues[l.Name] = river.QueueConfig{MaxWorkers: l.MaxWorkers}
 	}
 	if o.migrations != nil {
@@ -420,15 +418,10 @@ type QueueLimit struct {
 // puede haber el doble.
 func WithMaxImports(n int) Option { return func(o *options) { o.maxImports = n } }
 
-// WithMaxIndexing fija cuántos proyectos indexa la cola a la vez (uno si no se usa); codesearch.SetMaxIndexing pone el mismo
-// tope a lo que indexan las páginas.
-func WithMaxIndexing(n int) Option { return func(o *options) { o.maxIndexing = n } }
-
 // QueueLimits son las colas de jighub que están siempre (copiar, unir y migrar solo con su opción).
-func QueueLimits(maxIndexing int) []QueueLimit {
+func QueueLimits() []QueueLimit {
 	return []QueueLimit{
 		{Name: QueueCommon, MaxWorkers: commonWorkers, RunningWindow: time.Hour}, // preparar un archivo tarda hasta exportTimeout
-		{Name: QueueIndex, MaxWorkers: max(maxIndexing, 1), RunningWindow: 15 * time.Minute},
 		{Name: QueueWebhooks, MaxWorkers: webhookWorkers, RunningWindow: 15 * time.Minute, ByAttempts: true},
 		{Name: QueueRefresh, MaxWorkers: refreshWorkers, RunningWindow: 15 * time.Minute},
 		{Name: QueueMail, MaxWorkers: mailWorkers, RunningWindow: 15 * time.Minute},

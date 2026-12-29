@@ -17,7 +17,7 @@ import (
 
 // rebuilt son las cachés de lo leído de jig que se borran al decidir el enlace de una fila.
 var rebuilt = []string{"trunk_index", "trunk_index_state", "trunk_counts", "path_touch", "path_current", "blame_cache", "move_diff_cache", "symbol_file", "symbol_def",
-	"code_file", "code_index_state", "project_gallery", "project_facets", "project_figures",
+	"project_gallery", "project_facets", "project_figures",
 	"deps_state", "deps_file", "deps_package"}
 
 // fillRead guarda una fila en cada caché, como lo harían los trabajos que leen jig.
@@ -39,10 +39,6 @@ func fillRead(t *testing.T, e *env, id uuid.UUID) {
 	must(perr)
 	must(e.q.SymbolIndexFile(ctx, store.SymbolIndexFileParams{ProjectID: id, Path: "secreto.go", Tx: 1, Lang: "go", NSymbols: 1, Words: []string{"secreto"},
 		Defs: []byte(`[{"ord":0,"name":"Secreto","kind":"func","line":1,"col":1,"scope":"","sig":""}]`)}))
-	_, err := e.pool.Exec(ctx, `INSERT INTO code_file (project_id, hash, content, size) VALUES ($1, 'h', 'secreto', 7) ON CONFLICT DO NOTHING`, id)
-	must(err)
-	_, err = e.pool.Exec(ctx, `INSERT INTO code_index_state (project_id, tx) VALUES ($1, 1) ON CONFLICT (project_id) DO NOTHING`, id)
-	must(err)
 	must(e.q.UpsertProjectGallery(ctx, store.UpsertProjectGalleryParams{ProjectID: id, Summary: "secreto", Tip: 1}))
 	must(e.q.UpsertProjectFacets(ctx, store.UpsertProjectFacetsParams{ProjectID: id, Tip: 1, Languages: []string{"Go"}, License: "MIT"}))
 	must(e.q.RefreshProjectFigures(ctx, id))

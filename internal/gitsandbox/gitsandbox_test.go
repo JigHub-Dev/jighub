@@ -174,3 +174,26 @@ func TestMergeKnownHostsOnlyAddsTheContactedHost(t *testing.T) {
 		t.Fatalf("%q %v", got, err)
 	}
 }
+
+// Con safe.bareRepository=explicit, que Git 3 trae puesto, el repositorio de un trabajo se nombra: aislado y sin aislar.
+func TestBareRepositoryIsNamed(t *testing.T) {
+	root := servicio(t)
+	explicit := []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=safe.bareRepository", "GIT_CONFIG_VALUE_0=explicit"}
+	ctx := context.Background()
+	repo := filepath.Join(root, "importaciones", "x", "repo.git")
+	if err := Command(ctx, repo, "init", "--bare", "-q").Run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, isolated := range []bool{true, false} {
+		if !isolated {
+			Configure("", false)
+		}
+		cmd := Command(ctx, repo, "rev-parse", "--is-bare-repository")
+		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, explicit...)
+		out, err := cmd.Output()
+		if err != nil || strings.TrimSpace(string(out)) != "true" {
+			t.Errorf("isolated %v: %q %v", isolated, out, err)
+		}
+	}
+}

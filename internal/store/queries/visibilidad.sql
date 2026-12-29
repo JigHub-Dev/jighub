@@ -73,12 +73,6 @@ SELECT id FROM users WHERE is_instance_admin AND disabled_at IS NULL AND kind = 
 
 -- Lo que jighub leyó de jig para una fila que ya no apunta con seguridad a su proyecto: se quita, y se vuelve a leer si era el
 -- mismo. Los eventos, avisos y corridas, solo desde que existe el proyecto de ahora (`since_ms`).
--- name: PurgeCodeFiles :exec
-DELETE FROM code_file WHERE project_id = $1;
-
--- name: PurgeCodeIndexState :exec
-DELETE FROM code_index_state WHERE project_id = $1;
-
 -- name: PurgeSymbolFiles :exec
 DELETE FROM symbol_file WHERE project_id = $1;
 

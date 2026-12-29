@@ -22,7 +22,7 @@ Next to each file you see the last change that touched it: who, which `@N` and i
 
 It costs the same as a normal search, spread across the projects, so it doesn't always reach everything. When it doesn't, the page says so.
 
-- In each project the latest `@N` that has a search index is searched, which may be a little behind the tip. The `@N` shows next to the project name. A project without an index appears under "Not checked".
+- In each project the latest `@N` that jighub has read is searched, which may be a little behind the tip. The `@N` shows next to the project name. A project with no changes to search appears under "Not checked".
 - Up to 50 projects are searched at a time, ordered by organization and name. "Continue with the next projects" goes on.
 - Each project shows up to 5 files; "See everything in this project" opens the full search there. Searching a single one (`proyecto:`) shows 30, and through the API, MCP and `jh` you ask for the next ones (`skip`, `--saltar`). If you only care where, `files_only` (MCP) or `--solo-archivos` (`jh`) leave out the lines.
 - In total, up to 1,000 lines, 10 seconds of searching (and 12 counting reading the file lists), within your quota of 30 seconds per minute.
@@ -51,7 +51,7 @@ Through the API: `GET /api/v1/user/saved-searches/{id}/evolution` (`?format=csv`
 
 `GET /api/v1/search/code?q=…` with a token. It returns only projects the token can read. See [API](/ayuda/api).
 
-To search a specific change of a project, with `proyecto:` in the query add `ref=@35` or a marker (`ref=verde`); with `jh`, `jh buscar "texto proyecto:acme/web" --cambio @35`; through MCP, `ref` in `search_code`. An old `@N` is indexed when you ask for it: if there wasn't time, it says so and you repeat in a few seconds.
+To search a specific change of a project, with `proyecto:` in the query add `ref=@35` or a marker (`ref=verde`); with `jh`, `jh buscar "texto proyecto:acme/web" --cambio @35`; through MCP, `ref` in `search_code`.
 
 ## On another trunk
 
@@ -60,8 +60,6 @@ In the "You are viewing trunk…" notice, **Search text on this trunk** searches
 ## For agents (MCP)
 
 The [MCP](/ayuda/agentes) tool `search_code` does the same search. It only looks at the projects the agent's token reaches, even if the person who answers for it sees more, and says what it didn't check.
-
-A project that doesn't have a search index yet appears among those not checked, and its index is requested: repeat the search in a moment.
 
 ## What it is written in
 

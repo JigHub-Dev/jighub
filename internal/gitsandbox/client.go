@@ -166,7 +166,7 @@ func (c *Cmd) Output() ([]byte, error) {
 }
 
 func (c *Cmd) startLocal() error {
-	cmd := exec.CommandContext(c.ctx, "git", append(append(slices.Clone(hardArgs), "-C", c.repo), c.args...)...)
+	cmd := exec.CommandContext(c.ctx, "git", append(append(slices.Clone(hardArgs), inRepo(c.repo)...), c.args...)...)
 	// En su propio grupo: al cancelar caen también ssh, index-pack y lo que haya lanzado.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }

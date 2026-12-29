@@ -6,7 +6,7 @@ arranque del modo cloud (`db.VerifyCloud`) exigen que toda tabla de la base est�
 tengan `org_id`, RLS activada y forzada y una política. `TestInventarioDocumentado` compara los recuentos y las filas de este documento con esas dos listas. El mecanismo está en
 `internal/rls`.
 
-## Tablas de organización (338)
+## Tablas de organización (336)
 
 Las anteriores a las que llevan `20261231000100` entraron con la migración `20261231000000`; esas 20 con `20261231000100_rls_tablas_posteriores.sql`: eran de áreas que
 landaron después de escribir la primera. Las tablas nuevas de ahora en adelante traen su propia llamada a `jighub_rls_aplicar`. Todas con `ENABLE` y `FORCE ROW LEVEL SECURITY` y la política `aislada_por_org` (`jighub_rls_ok(org_id)`; `audit_events` tiene
@@ -79,8 +79,6 @@ colecciones de la instalación).
 | `deployments` | copiada de `projects` por `project_id` | estricta | `20261231461000` |
 | `environment_deployers` | copiada de `projects` por `project_id` | estricta | `20261231461000` |
 | `environments` | copiada de `projects` por `project_id` | estricta | `20261231461000` |
-| `code_file` | copiada de `projects` por `project_id` | estricta | esta pieza |
-| `code_index_state` | copiada de `projects` por `project_id` | estricta | esta pieza |
 | `collection_items` | copiada de `projects` por `project_id` | estricta | esta pieza |
 | `collections` | propia (la escribe quien inserta) | org nulo visible para todos | esta pieza |
 | `conv_comments` | copiada de `projects` por `project_id` | estricta | esta pieza |
@@ -464,7 +462,6 @@ su original: solo si el original es público, y solo para enseñarlo.
 | Trabajos de la cola que cruzan organizaciones (correo, avisos de seguridad, barridos, refresco general, rescate sin latido) | Declarados uno a uno, con su porqué, en `internal/jobs/alcance.go`. El resto de trabajos corre con la organización de su dato. |
 | Migraciones | `db.Migrate` corre en mantenimiento (el relleno de `org_id` lee todas las organizaciones). |
 | `jigd.QuienPrueba` | Quien mira un proyecto puede no ser de su organización: solo sale si tiene una máquina vista en 7 días (un sí o un no). |
-| Tope del índice de búsqueda (`codesearch.totalBytes`, desde la búsqueda y el trabajo `index_code`) | El tope de la instalación suma `code_index_state.text_bytes` de todas las organizaciones; solo sale ese número. |
 
 Rutas que **no** cruzan y fijan la organización por dentro de la dirección (`rlsPinned` en `internal/web/rls.go`): `/sso/{ref}/entrar`,
 `/sso/{ref}/callback` y `/sso/{ref}/saml/…` (metadatos, entrada y ACS de SAML; la conexión, los dominios, las aserciones ya vistas, el alta al primer acceso, la sesión y la auditoría son de la organización del `{ref}`, su identificador opaco) y `/scim/v2/{org}/…`

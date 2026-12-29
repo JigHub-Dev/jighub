@@ -173,7 +173,7 @@ func (s *Server) run(ctx context.Context, req *request, stdout, stderr io.Writer
 	}
 	// Ningún hook, y el repositorio puede ser de otro usuario: los clones de antes los hizo jighub.
 	args := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "safe.directory=" + req.Repo}, hardArgs...)
-	args = append(append(args, "-C", req.Repo), req.Args...)
+	args = append(append(args, inRepo(req.Repo)...), req.Args...)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

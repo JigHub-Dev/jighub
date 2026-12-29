@@ -66,7 +66,7 @@ func FilesEverywhere(ctx context.Context, az *authz.Authorizer, q store.Querier,
 	res := FilesAcross{}
 	last := ""
 	for i, t := range targets {
-		if i > 0 && (wall.Err() != nil || timeLeft(ctx) <= 0 || workSpent(ctx)) {
+		if i > 0 && (wall.Err() != nil || timeLeft(ctx) <= 0) {
 			res.Stopped, res.Next = StopTime, last
 			return res, nil
 		}

@@ -233,7 +233,7 @@ var jigEvents = []string{"land", "incidente", "incidente-cerrado", "reversion", 
 // borra el disparador de `projects` (migración 20261231452500), que además no deja guardar nada leído de jig en la fila desligada.
 func purge(ctx context.Context, q *store.Queries, project uuid.UUID, since int64) error {
 	for _, del := range []func(context.Context, uuid.UUID) error{
-		q.PurgeCodeFiles, q.PurgeCodeIndexState, q.PurgeSymbolFiles, q.PurgeSymbolDefs, q.PurgeTrunkIndex, q.PurgeTrunkIndexState, q.PurgePathCurrent,
+		q.PurgeSymbolFiles, q.PurgeSymbolDefs, q.PurgeTrunkIndex, q.PurgeTrunkIndexState, q.PurgePathCurrent,
 		q.PurgeProposalUndos, q.PurgeGallery, q.PurgeFacets, q.PurgeDepsAlerts, q.PurgeDepsFiles, q.PurgeDepsState,
 	} {
 		if err := del(ctx, project); err != nil {

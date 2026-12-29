@@ -77,7 +77,7 @@ var kept = []struct{ name, sql string }{
 
 // derived es lo que se borra además de lo que ya quita accounts.PurgeReplaced: tabla y condición sobre el proyecto `$1`.
 var derived = []struct{ table, where string }{
-	{"trunk_index", ""}, {"code_file", ""}, {"symbol_def", ""}, {"change_authorship", ""}, {"verify_runs", ""},
+	{"trunk_index", ""}, {"symbol_def", ""}, {"change_authorship", ""}, {"verify_runs", ""},
 	{"deployments", ""}, {"events", "project_id = $1 AND tx IS NOT NULL"}, // estas las vacía también PurgeReplaced: aquí se cuentan
 	{"blame_cache", ""}, {"move_diff_cache", ""}, {"path_touch", ""}, {"trunk_counts", ""}, {"project_now", ""}, {"project_figures", ""},
 	{"project_storage", ""}, {"code_search_state", ""}, {"code_search_counts", ""}, {"issue_land_links", ""},

@@ -153,6 +153,9 @@ func parse(ctx context.Context, in Search) (parsed, error) {
 	if err != nil {
 		return parsed{}, err
 	}
+	if err := codesearch.Check(m, 0, filt); err != nil {
+		return parsed{}, err
+	}
 	if _, _, err := codesearch.Select(ctx, filt, nil); err != nil { // un lenguaje que no existe
 		return parsed{}, err
 	}
@@ -410,18 +413,18 @@ func (s *Service) check(ctx context.Context, d due, wall time.Time, sent map[uui
 	return "", nil
 }
 
-// look mira un proyecto si su índice de texto está en un @N que la búsqueda no ha mirado. looked dice si llegó a buscar.
+// look mira un proyecto si su punta es un @N que la búsqueda no ha mirado. looked dice si llegó a buscar.
 func (s *Service) look(ctx context.Context, d due, p parsed, t codesearch.Target, readers *notify.Reader, sent map[uuid.UUID]int) (looked bool, err error) {
 	project := t.Project.ID
 	pctx := rls.WithOrg(ctx, t.Project.OrgID)
 	var tip uint64
 	if p.trunk == "" {
-		index, err := codesearch.StateOf(pctx, s.pool, project)
-		if err != nil {
+		index, err := s.q.GetIndexState(pctx, project)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return false, err
 		}
-		tip = index.Tx
-	} else { // de otro tronco no hay índice en segundo plano: la punta se le pregunta a jig
+		tip = uint64(max(index.IndexedTip, 0))
+	} else { // la punta de otro tronco se le pregunta a jig
 		if tip, err = s.trunkTip(pctx, t, p.trunk); err != nil {
 			return false, err
 		}

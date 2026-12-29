@@ -346,12 +346,9 @@ func TestStalledQueueRule(t *testing.T) {
 }
 
 func TestQueueLimits(t *testing.T) {
-	l := QueueLimits(0)
-	if len(l) != 10 || l[9].Name != QueueLong || l[9].MaxWorkers != 1 || l[0].Name != QueueCommon || l[0].MaxWorkers != commonWorkers || l[1].Name != QueueIndex || l[1].MaxWorkers != 1 ||
-		l[2].Name != QueueWebhooks || l[2].MaxWorkers != webhookWorkers || l[3].Name != QueueRefresh || l[8].Name != QueueRevoke {
+	l := QueueLimits()
+	if len(l) != 9 || l[8].Name != QueueLong || l[8].MaxWorkers != 1 || l[0].Name != QueueCommon || l[0].MaxWorkers != commonWorkers ||
+		l[1].Name != QueueWebhooks || l[1].MaxWorkers != webhookWorkers || l[2].Name != QueueRefresh || l[7].Name != QueueRevoke {
 		t.Errorf("colas: %+v", l)
-	}
-	if l := QueueLimits(2); l[1].MaxWorkers != 2 {
-		t.Errorf("indexando dos a la vez: %+v", l)
 	}
 }

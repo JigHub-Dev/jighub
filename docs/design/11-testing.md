@@ -105,7 +105,7 @@ These fail when new code forgets something. Read the failure: it says what to de
 | Go SDK | `cd sdk/go && go test ./...` |
 | Python SDK | `cd sdk/python && python3 -m unittest discover -s tests` |
 | TypeScript SDK | `cd sdk/typescript && npm test` (types: `npm run check`) |
-| Engine `jighubd` | `cd motor && cargo test -j 3 --locked -- --test-threads=3` |
+| Engine `jighubd` | `cd motor && cargo fetch --locked && cargo test -j 3 --locked -- --test-threads=3` |
 
 The engine builds against a pinned jig release: see [motor/README.md](../../motor/README.md). `motor/comprobar.sh`
 checks that the pin and the copied network layer agree with it, without compiling.

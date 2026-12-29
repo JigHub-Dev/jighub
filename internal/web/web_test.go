@@ -394,7 +394,7 @@ func fakeJigd(t *testing.T, blobDir string) *jigd.Client {
 				return map[string]any{"project": "jig", "tx": 3, "path": ".jighub/ISSUE_TEMPLATE", "entries": entries}, nil
 			case nil, "":
 				return map[string]any{"project": "jig", "tx": 3, "path": "", "entries": []any{
-					map[string]any{"name": "src", "path": "src", "kind": "dir", "size": 9, "mode": "0755", "hash": nil, "last_tx": 1, "files": 1},
+					map[string]any{"name": "src", "path": "src", "kind": "dir", "size": 9, "mode": "0755", "hash": nil, "last_tx": 1, "files": archivosEnSrc.Load()},
 					map[string]any{"name": "README.md", "path": "README.md", "kind": "file", "size": 47, "mode": "0644", "hash": "h-leeme", "last_tx": 3, "files": 0}}}, nil
 			case "src":
 				return map[string]any{"project": "jig", "tx": 3, "path": "src", "entries": []any{
@@ -456,6 +456,9 @@ func num(v any) float64 {
 
 // arboles cuenta las llamadas «tree» al jigd de mentira.
 var arboles atomic.Int64
+
+// archivosEnSrc es cuántos archivos dice el jigd de mentira que hay en src.
+var archivosEnSrc = func() *atomic.Int64 { n := new(atomic.Int64); n.Store(1); return n }()
 
 type env struct {
 	srv     *web.Server

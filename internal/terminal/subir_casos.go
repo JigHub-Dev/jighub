@@ -217,7 +217,7 @@ const (
 
 func mirarArbol(ctx context.Context, r repoLocal) (arbolPunta, error) {
 	var a arbolPunta
-	cmd := exec.CommandContext(ctx, "git", "-C", r.raiz, "ls-tree", "-r", "-l", "-z", "--full-tree", r.sha)
+	cmd := exec.CommandContext(ctx, "git", argumentosGit(r.raiz, "ls-tree", "-r", "-l", "-z", "--full-tree", r.sha)...)
 	salen, err := cmd.StdoutPipe()
 	if err != nil {
 		return a, err
@@ -249,7 +249,7 @@ func mirarArbol(ctx context.Context, r repoLocal) (arbolPunta, error) {
 	if err := errors.Join(errLeer, cmd.Wait()); err != nil || len(nombres) == 0 {
 		return a, err
 	}
-	ver := exec.CommandContext(ctx, "git", "-C", r.raiz, "cat-file", "--batch")
+	ver := exec.CommandContext(ctx, "git", argumentosGit(r.raiz, "cat-file", "--batch")...)
 	ver.Stdin = &pedidos
 	contenidos, err := ver.StdoutPipe()
 	if err != nil {
@@ -328,7 +328,7 @@ func enlacesQueSalen(ctx context.Context, r repoLocal, enlaces [][2]string) ([]e
 	for _, e := range enlaces {
 		pedidos.WriteString(e[0] + "\n")
 	}
-	ver := exec.CommandContext(ctx, "git", "-C", r.raiz, "cat-file", "--batch")
+	ver := exec.CommandContext(ctx, "git", argumentosGit(r.raiz, "cat-file", "--batch")...)
 	ver.Stdin = &pedidos
 	out, err := ver.Output()
 	if err != nil {
@@ -465,7 +465,7 @@ func (a arbolPunta) yaDicho() []string {
 
 // sinConfirmar cuenta los archivos cambiados y los nuevos de la copia de trabajo.
 func sinConfirmar(ctx context.Context, raiz string) (cambiados, nuevos int) {
-	out, err := exec.CommandContext(ctx, "git", "-C", raiz, "status", "--porcelain", "-z", "--no-renames").Output()
+	out, err := exec.CommandContext(ctx, "git", argumentosGit(raiz, "status", "--porcelain", "-z", "--no-renames")...).Output()
 	if err != nil {
 		return 0, 0
 	}

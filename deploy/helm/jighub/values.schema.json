@@ -35,8 +35,6 @@
     "jh": { "type": "boolean", "description": "JIGHUB_JH" },
     "push": { "type": "boolean", "description": "JIGHUB_PUSH" },
     "regex": { "type": "boolean", "description": "JIGHUB_REGEX" },
-    "jigdCodeSearch": { "type": "boolean", "description": "JIGHUBD_CODE_SEARCH" },
-    "codeSearch": { "type": "string", "enum": ["postgres", "compare", "engine"], "description": "JIGHUB_CODE_SEARCH" },
     "issueImages": { "type": "boolean", "description": "JIGHUB_ISSUE_IMAGES" },
     "updateCheckUrl": { "type": "string", "description": "JIGHUB_UPDATE_CHECK_URL" },
     "dbMaxConns": { "type": "integer", "minimum": 1, "description": "JIGHUB_DB_MAX_CONNS" },

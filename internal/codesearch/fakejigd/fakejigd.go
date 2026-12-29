@@ -1,6 +1,6 @@
 // Package fakejigd es un jigd de juguete para las pruebas de la búsqueda de código: sirve un proyecto con varios @N, cada uno con todos
 // sus archivos, hablando el protocolo de P4 por un socket Unix (`tree` con `hash` y `last_tx`, `cat` con el contenido en línea,
-// `log`, `show`, `folders`…). El hash de cada archivo sale de su contenido, como en jig: un archivo que no cambia entre dos @N
+// `log`, `show`, `folders`, `code_search`…). El hash de cada archivo sale de su contenido, como en jig: un archivo que no cambia entre dos @N
 // conserva su hash.
 package fakejigd
 
@@ -267,6 +267,12 @@ func (s *Server) handle(op string, args map[string]any) (any, *jigd.Error) {
 			blobs = append(blobs, map[string]any{"hash": h, "data": base64.StdEncoding.EncodeToString([]byte(c)), "next": nil})
 		}
 		return map[string]any{"blobs": blobs}, nil
+	case "code_search":
+		at := num(args["at"])
+		if at < 1 || at > tip {
+			return notFound("no existe ese @N") // idioma: no
+		}
+		return s.search(at, args)
 	case "tree_files":
 		if s.repo.ListPage == 0 {
 			break

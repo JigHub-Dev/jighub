@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -486,12 +487,22 @@ func TestServesCodeSearchIsNotAnError(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"1","ok":false,"error":{"code":"NotFound","message":"no existe"}}`))
 		})
 	})
+	// Los contadores son del proceso, y otras pruebas buscan contra un motor de verdad.
+	failures := func() (out []string) {
+		var b strings.Builder
+		obs.Default.Write(&b, "t", nil)
+		for line := range strings.Lines(b.String()) {
+			if strings.HasPrefix(line, `jighub_jigd_errors_total{op="code_search"`) {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	before := failures()
 	if serves, err := c.ServesCodeSearch(context.Background()); err != nil || !serves {
 		t.Fatalf("serves %v, err %v", serves, err)
 	}
-	var b strings.Builder
-	obs.Default.Write(&b, "t", nil)
-	if out := b.String(); strings.Contains(out, `jighub_jigd_errors_total{op="code_search"`) {
-		t.Errorf("la comprobación cuenta como fallo:\n%s", out)
+	if after := failures(); !slices.Equal(before, after) {
+		t.Errorf("la comprobación cuenta como fallo: %q, antes %q", after, before)
 	}
 }

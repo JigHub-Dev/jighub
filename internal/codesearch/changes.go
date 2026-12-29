@@ -440,3 +440,8 @@ func cutRunes(s string, n int) string {
 	}
 	return s
 }
+
+// likeEscape escapa lo que LIKE trata como comodín (la barra invertida es el escape por defecto de PostgreSQL).
+func likeEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}

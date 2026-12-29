@@ -47,8 +47,6 @@ type Client struct {
 	actAs   actAsProbe  // si jigd deja declarar autores (actas.go)
 	bundles atomic.Bool // jigd ya contestó que conoce `git_bundle` (bundle.go)
 
-	noCodeSearch atomic.Int64 // hasta cuándo no se pide `code_search` (UnixNano; codesearch.go)
-
 	trunkAllowed atomic.Pointer[TrunkAllowed]   // en qué troncos puede entrar quien pide (troncos_permiso.go)
 	trunkScope   atomic.Pointer[trunkScopeSeen] // si jigd entiende `land:<tronco>`
 

@@ -5,20 +5,15 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"jighub/internal/codesearch"
 	"jighub/internal/jigd"
 	"jighub/internal/rls"
-	"jighub/internal/tope"
 )
 
 // `ref` en GET /api/v1/search/code: buscar en un @N o marcador de un proyecto, como la web (`en=`), o en `tronco@N` /
 // `tronco@tip` de otro tronco. El @N se resuelve solo si el token puede leer el proyecto; si no, la búsqueda contesta igual que
 // si el proyecto no existiera.
-
-// searchIndexBudget es lo que una petición espera a que se indexe un @N antiguo; lo que falte lo termina la cola.
-const searchIndexBudget = 5 * time.Second
 
 // searchRef traduce ref al @N del único proyecto de la consulta, y a su tronco si no es principal. tx 0 con ok dice que no hay
 // proyecto donde resolverlo. Si ok es falso, ya contestó.
@@ -111,30 +106,4 @@ func (a *API) trunkPoint(w http.ResponseWriter, ctx context.Context, project, tr
 		return 0, false
 	}
 	return n, true
-}
-
-// indexForSearch pone al día el índice de texto de la instantánea hasta donde alcance searchIndexBudget, con los topes y la
-// memoria de la búsqueda de un proyecto en la web. Lo que quede se encola.
-func (a *API) indexForSearch(ctx context.Context, t codesearch.Target, snap *codesearch.Snapshot) {
-	done := false
-	defer func() {
-		// La cola lee de principal: lo de otro tronco lo termina repetir la búsqueda.
-		if !done && a.t.IndexTextAt != nil && jigd.TrunkOf(ctx) == "" {
-			a.t.IndexTextAt(context.WithoutCancel(ctx), t.Project.ID, snap.Tx)
-		}
-	}()
-	// Un árbol muy grande pesa además de lo que apartó la búsqueda (como indexExtra en la web).
-	extra := int64(max(len(snap.Files)-16_384, 0)) * 512
-	extra = min(extra, max(tope.Heavy.Max()-int64(codesearch.MemoryPerSearch)-codesearch.ListLimit(tope.Heavy), 0))
-	if extra > 0 {
-		release, lent := tope.Heavy.TryLend(extra)
-		if !lent {
-			return
-		}
-		defer release()
-	}
-	cctx, cancel := context.WithTimeout(ctx, searchIndexBudget)
-	defer cancel()
-	progress, err := (&codesearch.Indexer{DB: a.t.SearchDB, Jigd: a.t.JD}).Ensure(cctx, t.Project.ID, t.Project.JigdProject, snap)
-	done = err == nil && progress.Done()
 }

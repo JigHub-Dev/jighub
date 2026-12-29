@@ -17,7 +17,6 @@ import (
 	"jighub/internal/codesearch"
 	"jighub/internal/idioma"
 	"jighub/internal/jigd"
-	"jighub/internal/jobs"
 	"jighub/internal/mensaje"
 	"jighub/internal/obs"
 	"jighub/internal/rls"
@@ -34,11 +33,8 @@ import (
 // consulta es una expresión regular), `may=1` (distinguir mayúsculas), `pal=1` (palabra completa), `en=@35` (qué @N; sin él, la
 // punta), `tronco=v1` (buscar en otro tronco, también `en=v1@3`) y `pagina=N`. Filtros dentro de la consulta: `ruta:`, `-ruta:`, `lenguaje:` y `agente:`.
 //
-// El índice (contenido por hash de archivo, con trigramas de PostgreSQL) lo mantiene el trabajo River `index_code` para la punta;
-// un @N antiguo que no está indexado se indexa al pedirlo y la página muestra el avance y se sondea sola con htmx.
-
-// textIndexBudget es lo que una petición espera, sin cola de trabajos, a que se indexe un @N antes de mostrar el avance.
-var textIndexBudget = 5 * time.Second
+// El árbol lo busca `code_search` de jighubd (internal/codesearch/engine.go). El buscador no mira los archivos de más de
+// codesearch.MaxFileBytes: la página dice cuántos son.
 
 const (
 	textPageFiles = 20 // archivos por página de resultados
@@ -51,9 +47,6 @@ const (
 	textLineMarkup = 200
 	// agentChunk es de cuántos archivos en cuántos se miran las fichas para agente:.
 	agentChunk = 8192
-	// Poner al día el índice de un árbol pesa según sus archivos; hasta indexFreeFiles va dentro de lo que apartó la búsqueda.
-	indexFreeFiles = 16_384
-	indexFileBytes = 512
 )
 
 // textMode dice si la petición es de la búsqueda de texto. Sin `modo` explícito: consulta vacía o con pinta de código (comillas,
@@ -157,11 +150,19 @@ func (s *Server) WarmSearch(ctx context.Context) {
 		if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil { // su nombre de jig puede ser hoy otro proyecto, o ninguno
 			continue
 		}
-		st, err := codesearch.StateOf(ctx, s.pool, p.ID)
-		if err != nil || st.Files < warmFiles || !codesearch.Room(st.Files) {
+		pctx := rls.WithOrg(ctx, p.OrgID)
+		root, err := s.jd.Tree(pctx, p.JigdProject, 0, "")
+		if err != nil {
 			continue
 		}
-		_, done, err := s.textSnapshot(rls.WithOrg(ctx, p.OrgID), p, st.Tx)
+		files := 0
+		for _, e := range root.Entries {
+			files += max(e.Files, 1)
+		}
+		if files < warmFiles || !codesearch.Room(files) {
+			continue
+		}
+		_, done, err := s.textSnapshot(pctx, p, root.Tx)
 		if err != nil {
 			slog.Warn("búsqueda de texto: no se pudo preparar", "proyecto", p.Slug, "error", err)
 			continue
@@ -170,86 +171,13 @@ func (s *Server) WarmSearch(ctx context.Context) {
 	}
 }
 
-// textIndex pone al día el índice de un @N hasta donde alcance el presupuesto de tiempo. Si queda trabajo, lo encola en River (si hay
-// cola) y la página se sondea; sin cola, cada sondeo sigue donde quedó el anterior. tip dice que la instantánea es la punta.
-func (s *Server) textIndex(ctx context.Context, p store.Project, snap *codesearch.Snapshot, tip bool) (codesearch.Progress, bool) {
-	key := textIndexKey(s.ambito(ctx, p), snap.Tx) + strconv.FormatBool(tip)
-	if v, ok := s.cache.peek(key); ok {
-		return v.(codesearch.Progress), true
-	}
-	budget := textIndexBudget
-	if s.jobs != nil {
-		budget = 1500 * time.Millisecond
-	}
-	v, _, _ := s.cache.sf.Do("run-"+key, func() (any, error) {
-		if extra := indexExtra(len(snap.Files), tope.Heavy); extra > 0 {
-			release, ok := tope.Heavy.TryLend(extra)
-			if !ok { // sin sitio ahora: la página vuelve a preguntar, y la cola lo indexa
-				n := len(snap.Files)
-				return codesearch.Progress{Files: n, Unique: n, Missing: n}, nil
-			}
-			defer release()
-		}
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
-		defer cancel()
-		ix := &codesearch.Indexer{DB: s.pool, Jigd: s.jd, Tip: tip}
-		pr, _ := ix.Ensure(cctx, p.ID, p.JigdProject, snap)
-		if pr.Unique == 0 && len(snap.Files) > 0 {
-			pr.Files, pr.Unique, pr.Missing = len(snap.Files), len(snap.Hashes()), max(len(snap.Hashes()), 1)
-		}
-		if pr.Done() {
-			// Lo de un @N antiguo se limpia al rato, y lo que no cupo puede caber después: se vuelve a mirar antes.
-			ttl := forever
-			switch {
-			case pr.Left > 0:
-				ttl = time.Minute
-			case !tip:
-				ttl = codesearch.SweepGrace / 6
-			}
-			s.cache.put(key, pr, ttl)
-		}
-		return pr, nil
-	})
-	pr := v.(codesearch.Progress)
-	// La cola lee de principal: otro tronco avanza con cada sondeo de la página.
-	if !pr.Done() && s.jobs != nil && jigd.TrunkOf(ctx) == "" {
-		_ = jobs.EnqueueIndexCode(ctx, s.jobs, jobs.IndexCodeArgs{ProjectID: p.ID, Tx: snap.Tx})
-	}
-	return pr, pr.Done()
-}
-
-// indexExtra es lo que hay que apartar, además de lo de la búsqueda, para poner al día el índice de un árbol de files archivos.
-// Nunca tanto que no quepa con el servidor libre: quien busca ya tiene tomados lo suyo y hasta una lista entera.
-func indexExtra(files int, m *tope.Memory) int64 {
-	n := int64(max(files-indexFreeFiles, 0)) * indexFileBytes
-	return min(n, max(m.Max()-searchMemory-searchPageMemory-codesearch.ListLimit(m), 0))
-}
-
-// textOmitted son los archivos de un @N que no se indexan, para la nota de la página cuando no se espera al índice.
-func (s *Server) textOmitted(ctx context.Context, p store.Project, snap *codesearch.Snapshot) codesearch.Progress {
-	pr, err := memo(s.cache, fmt.Sprintf("omit:%s:%d", s.ambito(ctx, p), snap.Tx), time.Minute, func() (codesearch.Progress, error) {
-		out, err := codesearch.OmittedIn(context.WithoutCancel(ctx), s.pool, p.ID, snap)
-		return codesearch.Progress{Files: len(snap.Files), Omitted: out}, err
-	})
-	if err != nil {
-		slog.WarnContext(ctx, "búsqueda de texto: sin la cuenta de omitidos", "proyecto", p.Slug, "error", err)
-	}
-	return pr
-}
-
-// searchTree es el tamaño de árbol que se le dice al segundo motor. Si lo único que falta en la lista es poco ruido, se le deja
+// searchTree es el tamaño de árbol que se le dice al buscador. Si lo único que falta en la lista es poco ruido, se le deja
 // mirar el árbol entero en vez de mandarle todas las rutas en cada búsqueda: lo que sobre se cruza con la lista.
 func searchTree(all, listed, noise int) int {
 	if noise > 0 && all-listed == noise && noise*20 <= all {
 		return listed
 	}
 	return all
-}
-
-// textIndexKey es el principio de las claves con las que se recuerda que un @N ya está indexado. Acaba en separador para que
-// olvidar @5 no olvide @50.
-func textIndexKey(scope string, tx uint64) string {
-	return fmt.Sprintf("tindex:%s:%d:", scope, tx)
 }
 
 func (s *Server) searchTextPage(w http.ResponseWriter, r *http.Request, ref vbase.ProjectRef, u *store.User) {
@@ -274,7 +202,11 @@ func (s *Server) searchTextPage(w http.ResponseWriter, r *http.Request, ref vbas
 		s.render(w, r, http.StatusOK, vcodigo.TextBody(vm)) // 200 también sin cuota: htmx no pinta un 429 y el sondeo se quedaría girando
 		return
 	}
-	s.render(w, r, limitStatus(w, r, vm.Spent, http.StatusOK), vcodigo.TextSearchPage(vm))
+	status := http.StatusOK
+	if vm.Failed {
+		status = http.StatusServiceUnavailable
+	}
+	s.render(w, r, limitStatus(w, r, vm.Spent, status), vcodigo.TextSearchPage(vm))
 }
 
 func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.ProjectRef, pg vbase.Page) (vcodigo.TextVM, error) {
@@ -383,7 +315,20 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 		return fail(textos.CodigoBuscaNoText.T(ctx), textos.CodigoBuscaOnlyFiltersHint.T(ctx))
 	}
 	refused := func(err error) (vcodigo.TextVM, error) {
+		var syntax *codesearch.SyntaxError
+		var query *codesearch.QueryError
 		switch {
+		case errors.As(err, &syntax):
+			return fail(syntax.Explica(ctx))
+		case errors.As(err, &query):
+			return fail(query.Explica(ctx))
+		case errors.Is(err, codesearch.ErrNoSearch):
+			vm.Failed = true
+			return fail(textos.CodigoBuscaNoEngine.T(ctx), textos.CodigoBuscaNoEngineHint.T(ctx))
+		case errors.Is(err, codesearch.ErrSearch):
+			slog.WarnContext(ctx, "búsqueda de texto: el buscador no contestó", "proyecto", p.Slug, "error", err)
+			vm.Failed = true
+			return fail(textos.CodigoBuscaFailed.T(ctx), textos.CodigoBuscaWaitRetry.T(ctx))
 		case errors.Is(err, codesearch.ErrBusy):
 			return fail(textos.CodigoBuscaBusyHead.T(ctx), textos.CodigoBuscaWaitRetry.T(ctx))
 		case errors.Is(err, codesearch.ErrQuota):
@@ -405,11 +350,10 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 	}
 	// Sin hueco o sin cuota no se compila ni se lee nada.
 	m, err := codesearch.CompileFor(ctx, codesearch.Options{Pattern: pat, Regex: vm.Regex, CaseSensitive: vm.Case, Word: vm.Word})
+	if err == nil {
+		err = codesearch.Check(m, textContext, filt)
+	}
 	if err != nil {
-		var se *codesearch.SyntaxError
-		if errors.As(err, &se) {
-			return fail(se.Explica(ctx))
-		}
 		return refused(err)
 	}
 	if !vm.Regex && codesearch.RegexOn() && codesearch.LooksLikeRegex(pat) {
@@ -474,46 +418,24 @@ func (s *Server) buildTextVM(ctx context.Context, r *http.Request, ref vbase.Pro
 	// búsqueda. Sin singleflight: el «no hay hueco», la cuota o el corte de una petición no se le pasan a las demás.
 	key := fmt.Sprintf("tsearch:%s:%d:%t%t%t:%s", s.ambito(ctx, p), vm.Tx, vm.Regex, vm.Case, vm.Word, raw)
 	res, found := peek[codesearch.Result](s.cache, key)
-	req := codesearch.Request{Project: p.ID, Files: files, Matcher: m, Context: textContext,
-		Has: filt.Has, HasNot: filt.HasNot, Second: codesearch.SecondFor(s.jd, p.JigdProject, vm.Tx, vm.Trunk, filt, searchTree(len(snap.Files), len(files), noise))}
-	// El motor nuevo no necesita el índice de PostgreSQL: se le pregunta antes, y si contesta no se espera por él.
-	fresh := false
-	if !found && codesearch.EngineTakes(req) {
-		if res, found, err = codesearch.Engine(ctx, req); err != nil {
-			return refused(err)
-		}
-		fresh, req.Second = found, nil
-	}
-	// índice
-	var prog codesearch.Progress
-	if found && res.Unindexed == 0 && codesearch.EngineAnswers() {
-		prog = s.textOmitted(ctx, p, snap)
-	} else {
-		var ready bool
-		prog, ready = s.textIndex(ctx, p, snap, vm.Trunk == "" && vm.Tx == vm.Tip) // otro tronco no desplaza a la punta
-		if !ready {
-			vm.Prog, vm.State = prog, "indexando"
-			vm.PollURL = vm.PollURLV(r)
-			return vm, nil
+	for _, f := range snap.Files {
+		if f.Size > codesearch.MaxFileBytes {
+			vm.Large++
 		}
 	}
-	vm.Prog = prog
 	if !found {
-		if res, err = codesearch.Search(ctx, s.pool, req); err != nil {
+		if res, err = codesearch.Search(ctx, codesearch.Request{Files: files, Matcher: m, Context: textContext, Has: filt.Has, HasNot: filt.HasNot,
+			Engine: codesearch.EngineFor(s.jd, p.JigdProject, vm.Tx, vm.Trunk, searchTree(len(snap.Files), len(files), noise))}); err != nil {
 			return refused(err)
 		}
-		fresh = true
-		if res.Unindexed > 0 && prog.Left == 0 { // se borró después de indexar: la siguiente búsqueda lo rehace
-			s.cache.drop(textIndexKey(s.ambito(ctx, p), vm.Tx))
+		if !res.Slow && vm.Behind == 0 {
+			s.cache.put(key, res, 5*time.Minute)
 		}
-	}
-	if fresh && !res.Slow && res.Broken == 0 && vm.Behind == 0 && (res.Unindexed == 0 || prog.Left > 0) {
-		s.cache.put(key, res, 5*time.Minute)
 	}
 	vm.NFiles, vm.NLines, vm.Cut, vm.Elapsed = len(res.Files), res.Lines, res.Cut, res.Elapsed
 	vm.All = res.Files
 	vm.Facets = vm.SearchFacets(ctx, res.Files)
-	vm.Slow, vm.Broken, vm.Unindexed = res.Slow, res.Broken, res.Unindexed
+	vm.Slow = res.Slow
 	if _, _, anon := tope.Who(ctx); anon && res.Slow {
 		vm.LoginURL = vbase.LoginHref(r.URL.RequestURI())
 	}

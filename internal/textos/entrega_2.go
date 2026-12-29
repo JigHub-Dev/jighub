@@ -149,6 +149,7 @@ var (
 	EntregaBEnvioRechazado     = t("The destination didn’t accept the push (a protected branch or one of its rules, such as one that blocks keys in the code). Check it there and retry.", "El destino no aceptó el envío (una rama protegida o una regla suya, como la que frena claves en el código). Revísalo allí y reintenta.")
 	EntregaBEnvioNoExisteRepo  = t("That repository doesn’t exist, or the credential can’t see it.", "No existe ese repositorio, o la credencial no lo puede ver.")
 	EntregaBEnvioGitFallo      = t("git couldn’t push to the destination. Check the address and the branch.", "git no pudo enviar al destino. Revisa la dirección y la rama.")
+	EntregaBEnvioDestinoSHA256 = t("The destination repository uses SHA-256 and the push only writes SHA-1: nothing was sent. Make the destination repository with SHA-1.", "El repositorio de destino usa SHA-256 y el envío solo escribe SHA-1: no se envió nada. Crea el repositorio de destino con SHA-1.")
 
 	EntregaBEnvioDiscoServidor   = t("The jighub server ran out of disk space while preparing the push. It tries again by itself.", "El servidor de jighub se quedó sin espacio en disco al preparar el envío. Se vuelve a probar solo.")
 	EntregaBEnvioDestinoNoGuardo = t("The destination couldn’t store what was sent (it may be out of disk space). It tries again by itself.", "El destino no pudo guardar lo que se le envió (puede que no le quede espacio en disco). Se vuelve a probar solo.")
@@ -183,7 +184,7 @@ var entregaBEnvioGuardables = []idioma.Texto{
 	entregaBSinConexion, entregaBSinHistoria, entregaBSinPreparar, entregaBRamaPesa, entregaBTardoContestar, entregaBSinLeerRama, entregaBTardoEnvio,
 	entregaBSshInstalar, entregaBSinLeerLlave, entregaBRedCortada, entregaBRedSinMaquina, entregaBRedLenta, entregaBRedRechazo, entregaBRedInsegura, EntregaBRepoMovido,
 	EntregaBEnvioDiscoServidor, EntregaBEnvioDestinoNoGuardo, EntregaBEnvioDestinoOcupado, EntregaBEnvioDestinoGrande, EntregaBEnvioRedInterna,
-	EntregaBEnvioSinCuenta,
+	EntregaBEnvioSinCuenta, EntregaBEnvioDestinoSHA256,
 }
 
 // EntregaBEnvioGuardado es el motivo guardado de un envío en el idioma de ctx; el que no se conoce, como está.

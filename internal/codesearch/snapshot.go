@@ -131,19 +131,6 @@ func (s *Snapshot) tidy() *Snapshot {
 	return s
 }
 
-// Hashes devuelve los hashes distintos del árbol.
-func (s *Snapshot) Hashes() []string {
-	seen := make(map[string]bool, len(s.Files))
-	var out []string
-	for _, f := range s.Files {
-		if f.Hash != "" && !seen[f.Hash] {
-			seen[f.Hash] = true
-			out = append(out, f.Hash)
-		}
-	}
-	return out
-}
-
 // TreeReader es lo que se necesita de jigd para recorrer un árbol.
 type TreeReader interface {
 	Tree(ctx context.Context, project string, tx uint64, path string) (jigd.Tree, error)

@@ -38,7 +38,7 @@ func refreshPaths(ctx context.Context, q store.Querier, jd *jigd.Client, p store
 	if _, err := index.RefreshFacets(ctx, q, jd, p); err != nil { // lenguajes y licencia para filtrar Explorar; no frena el resto
 		slog.Warn("facetas de Explorar sin calcular", "proyecto", p.Slug, "error", err)
 	}
-	return enqueueIndexTip(ctx, q, p) // el índice de texto sigue a la punta (busqueda.go)
+	return nil
 }
 
 // BlameFileArgs pide calcular la autoría por línea de la versión `Tx` de un archivo (Tx es el @N que la escribió).

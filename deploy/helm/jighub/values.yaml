@@ -27,8 +27,6 @@ landMaxMB: 128           # lo más que trae un cambio o una subida de git, en MB
 # Freno de disco de jigd (JIGD_DISK_FULL_FILE, jig 309 o más): "" = jigd marca su volumen desde el 80 % y para las subidas
 # directas; "off", sin freno.
 jigdDiskFullFile: ""
-# Solo jighubd: indexa el código y contesta code_search (JIGHUBD_CODE_SEARCH). Apagado por omisión.
-jigdCodeSearch: false
 
 # Envío a un repositorio externo (JIGHUB_IMPORT_*): jighub arma cada envío en /importaciones, un emptyDir que se vacía al reprogramar
 # el pod. JIGHUB_IMPORT_ALLOW_* valen además para migrar desde un GitLab o Gitea propios.
@@ -49,7 +47,6 @@ traffic: true              # JIGHUB_TRAFFIC: visitas por proyecto, sin guardar q
 jh: false                  # JIGHUB_JH: repartir jh (/jh/install.sh); los paquetes van en la imagen
 push: false                # JIGHUB_PUSH: avisos al teléfono o al escritorio (Web Push)
 regex: false               # JIGHUB_REGEX: expresiones regulares en la búsqueda de código
-codeSearch: postgres       # JIGHUB_CODE_SEARCH: postgres, compare o engine
 issueImages: false         # JIGHUB_ISSUE_IMAGES: imágenes en la descripción y los comentarios de los issues
 
 # Secret existente con: JIGHUB_SECRET_KEY, JIGHUB_DATABASE_URL, JIGHUB_METRICS_TOKEN. Solo mientras se cambia la clave:
@@ -134,15 +131,12 @@ jighubEnv: {}
   # JIGHUB_DRAIN_TIMEOUT: ""
   # JIGHUB_HEAVY_MEMORY_MB: ""
   # JIGHUB_MAX_IMPORTS: ""
-  # JIGHUB_MAX_INDEXING: ""
   # JIGHUB_CODE_JOBS: ""
   # JIGHUB_CODE_JOBS_PER_ACCOUNT: ""
   # JIGHUB_CODE_JOB_SECONDS: ""
   # JIGHUB_MAX_RELEASE_BUILDS: ""
   # JIGHUB_MAX_DOWNLOADS: ""
   # JIGHUB_DOWNLOAD_MAX_MB: ""
-  # JIGHUB_SEARCH_INDEX_MB: ""
-  # JIGHUB_SEARCH_INDEX_TOTAL_MB: ""
   # JIGHUB_SYMBOLS_MAX_MB: ""
   # JIGHUB_SEARCH_VISITOR_SECONDS: ""
   # JIGHUB_SEARCH_VISITOR_WAIT_SECONDS: ""

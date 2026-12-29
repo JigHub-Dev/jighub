@@ -516,8 +516,6 @@ var (
 var (
 	EntregaADemasiadasBusquedas = t("Too many searches in a row", "Demasiadas búsquedas seguidas")
 	EntregaAEsperaDescarga      = t("Wait a moment and download it again.", "Espera un momento y vuelve a descargarlo.")
-	EntregaAIndiceArmandose     = t("The index is being built", "El índice se está armando")
-	EntregaAVuelveDescarga      = t("Go back to the search and download it once the results appear.", "Vuelve a la búsqueda y descárgalo cuando aparezcan los resultados.")
 	EntregaANadaDescargar       = t("There’s nothing to download", "No hay nada que descargar")
 	EntregaAHazBusqueda         = t("First run a search that has results.", "Haz primero una búsqueda con resultados.")
 	EntregaACSVIncompleto       = t("Incomplete: the search was cut off before looking at everything. Narrow it with path: and download it again.", "Incompleto: la búsqueda se cortó antes de mirarlo todo. Acótala con ruta: y vuelve a descargarlo.")

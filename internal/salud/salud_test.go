@@ -93,14 +93,14 @@ func TestAvisosDeRespaldoDiscoYTrabajos(t *testing.T) {
 	mail.err = nil
 	check(time.Minute, 6) // no salieron el aviso del disco ni el de que el respaldo ya está: se reintentan
 
-	for _, queue := range []string{jobs.QueueWebhooks, jobs.QueueIndex} {
+	for _, queue := range []string{jobs.QueueWebhooks, jobs.QueueCommon} {
 		if _, err := v.Pool.Exec(ctx, `INSERT INTO river_job (kind, state, attempt, max_attempts, finalized_at, args, queue)
-			VALUES ('index_code', 'discarded', 3, 3, $1, '{}', $2)`, *now, queue); err != nil {
+			VALUES ('index_symbols', 'discarded', 3, 3, $1, '{}', $2)`, *now, queue); err != nil {
 			t.Fatal(err)
 		}
 	}
 	check(time.Minute, 7)
-	if body := mail.bodies[6]; !strings.Contains(body, "- index_code: 1\n") || strings.Contains(body, "ejemplo.test") {
+	if body := mail.bodies[6]; !strings.Contains(body, "- index_symbols: 1\n") || strings.Contains(body, "ejemplo.test") {
 		t.Fatalf("el aviso de trabajos: %q", body)
 	}
 }

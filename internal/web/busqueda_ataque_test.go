@@ -78,7 +78,6 @@ func outcome(w *httptest.ResponseRecorder) string {
 		{"Has gastado mucho tiempo", "sin cuota"},
 		{"busq-parcial", "cortada"},
 		{"La expresión es demasiado grande", "patrón grande"},
-		{"busq-indexando", "indexando"},
 		{"No hay coincidencias", "sin coincidencias"},
 		{"busq-resumen", "resultados"},
 	} {
@@ -121,16 +120,6 @@ func TestSearchUnderAttack(t *testing.T) {
 	}
 	if _, err := e.q.SetProjectVisibility(context.Background(), store.SetProjectVisibilityParams{ID: p.ID, Visibility: "public"}); err != nil {
 		t.Fatal(err)
-	}
-	indexer := user("indexa")
-	for i := 0; ; i++ {
-		got := get(indexer, "aguja ruta:codigo/", false)
-		if got == "resultados" {
-			break
-		}
-		if i > 300 {
-			t.Fatal("no termina de indexar: " + got)
-		}
 	}
 	var attackers []*http.Cookie
 	for i := range 8 {
@@ -230,7 +219,7 @@ func TestSearchUnderAttack(t *testing.T) {
 		t.Errorf("la otra persona no quedó atendida: %v", seen)
 	}
 	for k := range seen {
-		if strings.HasSuffix(k, "otra") || strings.HasSuffix(k, "HTTP 500") || strings.HasSuffix(k, "indexando") {
+		if strings.HasSuffix(k, "otra") || strings.HasSuffix(k, "HTTP 500") {
 			t.Errorf("respuesta inesperada: %s", k)
 		}
 	}

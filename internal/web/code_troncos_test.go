@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -197,6 +199,20 @@ func trunkJigd(t *testing.T) *jigd.Client {
 		tx := int(num(args["tx"]))
 		if tx == 0 {
 			tx = c.tip
+		}
+		if op == "code_search" {
+			at, query := int(num(args["at"])), args["query"].(string)
+			files := []any{}
+			for _, path := range slices.Sorted(maps.Keys(c.versions[at])) {
+				for n, line := range strings.Split(c.versions[at][path], "\n") {
+					if a := strings.Index(line, query); a >= 0 {
+						files = append(files, map[string]any{"path": path, "more": false,
+							"lines": []any{map[string]any{"n": n + 1, "text": line, "spans": [][2]int{{a, a + len(query)}}, "matches": 1}}})
+						break
+					}
+				}
+			}
+			return map[string]any{"state": "ready", "indexed": true, "at": at, "files": files}, nil
 		}
 		switch op {
 		case "folders":

@@ -3,8 +3,6 @@ package codesearch
 import (
 	"context"
 	"fmt"
-	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,17 +10,14 @@ import (
 	"github.com/google/uuid"
 
 	"jighub/internal/idioma"
-	"jighub/internal/obs"
 	"jighub/internal/textos"
 	"jighub/internal/tope"
 )
 
-// Topes de una búsqueda: el motor es RE2 (lineal), pero un patrón grande sobre todo un árbol sigue costando minutos de núcleo.
+// Topes de una búsqueda.
 const (
-	// maxSearchTime es el plazo de una petición; se mira antes de cada línea.
+	// maxSearchTime es el plazo de una petición.
 	maxSearchTime = 10 * time.Second
-	// maxSearchWork es el trabajo de una petición, en bytes mirados por instrucciones del programa.
-	maxSearchWork = 4_000_000_000
 	// Cada persona (o dirección, sin sesión) gasta como mucho budgetTime de búsqueda cada budgetWindow.
 	budgetWindow = time.Minute
 	budgetTime   = 30 * time.Second
@@ -101,8 +96,7 @@ var ErrBusy = idioma.NuevoError(textos.CodigoBuscaBusy)
 
 // Memoria de la búsqueda. Cada una aparta MemoryPerSearch del reparto de los trabajos pesados (tope.Heavy; lo hace la web antes de
 // leer nada) y no corren más de las que caben en MemoryAll ni en lo más que el reparto da a las peticiones (tope.Heavy.Max).
-// MemoryPerSearch es lo peor medido redondeado hacia arriba: con archivos de 1 MiB, lo vivo no pasa de 16 MB por búsqueda y lo que el
-// proceso toma de más llega a 38 MB por búsqueda con tres a la vez (azar_ataque_test.go, TestAzarVivo).
+// MemoryPerSearch cubre de sobra lo que una petición guarda: la lista de archivos y una página del buscador cada vez.
 const (
 	MemoryPerSearch = 40 << 20
 	MemoryAll       = 128 << 20
@@ -131,7 +125,6 @@ func slots() *tope.Pool {
 
 // Request es una búsqueda sobre una lista de archivos ya filtrada por ruta, lenguaje y agente.
 type Request struct {
-	Project    uuid.UUID
 	Files      []File // en el orden en que se quieren los resultados
 	Matcher    *Matcher
 	Context    int // líneas de contexto a cada lado (2)
@@ -140,8 +133,7 @@ type Request struct {
 	Limit time.Duration
 	// Has y HasNot son los contiene: y -contiene: de la consulta (Filters).
 	Has, HasNot []string
-	// Second permite contestar o comparar con el segundo motor (segundo.go); nil, solo PostgreSQL.
-	Second *Second
+	Engine      Engine
 }
 
 // FileResult es un archivo con coincidencias.
@@ -155,27 +147,13 @@ type Result struct {
 	Files      []FileResult
 	Lines      int  // líneas coincidentes en total (cuando Cut, al menos tantas)
 	Cut        bool // se dejó de buscar al llegar al tope
-	Slow       bool // se cortó por plazo o por trabajo: otra vez, con el servidor más libre, puede dar más
+	Slow       bool // se cortó por plazo: otra vez, con el servidor más libre, puede dar más
 	Considered int  // archivos entre los que se buscó
-	Candidates int  // los que pasaron la preselección del índice
-	Broken     int  // archivos en los que buscar falló: el resultado está incompleto y no se guarda
-	Unindexed  int  // archivos cuyo texto no está en el índice (tope del proyecto o limpieza): no se buscó en ellos
 	Elapsed    time.Duration
 }
 
 // DefaultMaxMatches es el tope de líneas coincidentes por búsqueda.
 const DefaultMaxMatches = 1000
-
-// Una tanda es lo que se trae y se tiene en memoria a la vez: hasta batchFiles archivos y batchBytes de contenido (un archivo
-// indexado nunca pasa de MaxIndexBytes). Así los archivos grandes van de uno en uno, en un solo hilo.
-const (
-	batchFiles = 64
-	batchBytes = MaxIndexBytes
-)
-
-// filesChunk es cuántos archivos se preseleccionan a la vez: sus huellas, mapas y consultas pasan de 100 MB con un árbol de
-// 190 000 archivos preparado de una vez, mucho más que MemoryPerSearch.
-const filesChunk = 8192
 
 // Esperan hueco como mucho maxWaiting peticiones en toda la instalación y waitingEach por persona; las demás reciben
 // ErrBusy al momento.
@@ -251,7 +229,6 @@ type held struct {
 	err     error
 	worked  atomic.Int64 // lo que esta petición lleva trabajando con hueco: filtrar y buscar comparten un plazo
 	visitor bool         // sin sesión: su plazo es VisitorSearchTime
-	work    atomic.Int64 // trabajo del motor, de todas las llamadas de la petición (maxSearchWork)
 }
 
 // timeLeft es lo que queda del plazo de la búsqueda de esta petición.
@@ -317,9 +294,11 @@ func turn(ctx context.Context) (done func(), err error) {
 	}, nil
 }
 
-// Search busca en los archivos que el índice sabe. Los omitidos no aparecen (Progress los cuenta) y los que no están en el índice
-// se cuentan en Result.Unindexed.
-func Search(ctx context.Context, db DB, req Request) (Result, error) {
+// Search busca en los archivos de req. Un fallo del buscador es ErrSearch o ErrBusy: nunca un resultado vacío.
+func Search(ctx context.Context, req Request) (Result, error) {
+	if err := Check(req.Matcher, req.Context, Filters{Has: req.Has, HasNot: req.HasNot}); err != nil {
+		return Result{}, err
+	}
 	done, err := turn(ctx)
 	if err != nil {
 		return Result{}, err
@@ -334,204 +313,10 @@ func Search(ctx context.Context, db DB, req Request) (Result, error) {
 	if maxMatches <= 0 {
 		maxMatches = DefaultMaxMatches
 	}
-	mode := secondMode.Load()
-	if mode == secondAnswers && req.expressible() {
-		// Mientras exista PostgreSQL, contesta él si el motor falla o se queda a medias leyendo sin índice (cause): por eso, hasta
-		// saber que va con índice, el motor solo gasta la mitad del plazo.
-		if res, cause := collect(ctx, req, maxMatches, min(limit/2, engineWait), limit); cause == "" {
-			res.Elapsed = time.Since(start)
-			return res, nil
-		}
-		if err := ctx.Err(); err != nil {
-			return Result{}, err
-		}
-		limit -= time.Since(start)
+	res, err := collect(ctx, req, maxMatches, start.Add(limit))
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
 	}
-	res, err := searchIndex(ctx, db, req, maxMatches, time.Now().Add(limit))
 	res.Elapsed = time.Since(start)
-	if err == nil && mode == secondCompare && req.Second != nil {
-		compare(req, res, maxMatches)
-	}
 	return res, err
-}
-
-// searchIndex es la búsqueda en PostgreSQL y RE2.
-func searchIndex(ctx context.Context, db DB, req Request, maxMatches int, deadline time.Time) (Result, error) {
-	work := new(atomic.Int64)
-	if h, ok := ctx.Value(heldKey{}).(*held); ok {
-		work = &h.work
-	}
-	over := func() bool { return ctx.Err() != nil || work.Load() > maxSearchWork || time.Now().After(deadline) }
-	cost := int64(max(req.Matcher.cost, 1))
-	stop := func(scanned int) bool {
-		work.Add(int64(scanned) * cost)
-		return over()
-	}
-	// Una expresión regular usa un solo núcleo por búsqueda: con los huecos, nunca más de la mitad de la máquina.
-	workers := 4
-	if req.Matcher.Literal == "" {
-		workers = 1
-	}
-	holds := contentFilter(req.Has, req.HasNot)
-	res := Result{Considered: len(req.Files)}
-	// Lo que se prepara para preseleccionar pesa según cuántos archivos son, así que va por tramos de filesChunk.
-	for rest := req.Files; len(rest) > 0 && !res.Cut; {
-		if len(rest) < len(req.Files) {
-			if err := ctx.Err(); err != nil {
-				return res, err
-			}
-			if over() {
-				res.Cut, res.Slow = true, true
-				break
-			}
-		}
-		part := rest[:min(filesChunk, len(rest))]
-		rest = rest[len(part):]
-		seen := map[string]bool{}
-		var hashes []string
-		for _, f := range part {
-			if f.Hash != "" && !seen[f.Hash] {
-				seen[f.Hash] = true
-				hashes = append(hashes, f.Hash)
-			}
-		}
-		// Qué hay en el índice se mira antes y después de la preselección: un archivo que no salió en ella solo se da por mirado si
-		// estaba en los dos momentos (entre medias se puede borrar o indexar).
-		before, err := indexed(ctx, db, req.Project, hashes)
-		if err != nil {
-			return res, err
-		}
-		cands, err := candidates(ctx, db, req.Project, hashes, req.Matcher.Need)
-		if err != nil {
-			return res, err
-		}
-		after, err := indexed(ctx, db, req.Project, hashes)
-		if err != nil {
-			return res, err
-		}
-		isCand := make(map[string]bool, len(cands))
-		for _, h := range cands {
-			isCand[h] = true
-		}
-		var todo []File
-		for _, f := range part {
-			if isCand[f.Hash] {
-				todo = append(todo, f)
-				continue
-			}
-			_, was := before[f.Hash]
-			_, is := after[f.Hash]
-			if f.Hash != "" && !(was && is) { // sin huella no se indexa nunca: Progress lo cuenta entre los omitidos
-				res.Unindexed++
-			}
-		}
-		res.Candidates += len(todo)
-		for len(todo) > 0 && !res.Cut {
-			if err := ctx.Err(); err != nil {
-				return res, err
-			}
-			if over() {
-				res.Cut, res.Slow = true, true
-				break
-			}
-			n, size := 1, todo[0].Size
-			for n < min(batchFiles, len(todo)) && size+todo[n].Size <= batchBytes {
-				size += todo[n].Size
-				n++
-			}
-			batch := todo[:n]
-			todo = todo[n:]
-			var need []string
-			dup := map[string]bool{}
-			for _, f := range batch {
-				if !dup[f.Hash] {
-					dup[f.Hash] = true
-					need = append(need, f.Hash)
-				}
-			}
-			texts, err := contents(ctx, db, req.Project, need)
-			if err != nil {
-				return res, err
-			}
-			found := make([]*Found, len(batch))
-			var wg sync.WaitGroup
-			sem := make(chan struct{}, workers)
-			// Lo ya hallado en la tanda: con el tope cubierto no se abren más archivos, para no retener líneas que se van a tirar.
-			var got, broken atomic.Int64
-			for i, f := range batch {
-				text, ok := texts[f.Hash]
-				if !ok { // era candidato y ya no está
-					res.Unindexed++
-					continue
-				}
-				sem <- struct{}{}
-				if res.Lines+int(got.Load()) >= maxMatches {
-					break
-				}
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					defer func() { <-sem }()
-					done := false
-					defer func() {
-						if !done {
-							broken.Add(1)
-						}
-					}()
-					defer obs.Rescue("codesearch.busqueda")
-					if !over() {
-						if r := find(req.Matcher, text, req.Context, stop); r != nil && holds(text) {
-							found[i] = r
-							got.Add(int64(r.Matches))
-						}
-					}
-					done = true
-				}()
-			}
-			wg.Wait()
-			res.Broken += int(broken.Load())
-			if err := ctx.Err(); err != nil {
-				return res, err
-			}
-			if over() {
-				res.Cut, res.Slow = true, true // puede que a esta tanda le falten archivos
-			}
-			for i, f := range batch {
-				if found[i] == nil {
-					continue
-				}
-				res.Files = append(res.Files, FileResult{File: f, Found: found[i]})
-				res.Lines += found[i].Matches
-				if res.Lines >= maxMatches {
-					res.Cut = true
-					break
-				}
-			}
-		}
-	}
-	return res, nil
-}
-
-// contentFilter dice si el texto de un archivo lleva todo lo de has y nada de not, sin distinguir mayúsculas.
-func contentFilter(has, not []string) func(text string) bool {
-	lower := func(list []string) []string {
-		out := make([]string, len(list))
-		for i, s := range list {
-			out[i] = strings.ToLower(s)
-		}
-		return out
-	}
-	has, not = lower(has), lower(not)
-	return func(text string) bool {
-		if len(has)+len(not) == 0 {
-			return true
-		}
-		text = strings.ToLower(text)
-		for _, s := range has {
-			if !strings.Contains(text, s) {
-				return false
-			}
-		}
-		return !slices.ContainsFunc(not, func(s string) bool { return strings.Contains(text, s) })
-	}
 }

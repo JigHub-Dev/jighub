@@ -17,14 +17,14 @@ const memoryBusyWait = 30 * time.Second
 
 const (
 	blameMemory    = 24 << 20 // un archivo
-	indexingMemory = 80 << 20 // el código entero de una foto
+	indexingMemory = 80 << 20 // los símbolos del código de una foto
 )
 
 // MemoryWeights son las tareas de fondo que apartan memoria.
 func MemoryWeights() []tope.Weight {
 	return []tope.Weight{
 		{Name: "autoría de un archivo", Min: blameMemory, Max: blameMemory},                       // idioma: no: solo lo lee su prueba
-		{Name: "indexar código y símbolos", Min: indexingMemory, Max: indexingMemory},             // idioma: no: solo lo lee su prueba
+		{Name: "indexar símbolos", Min: indexingMemory, Max: indexingMemory},                      // idioma: no: solo lo lee su prueba
 		{Name: "dependencias de un proyecto", Min: depsMemory, Max: depsMemory},                   // idioma: no: solo lo lee su prueba
 		{Name: "exportar un proyecto entero", Min: projectExportMemory, Max: projectExportMemory}, // idioma: no: solo lo lee su prueba
 	}

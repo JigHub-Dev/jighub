@@ -418,7 +418,7 @@ func (m *mudanza) mudanzaRepo(z *zip.Reader, tmp, motivo string) (dir string, hi
 		return "", false, fuera, err
 	}
 	for _, args := range [][]string{
-		{"init", "-q", "-b", "main"},
+		{"init", "-q", "-b", "main", "--object-format=sha1"},
 		{"-c", "core.autocrlf=false", "add", "-A", "-f"},
 		{"-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", motivo},
 	} {

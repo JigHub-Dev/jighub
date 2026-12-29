@@ -19,7 +19,7 @@ import (
 func TestLasColasCabenEnElPool(t *testing.T) {
 	const webReserve = 3
 	sum := CopyQueueLimit().MaxWorkers + AutoMergeQueueLimit().MaxWorkers + 1 // y migraciones
-	for _, l := range QueueLimits(1) {
+	for _, l := range QueueLimits() {
 		if l.Name != QueueWebhooks && l.Name != QueueAudit {
 			sum += l.MaxWorkers
 		}
@@ -114,7 +114,7 @@ func TestElQueTumbaElProcesoSeAparta(t *testing.T) {
 	pool := dbtest.Pool(t)
 	var id int64
 	if err := pool.QueryRow(ctx, `INSERT INTO river_job (kind, state, attempt, max_attempts, attempted_at, args, metadata, queue)
-VALUES ('index_code', 'running', 1, 5, now() - interval '10 minutes', '{"tx": 1}', '{"latido": 1}', 'indexar') RETURNING id`).Scan(&id); err != nil {
+VALUES ('index_symbols', 'running', 1, 5, now() - interval '10 minutes', '{"tx": 1}', '{"latido": 1}', 'default') RETURNING id`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	for i, want := range []string{"retryable", "retryable", "discarded"} {

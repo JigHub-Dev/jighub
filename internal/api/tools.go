@@ -32,7 +32,7 @@ type Tools struct {
 	// JigAgent dice si jigd corta al momento lo ya firmado; sin eso «jh jig» está apagado (subida.go). nil: apagado.
 	JigAgent func(ctx context.Context) bool
 	Sizes    ProjectSizes // espacio.go; nil: esas rutas contestan 503
-	// SearchDB es la base del índice de texto (busqueda_codigo.go). nil: esa ruta contesta 503.
+	// SearchDB es la base de las búsquedas y de lo que se calcula del código. nil: esas rutas contestan 503.
 	SearchDB codesearch.DB
 	// Analysis guarda los informes SARIF y de cobertura (analisis.go); AnalysisPerHour, cuántos envíos admite cada proyecto
 	// por hora (0: sin tope).
@@ -59,10 +59,6 @@ type Tools struct {
 	OnCommit func(p store.Project, tx uint64)
 	// IndexSymbols, si no es nil, encola lo que falte del índice de símbolos de un @N.
 	IndexSymbols func(ctx context.Context, projectID uuid.UUID, tx uint64)
-	// IndexText, si no es nil, pide el índice de texto de un proyecto que no lo tiene.
-	IndexText func(ctx context.Context, p store.Project)
-	// IndexTextAt, si no es nil, encola lo que falte del índice de texto de un @N (buscar en un @N antiguo, busqueda_codigo_ref.go).
-	IndexTextAt func(ctx context.Context, projectID uuid.UUID, tx uint64)
 
 	// UploadMaxMB y UploadMaxFiles son los topes de la configuración (subida.go), para un jigd que no anuncia los suyos (0: no
 	// se sabe).

@@ -1,5 +1,5 @@
-// Package cortejigd deja sin valor en jigd lo ya firmado para quien pierde acceso. Quién, lo apunta la base en la misma
-// transacción del cambio (disparadores de la migración cortes_de_jigd); aquí se manda `token_revoke` y se borra el apunte.
+// Package cortejigd deja sin valor en jigd lo ya firmado para quien pierde acceso. Quién, se apunta en la misma transacción del
+// cambio (disparadores de la migración cortes_de_jigd e internal/accounts); aquí se manda `token_revoke` y se marca el apunte.
 package cortejigd
 
 import (
@@ -266,8 +266,8 @@ func (c *Cortes) anotar(ctx context.Context, proyectos []string, todos bool, fot
 		return nil, err
 	}
 	// Sentencia aparte: ve lo confirmado hasta tener el cerrojo.
-	rows, err := tx.Query(ctx, `SELECT jigd FROM jigd_cortes WHERE jigd = ANY($1) AND NOT pg_visible_in_snapshot(xid, $2::text::pg_snapshot)
-		UNION SELECT '*' FROM jigd_cortes WHERE $3 AND todos AND NOT pg_visible_in_snapshot(xid, $2::text::pg_snapshot)`, proyectos, foto, todos)
+	rows, err := tx.Query(ctx, `SELECT jigd FROM jigd_cortes WHERE jigd = ANY($1) AND (sub IS NULL OR sub = $4) AND NOT pg_visible_in_snapshot(xid, $2::text::pg_snapshot)
+		UNION SELECT '*' FROM jigd_cortes WHERE $3 AND todos AND NOT pg_visible_in_snapshot(xid, $2::text::pg_snapshot)`, proyectos, foto, todos, sub)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +285,7 @@ func (c *Cortes) anotar(ctx context.Context, proyectos []string, todos bool, fot
 	return nil, tx.Commit(ctx)
 }
 
-// A quién alcanzan esos apuntes: el nombre ya puesto, o la gente del equipo (con sus subequipos) o de la organización y los
+// A quién alcanzan enteros esos apuntes: el nombre ya puesto sin proyecto, o la gente del equipo (con sus subequipos) o de la organización y los
 // agentes de los que responden, o quien tiene vigente un token que lleva el proyecto que se cierra. Esto último se mira al
 // mandar el corte, ya confirmado el cambio. Un token con `all:` solo cuenta si el apunte lo pide.
 const alcanzados = `
@@ -302,11 +302,11 @@ gente AS (
 	UNION SELECT u.id, o.solo_agentes FROM users u JOIN orgs o ON u.responsible_org_id = o.id
 ),
 a_cortar AS (
-	SELECT sub, antes FROM lote WHERE sub IS NOT NULL
+	SELECT sub, antes FROM lote WHERE sub IS NOT NULL AND jigd IS NULL
 	UNION ALL SELECT u.handle, NULL FROM gente g JOIN users u ON u.id = g.id WHERE u.kind = 'agent' OR NOT g.solo_agentes
 	UNION ALL SELECT u.handle, NULL FROM gente g JOIN users u ON u.responsible_user_id = g.id WHERE u.kind = 'agent' OR NOT g.solo_agentes
 	UNION ALL SELECT sub, NULL FROM jigd_emitidos WHERE vence > now() - interval '1 minute' AND NOT todos
-		AND proyectos && ARRAY(SELECT jigd FROM lote WHERE jigd IS NOT NULL)
+		AND proyectos && ARRAY(SELECT jigd FROM lote WHERE jigd IS NOT NULL AND sub IS NULL)
 	UNION ALL SELECT sub, NULL FROM jigd_emitidos WHERE vence > now() - interval '1 minute' AND todos
 		AND EXISTS (SELECT 1 FROM lote WHERE todos)
 )
@@ -365,31 +365,67 @@ func (c *Cortes) pasar(ctx context.Context) (quedan bool, err error) {
 	if err != nil {
 		return quedan, err
 	}
+	// Un apunte con nombre y proyecto corta a esa cuenta solo allí.
+	rows, err = c.DB.Query(ctx, `SELECT DISTINCT sub, jigd FROM jigd_cortes WHERE id = ANY($1) AND sub IS NOT NULL AND jigd IS NOT NULL`, ids)
+	if err != nil {
+		return quedan, fmt.Errorf("sacar a quién cortar en un proyecto: %w", err) // idioma: no
+	}
+	cortes, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (x Corte, err error) { return x, r.Scan(&x.Sub, &x.Proyecto) })
+	if err != nil {
+		return quedan, err
+	}
+	// Quien ya se corta entero hasta ahora no necesita además el de un proyecto; uno entero con hora propia no lo cubre.
+	enteros := make(map[string]bool, len(subs))
+	for _, sub := range subs {
+		enteros[sub.Sub] = sub.Antes == nil
+	}
+	cortes = slices.DeleteFunc(cortes, func(x Corte) bool { return enteros[x.Sub] })
+	for _, sub := range subs {
+		x := Corte{Sub: sub.Sub}
+		if sub.Antes != nil {
+			x.Antes = *sub.Antes
+		}
+		cortes = append(cortes, x)
+	}
 	// Barajados: uno que falle siempre no deja sin turno a los mismos.
-	rand.Shuffle(len(subs), func(i, j int) { subs[i], subs[j] = subs[j], subs[i] })
-	var pendientes []alcanzado
+	rand.Shuffle(len(cortes), func(i, j int) { cortes[i], cortes[j] = cortes[j], cortes[i] })
+	var nombres []string
+	var proyectos []*string
+	var horas []*time.Time
+	apunta := func(x Corte) {
+		var p *string
+		if x.Proyecto != "" {
+			p = &x.Proyecto
+		}
+		var a *time.Time
+		if !x.Antes.IsZero() {
+			a = &x.Antes
+		}
+		nombres, proyectos, horas = append(nombres, x.Sub), append(proyectos, p), append(horas, a)
+	}
 	var fallo error
 	seguidos := 0
-	for i, sub := range subs {
+	for i, x := range cortes {
 		// Se corta lo emitido antes de ahora, no antes del apunte: un canje que leyó lo de antes de confirmarse el cambio tomó su
 		// iat antes que esto. El segundo de margen, porque iat va en segundos enteros. Con hora propia, lo anterior a ella.
-		corte := Corte{Sub: sub.Sub}
-		if sub.Antes != nil {
-			corte.Antes = *sub.Antes
-		}
 		llamada, listo := context.WithTimeout(ctx, plazo)
-		err := Revocar(llamada, c.JigD, corte)
+		err := Revocar(llamada, c.JigD, x)
+		if errors.Is(err, ErrSinCorteFino) { // este jigd solo corta la cuenta entera
+			err = Revocar(llamada, c.JigD, Corte{Sub: x.Sub, Antes: x.Antes})
+		}
 		listo()
 		if err == nil {
 			seguidos = 0
 			continue
 		}
 		if fallo == nil {
-			fallo = fmt.Errorf("cortar a %s: %w", sub.Sub, err)
+			fallo = fmt.Errorf("cortar a %s: %w", x.Sub, err)
 		}
-		pendientes = append(pendientes, sub)
+		apunta(x)
 		if seguidos++; seguidos == fallosSeguidos || ctx.Err() != nil { // jigd no está: no se insiste con el resto
-			pendientes = append(pendientes, subs[i+1:]...)
+			for _, resto := range cortes[i+1:] {
+				apunta(resto)
+			}
 			break
 		}
 	}
@@ -397,17 +433,13 @@ func (c *Cortes) pasar(ctx context.Context) (quedan bool, err error) {
 		c.mu.Lock()
 		c.puede, c.visto = false, time.Time{}
 		c.mu.Unlock()
-		if len(pendientes) == len(subs) {
+		if len(nombres) == len(cortes) {
 			return quedan, fallo
 		}
 		// Los que entraron no se repiten (cortarían lo emitido después): quedan apuntados por nombre solo los que faltan.
-		names, times := make([]string, len(pendientes)), make([]*time.Time, len(pendientes))
-		for i, p := range pendientes {
-			names[i], times[i] = p.Sub, p.Antes
-		}
 		_, err = c.DB.Exec(ctx, `WITH hechos AS (UPDATE jigd_cortes SET hecho = now() WHERE id = ANY($1) RETURNING creado)
-			INSERT INTO jigd_cortes (sub, antes, creado) SELECT p.s, p.a, (SELECT min(creado) FROM hechos)
-			FROM unnest($2::text[], $3::timestamptz[]) AS p(s, a)`, ids, names, times)
+			INSERT INTO jigd_cortes (sub, jigd, antes, creado) SELECT f.s, f.p, f.a, (SELECT min(creado) FROM hechos)
+			FROM unnest($2::text[], $3::text[], $4::timestamptz[]) AS f(s, p, a)`, ids, nombres, proyectos, horas)
 		return quedan, errors.Join(fallo, err)
 	}
 	// Por id y no «hasta el último»: un apunte con id menor puede confirmarse después de leer. La fila se queda: quien firma

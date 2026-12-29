@@ -109,3 +109,14 @@ func TestPiezasEnOrdenYValidas(t *testing.T) {
 		t.Error("«paquetes» y vacío no son piezas")
 	}
 }
+
+// Un origen con SHA-256 da identificadores de 64 cifras: uno abreviado a 40 sigue siendo abreviado.
+func TestFindAbreviaLosSHADe64(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	ix := migrate.NewIndex(1, map[string]uint64{sha: 1})
+	for _, n := range []int{12, 40, 63, 64} {
+		if got := ix.Find(sha[:n]).Tx; got != 1 {
+			t.Errorf("%d cifras: @%d", n, got)
+		}
+	}
+}

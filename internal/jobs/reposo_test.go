@@ -216,7 +216,7 @@ func TestUnTrabajoCortoNoEscribe(t *testing.T) {
 // La sonda de atasco mira todas las colas en una consulta.
 func TestLaSondaDeAtascoPreguntaUnaVez(t *testing.T) {
 	pool, consultas := dbtest.Contado(t, dbtest.Pool(t))
-	probe := StallProbe(pool, QueueLimits(1), 3*time.Minute)
+	probe := StallProbe(pool, QueueLimits(), 3*time.Minute)
 	if stalled, err := probe(context.Background()); err != nil || stalled {
 		t.Fatalf("vacía: %v, %v", stalled, err)
 	}
@@ -241,7 +241,7 @@ func TestLaColaPreguntaPorSuPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	pedidas := 0
-	for ctx.Err() == nil && pedidas < 2*len(QueueLimits(1)) {
+	for ctx.Err() == nil && pedidas < 2*len(QueueLimits()) {
 		pedidas += len(deCola.Tomar("JobGetAvailable"))
 		time.Sleep(20 * time.Millisecond)
 	}

@@ -32,9 +32,7 @@ const (
 	maxTime      = 30 * time.Second
 	maxDiffs     = 512 << 10 // bytes de diff que se enseñan
 	maxSkipped   = 100
-	// maxBinaryTime es lo que se gasta, además, en separar de los binarios el texto que no está en UTF-8.
-	maxBinaryTime = 5 * time.Second
-	notedSkipped  = 3 // los que nombra SkippedNote
+	notedSkipped = 3 // los que nombra SkippedNote
 )
 
 // enEspanol es el idioma de lo que leen la API, jh y lo que se guarda.
@@ -147,10 +145,9 @@ type Jig interface {
 	codesearch.TreeReader
 }
 
-// Env es con qué se calcula. DB nil: sin índice, se lee todo lo pedido.
+// Env es con qué se calcula.
 type Env struct {
 	JD Jig
-	DB codesearch.DB
 }
 
 // Run calcula el plan de o sobre @tx (0: la punta) del tronco principal de p, con el hueco, la cuota y la memoria de una búsqueda:
@@ -194,56 +191,8 @@ func Run(ctx context.Context, env Env, p store.Project, tx uint64, o Options, li
 			files = append(files, f)
 		}
 	}
-	var binary []codesearch.File
-	if env.DB != nil {
-		if files, binary, err = codesearch.MayHold(ctx, env.DB, p.ID, files, r.need); err != nil {
-			return Plan{}, err
-		}
-	}
-	plan, err := Build(ctx, env.JD, p.JigdProject, snap.Tx, files, r, lim)
-	if err == nil {
-		err = plan.sortBinary(ctx, env.JD, p.JigdProject, binary, lim)
-	}
-	return plan, err
-}
-
-// sortBinary separa, de lo que el índice apartó como binario, el texto que no está en UTF-8: el índice no los distingue y ese hay
-// que nombrarlo. Tiene su propio tope y no deja el plan incompleto: ninguno de estos se cambia.
-func (p *Plan) sortBinary(ctx context.Context, src Source, project string, files []codesearch.File, lim escritura.Limits) error {
-	bounded, cancel := context.WithTimeout(ctx, maxBinaryTime)
-	defer cancel()
-	var reads int
-	var read int64
-	for _, f := range files {
-		if f.Size > lim.FileBytes {
-			p.Binary++
-			continue
-		}
-		if bounded.Err() != nil || reads == maxReads || read > maxReadBytes {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			p.skip(f.Path, textos.CuentasDatosReempNoDioTiempo.T(dicho(ctx)))
-			continue
-		}
-		reads++
-		data, _, err := src.ReadFile(bounded, project, p.Tx, f.Path, lim.FileBytes)
-		var big *jigd.ContentTooLarge
-		switch {
-		case errors.As(err, &big), jigd.IsUnsupportedFile(err):
-			p.Binary++
-		case err != nil && bounded.Err() != nil && ctx.Err() == nil:
-			p.skip(f.Path, textos.CuentasDatosReempNoDioTiempo.T(dicho(ctx)))
-		case err != nil:
-			return err
-		default:
-			read += int64(len(data))
-			if !p.notText(ctx, f.Path, data) {
-				p.Binary++ // el índice dijo binario: no se cambia, y se cuenta
-			}
-		}
-	}
-	return nil
+	files = codesearch.MayHold(ctx, codesearch.EngineFor(env.JD, p.JigdProject, snap.Tx, "", len(snap.Files)), files, r.need)
+	return Build(ctx, env.JD, p.JigdProject, snap.Tx, files, r, lim)
 }
 
 // Build lee files en @tx y devuelve los que cambian con la regla. files ya son los que entran en lo pedido.
@@ -253,7 +202,7 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 	keys := reglaclaves.For(ctx, src, project)
 	bounded, cancel := context.WithTimeout(ctx, maxTime)
 	defer cancel()
-	var reads int
+	var reads int // lo que no es texto no cuenta: a eso solo lo frena el plazo
 	var read, bytesOut, diffs int64
 	for _, f := range files {
 		switch {
@@ -277,16 +226,21 @@ func Build(ctx context.Context, src Source, project string, tx uint64, files []c
 		case errors.As(err, &big):
 			out.skip(f.Path, textos.CuentasDatosReempPesa.T(say, kib(lim.FileBytes)))
 			continue
+		case jigd.IsUnsupportedFile(err):
+			out.Binary++
+			reads--
+			continue
 		case err != nil && bounded.Err() != nil && ctx.Err() == nil:
 			out.Incomplete = textos.CuentasDatosReempTardaba.T(say)
 			return out, nil
 		case err != nil:
 			return out, err
 		}
-		read += int64(len(data))
 		if out.notText(ctx, f.Path, data) {
+			reads--
 			continue
 		}
+		read += int64(len(data))
 		old := string(data)
 		now, n, err := r.Apply(bounded, old, lim.FileBytes)
 		switch {

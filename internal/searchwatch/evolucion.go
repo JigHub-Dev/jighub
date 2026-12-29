@@ -355,7 +355,7 @@ func (s *Service) backfill(ctx context.Context, d due, p parsed, t codesearch.Ta
 			return
 		}
 		seen, err := s.lookBack(pctx, p, t, uint64(tx))
-		if errors.Is(err, codesearch.ErrBusy) || err == nil && seen.Retry {
+		if errors.Is(err, codesearch.ErrBusy) || errors.Is(err, codesearch.ErrSearch) || err == nil && seen.Retry {
 			return // en la pasada siguiente
 		}
 		switch {
@@ -395,12 +395,12 @@ func (s *Service) lookBack(ctx context.Context, p parsed, t codesearch.Target, t
 	if p.trunk != "" {
 		mem = jigd.WithTrunk(mem, p.trunk)
 	}
-	return codesearch.LookBack(mem, s.pool, s.jd, t, tx, p.m, p.filt, maxLines, lookLimit)
+	return codesearch.LookIn(mem, s.pool, s.jd, t, tx, p.m, p.filt, maxLines, lookLimit)
 }
 
 // countOf son las cifras de un pase.
 func countOf(seen codesearch.Watched) Count {
-	c := Count{Partial: seen.Cut || seen.Unindexed > 0}
+	c := Count{Partial: seen.Cut}
 	for _, f := range seen.Files {
 		if f.Found != nil && f.Found.Matches > 0 {
 			c.Files++

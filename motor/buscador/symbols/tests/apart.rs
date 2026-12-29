@@ -51,6 +51,23 @@ fn told() {
     unsafe { libc::raise(libc::SIGTERM) };
 }
 
+/// Takes 512 MiB for a file, a little at a time, and then answers that it has no definitions.
+fn grows() {
+    let mut out = std::io::stdout();
+    out.write_all(b"defs").unwrap();
+    out.flush().unwrap();
+    std::io::stdin().read_exact(&mut [0; 5]).unwrap();
+    let mut taken = Vec::new();
+    for i in 0..128u8 {
+        taken.push(std::hint::black_box(vec![i | 1; 4 << 20]));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    out.write_all(&[0; 5]).unwrap();
+    out.flush().unwrap();
+    let _ = std::io::stdin().read_to_end(&mut Vec::new());
+}
+
 /// Never answers.
 fn waits() {
     let mut out = std::io::stdout();
@@ -118,6 +135,14 @@ fn one_told_to_end_says_nothing_of_the_file() {
     assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
 }
 
+/// Elsewhere it is the system that holds `serve` to its room.
+#[cfg(target_os = "macos")]
+fn one_that_takes_too_much_memory_is_ended() {
+    let mut apart = Extractor::with(this(&["grows"]));
+    assert!(apart.defs(Lang::Rust, b"fn a() {}", &NO).unwrap().is_empty());
+    assert_eq!(apart.status(), Status::Exhausted);
+}
+
 /// It is not a file without definitions: whoever asks has to know.
 fn none_to_be_had_is_an_error() {
     let nowhere = Program { path: "/nowhere/to/be/found".into(), args: Vec::new() };
@@ -132,6 +157,7 @@ fn main() {
         ["serve"] => serve().unwrap(),
         ["ends", lock] => ends_with_a_file(lock),
         ["lies"] => lies(),
+        ["grows"] => grows(),
         ["waits"] => waits(),
         ["told"] => told(),
         ["silent"] => {}
@@ -141,6 +167,8 @@ fn main() {
             what_it_says_is_checked();
             it_is_not_waited_for_when_told_to_stop();
             one_told_to_end_says_nothing_of_the_file();
+            #[cfg(target_os = "macos")]
+            one_that_takes_too_much_memory_is_ended();
             none_to_be_had_is_an_error();
             println!("test apart ... ok");
         }

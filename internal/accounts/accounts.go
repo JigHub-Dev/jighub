@@ -351,7 +351,11 @@ func (s *Service) txRaw(ctx context.Context, org *uuid.UUID, fn func(ctx context
 	}
 	in, end := db.WithTx(ctx, tx)
 	defer end()
-	if err := fn(in, tx); err != nil {
+	work := func() error { return fn(in, tx) }
+	if org != nil { // lo firmado hacia jigd sigue el cambio (corte_proyecto.go)
+		work = func() error { return conCorteEnJigd(in, tx, *org, func() error { return fn(in, tx) }) }
+	}
+	if err := work(); err != nil {
 		return asMemberDomain(asVetoed(err)) // la base no da acceso a quien la organización vetó, sea cual sea el camino
 	}
 	return asMemberDomain(tx.Commit(ctx)) // la regla de dominios se comprueba al confirmar

@@ -78,7 +78,7 @@ func (ix *CommitIndex) Find(sha string) Place {
 		return Place{}
 	}
 	sha = strings.ToLower(strings.TrimSpace(sha))
-	if at, ok := ix.bySHA[sha]; ok || len(sha) < abbrevMin || len(sha) >= 40 {
+	if at, ok := ix.bySHA[sha]; ok || len(sha) < abbrevMin || len(sha) >= 64 {
 		return at
 	}
 	if ix.sorted == nil {

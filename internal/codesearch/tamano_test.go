@@ -216,6 +216,12 @@ func TestNormalRegexUnchanged(t *testing.T) {
 	}
 }
 
+// clipped es la primera coincidencia de una línea como sale de clip.
+func clipped(m *Matcher, line string) Line {
+	at := m.Re.FindStringIndex(line)
+	return clip(line, [][2]int{{at[0], at[1]}})
+}
+
 // Una coincidencia enorme (`.+` sobre un archivo de una línea) sale recortada; una normal, entera.
 func TestLongMatchIsClipped(t *testing.T) {
 	m, err := Compile(Options{Pattern: ".+", Regex: true})
@@ -223,7 +229,7 @@ func TestLongMatchIsClipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, line := range map[string]string{"ascii": strings.Repeat("x", 1<<20), "runas": strings.Repeat("中", 1<<18)} {
-		l := Find(m, line, 0).Blocks[0][0]
+		l := clipped(m, line)
 		if len(l.Text) > maxShownBytes+3 || !l.Cut || !l.CutR || l.CutL {
 			t.Errorf("%s: %d bytes, cortes %v %v %v", name, len(l.Text), l.Cut, l.CutL, l.CutR)
 		}
@@ -236,11 +242,11 @@ func TestLongMatchIsClipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	pad := strings.Repeat("a", 1000)
-	long := Find(m, pad+strings.Repeat("b", 5000)+pad, 0).Blocks[0][0]
+	long := clipped(m, pad+strings.Repeat("b", 5000)+pad)
 	if len(long.Text) != maxShownBytes || !long.CutL || !long.CutR || long.Spans[0] != [2]int{lineWindow, maxShownBytes} {
 		t.Errorf("en medio: %d bytes, %v", len(long.Text), long.Spans)
 	}
-	whole := Find(m, pad+strings.Repeat("b", 200)+pad, 0).Blocks[0][0]
+	whole := clipped(m, pad+strings.Repeat("b", 200)+pad)
 	if len(whole.Text) != 200+2*lineWindow || whole.Spans[0] != [2]int{lineWindow, lineWindow + 200} {
 		t.Errorf("una de 200 bytes sale entera: %d bytes, %v", len(whole.Text), whole.Spans)
 	}

@@ -12,9 +12,9 @@ import (
 
 func TestAjustesSinSecretos(t *testing.T) {
 	sale := ajustesSinSecretos(enTerminal(), []string{"HOME=/root", "JIGHUB_SECRET_KEY=abc123", "JIGHUB_METRICS_TOKEN=12345", "JIGHUB_OSV=off",
-		"JIGHUB_MAX_INDEXING=4", "JIGHUB_SMTP_PASS=clave", "JIGHUB_SMTP_FROM=", "JIGHUB_DATABASE_URL=postgres://u:p@h/b",
+		"JIGHUB_MAX_IMPORTS=4", "JIGHUB_SMTP_PASS=clave", "JIGHUB_SMTP_FROM=", "JIGHUB_DATABASE_URL=postgres://u:p@h/b",
 		"JIGHUB_MODE=cloud", "JIGHUB_ORG_NAME=Acme"})
-	quiere := []string{"JIGHUB_DATABASE_URL=(puesta)", "JIGHUB_MAX_INDEXING=4", "JIGHUB_METRICS_TOKEN=(puesta)", "JIGHUB_MODE=cloud",
+	quiere := []string{"JIGHUB_DATABASE_URL=(puesta)", "JIGHUB_MAX_IMPORTS=4", "JIGHUB_METRICS_TOKEN=(puesta)", "JIGHUB_MODE=cloud",
 		"JIGHUB_ORG_NAME=(puesta)", "JIGHUB_OSV=off", "JIGHUB_SECRET_KEY=(puesta)", "JIGHUB_SMTP_FROM=(vacía)", "JIGHUB_SMTP_PASS=(puesta)"}
 	if !slices.Equal(sale, quiere) {
 		t.Errorf("ajustes:\n%s", strings.Join(sale, "\n"))

@@ -235,7 +235,8 @@ func newPushRepo(ctx context.Context, dir string) error {
 			return err
 		}
 	}
-	if _, err := gitRun(ctx, dir, nil, "", "init", "--bare", "-q"); err != nil {
+	// La historia que da jig lleva identificadores SHA-1: el formato se dice siempre, que Git 3 trae SHA-256 y reftable.
+	if _, err := gitRun(ctx, dir, []string{"GIT_DEFAULT_REF_FORMAT=files"}, "", "init", "--bare", "-q", "--object-format=sha1"); err != nil {
 		if diskFull(err) {
 			return diskFailure(err)
 		}

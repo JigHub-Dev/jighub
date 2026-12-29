@@ -23,12 +23,7 @@ type indiceSegunElRol struct {
 	clase         string // lo que su definición tiene que decir al volver atrás
 }
 
-// El índice de trigramas de code_file solo se queda donde se puede usar: con un rol sometido a la seguridad por filas sobra.
-func TestTrigramasSegunElRol(t *testing.T) {
-	probarSegunElRol(t, indiceSegunElRol{20261251000008, "code_file", "code_file_trgm", "gin_trgm_ops"})
-}
-
-// Lo mismo con el índice de palabras de symbol_file.
+// El índice de palabras de symbol_file solo se queda donde se puede usar: con un rol sometido a la seguridad por filas sobra.
 func TestIndiceDePalabrasSegunElRol(t *testing.T) {
 	probarSegunElRol(t, indiceSegunElRol{20261251000100, "symbol_file", "symbol_file_words", "(words)"})
 }

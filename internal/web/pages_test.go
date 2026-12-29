@@ -2,7 +2,6 @@ package web_test
 
 import (
 	"context"
-	"jighub/internal/codesearch"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,13 +105,8 @@ func TestWarmSearchReadsBigTrees(t *testing.T) {
 	e := newEnv(t)
 	e.login(t)
 	ctx := context.Background()
-	projects, err := e.q.ListAllProjects(ctx)
-	if err != nil || len(projects) == 0 {
-		t.Fatal(err)
-	}
-	if err := codesearch.SetState(ctx, e.pl, projects[0].ID, codesearch.State{Tx: 3, Files: 5000}); err != nil {
-		t.Fatal(err)
-	}
+	archivosEnSrc.Store(5000)
+	defer archivosEnSrc.Store(1)
 	before := arboles.Load()
 	e.srv.WarmSearch(ctx)
 	if arboles.Load() == before {

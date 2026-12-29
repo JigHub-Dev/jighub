@@ -55,11 +55,8 @@ type Config struct {
 	DiffColor bool
 	// Regex (JIGHUB_REGEX, apagado) admite expresiones regulares en las búsquedas de código y de la historia. Se enciende cuando
 	// se haya medido su memoria con los límites de la instalación.
-	Regex bool
-	// CodeSearch (JIGHUB_CODE_SEARCH) es quién contesta las búsquedas de código: «postgres» (de fábrica), «compare» (PostgreSQL,
-	// y aparte se compara con el buscador del motor) o «engine» (el del motor, y PostgreSQL cuando no puede).
-	CodeSearch string
-	PollEvery  time.Duration
+	Regex     bool
+	PollEvery time.Duration
 	// DrainTimeout (JIGHUB_DRAIN_TIMEOUT, 30s) es lo que se espera, al apagarse, a las peticiones y trabajos en curso.
 	DrainTimeout time.Duration
 	OrgSlug      string // organización de esta instalación (modo single)
@@ -180,7 +177,6 @@ type Config struct {
 	GitPushMirror bool // JIGHUB_GIT_PUSH_MIRROR: envío del tronco a un repositorio externo
 	Migrate       bool // JIGHUB_MIGRATE: migrar desde GitHub o GitLab
 	MaxImports    int  // JIGHUB_MAX_IMPORTS: migraciones a la vez (3)
-	MaxIndexing   int  // JIGHUB_MAX_INDEXING: proyectos indexándose a la vez para la búsqueda (1)
 	// Fallos conocidos en dependencias (internal/deps/osv): se descarga entera la base pública de OSV; no se envía nada.
 	OSV      bool   // JIGHUB_OSV: on (por defecto) u off; con off no se descarga nada
 	Traffic  bool   // JIGHUB_TRAFFIC: on (por defecto) u off; con off no se anota ninguna visita (internal/trafico)
@@ -194,15 +190,10 @@ type Config struct {
 	// HeartbeatURL (JIGHUB_HEARTBEAT_URL) se pide cada minuto para que un vigilante externo note que jighub dejó de latir.
 	// También es un secreto.
 	HeartbeatURL string
-	// SearchIndexMB (JIGHUB_SEARCH_INDEX_MB) es el texto que guarda el índice de búsqueda de cada proyecto, en MB (256).
-	SearchIndexMB int64
 	// OSVDBMaxMB (JIGHUB_OSV_DB_MAX_MB) es cuánto pueden ocupar las tablas de OSV en la base de datos, en MB (2048).
 	OSVDBMaxMB int64
 	// SymbolsMaxMB (JIGHUB_SYMBOLS_MAX_MB) es el código de cada proyecto que entra al índice de símbolos, en MB (256).
 	SymbolsMaxMB int64
-	// SearchIndexTotalMB (JIGHUB_SEARCH_INDEX_TOTAL_MB) es el texto que guarda el índice entre todos los proyectos, en MB; al
-	// llegar no se indexan proyectos nuevos. 10240 en `cloud`; 0, sin tope.
-	SearchIndexTotalMB int64
 
 	// Búsqueda de código sin sesión (docs/ACTUALIZAR.md «Topes»): lo que dura cada una en segundos (2; como mucho 10), lo que
 	// hace cola antes de un 503 (5; como mucho 60) y cuántas pueden esperar turno (64).
@@ -289,7 +280,6 @@ func FromEnv() (Config, error) {
 		IssueImages:   getBool("JIGHUB_ISSUE_IMAGES", false),
 		DiffColor:     getBool("JIGHUB_DIFF_COLOR", false),
 		Regex:         getBool("JIGHUB_REGEX", false),
-		CodeSearch:    get("JIGHUB_CODE_SEARCH", "postgres"),
 		OrgSlug:       get("JIGHUB_ORG_SLUG", "equipo"),
 		OrgName:       get("JIGHUB_ORG_NAME", "Equipo"), // idioma: no
 		OrgPublic:     get("JIGHUB_ORG_VISIBILITY", "private") == "public",
@@ -319,8 +309,7 @@ func FromEnv() (Config, error) {
 		ImportAllowPrivate:   getBool("JIGHUB_IMPORT_ALLOW_PRIVATE", false),
 		GitSocket:            get("JIGHUB_GIT_SOCKET", ""),
 
-		MaxImports:  int(atLeastOne("JIGHUB_MAX_IMPORTS", 3)),
-		MaxIndexing: int(atLeastOne("JIGHUB_MAX_INDEXING", 1)),
+		MaxImports: int(atLeastOne("JIGHUB_MAX_IMPORTS", 3)),
 
 		OSVURL:     strings.TrimRight(get("JIGHUB_OSV_URL", "https://osv-vulnerabilities.storage.googleapis.com"), "/"),
 		OSVMaxMB:   atLeastOne("JIGHUB_OSV_MAX_MB", 1024),
@@ -330,9 +319,7 @@ func FromEnv() (Config, error) {
 		AlertWebhookURL: get("JIGHUB_ALERT_WEBHOOK_URL", ""),
 		HeartbeatURL:    get("JIGHUB_HEARTBEAT_URL", ""),
 
-		SearchIndexMB:      atLeastOne("JIGHUB_SEARCH_INDEX_MB", 256),
-		SymbolsMaxMB:       atLeastOne("JIGHUB_SYMBOLS_MAX_MB", 256),
-		SearchIndexTotalMB: getInt("JIGHUB_SEARCH_INDEX_TOTAL_MB", searchIndexTotal(mode)),
+		SymbolsMaxMB: atLeastOne("JIGHUB_SYMBOLS_MAX_MB", 256),
 
 		SearchVisitorSeconds:     int(min(atLeastOne("JIGHUB_SEARCH_VISITOR_SECONDS", 2), 10)),
 		SearchVisitorWaitSeconds: int(min(atLeastOne("JIGHUB_SEARCH_VISITOR_WAIT_SECONDS", 5), 60)),
@@ -494,11 +481,6 @@ func (c Config) validate() error {
 	case ModeSingle, ModeCloud:
 	default:
 		return fmt.Errorf("JIGHUB_MODE=%q no existe: usa single o cloud", c.Mode) // idioma: no
-	}
-	switch c.CodeSearch {
-	case "", "postgres", "compare", "engine":
-	default:
-		return fmt.Errorf("JIGHUB_CODE_SEARCH=%q no existe: usa postgres, compare o engine", c.CodeSearch) // idioma: no
 	}
 	switch c.Purge {
 	case "", PurgeCount, PurgeDelete:
@@ -782,14 +764,6 @@ func cloudOnly(mode Mode, n int64) int64 {
 func defaultSignupsPerDay(mode Mode) int64 {
 	if mode == ModeCloud {
 		return 50
-	}
-	return 0
-}
-
-// searchIndexTotal es el tope del índice de búsqueda entre todos los proyectos si no se fija JIGHUB_SEARCH_INDEX_TOTAL_MB.
-func searchIndexTotal(mode Mode) int64 {
-	if mode == ModeCloud {
-		return 10 * 1024
 	}
 	return 0
 }

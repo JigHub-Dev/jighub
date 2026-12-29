@@ -20,11 +20,11 @@ version = "0.1.0"
 [workspace.dependencies]
 # La biblioteca de jig: la etiqueta de una versión publicada, la misma en todas las líneas; Cargo.lock la fija y el
 # `jigd` al que se vuelve sale de ella. `person` no se activa nunca (comprobar.sh).
-jig-server = { git = "https://github.com/jighub-dev/jig", tag = "316", default-features = false }
-jig-net = { git = "https://github.com/jighub-dev/jig", tag = "316" }
-jig-types = { git = "https://github.com/jighub-dev/jig", tag = "316" }
-jig-fs = { git = "https://github.com/jighub-dev/jig", tag = "316" }
-jig-store = { git = "https://github.com/jighub-dev/jig", tag = "316" }
+jig-server = { git = "https://github.com/jighub-dev/jig", tag = "317", default-features = false }
+jig-net = { git = "https://github.com/jighub-dev/jig", tag = "317" }
+jig-types = { git = "https://github.com/jighub-dev/jig", tag = "317" }
+jig-fs = { git = "https://github.com/jighub-dev/jig", tag = "317" }
+jig-store = { git = "https://github.com/jighub-dev/jig", tag = "317" }
 # El buscador de código (buscador/README.md).
 find-engine = { path = "buscador/engine" }
 find-grams = { path = "buscador/grams" }

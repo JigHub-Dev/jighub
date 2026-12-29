@@ -1,6 +1,6 @@
 package codesearch
 
-// Lo que se pregunta al segundo motor. RE2 de Go y la regex de Rust no leen igual \w, \d, \s, \b, [a&&b] o a{,3}: una
+// Lo que se pregunta al buscador. RE2 de Go y la regex de Rust no leen igual \w, \d, \s, \b, [a&&b] o a{,3}: una
 // expresión regular se vuelve a escribir desde el árbol que analizó Go, con cada cosa explícita.
 
 import (
@@ -18,7 +18,7 @@ const maxEngineRegex = 64 << 10
 // never no coincide con nada.
 const never = `[^\x{0}-\x{10FFFF}]`
 
-// engineQuery es el texto de la búsqueda o y cómo leerlo; sin Query, al segundo motor no se le pregunta.
+// engineQuery es el texto de la búsqueda o y cómo leerlo; sin Query, no cabe.
 func engineQuery(o Options, tree *syntax.Regexp) jigd.CodeSearchArgs {
 	if !o.Regex && !o.Word {
 		return jigd.CodeSearchArgs{Query: o.Pattern, Case: o.CaseSensitive}

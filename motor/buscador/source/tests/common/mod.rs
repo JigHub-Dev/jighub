@@ -118,6 +118,7 @@ pub fn repack(store: &Store, hints: &HashMap<jig_types::Hash, jig_types::Hash>) 
             max_loose_bytes: None,
             keep_old_packs: false,
             cache_bytes: 1 << 24,
+            pause: &|| {},
         })
         .unwrap();
 }

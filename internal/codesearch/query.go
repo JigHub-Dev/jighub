@@ -1,9 +1,6 @@
-// Package codesearch busca texto exacto y expresiones regulares en el árbol de un @N.
-//
-// El índice es por contenido: la clave es el hash del archivo que da `tree` de jig, de modo que un archivo que no cambió entre
-// dos @N se guarda una sola vez. PostgreSQL (pg_trgm) solo preselecciona los archivos que pueden coincidir, con literales
-// que toda coincidencia tiene que contener; quien decide qué líneas coinciden es siempre el motor RE2 de Go, así que SQL y
-// Go no pueden discrepar.
+// Package codesearch busca texto exacto y expresiones regulares en el árbol de un @N. El código lo busca `code_search` de
+// jighubd (engine.go); RE2 de Go analiza la consulta, la traduce para él y busca en lo que no es el árbol (historia,
+// discusiones).
 package codesearch
 
 import (
@@ -29,12 +26,8 @@ type Options struct {
 
 // Matcher es una búsqueda ya compilada.
 type Matcher struct {
-	Re   *regexp.Regexp
-	Need *Need // lo que todo archivo con coincidencias contiene; nil si no se pudo deducir nada
-	// Literal es el texto buscado tal cual cuando no es regex; sirve para resaltar sin pasar por el motor.
-	Literal string
-	cost    int // instrucciones del programa: lo que cuesta cada byte que mira el motor
-	// engine es lo que se pregunta al segundo motor (re2.go); sin Query, no se le pregunta.
+	Re *regexp.Regexp
+	// engine es lo que se pregunta al buscador (re2.go); sin Query, la búsqueda no cabe en él.
 	engine jigd.CodeSearchArgs
 }
 
@@ -121,22 +114,16 @@ func Compile(o Options) (*Matcher, error) {
 		return nil, explain(p, err)
 	}
 	// El motor es lineal en el texto y en el tamaño del programa: `(a{100}){10}` multiplica por mil cada byte del árbol.
-	m := &Matcher{cost: programSize(tree)}
-	if o.Regex && m.cost > maxProgram {
+	if o.Regex && programSize(tree) > maxProgram {
 		return nil, tooBig
 	}
+	m := &Matcher{}
 	// El «(?:)» delante apaga el onepass de regexp, cuya memoria crece con el cuadrado del patrón anclado (`^a?b?c?…[\p{Lo}]$`, de
 	// menos de 500 bytes, asignaba 840 MB). No cambia qué coincide ni los grupos; el tamaño se mide sobre expr.
 	if m.Re, err = regexp.Compile("(?:)" + expr); err != nil {
 		return nil, explain(p, err)
 	}
-	if !o.Regex {
-		m.Literal = p
-	}
-	m.Need = needOf(tree.Simplify())
-	if secondMode.Load() != secondOff {
-		m.engine = engineQuery(o, tree)
-	}
+	m.engine = engineQuery(o, tree)
 	return m, nil
 }
 

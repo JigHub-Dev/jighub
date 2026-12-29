@@ -7,9 +7,7 @@ import (
 	"testing"
 )
 
-func TestExpresionParaElSegundoMotor(t *testing.T) {
-	SetSecond("engine")
-	t.Cleanup(func() { SetSecond("postgres") })
+func TestExpresionParaElBuscador(t *testing.T) {
 	lines := []string{"", "foo", "Foo bar_1", "éfooé", "foo\tbar", "ſtraße STRASSE", "\u212a kelvin k", "a&&b [a] aaa a{,3}", "uno.dos(3)", "   ", "ñandú 42", "x\x01y\x7fz"}
 	re := func(p string) Options { return Options{Pattern: p, Regex: true, CaseSensitive: true} }
 	for _, c := range []struct {

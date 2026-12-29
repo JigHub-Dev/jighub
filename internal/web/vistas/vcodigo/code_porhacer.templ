@@ -35,10 +35,6 @@ templ MarksPage(vm MarksVM) {
 			switch  {
 				case vm.Problem != "":
 					@ui.Flash("aviso", vm.Problem)
-				case vm.Indexing:
-					<div hx-get={ vm.PollURL } hx-trigger="load delay:1500ms" hx-target="closest .pagina" hx-select=".pagina" hx-swap="outerHTML" hx-push-url="false" aria-busy="true">
-						<p class="mut" role="status">{ textos.CodigoEditarIndice.T(ctx) }</p>
-					</div>
 				case vm.Total == 0:
 					if vm.Partial {
 						@ui.EmptyState(textos.CodigoEditarNadaMirado.T(ctx), textos.CodigoEditarNoDioTiempo.T(ctx), nil)

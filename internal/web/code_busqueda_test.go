@@ -16,7 +16,6 @@ import (
 	"jighub/internal/codesearch/fakejigd"
 	"jighub/internal/config"
 	"jighub/internal/dbtest"
-	"jighub/internal/jigd"
 	"jighub/internal/store"
 	"jighub/internal/web"
 )
@@ -179,9 +178,9 @@ func TestCodeTextSearchPage(t *testing.T) {
 		mustContain(t, "perma", b, "/equipo/jig/archivo/@1/internal/web/b.go#L3")
 	})
 
-	t.Run("binarios y minificados omitidos", func(t *testing.T) {
+	t.Run("el buscador no mira binarios ni minificados", func(t *testing.T) {
 		b := body(e.get(t, B+"&q=binario"))
-		mustContain(t, "binario", b, "Sin coincidencias", "Se omitieron 2 archivos de este árbol: 1 binario, 1 minificado")
+		mustContain(t, "binario", b, "Sin coincidencias")
 		b = body(e.get(t, B+"&q="+escURL("var a=1")))
 		mustContain(t, "minificado", b, "Sin coincidencias")
 	})
@@ -217,31 +216,6 @@ func TestCodeTextSearchPage(t *testing.T) {
 func escURL(s string) string {
 	r := strings.NewReplacer("%", "%25", "&", "%26", "#", "%23", "+", "%2B", " ", "+", "?", "%3F", "\\", "%5C", "<", "%3C", ">", "%3E", "\"", "%22")
 	return r.Replace(s)
-}
-
-// Sin cola de trabajos, un @N sin indexar muestra el avance y la página se sondea sola hasta que termina.
-func TestCodeTextSearchIndexingPoll(t *testing.T) {
-	restore := web.SetTextIndexBudget(150 * time.Millisecond)
-	defer restore()
-	repo := busqRepo(40 * time.Millisecond) // 45+ lecturas de 40 ms con 4 en paralelo: no caben en 150 ms
-	e := newBusqEnv(t, repo)
-	b := body(e.get(t, B+"&q=aguja"))
-	mustContain(t, "indexando", b, "Indexando @2", `hx-get="`, `hx-trigger="load delay:1500ms"`, "<progress", `aria-busy="true"`, "contenidos")
-	notContain(t, "indexando", b, "45 coincidencias")
-	// Se leen por tandas: una petición cortada no guarda la tanda a medias, así que el sondeo necesita que quepa entera.
-	web.SetTextIndexBudget(5 * time.Second)
-	// el sondeo pide el fragmento (sin la página entera)
-	var last string
-	for i := 0; i < 60; i++ {
-		w := e.getHX(t, B+"&q=aguja&parcial=1")
-		last = body(w)
-		notContain(t, "fragmento", last, "<html", "Distinguir mayúsculas")
-		if !strings.Contains(last, "Indexando") {
-			break
-		}
-	}
-	mustContain(t, "terminó", last, "45 coincidencias en 45 archivos", `id="busq-res"`)
-	notContain(t, "terminó", last, "hx-trigger")
 }
 
 // Sin cuenta y a la vez: los patrones que piden cientos de megas se rechazan asignando poco, y la búsqueda normal sigue.
@@ -295,25 +269,12 @@ func TestCodeTextSearchHostileRegex(t *testing.T) {
 
 // Un archivo de más de 1 MiB no se busca, y la página lo dice haya o no resultados.
 func TestSearchSaysWhatItSkips(t *testing.T) {
-	big := strings.Repeat("relleno relleno\n", codesearch.MaxIndexBytes/16+1) + "escondida\n"
+	big := strings.Repeat("relleno relleno\n", codesearch.MaxFileBytes/16+1) + "escondida\n"
 	e := newBusqEnv(t, fakejigd.Repo{Project: "jig", Versions: []fakejigd.Version{
 		{Agent: "ana", Motive: "crea", Task: "t1", Files: map[string]string{"grande.txt": big, "chico.txt": "visible\n"}},
 	}})
 	mustContain(t, "sin coincidencias", body(e.get(t, B+"&q=escondida")), "No hay coincidencias", "1 de más de 1 MiB")
 	mustContain(t, "con resultados", body(e.get(t, B+"&q=visible")), "<mark>visible</mark>", "1 de más de 1 MiB")
-}
-
-// Lo que no cabe en el índice del proyecto no se busca, y la página no dice «no hay coincidencias» como si lo hubiera mirado.
-func TestSearchSaysWhatDoesNotFit(t *testing.T) {
-	codesearch.SetMaxProjectBytes(20)
-	defer codesearch.SetMaxProjectBytes(0)
-	e := newBusqEnv(t, fakejigd.Repo{Project: "jig", Versions: []fakejigd.Version{
-		{Agent: "ana", Motive: "crea", Task: "t1", Files: map[string]string{"grande.txt": strings.Repeat("relleno\n", 10) + "escondida\n", "chico.txt": "visible\n"}},
-	}})
-	b := body(e.get(t, B+"&q=escondida"))
-	mustContain(t, "fuera del tope", b, "Resultado parcial: no se buscó en todos los archivos", "No se buscó en 1 archivo")
-	notContain(t, "fuera del tope", b, "No hay coincidencias")
-	mustContain(t, "lo que cabe", body(e.get(t, B+"&q=visible")), "<mark>visible</mark>", "No se buscó en 1 archivo")
 }
 
 // El filtro por agente se aplica antes del tope de archivos: lo que escribió puede ordenar detrás de los primeros treinta.
@@ -357,21 +318,4 @@ func TestSearchPageIsBounded(t *testing.T) {
 		}
 	}
 	notContain(t, "página corriente", body(e.get(t, B+"&q=visible")), "solo las primeras líneas")
-}
-
-// Con el motor nuevo contestando no se espera a que PostgreSQL indexe el árbol: aquí tardaría más que la petición.
-func TestTextSearchEngineDoesNotWaitForIndex(t *testing.T) {
-	codesearch.SetSecond("engine")
-	t.Cleanup(func() { codesearch.SetSecond("postgres") })
-	repo := busqRepo(time.Second)
-	repo.Answer = func(op string, _ map[string]any) (any, *jigd.Error, bool) {
-		if op != "code_search" {
-			return nil, nil, false
-		}
-		line := map[string]any{"n": 1, "text": "del motor", "spans": [][2]int{{4, 9}}, "matches": 1}
-		return map[string]any{"state": "ready", "at": 2, "cut": "", "next": "",
-			"files": []any{map[string]any{"path": "main.go", "more": false, "lines": []any{line}}}}, nil, true
-	}
-	e := newBusqEnv(t, repo)
-	mustContain(t, "motor", body(e.get(t, B+"&q=motor")), "del <mark>motor</mark>", "1 coincidencia en 1 archivo")
 }

@@ -801,6 +801,9 @@ func classifyPush(out string, u *url.URL) *Failure {
 	}
 	rejected := has("[remote rejected]")
 	switch {
+	// Antes que la red: git añade «the remote end hung up» a lo que dice del formato.
+	case has("mismatched algorithms", "support this repository's hash algorithm"): // idioma: no (lo que dice git)
+		return stop(PushRefused, textos.EntregaBEnvioDestinoSHA256.En(idioma.ES))
 	case has("remote host identification has changed", "host key verification failed"):
 		return stop(CodeHostKey, textos.EntregaBClaveServidor.T(textos.EntregaAES(), u.Hostname()))
 	case has("gh001", "file size limit", "pack exceeds maximum", "returned error: 413", "request entity too large", "payload too large") ||

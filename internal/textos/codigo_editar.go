@@ -417,7 +417,6 @@ var (
 	CodigoEditarCarpetaArchivo = t("Folder or file", "Carpeta o archivo")
 	CodigoEditarMarca          = t("Mark", "Marca")
 	CodigoEditarLasDos         = t("Both", "Las dos")
-	CodigoEditarIndice         = t("Preparing the index of this change. The list appears by itself when it's done.", "Preparando el índice de este cambio. La lista sale sola al terminar.")
 	CodigoEditarNadaMirado     = t("Nothing in what was checked", "Nada en lo que se miró")
 	CodigoEditarNoDioTiempo    = t("There wasn't time to check every file. Narrow by folder.", "No dio tiempo a mirar todos los archivos. Acota por carpeta.")
 	CodigoEditarNadaApuntado   = t("Nothing noted down", "No hay nada apuntado")

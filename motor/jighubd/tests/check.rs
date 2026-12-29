@@ -85,6 +85,7 @@ fn nombra_lo_danado_y_lo_que_falta_sin_tocar_el_hogar() {
             max_loose_bytes: None,
             keep_old_packs: false,
             cache_bytes: 1 << 20,
+            pause: &|| {},
         })
         .unwrap();
     server.flush_activity();

@@ -7,7 +7,6 @@ import (
 
 	"jighub/internal/api"
 	"jighub/internal/authz"
-	"jighub/internal/codesearch"
 	"jighub/internal/codesearch/fakejigd"
 )
 
@@ -21,14 +20,8 @@ func TestBusquedaDeCodigoSiguePorArchivos(t *testing.T) {
 	}
 	fj := fakejigd.New(t, fakejigd.Repo{Project: "abierto", Versions: []fakejigd.Version{{Agent: "ana", Motive: "crea", Task: "t1", Files: files}}})
 	f.a.SetTools(api.Tools{JD: fj.Client, SearchDB: f.pool})
-	snap, err := codesearch.Walk(ctx, fj.Client, f.pub.JigdProject, 1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := (&codesearch.Indexer{DB: f.pool, Jigd: fj.Client}).Ensure(ctx, f.pub.ID, f.pub.JigdProject, snap); err != nil {
-		t.Fatal(err)
-	}
-	if err := codesearch.SetState(ctx, f.pool, f.pub.ID, codesearch.State{Tx: 1, Files: len(snap.Files)}); err != nil {
+	if _, err := f.pool.Exec(ctx, `INSERT INTO trunk_index_state (project_id, indexed_tip) VALUES ($1, 1)
+		ON CONFLICT (project_id) DO UPDATE SET indexed_tip = 1`, f.pub.ID); err != nil {
 		t.Fatal(err)
 	}
 	token := f.token(t, f.ana, f.ana, authz.ProjectRead)

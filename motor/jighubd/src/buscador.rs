@@ -107,7 +107,7 @@ impl Drop for Hueco<'_> {
     }
 }
 
-/// Solo existe con `JIGHUBD_CODE_SEARCH=true`: sin él no hay ni carpeta ni hilo.
+/// El índice de cada proyecto y el hilo que lo mantiene.
 pub struct Indices {
     c: Arc<Comun>,
     hilo: Option<JoinHandle<()>>,

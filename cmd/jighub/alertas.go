@@ -42,9 +42,7 @@ func newHealth(cfg config.Config, pool *pgxpool.Pool, q store.Querier, jd *jigd.
 		marca := filepath.Join(filepath.Dir(cfg.DiskFullFile), "jigd-sin-freno")
 		v.JigSinFreno = func() bool { _, err := os.Stat(marca); return err == nil }
 	}
-	if cfg.CodeSearch != "postgres" {
-		v.Buscador = jd.ServesCodeSearch
-	}
+	v.Buscador = jd.ServesCodeSearch
 	// Con tope de instalación el correo del disco lo manda internal/espacio, una vez y aunque no haya correo («Avisos»).
 	if srv.Space().Total > 0 && !watched {
 		srv.Space().DiskUsed = disk
@@ -75,7 +73,7 @@ func newHealth(cfg config.Config, pool *pgxpool.Pool, q store.Querier, jd *jigd.
 	return v
 }
 
-// avisarBuscador deja en el registro que el motor no atiende la búsqueda que se le pide. Por red el motor comprueba los tokens
+// avisarBuscador deja en el registro que el motor no atiende la búsqueda de código. Por red el motor comprueba los tokens
 // con las claves que publica jighub: hasta que atiende, no se sabe.
 func avisarBuscador(ctx context.Context, serves func(context.Context) (bool, error), every time.Duration) {
 	for {
@@ -84,7 +82,7 @@ func avisarBuscador(ctx context.Context, serves func(context.Context) (bool, err
 		cancel()
 		if err == nil {
 			if !ok {
-				slog.Warn("JIGHUB_CODE_SEARCH pide el buscador del motor y el motor no lo atiende: contesta PostgreSQL. Hace falta jighubd con JIGHUBD_CODE_SEARCH=true y JIGHUB_JIGD_URL; por JIGHUB_JIGD_SOCKET no se atiende") // idioma: no (registro)
+				slog.Warn("el motor no atiende la búsqueda de código: no se puede buscar. Hace falta jighubd y JIGHUB_JIGD_URL; por JIGHUB_JIGD_SOCKET no se atiende (docs/DESPLIEGUE.md)") // idioma: no (registro)
 			}
 			return
 		}

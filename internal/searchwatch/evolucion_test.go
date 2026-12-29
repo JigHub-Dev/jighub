@@ -32,7 +32,7 @@ func TestElRecuentoDeUnPase(t *testing.T) {
 	if c.Lines != 3 || c.Files != 2 || c.Partial {
 		t.Errorf("%+v", c)
 	}
-	if !countOf(codesearch.Watched{Unindexed: 1}).Partial || !countOf(codesearch.Watched{Cut: true}).Partial {
+	if !countOf(codesearch.Watched{Cut: true}).Partial {
 		t.Error("con el tope o sin índice es «al menos»")
 	}
 }

@@ -54,9 +54,6 @@ spec:
             {{- if .Values.regex }}
             - { name: JIGHUB_REGEX, value: "true" }
             {{- end }}
-            {{- with .Values.codeSearch }}
-            - { name: JIGHUB_CODE_SEARCH, value: {{ . | quote }} }
-            {{- end }}
             {{- if .Values.issueImages }}
             - { name: JIGHUB_ISSUE_IMAGES, value: "true" }
             {{- end }}
@@ -86,7 +83,7 @@ spec:
             - { name: JIGHUB_BACKUP_REQUEST_FILE, value: /data/pedir-respaldo }
             {{- end }}
             {{- /* Lo que el chart ya pone: repetirlo en jighubEnv daría dos entradas con el mismo nombre. */}}
-            {{- $propias := list "JIGHUB_BASE_URL" "JIGHUB_JIGD_URL" "JIGHUB_JIGD_PUBLIC_URL" "JIGHUB_JIGD_AUDIENCE" "JIGHUB_ORG_SLUG" "JIGHUB_ORG_NAME" "JIGHUB_ORG_VISIBILITY" "JIGHUB_SIGNUP" "JIGHUB_SIGNUP_DOMAINS" "JIGHUB_SIGNUP_BLOCKED_DOMAINS" "JIGHUB_TRAFFIC" "JIGHUB_UPDATE_CHECK_URL" "JIGHUB_JH" "JIGHUB_PUSH" "JIGHUB_REGEX" "JIGHUB_CODE_SEARCH" "JIGHUB_ISSUE_IMAGES" "JIGHUB_REQUIRE_DPOP" "JIGHUB_DB_MAX_CONNS" "JIGHUB_IMPORT_DIR" "JIGHUB_IMPORT_MAX_MB" "JIGHUB_MAX_FILES" "JIGHUB_LAND_MAX_MB" "JIGHUB_IMPORT_ALLOW_PRIVATE" "JIGHUB_IMPORT_ALLOW_HTTP" "JIGHUB_TRUSTED_PROXIES" "JIGHUB_CLIENT_IP_HEADER" "JIGHUB_SITES_DOMAIN" "JIGHUB_BACKUP_STATUS_DIR" "JIGHUB_BACKUP_REQUEST_FILE" }}
+            {{- $propias := list "JIGHUB_BASE_URL" "JIGHUB_JIGD_URL" "JIGHUB_JIGD_PUBLIC_URL" "JIGHUB_JIGD_AUDIENCE" "JIGHUB_ORG_SLUG" "JIGHUB_ORG_NAME" "JIGHUB_ORG_VISIBILITY" "JIGHUB_SIGNUP" "JIGHUB_SIGNUP_DOMAINS" "JIGHUB_SIGNUP_BLOCKED_DOMAINS" "JIGHUB_TRAFFIC" "JIGHUB_UPDATE_CHECK_URL" "JIGHUB_JH" "JIGHUB_PUSH" "JIGHUB_REGEX" "JIGHUB_ISSUE_IMAGES" "JIGHUB_REQUIRE_DPOP" "JIGHUB_DB_MAX_CONNS" "JIGHUB_IMPORT_DIR" "JIGHUB_IMPORT_MAX_MB" "JIGHUB_MAX_FILES" "JIGHUB_LAND_MAX_MB" "JIGHUB_IMPORT_ALLOW_PRIVATE" "JIGHUB_IMPORT_ALLOW_HTTP" "JIGHUB_TRUSTED_PROXIES" "JIGHUB_CLIENT_IP_HEADER" "JIGHUB_SITES_DOMAIN" "JIGHUB_BACKUP_STATUS_DIR" "JIGHUB_BACKUP_REQUEST_FILE" }}
             {{- range $nombre, $valor := .Values.jighubEnv }}
             {{- if has $nombre $propias }}{{ fail (printf "jighubEnv.%s: el chart ya la pone; usa su valor propio en values.yaml" $nombre) }}{{ end }}
             {{- /* Un número grande llega como flotante y saldría en notación científica. */}}
@@ -122,9 +119,6 @@ spec:
             {{- end }}
             - { name: JIGD_JWKS_FETCH, value: "http://127.0.0.1:8080/.well-known/jwks.json" }
             - { name: JIGD_TRUSTED_PROXIES, value: {{ .Values.jigdTrustedProxies | default "" | quote }} }
-            {{- if .Values.jigdCodeSearch }}
-            - { name: JIGHUBD_CODE_SEARCH, value: "true" }
-            {{- end }}
             {{- with .Values.jigdDiskFullFile }}
             - { name: JIGD_DISK_FULL_FILE, value: {{ . | quote }} }
             {{- end }}

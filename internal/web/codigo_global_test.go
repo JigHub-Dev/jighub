@@ -8,18 +8,16 @@ import (
 	"time"
 
 	"jighub/internal/codesearch"
-	"jighub/internal/codesearch/fakejigd"
 	"jighub/internal/store"
 )
 
-// globalEnv es newBusqEnv con tres proyectos indexados: equipo/jig y equipo/otro (de la dueña) y zzajena/zzoculto, privado y de
+// globalEnv es newBusqEnv con tres proyectos con el tronco leído: equipo/jig y equipo/otro (de la dueña) y zzajena/zzoculto, privado y de
 // una organización en la que no está. El jigd de juguete sirve lo mismo para los tres.
 func globalEnv(t *testing.T) *env {
 	t.Helper()
 	repo := busqRepo(0)
 	e := newBusqEnv(t, repo)
 	ctx := context.Background()
-	fj := fakejigd.New(t, repo)
 	equipo, err := e.q.GetOrgBySlug(ctx, "equipo")
 	if err != nil {
 		t.Fatal(err)
@@ -44,14 +42,8 @@ func globalEnv(t *testing.T) *env {
 		projects = append(projects, p)
 	}
 	for _, p := range projects {
-		snap, err := codesearch.Walk(ctx, fj.Client, p.JigdProject, 2, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := (&codesearch.Indexer{DB: e.pl, Jigd: fj.Client}).Ensure(ctx, p.ID, p.JigdProject, snap); err != nil {
-			t.Fatal(err)
-		}
-		if err := codesearch.SetState(ctx, e.pl, p.ID, codesearch.State{Tx: 2, Files: len(snap.Files)}); err != nil {
+		if _, err := e.pl.Exec(ctx, `INSERT INTO trunk_index_state (project_id, indexed_tip) VALUES ($1, 2)
+			ON CONFLICT (project_id) DO UPDATE SET indexed_tip = 2`, p.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -83,6 +75,8 @@ func TestBuscarCodigoEntreProyectos(t *testing.T) {
 	// Sin la historia leída, agente: no da el proyecto por vacío en silencio.
 	expect(t, e.get(t, "/buscar/codigo?q=hola+agente:ana+proyecto:equipo/otro"), 200, "no se miró entero")
 	// La búsqueda del proyecto lee su historia; desde entonces se filtra por el último cambio y se dice quién y por qué.
+	// Sin punta apuntada se lee desde el principio.
+	e.sql(t, `DELETE FROM trunk_index_state WHERE project_id IN (SELECT id FROM projects WHERE slug = 'jig')`)
 	e.get(t, "/equipo/jig/buscar?modo=cambios&q=func+agente:ana")
 	b = expect(t, e.get(t, "/buscar/codigo?q=func+agente:luis+proyecto:equipo/jig"), 200, "cambia a", `href="/equipo/jig/cambio/2"`)
 	notContain(t, "agente:luis", b, "internal/web/b.go")
@@ -126,7 +120,7 @@ func TestBuscarCodigoSiNoLlegaATodosLoDice(t *testing.T) {
 	if _, err := e.q.CreateProject(ctx, store.CreateProjectParams{OrgID: equipo.ID, Slug: "nuevo", Name: "Nuevo", JigdProject: "nuevo", Visibility: "private"}); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, e.get(t, "/buscar/codigo?q=hola"), 200, "todavía no tiene índice de búsqueda", "≥ 4 coincidencias en 2 proyectos")
+	expect(t, e.get(t, "/buscar/codigo?q=hola"), 200, "todavía no tiene cambios que buscar", "≥ 4 coincidencias en 2 proyectos")
 	// El índice del tronco del proyecto nuevo aún no existe: no hay punta que pedir y la página sale igual.
 }
 

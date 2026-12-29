@@ -3,7 +3,6 @@ package vcodigo
 import (
 	"context"
 	"html"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -52,13 +51,12 @@ type TextVM struct {
 	En        string // lo escrito en «en» ("" es la punta)
 	Tx        uint64
 	Tip       uint64
-	State     string // vacio | error | indexando | sin | resultados
+	State     string // vacio | error | sin | parcial | resultados
 	ErrReason string
 	ErrHint   string
 	Spent     error // la búsqueda se negó por tiempo gastado: la página sale con 429 y Retry-After
+	Failed    bool  // el buscador no contestó (State "error")
 
-	Prog       codesearch.Progress
-	PollURL    string
 	Files      []TextFileVM
 	Facets     []Facet                 // sugerencias para acotar (code_busqueda_facetas.go)
 	Defs       []DefHit                // dónde se define lo buscado, si es un identificador
@@ -70,9 +68,8 @@ type TextVM struct {
 	Cut        bool
 	Slow       bool   // se cortó por plazo o por trabajo sin mirar todos los archivos
 	LoginURL   string // con Slow y sin sesión: entrar y repetir la búsqueda, que dura más
-	Broken     int    // archivos en los que buscar falló
 	Short      bool   // algún archivo de la página sale recortado
-	Unindexed  int    // archivos cuyo texto no está en el índice: no se buscó en ellos
+	Large      int    // archivos del árbol que el buscador no mira por su tamaño
 	Behind     int    // archivos en los que agente: no se pudo comprobar: su último cambio aún no está indexado
 	Pg, Pages  int
 	PrevURL    string
@@ -140,13 +137,6 @@ func (vm TextVM) TextURLWith(q string, regex bool) string {
 	return c.TextURL(q, 1)
 }
 
-// pollURL es la dirección que el sondeo de «indexando» vuelve a pedir (el mismo estado, como fragmento).
-func (vm TextVM) PollURLV(r *http.Request) string {
-	v := r.URL.Query()
-	v.Set("parcial", "1")
-	return vm.Base + "/buscar?" + v.Encode()
-}
-
 // milesEs escribe un entero con espacio fino no separable entre miles (1 000).
 func MilesEs(n int) string {
 	s := strconv.Itoa(n)
@@ -164,14 +154,12 @@ func MilesEs(n int) string {
 }
 
 // partial dice que no se terminó de buscar: lo que se enseña puede no ser todo.
-func (vm TextVM) Partial() bool { return vm.Slow || vm.Broken > 0 || vm.Behind > 0 || vm.Unindexed > 0 }
+func (vm TextVM) Partial() bool { return vm.Slow || vm.Behind > 0 }
 
 // textHeadline es el titular del resumen: cuántas coincidencias (líneas) y en cuántos archivos.
 func textHeadline(ctx context.Context, vm TextVM) string {
 	found := textos.CodigoBuscaFoundIn.T(ctx, CountIn(ctx, textos.CodigoBuscaMatches, vm.NLines), textos.CodigoBuscaFiles.T(ctx, vm.NFiles))
 	switch {
-	case vm.Unindexed > 0 && !vm.Slow && vm.NFiles == 0:
-		return textos.CodigoBuscaPartialIndex.T(ctx)
 	case vm.Partial() && vm.NFiles == 0:
 		return textos.CodigoBuscaPartialUnfinished.T(ctx)
 	case vm.Partial():
@@ -195,22 +183,6 @@ func MilesIn(ctx context.Context, n int) string {
 // CountIn es «N cosas», con los miles separados como MilesIn.
 func CountIn(ctx context.Context, what idioma.Plural, n int) string {
 	return strings.Replace(what.T(ctx, n), idioma.Numero(ctx, n), MilesIn(ctx, n), 1)
-}
-
-// textUnindexed dice en cuántos archivos no se buscó y por qué.
-func textUnindexed(ctx context.Context, vm TextVM) string {
-	files := textos.CodigoBuscaFiles.T(ctx, vm.Unindexed)
-	if vm.Cut { // cortada antes de mirar todos: pueden ser más
-		files = textos.CodigoBuscaAtLeastN.T(ctx, files)
-	}
-	out := textos.CodigoBuscaNotSearched.T(ctx, files)
-	if vm.Prog.Full {
-		return textos.CodigoBuscaBecauseFull.T(ctx, out)
-	}
-	if vm.Prog.Left > 0 {
-		return textos.CodigoBuscaBecauseLimit.T(ctx, out, codesearch.MaxProjectBytes()>>20)
-	}
-	return textos.CodigoBuscaBecauseMissing.T(ctx, out)
 }
 
 // TextElapsed es TextElapsedIn para quien no dice el idioma.

@@ -1,7 +1,7 @@
 package fuentes
 
-// Los documentos del repositorio y las páginas de la wiki que nombran la ruta del archivo o el símbolo. En el repositorio se
-// busca con el índice de texto del código (internal/codesearch), sin pedir a jig archivo por archivo.
+// Los documentos del repositorio y las páginas de la wiki que nombran la ruta del archivo o el símbolo. En el repositorio
+// busca el buscador de código (internal/codesearch), y de jig solo se leen los que salen.
 
 import (
 	"context"
@@ -160,27 +160,22 @@ func (s *Service) repoDocs(ctx context.Context, c Consulta, m *codesearch.Matche
 	slices.SortStableFunc(files, func(a, b codesearch.File) int { return int(int64(b.LastTx) - int64(a.LastTx)) })
 	partial := len(files) > maxDocFiles
 	files = files[:min(len(files), maxDocFiles)]
-	res, err := codesearch.Search(ctx, s.DB, codesearch.Request{Project: p.ID, Files: files, Matcher: m, Limit: docsWall,
-		Second: codesearch.SecondFor(s.JD, p.JigdProject, tx, o.Trunk, codesearch.Filters{}, len(snap.Files))})
-	if errors.Is(err, codesearch.ErrBusy) || errors.Is(err, codesearch.ErrQuota) {
+	res, err := codesearch.Search(ctx, codesearch.Request{Files: files, Matcher: m, Limit: docsWall,
+		Engine: codesearch.EngineFor(s.JD, p.JigdProject, tx, o.Trunk, len(snap.Files))})
+	if errors.Is(err, codesearch.ErrBusy) || errors.Is(err, codesearch.ErrQuota) || errors.Is(err, codesearch.ErrSearch) {
 		return nil, ErrParcial
 	}
 	if err != nil {
 		return nil, err
 	}
-	partial = partial || res.Cut || res.Broken > 0 || res.Unindexed > 0 || len(res.Files) > maxDocs
+	partial = partial || res.Cut || len(res.Files) > maxDocs
 	hits := res.Files[:min(len(res.Files), maxDocs)]
 	if len(hits) == 0 {
 		return nil, partialIf(partial)
 	}
-	hashes, txs := make([]string, len(hits)), make([]int64, len(hits))
+	txs := make([]int64, len(hits))
 	for i, h := range hits {
-		hashes[i], txs[i] = h.Hash, int64(h.LastTx)
-	}
-	// La línea se lee entera: recortada, media clave no la reconocería el tapado.
-	texts, err := pairs[string, string](ctx, s.DB, `SELECT hash, content FROM code_file WHERE project_id = $1 AND hash = ANY($2::text[]) AND content IS NOT NULL`, p.ID, hashes)
-	if err != nil {
-		return nil, err
+		txs[i] = int64(h.LastTx)
 	}
 	var dates map[int64]time.Time
 	if o.Trunk == "" { // el índice de cambios es el de principal
@@ -188,10 +183,24 @@ func (s *Service) repoDocs(ctx context.Context, c Consulta, m *codesearch.Matche
 			return nil, err
 		}
 	}
+	reading := ctx
+	if o.Trunk != "" {
+		reading = jigd.WithTrunk(ctx, o.Trunk)
+	}
 	out := make([]Fuente, 0, len(hits))
-	for _, h := range hits {
-		n, line := lineWith(m, texts[h.Hash])
-		f := Fuente{Clase: Doc, Relacion: MencionaNombre, Ref: h.Path, Titulo: docTitle(h.Path, texts[h.Hash]), Texto: line, Fecha: dates[int64(h.LastTx)]}
+	for _, h := range hits { // como mucho maxDocs, y ninguno pasa de lo que el buscador mira
+		// El texto se lee entero: con la línea recortada, media clave no la reconocería el tapado.
+		data, _, err := s.JD.ReadFile(reading, p.JigdProject, tx, h.Path, codesearch.MaxFileBytes)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			partial = true
+			continue
+		}
+		text := string(data)
+		n, line := lineWith(m, text)
+		f := Fuente{Clase: Doc, Relacion: MencionaNombre, Ref: h.Path, Titulo: docTitle(h.Path, text), Texto: line, Fecha: dates[int64(h.LastTx)]}
 		e := enlaceweb.Enlace{Clase: enlaceweb.Archivo, Proyecto: c.Org + "/" + c.Slug, Ruta: h.Path, Tronco: o.Trunk, Cambio: strconv.FormatUint(tx, 10)}
 		if n > 0 {
 			e.Lineas = strconv.Itoa(n)

@@ -28,6 +28,8 @@ func TestBusquedasGuardadas(t *testing.T) {
 	}
 	expect(t, e.get(t, "/ajustes/busquedas"), 200, "Búsquedas guardadas", ">hola</a>")
 
+	e.sql(t, `INSERT INTO trunk_index_state (project_id, indexed_tip) SELECT id, 2 FROM projects WHERE slug = 'jig'
+		ON CONFLICT (project_id) DO UPDATE SET indexed_tip = 2`)
 	svc := searchwatch.New(e.pool(t), e.q, fakejigd.New(t, busqRepo(0)).Client)
 	sweep := func() {
 		t.Helper()

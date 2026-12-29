@@ -54,7 +54,7 @@ func (s *Server) replaceFill(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return plan, lim, 0, false
 	}
 	o := vm.Form.Options()
-	plan, err = reemplazo.Run(ctx, reemplazo.Env{JD: s.jd, DB: s.pool}, ref.Project, tx, o, lim)
+	plan, err = reemplazo.Run(ctx, reemplazo.Env{JD: s.jd}, ref.Project, tx, o, lim)
 	var bad *reemplazo.Invalid
 	var mem *tope.MemoryError
 	switch {

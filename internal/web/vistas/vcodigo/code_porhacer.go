@@ -36,9 +36,8 @@ type MarksVM struct {
 	More      bool // hay más de las que se recogen
 	Partial   bool // faltan archivos por mirar
 	Unsigned  bool // alguna sin autoría
-	Indexing  bool
-	PollURL   string
 	Problem   string
+	Failed    bool // el buscador no contestó o no lo hay: la página sale con 503
 	Pg, Pages int
 	PrevURL   string
 	NextURL   string

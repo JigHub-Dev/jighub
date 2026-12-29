@@ -134,7 +134,7 @@ func apilar(ctx context.Context, r repoLocal, suyas []confirmacion) (punta strin
 			punta = e.sha
 			continue
 		}
-		base := arbolVacio
+		base := arbolVacio(e.sha)
 		if len(e.padres) > 0 {
 			base = e.padres[0] + "^{tree}"
 		}

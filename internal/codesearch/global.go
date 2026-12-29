@@ -280,11 +280,10 @@ func Targets(ctx context.Context, az *authz.Authorizer, q store.Querier, actor a
 // ProjectHits es lo hallado en un proyecto.
 type ProjectHits struct {
 	Target
-	Tx        uint64 // el @N que se miró: el último que tiene índice
+	Tx        uint64 // el @N que se miró: la punta que conoce jighub
 	Files     []FileResult
 	MoreFiles int // archivos con coincidencias que no van en Files
 	NextSkip  int // buscando en un solo proyecto, con qué SkipFiles se piden los siguientes; 0 si no quedan
-	unindexed bool
 	Lines     int
 	Cut       bool // llegó a su parte de las líneas: puede haber más
 	Partial   bool // no se miró entero
@@ -297,8 +296,6 @@ type Unsearched struct {
 	Target
 	Why string // en español, como la lee la API; la web pide Porque
 	en  string
-	// NoIndex: aún no tiene índice de texto; quien llama puede pedirlo.
-	NoIndex bool
 }
 
 // Porque es Why en el idioma de ctx.
@@ -312,12 +309,11 @@ func unsearched(t Target, why idioma.Texto) Unsearched {
 type Across struct {
 	Hits       []ProjectHits
 	Unsearched []Unsearched
-	Searched   int      // proyectos en los que se buscó
-	Projects   int      // proyectos de esta tanda
-	Lines      int      // líneas coincidentes
-	Stale      []Target // con el índice a medias: quien llama puede pedir que se complete
-	Next       string   // para seguir: el «organización/nombre» del último dado por mirado; "" si no quedan
-	Stopped    string   // por qué no se llegó a todos los de la tanda (Stop…); "" si se llegó
+	Searched   int    // proyectos en los que se buscó
+	Projects   int    // proyectos de esta tanda
+	Lines      int    // líneas coincidentes
+	Next       string // para seguir: el «organización/nombre» del último dado por mirado; "" si no quedan
+	Stopped    string // por qué no se llegó a todos los de la tanda (Stop…); "" si se llegó
 	Elapsed    time.Duration
 }
 
@@ -328,10 +324,8 @@ type AcrossQuery struct {
 	After             string
 	// SkipFiles salta los primeros archivos con coincidencias de un proyecto; solo vale con proyecto:.
 	SkipFiles int
-	// At, si no es 0, es el @N que se mira en vez del último con índice; solo vale con proyecto: (cada proyecto tiene sus @N).
-	// Prepare pone al día su índice antes de buscar: un @N antiguo puede no tenerlo.
-	At      uint64
-	Prepare func(ctx context.Context, t Target, snap *Snapshot)
+	// At, si no es 0, es el @N que se mira en vez de la punta; solo vale con proyecto: (cada proyecto tiene sus @N).
+	At uint64
 	// Trunk es el tronco al que pertenece At cuando no es principal. agente: y las fichas de los cambios no valen en él.
 	Trunk string
 }
@@ -364,6 +358,9 @@ func Everywhere(ctx context.Context, az *authz.Authorizer, q store.Querier, db D
 	if err != nil {
 		return Across{}, err
 	}
+	if err := Check(m, globalContext, filt); err != nil {
+		return Across{}, err
+	}
 	targets, more, err := Targets(ctx, az, q, actor, rng, GlobalProjects)
 	if err != nil {
 		return Across{}, err
@@ -371,23 +368,17 @@ func Everywhere(ctx context.Context, az *authz.Authorizer, q store.Querier, db D
 	keep := filesPerProject{max: globalFiles}
 	if rng.Project != "" {
 		keep = filesPerProject{max: oneFiles, skip: min(max(in.SkipFiles, 0), DefaultMaxMatches), pages: true}
-		keep.at, keep.prepare, keep.trunk = in.At, in.Prepare, in.Trunk
+		keep.at, keep.trunk = in.At, in.Trunk
 	}
-	// Con un lenguaje que no existe hay que llegar a Select, que es quien lo dice; y un @N antiguo puede no estar indexado.
-	_, unknown := resolveLangs(filt.Langs)
-	_, unknownNot := resolveLangs(filt.NotLangs)
-	keep.early = keep.at == 0 && len(unknown)+len(unknownNot) == 0
-	return searchAcross(ctx, db, jd, targets, more, m, filt, keep)
+	return searchAcross(ctx, q, db, jd, targets, more, m, filt, keep)
 }
 
 // filesPerProject dice qué archivos con coincidencias se conservan de cada proyecto.
 type filesPerProject struct {
 	max, skip int
-	early     bool // antes de pedir a jig la lista de archivos se pregunta al índice si puede haber algo
 	pages     bool // se puede seguir pidiendo (un solo proyecto)
 	at        uint64
 	trunk     string // tronco de at; "" es principal
-	prepare   func(ctx context.Context, t Target, snap *Snapshot)
 }
 
 // apply deja en h los archivos que tocan y cuenta los demás.
@@ -403,20 +394,15 @@ func (k filesPerProject) apply(h *ProjectHits) {
 	}
 }
 
-// workSpent dice si la petición ya gastó el trabajo de una búsqueda.
-func workSpent(ctx context.Context) bool {
-	h, ok := ctx.Value(heldKey{}).(*held)
-	return ok && h.work.Load() > maxSearchWork
-}
-
 // searchAcross busca en los proyectos de una tanda, repartiendo entre ellos las líneas y el plazo de una búsqueda: lo que un
 // proyecto no gasta pasa a los siguientes.
-func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, more bool, m *Matcher, f Filters, keep filesPerProject) (Across, error) {
+func searchAcross(ctx context.Context, q store.Querier, db DB, jd TreeReader, targets []Target, more bool, m *Matcher, f Filters, keep filesPerProject) (Across, error) {
 	start := time.Now()
 	wall, cancel := context.WithDeadline(ctx, start.Add(GlobalWall))
 	defer cancel()
 	res := Across{Projects: len(targets)}
 	last, remaining := "", DefaultMaxMatches
+	var failed error // el primer fallo del buscador
 	stop := func(why string) (Across, error) {
 		res.Stopped, res.Next, res.Elapsed = why, last, time.Since(start)
 		return res, nil
@@ -427,14 +413,14 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 			switch {
 			case remaining <= 0:
 				return stop(StopLines)
-			case wall.Err() != nil || left <= 0 || workSpent(ctx):
+			case wall.Err() != nil || left <= 0:
 				return stop(StopTime)
 			}
 		}
 		n := len(targets) - i
 		share := max(remaining/n, min(remaining, globalMinLines))
 		slice := max(left/time.Duration(n), min(left, globalMinSlice), time.Millisecond)
-		hits, why, err := searchOne(ctx, wall, db, jd, t, m, f, keep, share, slice)
+		hits, why, err := searchOne(ctx, wall, q, db, jd, t, m, f, keep, share, slice)
 		var unknown *UnknownLangError
 		switch {
 		case ctx.Err() != nil:
@@ -456,17 +442,17 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 			why = textos.CodigoBuscaSlowOwnPage
 		case err != nil:
 			slog.Warn("búsqueda entre proyectos: no se pudo buscar", "proyecto", t.Name(), "error", err)
-			why = textos.CodigoBuscaUnreadable
+			if why = textos.CodigoBuscaUnreadable; errors.Is(err, ErrSearch) {
+				why = textos.CodigoBuscaFailed
+				if failed == nil {
+					failed = err
+				}
+			}
 		}
 		last = t.Name()
 		if why != (idioma.Texto{}) {
-			skip := unsearched(t, why)
-			skip.NoIndex = why == textos.CodigoBuscaNoIndex
-			res.Unsearched = append(res.Unsearched, skip)
+			res.Unsearched = append(res.Unsearched, unsearched(t, why))
 			continue
-		}
-		if hits.unindexed && keep.at == 0 { // Stale pide el índice de la punta; el de un @N lo pide Prepare
-			res.Stale = append(res.Stale, t)
 		}
 		res.Searched++
 		res.Lines += hits.Lines
@@ -475,12 +461,11 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 		case len(hits.Files) > 0:
 			res.Hits = append(res.Hits, *hits)
 		case hits.Partial:
-			why := textos.CodigoBuscaNotWhole
-			if keep.at != 0 && hits.unindexed {
-				why = textos.CodigoBuscaNotIndexedYet
-			}
-			res.Unsearched = append(res.Unsearched, unsearched(t, why))
+			res.Unsearched = append(res.Unsearched, unsearched(t, textos.CodigoBuscaNotWhole))
 		}
+	}
+	if res.Searched == 0 && failed != nil { // en ninguno se buscó: no es «sin resultados»
+		return res, failed
 	}
 	if more {
 		res.Next = last
@@ -489,35 +474,25 @@ func searchAcross(ctx context.Context, db DB, jd TreeReader, targets []Target, m
 	return res, nil
 }
 
-// searchOne busca en un proyecto ya autorizado, en el último @N que tiene índice: aquí no se indexa nada. why dice por qué no
-// se miró.
-func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Matcher, f Filters, keep filesPerProject, maxLines int, slice time.Duration) (*ProjectHits, idioma.Texto, error) {
+// searchOne busca en un proyecto ya autorizado, en keep.at o en la punta. why dice por qué no se miró.
+func searchOne(ctx, wall context.Context, q store.Querier, db DB, jd TreeReader, t Target, m *Matcher, f Filters, keep filesPerProject, maxLines int, slice time.Duration) (*ProjectHits, idioma.Texto, error) {
 	p := t.Project
 	if p.JigdDoubtMs != nil || p.JigdUnlinkedName != nil { // su nombre de jig puede ser hoy otro proyecto
 		return nil, textos.CodigoBuscaNotLinked, nil
 	}
 	pctx := rls.WithOrg(ctx, p.OrgID)
-	st, err := StateOf(pctx, db, p.ID)
-	if err != nil {
-		return nil, idioma.Texto{}, err
-	}
-	tx := st.Tx
-	if keep.at != 0 {
-		tx = keep.at
-	}
+	tx := keep.at
 	if tx == 0 {
-		return nil, textos.CodigoBuscaNoIndex, nil
-	}
-	if keep.early {
-		none, err := noneCanMatch(rls.WithOrg(wall, p.OrgID), db, p.ID, m.Need)
-		if err != nil {
+		st, err := q.GetIndexState(pctx, p.ID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, idioma.Texto{}, err
 		}
-		if none { // mirado: no hace falta ni leer su lista de archivos
-			return &ProjectHits{Target: t, Tx: tx}, idioma.Texto{}, nil
-		}
+		tx = uint64(max(st.IndexedTip, 0))
 	}
-	// El árbol y los archivos de otro tronco se leen de él; el índice de texto va por contenido y se comparte.
+	if tx == 0 {
+		return nil, textos.CodigoBuscaNoTip, nil
+	}
+	// El árbol y los archivos de otro tronco se leen de él.
 	reading, key := rls.WithOrg(jigd.WithTrunk(wall, keep.trunk), p.OrgID), jigd.ProjectKey(p.ID, p.JigdProject, p.JigdCreatedMs)
 	if keep.trunk != "" {
 		key += "|" + keep.trunk
@@ -532,9 +507,6 @@ func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Mat
 		return nil, idioma.Texto{}, err
 	}
 	defer release()
-	if keep.at != 0 && keep.prepare != nil {
-		keep.prepare(reading, t, snap)
-	}
 	files, _, err := Select(pctx, f, snap.Files)
 	if err != nil {
 		return nil, idioma.Texto{}, err
@@ -552,12 +524,12 @@ func searchOne(ctx, wall context.Context, db DB, jd TreeReader, t Target, m *Mat
 			return nil, idioma.Texto{}, err
 		}
 	}
-	r, err := Search(pctx, db, Request{Project: p.ID, Files: files, Matcher: m, Context: globalContext, MaxMatches: maxLines, Limit: slice,
-		Has: f.Has, HasNot: f.HasNot, Second: SecondFor(jd, p.JigdProject, tx, keep.trunk, f, len(snap.Files))})
+	r, err := Search(pctx, Request{Files: files, Matcher: m, Context: globalContext, MaxMatches: maxLines, Limit: slice,
+		Has: f.Has, HasNot: f.HasNot, Engine: EngineFor(jd, p.JigdProject, tx, keep.trunk, len(snap.Files))})
 	if err != nil {
 		return nil, idioma.Texto{}, err
 	}
-	h := &ProjectHits{Target: t, Tx: tx, Files: r.Files, Lines: r.Lines, Cut: r.Cut && !r.Slow, Partial: behind || r.Slow || r.Broken > 0 || r.Unindexed > 0, unindexed: r.Unindexed > 0}
+	h := &ProjectHits{Target: t, Tx: tx, Files: r.Files, Lines: r.Lines, Cut: r.Cut && !r.Slow, Partial: behind || r.Slow}
 	keep.apply(h)
 	if len(h.Files) > 0 && keep.trunk == "" { // sin la ficha, el resultado sale igual
 		if h.Last, err = lastChanges(pctx, db, p.ID, h.Files); err != nil {

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"jighub/internal/codesearch"
 	"jighub/internal/codesearch/fakejigd"
 	"jighub/internal/store"
 )
@@ -28,15 +27,8 @@ func TestBusquedaGuardadaQueNoCabe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fj := fakejigd.New(t, repo)
-	snap, err := codesearch.Walk(ctx, fj.Client, jig.JigdProject, 1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := (&codesearch.Indexer{DB: e.pl, Jigd: fj.Client}).Ensure(ctx, jig.ID, jig.JigdProject, snap); err != nil {
-		t.Fatal(err)
-	}
-	if err := codesearch.SetState(ctx, e.pl, jig.ID, codesearch.State{Tx: 1, Files: len(snap.Files)}); err != nil {
+	if _, err := e.pl.Exec(ctx, `INSERT INTO trunk_index_state (project_id, indexed_tip) VALUES ($1, 1)
+		ON CONFLICT (project_id) DO UPDATE SET indexed_tip = 1`, jig.ID); err != nil {
 		t.Fatal(err)
 	}
 	luis, err := e.q.CreateUser(ctx, store.CreateUserParams{Handle: "luis", DisplayName: "Luis"})

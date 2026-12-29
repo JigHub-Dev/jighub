@@ -141,19 +141,11 @@ templ textForm(vm TextVM) {
 	</form>
 }
 
-// textBody es lo que cambia con la consulta; el sondeo de «indexando» lo vuelve a pedir y lo reemplaza entero.
+// textBody es lo que cambia con la consulta.
 templ TextBody(vm TextVM) {
 	<div
 		id="busq-res"
 		class="busq-res"
-		if vm.State == "indexando" {
-			hx-get={ vm.PollURL }
-			hx-trigger="load delay:1500ms"
-			hx-target="this"
-			hx-swap="outerHTML"
-			hx-push-url="false"
-			aria-busy="true"
-		}
 	>
 		if len(vm.Defs) > 0 {
 			@textDefList(vm.Defs)
@@ -172,17 +164,6 @@ templ TextBody(vm TextVM) {
 						if vm.ErrHint != "" {
 							<p class="mut">{ vm.ErrHint }</p>
 						}
-					</div>
-				</div>
-			case "indexando":
-				<div class="busq-indexando" role="status">
-					@ui.Icon("loader")
-					<div>
-						<p class="busq-error-t">{ textos.CodigoBuscaIndexing.T(ctx, vm.point(vm.Tx)) }</p>
-						<p class="mut">
-							{ textIndexed(ctx, vm) } { textos.CodigoBuscaIndexingBody.T(ctx) }
-						</p>
-						<progress aria-label={ textos.CodigoBuscaIndexProgress.T(ctx) } max={ strconv.Itoa(max(vm.Prog.Unique, 1)) } value={ strconv.Itoa(vm.Prog.Unique - vm.Prog.Missing) }></progress>
 					</div>
 				</div>
 			case "parcial":
@@ -256,7 +237,7 @@ templ textNamedList(vm TextVM) {
 	</section>
 }
 
-// textPollAgain contesta a un sondeo de «indexando» de una visita que no consiguió turno: vuelve a preguntar más tarde.
+// textPollAgain contesta a un sondeo de una visita que no consiguió turno: vuelve a preguntar más tarde.
 templ TextPollAgain(url string) {
 	<div id="busq-res" class="busq-res" hx-get={ url } hx-trigger="load delay:4000ms" hx-target="this" hx-swap="outerHTML" hx-push-url="false" aria-busy="true">
 		<div class="busq-indexando" role="status">
@@ -267,11 +248,6 @@ templ TextPollAgain(url string) {
 			</div>
 		</div>
 	</div>
-}
-
-func textIndexed(ctx context.Context, vm TextVM) string {
-	done := vm.Prog.Unique - vm.Prog.Missing
-	return textos.CodigoBuscaContents.T(ctx, MilesIn(ctx, done), MilesIn(ctx, vm.Prog.Unique))
 }
 
 func textNoneHelp(ctx context.Context, vm TextVM) string {
@@ -355,46 +331,16 @@ templ textSummary(vm TextVM) {
 				}
 			</p>
 		}
-		if vm.Broken > 0 {
-			<p class="busq-nota busq-parcial">{ textos.CodigoBuscaBroken.T(ctx, vm.Broken) }</p>
-		}
-		if vm.Unindexed > 0 {
-			<p class="busq-nota busq-parcial">{ textUnindexed(ctx, vm) }</p>
-		}
 		if vm.Short {
 			<p class="busq-nota">{ textos.CodigoBuscaShortPage.T(ctx) } <code>{ textos.CodigoBuscaKeyPath.T(ctx) }</code>.</p>
 		}
-		if vm.Prog.Omitted.Total() > 0 {
-			<p class="busq-nota mut">{ textos.CodigoBuscaOmitted.T(ctx, vm.Prog.Omitted.Total()) } { textOmitted(ctx, vm) }.</p>
+		if vm.Large > 0 {
+			<p class="busq-nota mut">{ textos.CodigoBuscaOmitted.T(ctx, vm.Large) } { textos.CodigoBuscaOver1MiB.T(ctx, vm.Large) }.</p>
 		}
 		if vm.Noise > 0 {
 			<p class="busq-nota mut">{ textos.CodigoBuscaNoise.T(ctx, vm.Noise) } <code>{ textos.CodigoBuscaKeyPath.T(ctx) }</code> { textos.CodigoBuscaToInclude.T(ctx) }</p>
 		}
 	</div>
-}
-
-func textOmitted(ctx context.Context, vm TextVM) string {
-	var parts []string
-	if n := vm.Prog.Omitted.Binary; n > 0 {
-		parts = append(parts, textos.CodigoBuscaBinaries.T(ctx, n))
-	}
-	if n := vm.Prog.Omitted.Minified; n > 0 {
-		parts = append(parts, textos.CodigoBuscaMinified.T(ctx, n))
-	}
-	if n := vm.Prog.Omitted.Large; n > 0 {
-		parts = append(parts, textos.CodigoBuscaOver1MiB.T(ctx, n))
-	}
-	if n := vm.Prog.Omitted.NoHash; n > 0 {
-		parts = append(parts, textos.CodigoBuscaNoHash.T(ctx, n))
-	}
-	out := ""
-	for i, p := range parts {
-		if i > 0 {
-			out += ", "
-		}
-		out += p
-	}
-	return out
 }
 
 templ textFile(f TextFileVM) {

@@ -34,7 +34,7 @@ func (j *jighubDePrueba) git(dir string, env []string, args ...string) (string, 
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=Ana", "GIT_AUTHOR_EMAIL=ana@example.com", "GIT_COMMITTER_NAME=Ana", "GIT_COMMITTER_EMAIL=ana@example.com",
-		"GIT_EDITOR=true"), env...)
+		"GIT_EDITOR=true", "GIT_CONFIG_COUNT=0"), env...)
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
@@ -138,6 +138,12 @@ func (j *jighubDePrueba) jig(_ context.Context, _ string, a ...string) ([]byte, 
 // nuevoJighubDePrueba deja un repositorio con dos confirmaciones ya subidas.
 func nuevoJighubDePrueba(t *testing.T) *jighubDePrueba {
 	t.Helper()
+	return nuevoJighubDeFormato(t, "sha1")
+}
+
+// nuevoJighubDeFormato es nuevoJighubDePrueba con los dos repositorios de ese formato de objetos.
+func nuevoJighubDeFormato(t *testing.T, formato string) *jighubDePrueba {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("sin git")
 	}
@@ -147,13 +153,13 @@ func nuevoJighubDePrueba(t *testing.T) *jighubDePrueba {
 			t.Fatal(err)
 		}
 	}
-	j.ok(j.repo, "init", "-q", "-b", "main")
+	j.ok(j.repo, "init", "-q", "-b", "main", "--object-format="+formato)
 	j.ok(j.repo, "config", "user.name", "Ana")
 	j.ok(j.repo, "config", "user.email", "ana@example.com")
 	j.confirma("a.txt", "uno\ndos\ntres\n", "primera")
 	j.confirma("b.txt", "b\n", "segunda")
-	j.ok(j.tronco, "init", "-q", "--bare", "-b", "main")
-	vacio, err := j.git(j.tronco, nil, "commit-tree", arbolVacio, "-m", "proyecto nuevo\n\nJig-Tx: @1")
+	j.ok(j.tronco, "init", "-q", "--bare", "-b", "main", "--object-format="+formato)
+	vacio, err := j.git(j.tronco, nil, "commit-tree", j.ok(j.tronco, "mktree"), "-m", "proyecto nuevo\n\nJig-Tx: @1")
 	if err != nil {
 		t.Fatal(vacio)
 	}
@@ -399,5 +405,51 @@ func TestTopeDelTotalSoloSobreCambiosDeJighub(t *testing.T) {
 		if strings.Contains(dicho, "strip-blobs") {
 			t.Errorf("no hay archivos grandes: %s", dicho)
 		}
+	}
+}
+
+// protegerDesnudos deja puesto lo que Git 3 trae de fábrica: un repositorio desnudo hay que nombrarlo.
+func protegerDesnudos(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "safe.bareRepository")
+	t.Setenv("GIT_CONFIG_VALUE_0", "explicit")
+}
+
+// Un repositorio SHA-256 sube, ve lo hecho en jighub, lo baja y vuelve a subir: el espejo es de su formato y el proyecto
+// recién creado sigue sin contar como un cambio.
+func TestSubirYBajarUnRepositorioSHA256(t *testing.T) {
+	if err := exec.Command("git", "init", "-q", "--object-format=sha256", t.TempDir()).Run(); err != nil {
+		t.Skip("este git no hace repositorios SHA-256")
+	}
+	protegerDesnudos(t)
+	j := nuevoJighubDeFormato(t, "sha256")
+	if sha := j.ok(j.repo, "rev-parse", "HEAD"); len(sha) != 64 {
+		t.Fatalf("no es SHA-256: %s", sha)
+	}
+	contiene(t, j.corre(0, "subir", j.repo), "al día")
+	j.cambioEnJighub("web.txt", "hecho en la web\n", "cambio de la web")
+	contiene(t, j.corre(0, "subir", j.repo), "jighub avanzó 1", "jh bajar ")
+	contiene(t, j.corre(0, "bajar", j.repo, "--git"), "Bajados 1 cambios")
+	j.confirma("c.txt", "c\n", "después de bajar")
+	contiene(t, j.corre(0, "subir", j.repo), "1 confirmación nueva")
+	j.mismoContenido()
+}
+
+// Un repositorio desnudo tuyo se sigue leyendo aunque git ya no lo tome de la carpeta.
+func TestGitEnUnRepositorioDesnudo(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("sin git")
+	}
+	dir := filepath.Join(t.TempDir(), "tienda.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", dir).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	protegerDesnudos(t)
+	ctx := context.Background()
+	if es, err := salidaGit(ctx, dir, "rev-parse", "--is-bare-repository"); err != nil || es != "true" {
+		t.Fatalf("salidaGit: %q %v", es, err)
+	}
+	if es, err := gitCon(ctx, dir, nil, "", "rev-parse", "--is-bare-repository"); err != nil || strings.TrimSpace(es) != "true" {
+		t.Fatalf("gitCon: %q %v", es, err)
 	}
 }

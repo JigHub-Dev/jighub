@@ -10,7 +10,6 @@ import (
 
 	"jighub/internal/api"
 	"jighub/internal/authz"
-	"jighub/internal/codesearch"
 	"jighub/internal/codesearch/fakejigd"
 	"jighub/internal/store"
 	"jighub/internal/tokens"
@@ -25,14 +24,8 @@ func TestBusquedaDeCodigoAPI(t *testing.T) {
 	}})
 	f.a.SetTools(api.Tools{JD: fj.Client, SearchDB: f.pool})
 	for _, p := range []store.Project{f.pub, f.priv} {
-		snap, err := codesearch.Walk(ctx, fj.Client, p.JigdProject, 1, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := (&codesearch.Indexer{DB: f.pool, Jigd: fj.Client}).Ensure(ctx, p.ID, p.JigdProject, snap); err != nil {
-			t.Fatal(err)
-		}
-		if err := codesearch.SetState(ctx, f.pool, p.ID, codesearch.State{Tx: 1, Files: len(snap.Files)}); err != nil {
+		if _, err := f.pool.Exec(ctx, `INSERT INTO trunk_index_state (project_id, indexed_tip) VALUES ($1, 1)
+			ON CONFLICT (project_id) DO UPDATE SET indexed_tip = 1`, p.ID); err != nil {
 			t.Fatal(err)
 		}
 	}

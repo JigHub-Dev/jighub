@@ -83,7 +83,7 @@ func comparar(tronco, mias []confirmacion, punta string) situacionGit {
 	}
 	primera := slices.IndexFunc(tronco, esta)
 	for i, e := range tronco {
-		vacia := i == 0 && len(e.padres) == 0 && e.arbol == arbolVacio || i > 0 && e.arbol == tronco[i-1].arbol
+		vacia := i == 0 && len(e.padres) == 0 && e.arbol == arbolVacio(e.arbol) || i > 0 && e.arbol == tronco[i-1].arbol
 		if i > primera && !vacia && !esta(e) {
 			s.suyas = append(s.suyas, e)
 		}
@@ -145,8 +145,14 @@ func comparar(tronco, mias []confirmacion, punta string) situacionGit {
 	return s
 }
 
-// arbolVacio es el del árbol sin nada, el de la confirmación del proyecto recién creado.
-const arbolVacio = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+// arbolVacio es el nombre del árbol sin nada, el de la confirmación del proyecto recién creado, en un repositorio cuyos
+// identificadores miden lo que oid: cambia con el formato de objetos (SHA-1 o SHA-256).
+func arbolVacio(oid string) string {
+	if len(oid) == 64 {
+		return "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+	}
+	return "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+}
 
 // cuenta llena lo que se enseña a partir de las dos listas.
 func (s *situacionGit) cuenta() {

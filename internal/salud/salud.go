@@ -204,7 +204,7 @@ type Vigia struct {
 	BaseSinSitio func() time.Time
 	// JigSinFreno: la instalación avisa de que jigd.toml no trae disk_full_file; nil: no se sabe.
 	JigSinFreno func() bool
-	// Buscador dice si el motor atiende la búsqueda de código que JIGHUB_CODE_SEARCH le pide. nil: no se le pide.
+	// Buscador dice si el motor atiende la búsqueda de código. nil: no se mira.
 	Buscador func(ctx context.Context) (bool, error)
 	// Danado es la última vez que jig encontró dañado algo guardado; cero, ninguna. nil: no se sabe.
 	Danado func() time.Time

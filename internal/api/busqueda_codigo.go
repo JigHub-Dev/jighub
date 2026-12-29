@@ -135,23 +135,13 @@ func (a *API) codeSearch(w http.ResponseWriter, r *http.Request, c caller) {
 		if !good {
 			return
 		}
-		in.At, in.Prepare, in.Trunk = tx, a.indexForSearch, trunk
+		in.At, in.Trunk = tx, trunk
 	}
 	res, err := codesearch.Everywhere(r.Context(), a.d.Authz, a.d.Q, a.t.SearchDB, a.t.JD, c.actor, in)
 	codesearch.Leave(ctx)
 	if err != nil {
 		a.failCodeSearch(w, r, err)
 		return
-	}
-	if a.t.IndexText != nil {
-		for _, x := range res.Unsearched {
-			if x.NoIndex { // la siguiente búsqueda ya lo mira
-				a.t.IndexText(r.Context(), x.Project)
-			}
-		}
-		for _, x := range res.Stale { // a medio indexar: se completa
-			a.t.IndexText(r.Context(), x.Project)
-		}
 	}
 	out := codeSearchView(res)
 	for i := range out.Projects {
@@ -193,6 +183,12 @@ func (a *API) failCodeSearch(w http.ResponseWriter, r *http.Request, err error) 
 		fail(w, http.StatusServiceUnavailable, "server_busy", "Hay demasiadas búsquedas a la vez. Vuelve a intentarlo en unos segundos.")
 	case errors.Is(err, codesearch.ErrQuota):
 		failSearchTime(w, err)
+	case errors.Is(err, codesearch.ErrNoSearch):
+		fail(w, http.StatusServiceUnavailable, "unavailable", "La búsqueda de código no está disponible.")
+	case errors.Is(err, codesearch.ErrSearch):
+		slog.Warn("API: el buscador no contestó", "error", err)
+		w.Header().Set("Retry-After", "5")
+		fail(w, http.StatusServiceUnavailable, "server_busy", "No se pudo buscar: prueba otra vez.")
 	default:
 		slog.Error("API: no se pudo buscar en el código", "error", err)
 		fail(w, http.StatusInternalServerError, "server_error", "No se pudo buscar.")

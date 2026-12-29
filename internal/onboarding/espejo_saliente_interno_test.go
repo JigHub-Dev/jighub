@@ -61,6 +61,8 @@ func TestClassifyPushSaysWhatTheDestinationDid(t *testing.T) {
 		{rejected + "(failed to lock)", CodeGit, false, textos.EntregaBEnvioDestinoOcupado},
 		{"remote: error: cannot lock ref 'refs/heads/main': 'refs/heads/main/x' exists; cannot create it" + rejected + "(failed to update ref)", PushRefused, true, textos.EntregaBEnvioRechazado},
 		{rejected + "(non-fast-forward)", PushDiverged, true, textos.EntregaBEnvioDivergio},
+		{"fatal: mismatched algorithms: client sha1; server sha256", PushRefused, true, textos.EntregaBEnvioDestinoSHA256},
+		{"fatal: the receiving end does not support this repository's hash algorithm\nfatal: the remote end hung up unexpectedly", PushRefused, true, textos.EntregaBEnvioDestinoSHA256},
 	} {
 		if f := classifyPush(c.out, u); f.Code != c.code || f.Permanent != c.permanent || f.Msg != c.say.En(idioma.ES) {
 			t.Errorf("%q: %s (permanente %v): %s", c.out, f.Code, f.Permanent, f.Msg)

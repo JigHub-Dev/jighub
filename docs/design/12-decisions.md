@@ -60,12 +60,11 @@ The large choices behind jighub, and what each one costs. Terms such as land, tr
   a single-page application.
 - Cost: two ways of building interface, and generated code that must be built before compiling.
 
-## 8. PostgreSQL for data, search and jobs
+## 8. PostgreSQL for data and jobs
 
 - Context: every extra service is something a self-hosted installation has to run.
-- Chosen: PostgreSQL holds accounts, permissions, conversations, audit and the job queue (River). Code search uses
-  it to preselect files; under row-level security it cannot use a trigram index for that, so the index exists only
-  where the database role bypasses it. Uploaded files are kept on disk.
+- Chosen: PostgreSQL holds accounts, permissions, conversations, audit and the job queue (River). Code search is not
+  in PostgreSQL: the engine indexes and answers it. Uploaded files are kept on disk.
 - Discarded: a separate queue or cache service.
 - Cost: all load lands on one database. Object storage for user files is not implemented.
 

@@ -59,7 +59,7 @@ func init() {
 }
 
 func (a *API) codeTodos(w http.ResponseWriter, r *http.Request, c caller) {
-	if a.t.SearchDB == nil || a.t.JD == nil {
+	if a.t.JD == nil {
 		fail(w, http.StatusServiceUnavailable, "unavailable", "La búsqueda de código no está disponible.")
 		return
 	}
@@ -107,9 +107,8 @@ func (a *API) codeTodos(w http.ResponseWriter, r *http.Request, c caller) {
 		a.failCodeSearch(w, held, err)
 		return
 	}
-	a.indexForSearch(ctx, codesearch.Target{Project: p}, snap)
-	res, err := codesearch.Search(ctx, a.t.SearchDB, codesearch.Request{Project: p.ID, Files: porhacer.InDir(files, dir), Matcher: m,
-		MaxMatches: porhacer.MaxMarks, Second: codesearch.SecondFor(a.t.JD, p.JigdProject, snap.Tx, jigd.TrunkOf(ctx), codesearch.Filters{}, len(snap.Files))})
+	res, err := codesearch.Search(ctx, codesearch.Request{Files: porhacer.InDir(files, dir), Matcher: m,
+		MaxMatches: porhacer.MaxMarks, Engine: codesearch.EngineFor(a.t.JD, p.JigdProject, snap.Tx, jigd.TrunkOf(ctx), len(snap.Files))})
 	if err != nil {
 		slog.ErrorContext(ctx, "API: no se pudieron buscar los TODO", "proyecto", p.Slug, "error", err)
 		a.failCodeSearch(w, held, err)
@@ -123,7 +122,7 @@ func (a *API) codeTodos(w http.ResponseWriter, r *http.Request, c caller) {
 		return a.t.JD.Blame(ctx, p.JigdProject, path, at)
 	})
 	out := codeTodosJSON{Tx: snap.Tx, Items: make([]codeTodoJSON, 0, len(shown)), Total: len(marks), Page: page, Pages: pages, More: more,
-		Partial: res.Slow || res.Broken > 0 || res.Unindexed > 0, UntrustedText: codeTodosUntrusted}
+		Partial: res.Slow, UntrustedText: codeTodosUntrusted}
 	for _, mk := range shown {
 		j := codeTodoJSON{Path: mk.Path, Line: mk.Line, Tag: mk.Tag, Owner: mk.Owner, Text: mk.Text, Tx: mk.Tx, Agent: mk.Agent, Human: mk.Human}
 		if !mk.At.IsZero() {

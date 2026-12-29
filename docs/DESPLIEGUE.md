@@ -19,7 +19,6 @@ Qué está **probado** y qué **no** va marcado en cada sección; al final hay u
 |---|---|---|
 | Avisos al teléfono | `JIGHUB_PUSH=true` | `push: true` |
 | Expresiones regulares en la búsqueda | `JIGHUB_REGEX=true` | `regex: true` |
-| Buscador de código del motor | `JIGHUB_CODE_SEARCH=compare` o `engine` | `codeSearch: compare` o `engine` |
 | Pedir un respaldo desde la web | sí, en un minuto | sí con `backup.enabled`, en 5 minutos |
 | Copia externa (`OFFSITE_*`) y latido del respaldo (`BACKUP_HEARTBEAT_URL`) | en `.env` | en `backup.extraSecret` |
 | Restauración de prueba semanal | sí (`BACKUP_ENSAYO_DIAS`) | sí con `backup.enabled` y un usuario con `CREATEDB` |
@@ -730,7 +729,6 @@ Compose, las que `docker-compose.yml` no nombra se añaden con el override de la
 | `JIGHUB_DISK_FULL_FILE` | archivo cuya existencia frena toda escritura menos entrar, borrar y administrar (lo pone y lo quita quien vigile el disco). Vacío: sin freno. |
 | `JIGHUB_DIFF_COLOR` | `1` colorea la sintaxis en la vista de cambios (apagado por defecto). |
 | `JIGHUB_REGEX` | `1` admite expresiones regulares en la búsqueda de código y en «quién puso o quitó» (apagado por defecto). Encenderlo después de medir la memoria con los límites de la instalación. |
-| `JIGHUB_CODE_SEARCH` | Quién contesta las búsquedas de código. `postgres` (por defecto). `compare`: contesta PostgreSQL y aparte se pregunta al buscador del motor; solo se cuentan las diferencias (`jighub_code_search_compare_total` y `jighub_code_search_compare_duration_seconds` en `/metrics`), sin guardar lo buscado, rutas ni proyectos. `engine`: contesta el motor y, si no puede, PostgreSQL. Si el motor no lo atiende, se sigue como con `postgres`, y lo dicen el registro al arrancar y la salud de la instalación. Lo atiende jighubd con `JIGHUBD_CODE_SEARCH=true` y solo por red (`JIGHUB_JIGD_URL`), no por `JIGHUB_JIGD_SOCKET`. |
 | `JIGHUB_TRAFFIC` | `on` (por defecto) u `off`. Cuenta las visitas a las páginas de cada proyecto (14 días, «Tráfico»): solo cifras, sin IP, navegador, cookies ni cuenta. `off`: no se anota nada. |
 | `JIGHUB_PUSH` | `on` activa los avisos en el teléfono (Ajustes → Avisos → Teléfono; apagado por defecto). Salen cifrados por el servicio de avisos del navegador (Google, Mozilla, Apple o Microsoft), así que el servidor necesita salida https a ellos. La clave VAPID sale de `JIGHUB_SECRET_KEY` la primera vez y queda guardada cifrada: cambiar esa clave no obliga a activar otra vez los dispositivos (`docs/ROTAR-CLAVES.md`). No lo enciendas en la misma subida que lo trae: mientras se sustituye, la versión anterior atiende la cola y no conoce el envío. |
 | `JIGHUB_FOTO_SUBIDA` | `1` deja subir foto de perfil (apagado por defecto: salen las iniciales). |
@@ -1132,10 +1130,36 @@ La instalación se administra en `/admin`, con `jighub admin` en el servidor, co
   se rompe», en la sección 4.
 - **Topes de lo que se sube directo a jig** (con jig 309 o más). `JIGD_HISTORY_PENDING_MB` (2048): lo que una cuenta puede tener
   a medio subir entre todos sus proyectos. `JIGD_STAGING_SLACK_MB` (512).
-- **Índice de código en el motor** (solo jighubd; apagado). `JIGHUBD_CODE_SEARCH=true` (en Helm, `jigdCodeSearch: true`):
-  jighubd indexa el tronco principal de cada proyecto en `code-index/`, dentro de su hogar, y contesta `code_search` a quien
-  puede leer el proyecto. Cualquier valor que no sea `true`, `false` o vacío impide arrancar; jigd la ignora. Quién contesta
-  las búsquedas de la web lo decide aparte `JIGHUB_CODE_SEARCH`.
+- **Búsqueda de código.** La contesta jighubd: indexa el tronco principal de cada proyecto en `code-index/`, dentro de su
+  hogar, y atiende `code_search` a quien puede leer el proyecto. El servidor tiene que correr jighubd y jighub hablarle por red
+  (`JIGHUB_JIGD_URL`): con el `jigd` de jig, o por el socket (`JIGHUB_JIGD_SOCKET`), no hay búsqueda en el código, y lo dicen
+  el registro al arrancar y la salud de la instalación. Compose, Coolify y Helm ya van por red. Para pasar del socket a la red
+  con los dos en la misma máquina:
+
+  1. Que el motor sea `jighubd` y añade a su `jigd.toml` (`iss` es `JIGHUB_BASE_URL` sin barra final; `jwks` admite `https://`
+     o `file://` con una copia de las claves, que hay que refrescar cuando cambian):
+
+     ```toml
+     [net]
+     listen_http = "127.0.0.1:7080"
+     public_url = "http://127.0.0.1:7080"
+
+     [auth.issuers.jighub]
+     iss = "https://jighub.ejemplo.com"
+     audience = "http://127.0.0.1:7080"
+     jwks = "https://jighub.ejemplo.com/.well-known/jwks.json"
+     algs = ["Ed25519"]
+     dpop = "required"
+     typ = ["at+jwt"]
+     max_lifetime_s = 300
+     require_client_id = true
+     ```
+
+  2. En jighub quita `JIGHUB_JIGD_SOCKET` y pon `JIGHUB_JIGD_URL=http://127.0.0.1:7080` y
+     `JIGHUB_JIGD_AUDIENCE=http://127.0.0.1:7080`.
+  3. Reinicia jighubd y después jighub. `jighub admin comprobar` y la salud de la instalación dicen si quedó bien.
+
+  Los topes por cuenta que conviene añadir en una instalación con gente son los que escribe `deploy/jigd/entrypoint.sh`.
 
 ### git en un usuario aislado
 

@@ -30,8 +30,8 @@ import (
 	"jighub/internal/web"
 )
 
-// motorEnv es la web entera (y su API) contra un `jighubd` de verdad por la red, como se instala, con el buscador encendido
-// en los dos lados (por el socket no hay `code_search`). Pide JIGHUB_E2E_JIGD con un `jighubd`.
+// motorEnv es la web entera (y su API) contra un `jighubd` de verdad por la red, como se instala (por el socket no hay
+// `code_search`). Pide JIGHUB_E2E_JIGD con un `jighubd`.
 func motorEnv(t *testing.T) (*env, *jigdtest.Server, *jigd.Client) {
 	t.Helper()
 	jigdtest.Binary(t) // sin binario, se salta antes de preparar nada
@@ -58,7 +58,7 @@ func motorEnv(t *testing.T) (*env, *jigdtest.Server, *jigd.Client) {
 	addr := ln.Addr().String()
 	ln.Close()
 	public := "https://" + addr
-	jd := jigdtest.Start(t, jigdtest.Env("JIGHUBD_CODE_SEARCH=true"), jigdtest.Delegates(), jigdtest.Config(fmt.Sprintf(`[net]
+	jd := jigdtest.Start(t, jigdtest.Delegates(), jigdtest.Config(fmt.Sprintf(`[net]
 listen = %q
 tls_cert = %q
 tls_key = %q
@@ -102,8 +102,6 @@ require_client_id = true
 	}
 	srv.Bootstrap(ctx)
 	svc, _ := auth.New(pool, q, cfg.BaseURL, false)
-	codesearch.SetSecond("engine")
-	t.Cleanup(func() { codesearch.SetSecond("postgres") })
 	return &env{srv: srv, h: srv.Handler(), service: svc, q: q, pl: pool}, jd, nc
 }
 
@@ -115,10 +113,15 @@ func (e *env) publica(t *testing.T, name, visibility string, tx uint64) store.Pr
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := codesearch.SetState(ctx, e.pl, p.ID, codesearch.State{Tx: tx, Files: 1}); err != nil {
-		t.Fatal(err)
-	}
+	e.punta(t, p, tx)
 	return p
+}
+
+// punta apunta hasta qué cambio conoce jighub el proyecto.
+func (e *env) punta(t *testing.T, p store.Project, tx uint64) {
+	t.Helper()
+	e.sql(t, `INSERT INTO trunk_index_state (project_id, indexed_tip) VALUES ($1, $2)
+		ON CONFLICT (project_id) DO UPDATE SET indexed_tip = $2`, p.ID, int64(tx))
 }
 
 // trae hace un GET con la sesión de e, o con el token si lo hay.
@@ -216,11 +219,6 @@ func TestBuscadorDeVerdadPermisos(t *testing.T) {
 	}
 	comprueba := func(paso string, alcanza map[string][]string) {
 		t.Helper()
-		// Sin lo que guarda PostgreSQL, que se está retirando, lo que salga lo ha dado el motor.
-		sinPostgres := func() {
-			e.sql(t, `DELETE FROM code_file`)
-			e.sql(t, `UPDATE code_index_state SET text_bytes = 0`)
-		}
 		for handle, ps := range alcanza {
 			who, tok := quien[handle], token[handle]
 			todo := []string{}
@@ -250,14 +248,12 @@ func TestBuscadorDeVerdadPermisos(t *testing.T) {
 				if handle == "anonimo" {
 					want = nil
 				}
-				sinPostgres()
 				exacto(path, who.trae(path, cred), want)
 			}
 			// En cada proyecto, también el que no lee.
 			for p, ms := range lee {
 				puede := slices.Contains(ps, p)
 				for _, path := range []string{"/equipo/" + p + "/buscar?modo=texto&q=aguja", "/equipo/" + p + "/buscar?modo=texto&q=aguja&pagina=2", "/equipo/" + p + "/por-hacer"} {
-					sinPostgres()
 					w := who.trae(path, "")
 					if puede {
 						exacto(path, w, ms)
@@ -271,7 +267,6 @@ func TestBuscadorDeVerdadPermisos(t *testing.T) {
 				}
 				for _, format := range []string{"/api/v1/projects/equipo/%s/todos", "/api/v1/search/code?q=aguja+proyecto:equipo/%s"} {
 					path := strings.Replace(format, "%s", p, 1)
-					sinPostgres()
 					w := who.trae(path, tok)
 					want := ms
 					if !puede || handle == "anonimo" { // la API pide token
@@ -357,15 +352,9 @@ func TestBuscadorDeVerdadVidaDeUnProyecto(t *testing.T) {
 	e.sql(t, `INSERT INTO project_roles (org_id, project_id, user_id, role) SELECT $1, $2, id, 'maintainer' FROM users WHERE handle = 'ana'`, p.OrgID, p.ID)
 	token := e.newToken(t, "vida", "project.read")
 
-	// Sin lo que guarda PostgreSQL, que se está retirando, un fallo del motor no queda tapado.
-	sinPostgres := func() {
-		e.sql(t, `DELETE FROM code_file`)
-		e.sql(t, `UPDATE code_index_state SET text_bytes = 0`) // o creería saber que nada coincide
-	}
 	// halla son las líneas que da la API, «ruta:línea texto».
 	halla := func(ref string) []string {
 		t.Helper()
-		sinPostgres()
 		w := e.trae("/api/v1/search/code?q=aguja+proyecto:equipo/vida"+ref, token)
 		var out struct {
 			Projects []struct {
@@ -402,7 +391,6 @@ func TestBuscadorDeVerdadVidaDeUnProyecto(t *testing.T) {
 	web := func(extra string, con, sin []string) {
 		t.Helper()
 		hasta(t, "la web "+extra, func() string {
-			sinPostgres()
 			b := body(e.get(t, "/equipo/vida/buscar?modo=texto&q=aguja"+extra))
 			for _, x := range con {
 				if !strings.Contains(b, x) {
@@ -470,9 +458,7 @@ func TestBuscadorDeVerdadVidaDeUnProyecto(t *testing.T) {
 
 	tx := jd.Land("vida", "", "cambia y añade", map[string]string{"cambia.txt": "aguja cambiada\n", "nuevo.txt": "aguja nueva\n"})
 	tx = jd.Delete("vida", "borra", "se_borra.txt")
-	if err := codesearch.SetState(ctx, e.pl, p.ID, codesearch.State{Tx: tx, Files: len(files)}); err != nil {
-		t.Fatal(err)
-	}
+	e.punta(t, p, tx)
 	despues := []string{"cambia.txt:1 aguja cambiada", "nuevo.txt:1 aguja nueva", "queda.txt:1 aguja quieta"}
 	igual("tras el cambio", "", despues)
 	igual("en @1", "&ref=1", antes)

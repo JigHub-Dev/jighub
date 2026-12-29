@@ -26,7 +26,7 @@ var latidoKinds = []string{MigrateArgs{}.Kind(), CopyArgs{}.Kind(), ScanSecretsA
 	RestackArgs{}.Kind(), RestackSweepArgs{}.Kind(), ReviewRemindersArgs{}.Kind(), PublishReleasesArgs{}.Kind(),
 	MeterUsageArgs{}.Kind(), DeploymentTickArgs{}.Kind(), BackportArgs{}.Kind(), BackportSweepArgs{}.Kind(),
 	CodeWatchArgs{}.Kind(), DailyReportArgs{}.Kind(), PurgeIdempotencyArgs{}.Kind(), CompleteScimGroupsArgs{}.Kind(),
-	RefreshTrunkArgs{}.Kind(), RefreshAllArgs{}.Kind(), IndexCodeArgs{}.Kind(), IndexSymbolsArgs{}.Kind(), BlameFileArgs{}.Kind(),
+	RefreshTrunkArgs{}.Kind(), RefreshAllArgs{}.Kind(), IndexSymbolsArgs{}.Kind(), BlameFileArgs{}.Kind(),
 	FlushMailArgs{}.Kind(), SecurityNoticesArgs{}.Kind(), PurgeWebhooksArgs{}.Kind(), SweepImportsArgs{}.Kind(),
 	SweepMigrationsArgs{}.Kind(), SweepSpaceArgs{}.Kind(), ProjectOrgsArgs{}.Kind(),
 	ExpireCIArgs{}.Kind(), PurgeTrashArgs{}.Kind(), SweepOrphansArgs{}.Kind(), SendPushArgs{}.Kind(), RunAutomationsArgs{}.Kind(),
@@ -124,7 +124,7 @@ WHERE kind = $1 AND state = 'discarded' AND args = $2::jsonb AND id <> $3 AND (m
 		return nil
 	}
 	switch job.Kind {
-	case BlameFileArgs{}.Kind(), IndexCodeArgs{}.Kind(), IndexSymbolsArgs{}.Kind():
+	case BlameFileArgs{}.Kind(), IndexSymbolsArgs{}.Kind():
 		return river.JobCancel(errors.New("apartado: un trabajo igual tumbó el proceso hace poco")) // idioma: no: error del trabajo, para quien opera
 	}
 	return river.JobSnooze(max(time.Until(since.Add(caidaPausa)), time.Second))

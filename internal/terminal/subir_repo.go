@@ -49,7 +49,7 @@ type topesSubida struct {
 
 // salidaGit corre git en dir, sin shell, y devuelve lo que escribe sin los espacios de los lados.
 func salidaGit(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
+	out, err := exec.CommandContext(ctx, "git", argumentosGit(dir, args...)...).Output()
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -115,7 +115,7 @@ func nombreBloqueado(ruta string) bool { return reglaclaves.Full().Blocks(path.B
 func recorrerHistoria(ctx context.Context, r repoLocal, t topesSubida, rango, base string) (hallazgos, error) {
 	var h hallazgos
 	if base != "" {
-		previos, err := exec.CommandContext(ctx, "git", "-C", r.raiz, "ls-tree", "-r", "-z", "--name-only", "--full-tree", base).Output()
+		previos, err := exec.CommandContext(ctx, "git", argumentosGit(r.raiz, "ls-tree", "-r", "-z", "--name-only", "--full-tree", base)...).Output()
 		if err != nil {
 			return h, err
 		}
@@ -126,9 +126,9 @@ func recorrerHistoria(ctx context.Context, r repoLocal, t topesSubida, rango, ba
 		}
 		h.nombres.choques, h.nombres.malas = nil, rutasVistas{} // lo que jig ya tiene no se vuelve a mirar
 	}
-	log := exec.CommandContext(ctx, "git", "-C", r.raiz, "log", "-z", "--first-parent", "--diff-merges=first-parent",
-		"--reverse", "--root", "--raw", "--no-abbrev", "--no-renames", "--no-relative", "--no-show-signature", "--format=%x01%H", rango, "--")
-	medir := exec.CommandContext(ctx, "git", "-C", r.raiz, "cat-file", "--batch-check=%(objectsize) %(rest)")
+	log := exec.CommandContext(ctx, "git", argumentosGit(r.raiz, "log", "-z", "--first-parent", "--diff-merges=first-parent",
+		"--reverse", "--root", "--raw", "--no-abbrev", "--no-renames", "--no-relative", "--no-show-signature", "--format=%x01%H", rango, "--")...)
+	medir := exec.CommandContext(ctx, "git", argumentosGit(r.raiz, "cat-file", "--batch-check=%(objectsize) %(rest)")...)
 	cambios, err := log.StdoutPipe()
 	if err != nil {
 		return h, err
@@ -244,7 +244,7 @@ func (c *contador) Write(b []byte) (int, error) {
 // pesoDelBulto es lo que pesa lo que «jig git upload» va a mandar: el mismo «git bundle», contado y no guardado.
 func pesoDelBulto(ctx context.Context, r repoLocal) (int64, error) {
 	var n contador
-	cmd := exec.CommandContext(ctx, "git", "-C", r.raiz, "-c", "pack.threads=1", "bundle", "create", "-q", "-", r.ref)
+	cmd := exec.CommandContext(ctx, "git", argumentosGit(r.raiz, "-c", "pack.threads=1", "bundle", "create", "-q", "-", r.ref)...)
 	cmd.Stdout = &n
 	err := cmd.Run()
 	return int64(n), err

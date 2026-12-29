@@ -10,11 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"jighub/internal/codesearch"
 	"jighub/internal/idioma"
-	"jighub/internal/jobs"
 	"jighub/internal/mensaje"
 	"jighub/internal/rls"
 	"jighub/internal/store"
@@ -86,6 +83,7 @@ func (s *Server) globalCode(w http.ResponseWriter, r *http.Request, u store.User
 		var query *codesearch.QueryError
 		var syntax *codesearch.SyntaxError
 		var unknown *codesearch.UnknownLangError
+		status := http.StatusOK
 		switch {
 		case errors.As(err, &query):
 			vm.ErrReason, vm.ErrHint = query.Explica(ctx)
@@ -102,18 +100,24 @@ func (s *Server) globalCode(w http.ResponseWriter, r *http.Request, u store.User
 			vm.ErrReason, vm.ErrHint = textos.CodigoBuscaBusyHead.T(ctx), textos.CodigoBuscaWaitRetry.T(ctx)
 		case errors.Is(err, codesearch.ErrQuota):
 			vm.ErrReason, vm.ErrHint = textos.CodigoBuscaSpentHead.T(ctx), codesearch.QuotaHintFor(ctx, err)
+		case errors.Is(err, codesearch.ErrNoSearch):
+			status = http.StatusServiceUnavailable
+			vm.ErrReason, vm.ErrHint = textos.CodigoBuscaNoEngine.T(ctx), textos.CodigoBuscaNoEngineHint.T(ctx)
+		case errors.Is(err, codesearch.ErrSearch):
+			slog.Warn("búsqueda entre proyectos: el buscador no contestó", "error", err)
+			status = http.StatusServiceUnavailable
+			vm.ErrReason, vm.ErrHint = textos.CodigoBuscaFailed.T(ctx), textos.CodigoBuscaWaitRetry.T(ctx)
 		default:
 			s.jigdFail(w, r, err)
 			return
 		}
-		s.render(w, r, limitStatus(w, r, err, http.StatusOK), vcodigo.GlobalCodePage(vm))
+		s.render(w, r, limitStatus(w, r, err, status), vcodigo.GlobalCodePage(vm))
 		return
 	}
 	if vm.Names {
 		s.render(w, r, http.StatusOK, vcodigo.GlobalCodePage(globalNamesResult(ctx, vm, named, after)))
 		return
 	}
-	s.indexMissingText(ctx, res)
 	vm = globalCodeResult(ctx, vm, res, after)
 	s.signGlobalCode(ctx, vm.Projects, res.Hits)
 	s.render(w, r, http.StatusOK, vcodigo.GlobalCodePage(vm))
@@ -127,38 +131,6 @@ func (s *Server) signGlobalCode(ctx context.Context, projects []vcodigo.GlobalCo
 			lasts[k] = f.Last
 		}
 		s.signLast(rls.WithOrg(ctx, h.Project.OrgID), h.Project.ID, lasts...)
-	}
-}
-
-// indexMissingText pide el índice de los proyectos que no se pudieron mirar por no tenerlo, o lo tienen a medias: una búsqueda
-// posterior ya los mira enteros.
-func (s *Server) indexMissingText(ctx context.Context, res codesearch.Across) {
-	for _, x := range res.Unsearched {
-		if x.NoIndex {
-			s.enqueueMissingText(ctx, x.Project)
-		}
-	}
-	for _, x := range res.Stale {
-		s.enqueueMissingText(ctx, x.Project)
-	}
-}
-
-// enqueueTextAt pide terminar de indexar un @N que una búsqueda de la API dejó a medias.
-func (s *Server) enqueueTextAt(ctx context.Context, projectID uuid.UUID, tx uint64) {
-	if s.jobs == nil {
-		return
-	}
-	if err := jobs.EnqueueIndexCode(ctx, s.jobs, jobs.IndexCodeArgs{ProjectID: projectID, Tx: tx}); err != nil {
-		slog.WarnContext(ctx, "no se pudo pedir el índice de texto de un @N", "tx", tx, "error", err) // idioma: no
-	}
-}
-
-func (s *Server) enqueueMissingText(ctx context.Context, p store.Project) {
-	if s.jobs == nil {
-		return
-	}
-	if err := jobs.EnqueueIndexMissing(ctx, s.q, s.jobs, p); err != nil {
-		slog.WarnContext(ctx, "no se pudo pedir el índice de texto", "proyecto", p.Slug, "error", err) // idioma: no
 	}
 }
 

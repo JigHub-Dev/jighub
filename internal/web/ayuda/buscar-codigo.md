@@ -22,7 +22,7 @@ Junto a cada archivo sale el último cambio que lo tocó: quién, qué `@N` y su
 
 Gasta lo mismo que una búsqueda normal, repartido entre los proyectos, así que no siempre llega a todo. Cuando no llega, la página lo dice.
 
-- En cada proyecto se mira el último `@N` que tiene índice de búsqueda, que puede ir un poco por detrás de la punta. El `@N` sale junto al nombre del proyecto. Un proyecto sin índice aparece en «Sin mirar».
+- En cada proyecto se mira el último `@N` que jighub ha leído, que puede ir un poco por detrás de la punta. El `@N` sale junto al nombre del proyecto. Un proyecto sin cambios que buscar aparece en «Sin mirar».
 - Se miran hasta 50 proyectos por vez, en orden de organización y nombre. «Seguir en los siguientes proyectos» continúa.
 - De cada proyecto salen hasta 5 archivos; «Ver todo en este proyecto» abre la búsqueda completa allí. Buscando en uno solo (`proyecto:`) salen 30, y por la API, MCP y `jh` se piden los siguientes (`skip`, `--saltar`). Si solo interesa dónde, `files_only` (MCP) o `--solo-archivos` (`jh`) dejan fuera las líneas.
 - En total, hasta 1 000 líneas, 10 segundos de búsqueda (y 12 contando la lectura de las listas de archivos), dentro de tu cuota de 30 segundos por minuto.
@@ -51,7 +51,7 @@ Por la API: `GET /api/v1/user/saved-searches/{id}/evolution` (`?format=csv`), `P
 
 `GET /api/v1/search/code?q=…` con un token. Devuelve solo proyectos que el token puede leer. Ver [API](/ayuda/api).
 
-Para buscar en un cambio concreto de un proyecto, con `proyecto:` en la consulta añade `ref=@35` o un marcador (`ref=verde`); por `jh`, `jh buscar "texto proyecto:acme/web" --cambio @35`; por MCP, `ref` en `search_code`. Un `@N` antiguo se indexa al pedirlo: si no dio tiempo, lo dice y se repite en unos segundos.
+Para buscar en un cambio concreto de un proyecto, con `proyecto:` en la consulta añade `ref=@35` o un marcador (`ref=verde`); por `jh`, `jh buscar "texto proyecto:acme/web" --cambio @35`; por MCP, `ref` en `search_code`.
 
 ## En otro tronco
 
@@ -60,8 +60,6 @@ En el aviso «Miras el tronco…», **Buscar texto en este tronco** busca en su 
 ## Para agentes (MCP)
 
 La herramienta `search_code` de [MCP](/ayuda/agentes) hace la misma búsqueda. Mira solo los proyectos que alcanza el token del agente, aunque quien responde por él vea más, y dice lo que no miró.
-
-Un proyecto que todavía no tiene índice de búsqueda sale entre los que no se miraron y se pide su índice: repite la búsqueda en un momento.
 
 ## En qué está escrito
 

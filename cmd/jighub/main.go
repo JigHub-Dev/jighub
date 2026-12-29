@@ -149,7 +149,6 @@ func serve() error {
 	}
 	avisarPocaMemoria(tope.Limit())
 	codesearch.SetRegexOff(!cfg.Regex)
-	codesearch.SetSecond(cfg.CodeSearch)
 	netguard.SetPublicURL(cfg.BaseURL) // lo que resuelva es este servidor: nadie de fuera lo alcanza desde dentro
 	web.Version = version
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -207,12 +206,9 @@ func serve() error {
 		slog.Info("jigd por red", "url", cfg.JigdURL, "aud", cfg.JigdAudiences[0])
 	}
 	jd.WaitFor(jigd.DefaultWait) // un reinicio de jigd se espera en vez de enseñarse como error
-	codesearch.SetMaxIndexing(cfg.MaxIndexing)
 	sobrecarga.Code.Configure(sobrecarga.Config{Jobs: cfg.CodeJobs, PerAccount: cfg.CodeJobsPerAccount,
 		Timeout: time.Duration(cfg.CodeJobSeconds) * time.Second})
-	codesearch.SetMaxProjectBytes(cfg.SearchIndexMB << 20)
 	symbols.SetLimits(0, cfg.SymbolsMaxMB<<20)
-	codesearch.SetMaxTotalBytes(cfg.SearchIndexTotalMB << 20)
 	codesearch.SetVisitors(time.Duration(cfg.SearchVisitorSeconds)*time.Second, time.Duration(cfg.SearchVisitorWaitSeconds)*time.Second,
 		cfg.SearchVisitorQueue)
 	if err := tope.SetSpool(cfg.SpoolDir, authz.DiskFull); err != nil {
@@ -335,7 +331,7 @@ func serve() error {
 		jobs.WithMigrations(migrations), jobs.WithSecurityNotices(hub), jobs.WithQueueSweep(srv), jobs.WithAccessExpiry(srv.Accounts()), jobs.WithLimitExpiry(srv), jobs.WithSpace(srv.Space()), jobs.WithPurge(srv.Conversation()), jobs.WithCopies(srv), jobs.WithAutoMerge(srv), jobs.WithAffectedNotices(srv), jobs.WithRestacks(srv), jobs.WithBackports(srv), jobs.WithReviewReminders(srv), jobs.WithSecrets(srv.Secrets()),
 		jobs.WithAutomations(srv.Automations()),
 		jobs.WithIssueExports(srv.IssueExports()), jobs.WithIssueLoads(srv.IssueLoads()), jobs.WithProjectExports(srv.ProjectExports()), jobs.WithScheduledDeletions(srv), jobs.WithScheduledReleases(srv),
-		jobs.WithMaxImports(cfg.MaxImports), jobs.WithMaxIndexing(cfg.MaxIndexing), jobs.WithFreezeSync(srv.Freeze()), jobs.WithDeploymentTick(srv),
+		jobs.WithMaxImports(cfg.MaxImports), jobs.WithFreezeSync(srv.Freeze()), jobs.WithDeploymentTick(srv),
 		jobs.WithProjectOrgs(strings.TrimRight(cfg.BaseURL, "/")), jobs.WithPush(srv.Push()), jobs.WithAuditStreams(srv.AuditStreams()), jobs.WithOSV(osvSync), taskClock(srv),
 		jobs.WithInactiveAccounts(srv.Accounts()), // cuentas inactivas, si la administración lo encendió
 		jobs.WithScimGroups(srv.Accounts()),       // altas de grupo SCIM que quedaron a medias
@@ -366,7 +362,7 @@ func serve() error {
 	srv.SetJobs(rc)
 	// El supervisor arranca la cola cuando la base responde y la reinicia si se detiene, se atasca o cae PostgreSQL
 	// (internal/jobs/supervisor.go). Al terminar espera a que pare el cliente antes de cerrar el pool.
-	limits := append(jobs.QueueLimits(cfg.MaxIndexing), jobs.CopyQueueLimit(), jobs.AutoMergeQueueLimit()) // arriba van WithCopies y WithAutoMerge
+	limits := append(jobs.QueueLimits(), jobs.CopyQueueLimit(), jobs.AutoMergeQueueLimit()) // arriba van WithCopies y WithAutoMerge
 	queue := jobs.NewSupervisor(rc, jobs.SupervisorConfig{
 		Ping:         pool.Ping,
 		Stalled:      jobs.StallProbe(pool, limits, 3*time.Minute),

@@ -44,7 +44,7 @@ func entornoGit(mas ...string) []string {
 
 // gitCon corre git en dir con esas variables de más y esa entrada. El error lleva lo que git dijo.
 func gitCon(ctx context.Context, dir string, env []string, entrada string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.precomposeunicode=false", "-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.precomposeunicode=false"}, argumentosGit(dir, args...)...)...)
 	cmd.Env = entornoGit(env...)
 	if entrada != "" {
 		cmd.Stdin = strings.NewReader(entrada)
@@ -141,8 +141,8 @@ const camposDeConfirmacion = 10
 
 // leerHistoria son las confirmaciones que dan los argumentos de «git log», en el orden en que las da.
 func leerHistoria(ctx context.Context, dir string, args ...string) ([]confirmacion, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "log", "-z", "--no-show-signature", "--date=raw",
-		"--format=%H%x00%T%x00%P%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B"}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", argumentosGit(dir, append([]string{"log", "-z", "--no-show-signature", "--date=raw",
+		"--format=%H%x00%T%x00%P%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B"}, args...)...)...)
 	cmd.Env = entornoGit()
 	salen, err := cmd.StdoutPipe()
 	if err != nil {
@@ -182,7 +182,13 @@ func (p *peticion) traerTronco(r repoLocal, remoto, proyecto string) (string, er
 			if err := os.MkdirAll(espejo, 0o700); err != nil {
 				return err
 			}
-			if _, err := gitCon(p.ctx, espejo, nil, "", "init", "-q", "--bare"); err != nil {
+			// Del formato de tu repositorio (SHA-1 o SHA-256): git no trae de uno a otro. Se dice siempre, que Git 3
+			// trae otros valores de fábrica.
+			formato, err := gitCon(p.ctx, r.raiz, nil, "", "rev-parse", "--show-object-format")
+			if err != nil {
+				return err
+			}
+			if _, err := gitCon(p.ctx, espejo, []string{"GIT_DEFAULT_REF_FORMAT=files"}, "", "init", "-q", "--bare", "--object-format="+strings.TrimSpace(formato)); err != nil {
 				return err
 			}
 			if _, err := gitCon(p.ctx, espejo, nil, "", "symbolic-ref", "HEAD", "refs/heads/main"); err != nil {

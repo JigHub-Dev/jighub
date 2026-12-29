@@ -1,7 +1,6 @@
 # The code search of `jighubd`
 
-Finds text, regular expressions and definitions in a project, at its tip or at any `@N`. Off unless the
-environment says `JIGHUBD_CODE_SEARCH=true`; while it is off, and while an index is not ready, jighub answers with its other search.
+Finds text, regular expressions and definitions in a project, at its tip or at any `@N`.
 
 | Crate | What it does |
 |---|---|

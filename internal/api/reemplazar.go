@@ -138,7 +138,7 @@ func (a *API) replacePlan(w http.ResponseWriter, r *http.Request, p store.Projec
 			return reemplazo.Plan{}, false
 		}
 	}
-	plan, err := reemplazo.Run(r.Context(), reemplazo.Env{JD: a.t.JD, DB: a.t.SearchDB}, p, tx, o, escritura.LimitsFor(limits, direct))
+	plan, err := reemplazo.Run(r.Context(), reemplazo.Env{JD: a.t.JD}, p, tx, o, escritura.LimitsFor(limits, direct))
 	if err != nil {
 		a.failReplace(w, r, err)
 		return plan, false

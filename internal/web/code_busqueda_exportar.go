@@ -68,8 +68,8 @@ func (s *Server) searchCSV(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 	case vm.Spent != nil:
 		s.fail(w, r, http.StatusTooManyRequests, textos.EntregaADemasiadasBusquedas.T(ctx), textos.EntregaAEsperaDescarga.T(ctx))
 		return
-	case vm.State == "indexando":
-		s.fail(w, r, http.StatusConflict, textos.EntregaAIndiceArmandose.T(ctx), textos.EntregaAVuelveDescarga.T(ctx))
+	case vm.Failed:
+		s.fail(w, r, http.StatusServiceUnavailable, vm.ErrReason, vm.ErrHint)
 		return
 	case vm.State != "resultados" && vm.State != "sin" && vm.State != "parcial":
 		s.fail(w, r, http.StatusBadRequest, textos.EntregaANadaDescargar.T(ctx), textos.EntregaAHazBusqueda.T(ctx))

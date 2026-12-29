@@ -333,7 +333,7 @@ func (s *Server) globalCodeGate(next http.Handler) http.HandlerFunc {
 }
 
 // visitorSearch es searchGate sin sesión: la búsqueda hace cola (codesearch.EnterWithin) y solo si no llega a tiempo recibe
-// un 503 que ofrece entrar. El sondeo de «indexando» no acaba en ese 503: recibe otro sondeo.
+// un 503 que ofrece entrar. El sondeo de una búsqueda no acaba en ese 503: recibe otro sondeo.
 func (s *Server) visitorSearch(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	until := time.Now().Add(codesearch.VisitorWait)
 	ctx := codesearch.EnterWithin(r.Context(), codesearch.VisitorWait)

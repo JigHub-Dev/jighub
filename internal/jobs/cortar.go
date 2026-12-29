@@ -15,7 +15,6 @@ var cortables = map[string]bool{
 	SweepSpaceArgs{}.Kind():          true,
 	RefreshAllArgs{}.Kind():          true,
 	RefreshTrunkArgs{}.Kind():        true,
-	IndexCodeArgs{}.Kind():           true,
 	IndexSymbolsArgs{}.Kind():        true,
 	BlameFileArgs{}.Kind():           true,
 	DepsArgs{}.Kind():                true,

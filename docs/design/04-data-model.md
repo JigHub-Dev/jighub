@@ -31,12 +31,12 @@ A project uploaded with `jig push` is linked to its origin and is receive-only: 
 These tables copy or compute what the engine already knows, so that pages do not ask it for everything. Examples:
 
 - `trunk_index`: one row per `@N`, filled by `index.Refresh` in `internal/index`.
-- `code_file` and `symbol_def`: code search and symbols.
+- `symbol_file` and `symbol_def`: symbols. Code search keeps its index in the engine, not here.
 - `blame_cache` and `change_authorship`: authorship.
 - `land_diary_cursor`: how far the engine's diary of each project has been read.
 
-Where the application role is subject to row level security, PostgreSQL cannot use the trigram index of `code_file` or
-the word index of `symbol_file`, so migrations drop them there: they would only be written. Results are the same.
+Where the application role is subject to row level security, PostgreSQL cannot use
+the word index of `symbol_file`, so migrations drop it there: it would only be written. Results are the same.
 
 A proposal is the opposite case. The change of someone who cannot land is jighub data (`proposals`, `proposal_revisions`, `proposal_changes`), even when it also has a short trunk in jig.
 

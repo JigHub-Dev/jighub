@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -61,7 +62,11 @@ func (s *Server) codeMarks(w http.ResponseWriter, r *http.Request, ref vbase.Pro
 		s.jigdFail(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, vcodigo.MarksPage(vm))
+	status := http.StatusOK
+	if vm.Failed {
+		status = http.StatusServiceUnavailable
+	}
+	s.render(w, r, status, vcodigo.MarksPage(vm))
 }
 
 func (s *Server) buildMarksVM(ctx context.Context, r *http.Request, ref vbase.ProjectRef, u *store.User, pg vbase.Page) (vcodigo.MarksVM, error) {
@@ -112,6 +117,13 @@ func (s *Server) buildMarksVM(ctx context.Context, r *http.Request, ref vbase.Pr
 			return problem(textos.CodigoEditarBusquedas.T(ctx))
 		case errors.Is(err, codesearch.ErrQuota):
 			return problem(textos.CodigoEditarMuchoTiempo.T(ctx, codesearch.QuotaHintFor(ctx, err)))
+		case errors.Is(err, codesearch.ErrNoSearch):
+			vm.Failed = true
+			return problem(textos.CodigoBuscaNoEngine.T(ctx))
+		case errors.Is(err, codesearch.ErrSearch):
+			slog.WarnContext(ctx, "marcas TODO: el buscador no contestó", "proyecto", p.Slug, "error", err)
+			vm.Failed = true
+			return problem(textos.CodigoBuscaFailed.T(ctx))
 		}
 		return vm, err
 	}
@@ -132,19 +144,14 @@ func (s *Server) buildMarksVM(ctx context.Context, r *http.Request, ref vbase.Pr
 	if err != nil {
 		return busy(err)
 	}
-	prog, ready := s.textIndex(ctx, p, snap, vm.Trunk == "" && vm.Tx == tip) // otro tronco no desplaza a la punta
-	if !ready {
-		vm.Indexing, vm.PollURL = true, vm.PageURL(1)
-		return vm, nil
-	}
-	res, err := codesearch.Search(ctx, s.pool, codesearch.Request{Project: p.ID, Files: porhacer.InDir(files, vm.Dir), Matcher: m,
-		MaxMatches: porhacer.MaxMarks, Second: codesearch.SecondFor(s.jd, p.JigdProject, vm.Tx, vm.Trunk, codesearch.Filters{}, len(snap.Files))})
+	res, err := codesearch.Search(ctx, codesearch.Request{Files: porhacer.InDir(files, vm.Dir), Matcher: m,
+		MaxMatches: porhacer.MaxMarks, Engine: codesearch.EngineFor(s.jd, p.JigdProject, vm.Tx, vm.Trunk, len(snap.Files))})
 	if err != nil {
 		return busy(err)
 	}
 	marks, more := porhacer.Collect(res)
 	vm.Total, vm.More = len(marks), more
-	vm.Partial = res.Slow || res.Broken > 0 || res.Unindexed > 0 || prog.Left > 0
+	vm.Partial = res.Slow
 	vm.Pages = max(1, (len(marks)+porhacer.PageSize-1)/porhacer.PageSize)
 	vm.Pg = 1
 	if n, err := strconv.Atoi(q.Get("pagina")); err == nil && n >= 1 {

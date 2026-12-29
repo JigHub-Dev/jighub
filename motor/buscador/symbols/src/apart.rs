@@ -26,8 +26,8 @@ const STATUSES: [Status; 4] =
 const NUMBERS: usize = 6;
 const DEF: usize = 1 + NUMBERS * 4;
 /// Room for the process. No file of real code needs 192 MiB, and there may be several processes at once.
-#[cfg(target_os = "linux")]
-const MEMORY: libc::rlim_t = 256 << 20;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const MEMORY: u64 = 256 << 20;
 
 /// What to run to get a process that calls `serve`.
 #[derive(Clone, Debug)]
@@ -158,6 +158,7 @@ impl Running {
         while !stop.load(Ordering::Relaxed) {
             // SAFETY: `answer` is one valid `pollfd`, of a pipe that `self` keeps open.
             match unsafe { libc::poll(&mut answer, 1, 20) } {
+                0 if self.outgrown() => return Err(ErrorKind::OutOfMemory.into()),
                 0 => {}
                 1.. => return Ok(()),
                 _ => {
@@ -169,6 +170,23 @@ impl Running {
             }
         }
         Err(ErrorKind::Interrupted.into())
+    }
+
+    /// Whether it takes more than `MEMORY`. macOS holds no process to a limit: who waits for it has to look.
+    #[cfg(target_os = "macos")]
+    fn outgrown(&self) -> bool {
+        // SAFETY: it is all numbers.
+        let mut used: libc::rusage_info_v0 = unsafe { std::mem::zeroed() };
+        let to = (&raw mut used).cast();
+        // SAFETY: `to` has room for what `RUSAGE_INFO_V0` writes.
+        let done = unsafe { libc::proc_pid_rusage(self.child.id() as libc::c_int, libc::RUSAGE_INFO_V0, to) };
+        done == 0 && used.ri_phys_footprint > MEMORY
+    }
+
+    /// It has a limit of its own.
+    #[cfg(not(target_os = "macos"))]
+    fn outgrown(&self) -> bool {
+        false
     }
 
     fn ask(&mut self, lang: Lang, content: &[u8], stop: &AtomicBool) -> io::Result<(Vec<Def>, Status)> {
@@ -242,7 +260,7 @@ macro_rules! limit {
 pub fn serve() -> io::Result<()> {
     // Nothing of the files is left behind, whatever way it ends.
     limit!(libc::RLIMIT_CORE, 0)?;
-    // macOS has none of these.
+    // macOS has none of these. Its memory is looked at by who asks (`outgrown`).
     #[cfg(target_os = "linux")]
     {
         // It ends with who asks, also in the middle of a file. If that one is gone already, there is no input either.

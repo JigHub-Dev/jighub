@@ -49,7 +49,7 @@ func TestElTrabajoDeOSV(t *testing.T) {
 	}
 	// Su cola está entre las que cuentan la sonda de atasco y TestLasColasCabenEnElPool, y con ventana para lo que tarda.
 	found := false
-	for _, q := range QueueLimits(0) {
+	for _, q := range QueueLimits() {
 		if q.Name == o.Queue {
 			found = q.RunningWindow > osvTimeout
 		}

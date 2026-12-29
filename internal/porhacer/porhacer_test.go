@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"jighub/internal/codesearch"
+	"jighub/internal/codesearch/fakejigd"
 	"jighub/internal/jigd"
 )
 
@@ -19,7 +20,12 @@ func TestMatcherYMarcas(t *testing.T) {
 		t.Fatal("no compila")
 	}
 	src := "a()\n\t// TODO(ana): arreglar\nTODOS = 1\n# todo\n/* FIXME " + strings.Repeat("x", 300) + " */\n"
-	res := codesearch.Result{Files: []codesearch.FileResult{{File: codesearch.File{Path: "d/a.go"}, Found: codesearch.Find(m, src, 0)}}}
+	fj := fakejigd.New(t, fakejigd.Repo{Project: "jig", Versions: []fakejigd.Version{{Files: map[string]string{"d/a.go": src}}}})
+	res, err := codesearch.Search(context.Background(), codesearch.Request{Files: []codesearch.File{{Path: "d/a.go"}}, Matcher: m,
+		Engine: codesearch.EngineFor(fj.Client, "jig", 1, "", 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	marks, more := Collect(res)
 	if more || len(marks) != 2 {
 		t.Fatalf("marcas: %+v", marks)

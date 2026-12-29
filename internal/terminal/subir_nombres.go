@@ -140,8 +140,8 @@ func (n *nombresDelRepo) quita(ruta string) {
 
 // enLaPunta son los archivos que hay en la ruta (ella, o los de dentro si es una carpeta), como líneas «modo,blob,ruta».
 func enLaPunta(ctx context.Context, r repoLocal, ruta string) [][3]string {
-	out, err := exec.CommandContext(ctx, "git", "-c", "core.precomposeunicode=false", "--literal-pathspecs", "-C", r.raiz,
-		"ls-tree", "-r", "-z", "--full-tree", r.sha, "--", ruta).Output()
+	out, err := exec.CommandContext(ctx, "git", append([]string{"-c", "core.precomposeunicode=false", "--literal-pathspecs"},
+		argumentosGit(r.raiz, "ls-tree", "-r", "-z", "--full-tree", r.sha, "--", ruta)...)...).Output()
 	if err != nil {
 		return nil
 	}

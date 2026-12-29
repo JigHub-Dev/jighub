@@ -44,8 +44,6 @@ var Scoped = []string{
 	"change_checks",
 	"change_marks",
 	"change_seen",
-	"code_file",
-	"code_index_state",
 	"code_search_counts",
 	"code_search_state",
 	"code_watches",

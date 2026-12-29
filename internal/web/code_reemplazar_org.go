@@ -134,7 +134,7 @@ func (s *Server) replaceOrgPreview(w http.ResponseWriter, r *http.Request, org s
 			continue
 		}
 		// projects y vm.Projects van en el mismo orden.
-		plan, err := reemplazo.Run(ctx, reemplazo.Env{JD: s.jd, DB: s.pool}, projects[i], 0, o, lim)
+		plan, err := reemplazo.Run(ctx, reemplazo.Env{JD: s.jd}, projects[i], 0, o, lim)
 		var bad *reemplazo.Invalid
 		switch {
 		case errors.As(err, &bad):
@@ -252,7 +252,7 @@ func (s *Server) replaceOrgPost(w http.ResponseWriter, r *http.Request, u store.
 // (writableIn).
 func (s *Server) replaceOrgOne(ctx context.Context, u store.User, ref vbase.ProjectRef, tx uint64, o reemplazo.Options, motive, ip string, lim escritura.Limits, room int) reemplazo.Item {
 	it := reemplazo.Item{BaseTx: tx, State: reemplazo.StateFailed}
-	plan, err := reemplazo.Run(ctx, reemplazo.Env{JD: s.jd, DB: s.pool}, ref.Project, tx, o, lim)
+	plan, err := reemplazo.Run(ctx, reemplazo.Env{JD: s.jd}, ref.Project, tx, o, lim)
 	switch {
 	case err != nil:
 		it.Detail = textos.OrgBNoCalcular.En(idioma.ES) // se guarda en español y se traduce al pintar (replaceDetail)
