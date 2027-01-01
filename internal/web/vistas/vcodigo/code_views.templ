@@ -694,8 +694,100 @@ func blameAttrs(ctx context.Context, b vbase.BlameLine) templ.Attributes {
 	return templ.Attributes{"title": blameTitle(ctx, b)}
 }
 
+// histFila es la fila de un cambio en la historia: la misma en la lista y al final del zoom.
+templ histFila(vm CodeHistoryVM, i int, row HistRow) {
+	<li class="hist-fila">
+		<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(row.Tx)) }>{ vbase.At(row.Tx) }</a>
+		<div class="hist-cuerpo">
+			<p class="hist-motivo">
+				@vbase.Autolinked(row.Motive, vm.MotiveRefs)
+			</p>
+			<p class="hist-meta">
+				@vbase.ProcedenciaDe(vm.Proj.Base(), vm.De[row.Tx])
+				if row.GitAuthor != "" {
+					@ui.GitAuthor(mensaje.SinCorreos(row.GitAuthor))
+				} else {
+					@ui.Agent(row.Agent)
+				}
+				if row.Aparte != "" {
+					<span>{ row.Aparte }</span>
+				}
+				if row.Human != "" && row.Human != row.Agent {
+					<span>{ textos.CodigoVerDe.T(ctx, mensaje.SinCorreos(row.Human)) }</span>
+				}
+				@ui.TimeEl(row.At)
+				if row.Task != "" {
+					<span>{ textos.CodigoVerTarea.T(ctx, textos.TareaGuardada(ctx, row.Task)) }</span>
+				}
+				if vm.IsDir && row.Files > 0 {
+					<span>{ textos.CodigoVerSusArchivos.T(ctx, row.Files) }</span>
+				} else if vm.IsDir && row.State.Declared {
+					<span class="mut">{ textos.CodigoVerSinPublicados.T(ctx) }</span>
+				}
+				if row.RevertOf > 0 {
+					<span>{ textos.CodigoVerRevierte.T(ctx, vbase.At(row.RevertOf)) }</span>
+				}
+				if row.RenamedFrom != "" {
+					<span>{ textos.CodigoVerPasoLlamarse.T(ctx) } <code>{ row.RenamedFrom }</code></span>
+				}
+				if row.Git != "" {
+					<span title={ textos.CodigoVerEspejoGit.T(ctx) }>git <code>{ row.Git }</code></span>
+				}
+			</p>
+			if t := vm.Touched[row.Tx]; len(t.Paths) > 0 {
+				<p class="hist-meta">
+					for _, f := range t.Paths {
+						<a class="mono" href={ templ.SafeURL(vm.touchedHref(row.Tx, f.Path)) } title={ textos.CodigoVerQueCambioEn2.T(ctx, f.Path, vbase.At(row.Tx)) }>{ vm.underName(f.Path) }</a>
+					}
+					if more := t.Total - len(t.Paths); more > 0 {
+						<a href={ templ.SafeURL(vm.Proj.TxHref(row.Tx)) }>{ textos.CodigoVerY.T(ctx, textos.CodigoVerMasN.T(ctx, more)) }</a>
+					}
+				</p>
+			}
+		</div>
+		<div class="hist-der">
+			if !vm.IsDir && row.Op != "" {
+				@ui.Pill(opKind(row.Op), OpLabel(ctx, row.Op))
+			}
+			@ui.Pill(vbase.PillKind(row.State.Kind), row.State.Label)
+			if vm.pickable() {
+				<span class="hist-elegir">
+					<label><input type="radio" form="hist-comparar" aria-label={ textos.CodigoVerCompararDesde.T(ctx, vbase.At(row.Tx)) } name="de" value={ vbase.At(row.Tx) } checked?={ i == vm.defaultFrom() }/>{ textos.CodigoVerDesdeMin.T(ctx) }</label>
+					<label><input type="radio" form="hist-comparar" aria-label={ textos.CodigoVerCompararHasta.T(ctx, vbase.At(row.Tx)) } name="a" value={ vbase.At(row.Tx) } checked?={ i == 0 && vm.Marked == 0 }/>{ textos.CodigoVerHastaMin.T(ctx) }</label>
+				</span>
+			}
+			<span class="hist-enlaces">
+				if !vm.IsDir && row.Op != "delete" {
+					<a href={ templ.SafeURL(vm.L.CodeAt(row.Tx).File(vm.Path)) }>{ textos.CodigoVerVerEn.T(ctx, vbase.At(row.Tx)) }</a>
+				}
+				if vm.IsDir {
+					<a href={ templ.SafeURL(vm.L.CodeAt(row.Tx).Tree(vm.Path)) }>{ textos.CodigoVerVerEn.T(ctx, vbase.At(row.Tx)) }</a>
+				}
+				if !vm.IsDir && row.Op == "delete" && row.Tx > 1 {
+					<a href={ templ.SafeURL(vm.L.CodeAt(row.Tx - 1).File(vm.Path)) }>{ textos.CodigoVerAntesBorrar.T(ctx) }</a>
+				}
+				if !vm.IsDir && row.Prev > 0 && row.Op != "delete" {
+					<a href={ templ.SafeURL(vm.Proj.Base() + "/comparar/" + vbase.RangeSeg(vm.Proj.Trunk, row.Prev, row.Tx) + "?ruta=" + EscQuery(vm.Path)) }>{ textos.CodigoVerQueCambio.T(ctx) }</a>
+				}
+				if vm.restorable(row) {
+					<a href={ templ.SafeURL(vm.restoreLink(row.Tx)) } aria-label={ vm.restoreLabel(ctx, row.Tx) }>{ vm.restoreText(ctx) }</a>
+				}
+			</span>
+		</div>
+	</li>
+}
+
 templ HistoryPageView(vm CodeHistoryVM) {
 	@ui.Shell(vbase.ShellProps(ctx, vm.Page, "")) {
+		if vm.Zoom != nil {
+			@historyZoomPage(vm)
+		} else {
+			@historyList(vm)
+		}
+	}
+}
+
+templ historyList(vm CodeHistoryVM) {
 		<div class="pagina">
 			<header class="pagina-cab">
 				<div>
@@ -720,29 +812,38 @@ templ HistoryPageView(vm CodeHistoryVM) {
 						}
 					</p>
 				</div>
-				<div class="pagina-acciones">
-					if vm.Path != "" && !vm.IsDir && !vm.None() {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerVerArchivo.T(ctx), Href: vm.L.File(vm.Path), Icon: "file"})
-					} else if vm.Path != "" && !vm.None() {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerVerCarpeta.T(ctx), Href: vm.L.Tree(vm.Path), Icon: "folder"})
-					}
-					@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerBuscarTexto.T(ctx), Href: vm.L.TextHistory("", vm.Path), Icon: "search"})
-					if !vm.None() && vm.Proj.Trunk == "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerCambioDesde.T(ctx), Href: vbase.UnderHref(vm.Proj.Base(), 0, vbase.UnderDir(vm.Path, vm.IsDir)), Icon: "git-compare"})
-					}
-					if (vm.Path == "" || vm.IsDir) && vm.Proj.Trunk == "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerArchivosBorrados.T(ctx), Href: DeletedHref(vm.Proj.Base(), vm.Path), Icon: "file"})
-					}
-					if vm.Path != "" && !vm.None() && vm.Proj.Trunk == "" {
-						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerPropuestasArchivo.T(ctx), Href: pathProposalsHref(vm.Proj.Base(), vm.Path), Icon: "git-compare"})
-						<a class="btn btn-secundario" href={ templ.SafeURL(feedHref(vm.Proj.Base(), vm.Path)) } title={ textos.CodigoVerFeedTitulo.T(ctx) } hx-boost="false">{ textos.CodigoVerSeguirLector.T(ctx) }</a>
-					}
-					if vm.CanWatch {
-						@vbase.PathWatchButton(vm.Proj.Base(), vm.Path, vm.Watching)
-					}
-				</div>
+				if vm.Path == "" {
+					@accionesCabecera(historiaAcciones(ctx, vm))
+				} else {
+					<div class="pagina-acciones">
+						if vm.Path != "" && !vm.IsDir && !vm.None() {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerVerArchivo.T(ctx), Href: vm.L.File(vm.Path), Icon: "file"})
+						} else if vm.Path != "" && !vm.None() {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerVerCarpeta.T(ctx), Href: vm.L.Tree(vm.Path), Icon: "folder"})
+						}
+						@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerBuscarTexto.T(ctx), Href: vm.L.TextHistory("", vm.Path), Icon: "search"})
+						if !vm.None() && vm.Proj.Trunk == "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerCambioDesde.T(ctx), Href: vbase.UnderHref(vm.Proj.Base(), 0, vbase.UnderDir(vm.Path, vm.IsDir)), Icon: "git-compare"})
+						}
+						if (vm.Path == "" || vm.IsDir) && vm.Proj.Trunk == "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerArchivosBorrados.T(ctx), Href: DeletedHref(vm.Proj.Base(), vm.Path), Icon: "file"})
+						}
+						if vm.Path != "" && !vm.None() && vm.Proj.Trunk == "" {
+							@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerPropuestasArchivo.T(ctx), Href: pathProposalsHref(vm.Proj.Base(), vm.Path), Icon: "git-compare"})
+							<a class="btn btn-secundario" href={ templ.SafeURL(feedHref(vm.Proj.Base(), vm.Path)) } title={ textos.CodigoVerFeedTitulo.T(ctx) } hx-boost="false">{ textos.CodigoVerSeguirLector.T(ctx) }</a>
+						}
+						if vm.CanWatch {
+							@vbase.PathWatchButton(vm.Proj.Base(), vm.Path, vm.Watching)
+						}
+					</div>
+				}
 			</header>
 			@troncoAviso(vm.Tronco)
+			if vm.Zoomable {
+				<div class="zoom-barra-vista">
+					@zoomVistas(vm.Proj.Base(), false)
+				</div>
+			}
 			if !vm.Pending {
 				if !vm.None() && !(vm.Note != "" && vm.IsDir) {
 					@histFiltros(vm)
@@ -837,85 +938,7 @@ templ HistoryPageView(vm CodeHistoryVM) {
 					}
 					<ol class="hist" aria-label={ textos.CodigoVerHistoria.T(ctx) }>
 						for i, row := range vm.Rows {
-							<li class="hist-fila">
-								<a class="via-n" href={ templ.SafeURL(vm.Proj.TxHref(row.Tx)) }>{ vbase.At(row.Tx) }</a>
-								<div class="hist-cuerpo">
-									<p class="hist-motivo">
-										@vbase.Autolinked(row.Motive, vm.MotiveRefs)
-									</p>
-									<p class="hist-meta">
-										@vbase.ProcedenciaDe(vm.Proj.Base(), vm.De[row.Tx])
-										if row.GitAuthor != "" {
-											@ui.GitAuthor(mensaje.SinCorreos(row.GitAuthor))
-										} else {
-											@ui.Agent(row.Agent)
-										}
-										if row.Aparte != "" {
-											<span>{ row.Aparte }</span>
-										}
-										if row.Human != "" && row.Human != row.Agent {
-											<span>{ textos.CodigoVerDe.T(ctx, mensaje.SinCorreos(row.Human)) }</span>
-										}
-										@ui.TimeEl(row.At)
-										if row.Task != "" {
-											<span>{ textos.CodigoVerTarea.T(ctx, textos.TareaGuardada(ctx, row.Task)) }</span>
-										}
-										if vm.IsDir && row.Files > 0 {
-											<span>{ textos.CodigoVerSusArchivos.T(ctx, row.Files) }</span>
-										} else if vm.IsDir && row.State.Declared {
-											<span class="mut">{ textos.CodigoVerSinPublicados.T(ctx) }</span>
-										}
-										if row.RevertOf > 0 {
-											<span>{ textos.CodigoVerRevierte.T(ctx, vbase.At(row.RevertOf)) }</span>
-										}
-										if row.RenamedFrom != "" {
-											<span>{ textos.CodigoVerPasoLlamarse.T(ctx) } <code>{ row.RenamedFrom }</code></span>
-										}
-										if row.Git != "" {
-											<span title={ textos.CodigoVerEspejoGit.T(ctx) }>git <code>{ row.Git }</code></span>
-										}
-									</p>
-									if t := vm.Touched[row.Tx]; len(t.Paths) > 0 {
-										<p class="hist-meta">
-											for _, f := range t.Paths {
-												<a class="mono" href={ templ.SafeURL(vm.touchedHref(row.Tx, f.Path)) } title={ textos.CodigoVerQueCambioEn2.T(ctx, f.Path, vbase.At(row.Tx)) }>{ vm.underName(f.Path) }</a>
-											}
-											if more := t.Total - len(t.Paths); more > 0 {
-												<a href={ templ.SafeURL(vm.Proj.TxHref(row.Tx)) }>{ textos.CodigoVerY.T(ctx, textos.CodigoVerMasN.T(ctx, more)) }</a>
-											}
-										</p>
-									}
-								</div>
-								<div class="hist-der">
-									if !vm.IsDir && row.Op != "" {
-										@ui.Pill(opKind(row.Op), OpLabel(ctx, row.Op))
-									}
-									@ui.Pill(vbase.PillKind(row.State.Kind), row.State.Label)
-									if vm.pickable() {
-										<span class="hist-elegir">
-											<label><input type="radio" form="hist-comparar" aria-label={ textos.CodigoVerCompararDesde.T(ctx, vbase.At(row.Tx)) } name="de" value={ vbase.At(row.Tx) } checked?={ i == vm.defaultFrom() }/>{ textos.CodigoVerDesdeMin.T(ctx) }</label>
-											<label><input type="radio" form="hist-comparar" aria-label={ textos.CodigoVerCompararHasta.T(ctx, vbase.At(row.Tx)) } name="a" value={ vbase.At(row.Tx) } checked?={ i == 0 && vm.Marked == 0 }/>{ textos.CodigoVerHastaMin.T(ctx) }</label>
-										</span>
-									}
-									<span class="hist-enlaces">
-										if !vm.IsDir && row.Op != "delete" {
-											<a href={ templ.SafeURL(vm.L.CodeAt(row.Tx).File(vm.Path)) }>{ textos.CodigoVerVerEn.T(ctx, vbase.At(row.Tx)) }</a>
-										}
-										if vm.IsDir {
-											<a href={ templ.SafeURL(vm.L.CodeAt(row.Tx).Tree(vm.Path)) }>{ textos.CodigoVerVerEn.T(ctx, vbase.At(row.Tx)) }</a>
-										}
-										if !vm.IsDir && row.Op == "delete" && row.Tx > 1 {
-											<a href={ templ.SafeURL(vm.L.CodeAt(row.Tx - 1).File(vm.Path)) }>{ textos.CodigoVerAntesBorrar.T(ctx) }</a>
-										}
-										if !vm.IsDir && row.Prev > 0 && row.Op != "delete" {
-											<a href={ templ.SafeURL(vm.Proj.Base() + "/comparar/" + vbase.RangeSeg(vm.Proj.Trunk, row.Prev, row.Tx) + "?ruta=" + EscQuery(vm.Path)) }>{ textos.CodigoVerQueCambio.T(ctx) }</a>
-										}
-										if vm.restorable(row) {
-											<a href={ templ.SafeURL(vm.restoreLink(row.Tx)) } aria-label={ vm.restoreLabel(ctx, row.Tx) }>{ vm.restoreText(ctx) }</a>
-										}
-									</span>
-								</div>
-							</li>
+							@histFila(vm, i, row)
 						}
 					</ol>
 					if vm.NextTo > 0 {
@@ -930,7 +953,6 @@ templ HistoryPageView(vm CodeHistoryVM) {
 				}
 			}
 		</div>
-	}
 }
 
 // pathAuthorsLine dice a quién preguntar por la ruta: quién hizo más cambios en ella, con su historia filtrada a un clic.
@@ -1027,7 +1049,11 @@ func (vm CodeHistoryVM) touchedHref(tx uint64, file string) string {
 func (vm CodeHistoryVM) olderHref() string { return vm.Filter.keep(vm.L.CodeAt(vm.NextTo).History(vm.Path)) }
 
 func (vm CodeHistoryVM) unfilteredHref() string {
-	return vbase.CodeLinks{Base: vm.L.Base, Trunk: vm.L.Trunk, AtTip: true}.History(vm.Path)
+	href := vbase.CodeLinks{Base: vm.L.Base, Trunk: vm.L.Trunk, AtTip: true}.History(vm.Path)
+	if vm.Zoomable {
+		href += "?vista=cambios"
+	}
+	return href
 }
 
 func opKind(op string) string {

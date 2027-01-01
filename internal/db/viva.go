@@ -23,7 +23,8 @@ func hayQuePreguntar(_ context.Context, p pgxpool.ShouldPingParams) bool {
 	return p.IdleDuration >= pingSeguro || !callada(p.Conn.PgConn().Conn())
 }
 
-// callada dice si la conexión sigue abierta y no hay nada por leer.
+// callada dice si la conexión sigue abierta y no hay nada por leer. Mira con Control y no con Read: tras una escritura lenta, pgx deja
+// una lectura suya esperando en la conexión, y Read espera a que termine; en una conexión parada eso no pasa nunca.
 func callada(conn any) bool {
 	sc, ok := conn.(syscall.Conn)
 	if !ok {
@@ -34,11 +35,10 @@ func callada(conn any) bool {
 		return false
 	}
 	quiet := false
-	err = raw.Read(func(fd uintptr) bool {
+	err = raw.Control(func(fd uintptr) {
 		var b [1]byte
 		_, _, err := syscall.Recvfrom(int(fd), b[:], syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
 		quiet = err == syscall.EAGAIN || err == syscall.EWOULDBLOCK
-		return true
 	})
 	return err == nil && quiet
 }

@@ -1573,6 +1573,76 @@ export interface ChangedFile {
   old_path?: string;
 }
 
+/** Esquema `Chapter` de la API. */
+export interface Chapter {
+  id: string;
+  from: number;
+  to: number;
+  started_at: string;
+  ended_at: string;
+  changes: number;
+  open: boolean;
+  release?: string;
+  title: ChapterTitle | null;
+  phrase?: string;
+  pending: boolean;
+  title_version: number;
+}
+
+/** Esquema `ChapterDetail` de la API. */
+export interface ChapterDetail {
+  id: string;
+  from: number;
+  to: number;
+  started_at: string;
+  ended_at: string;
+  changes: number;
+  open: boolean;
+  release?: string;
+  title: ChapterTitle | null;
+  phrase?: string;
+  pending: boolean;
+  title_version: number;
+  parts: ChapterPart[];
+  requests: ChapterTopic[];
+  requests_omitted: number;
+  tasks: ChapterTopic[];
+  tasks_omitted: number;
+  untrusted_text: string;
+}
+
+/** Esquema `ChapterPart` de la API. */
+export interface ChapterPart {
+  path: string;
+  changes: number;
+}
+
+/** Esquema `ChapterTitle` de la API. */
+export interface ChapterTitle {
+  es: string;
+  en: string;
+  by_person: boolean;
+  by: string;
+  covered_to: number;
+  updated_at: string;
+}
+
+/** Esquema `ChapterTitleInput` de la API. */
+export interface ChapterTitleInput {
+  es: string;
+  en: string;
+  agent?: string;
+  seen_version?: number | null;
+  in_progress?: boolean;
+}
+
+/** Esquema `ChapterTopic` de la API. */
+export interface ChapterTopic {
+  issue?: number;
+  text: string;
+  changes: number;
+}
+
 /** Esquema `Check` de la API. */
 export interface Check {
   name: string;

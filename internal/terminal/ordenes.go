@@ -519,6 +519,7 @@ func ordenesDeModulos() []orden {
 		ordenesBloqueos(),
 		ordenesBorrarComentario(),
 		ordenesBusquedas(),
+		ordenesCapitulos(), // ordenes_capitulos.go
 		ordenesCambioFalta(),
 		ordenesPruebasDebilitadas(),
 		ordenesCeldas(),

@@ -191,6 +191,8 @@ var AgentClasses = map[string]AgentClass{
 	"POST /api/v1/projects/{org}/{project}/changes/{tx}/reviews":                                            AgentFree,
 	"POST /api/v1/projects/{org}/{project}/changes/{tx}/suggestions":                                        AgentReversible,
 	"PUT /api/v1/projects/{org}/{project}/changes/{tx}/viewed":                                              AgentFree,
+	"DELETE /api/v1/projects/{org}/{project}/chapters/{id}/title":                                           AgentReversible,
+	"PUT /api/v1/projects/{org}/{project}/chapters/{id}/title":                                              AgentReversible,
 	"PATCH /api/v1/projects/{org}/{project}/claims/settings":                                                AgentNever,
 	"POST /api/v1/projects/{org}/{project}/code-watch":                                                      AgentNever,
 	"DELETE /api/v1/projects/{org}/{project}/code-watch/{id}":                                               AgentNever,

@@ -348,7 +348,7 @@ jighub.empresa.com {
 	}
 	@operaciones {
 		method POST
-		path /v1/trunk_tree /v1/trunk_records /v1/trunk_blobs /v1/blob_missing /v1/blob_put /v1/land /v1/log /v1/show /v1/diff /v1/cat /v1/tree /v1/blame /v1/why /v1/ping /v1/history_base /v1/push_state /v1/runner_claim /v1/runner_heartbeat /v1/job_tree /v1/blob_get /v1/runner_result /v1/verify_status /v1/runs /v1/verify_now
+		path /v1/trunk_tree /v1/trunk_records /v1/trunk_blobs /v1/trunk_history /v1/blob_missing /v1/blob_put /v1/land /v1/log /v1/show /v1/diff /v1/cat /v1/tree /v1/blame /v1/why /v1/ping /v1/history_base /v1/push_state /v1/runner_claim /v1/runner_heartbeat /v1/job_tree /v1/blob_get /v1/runner_result /v1/verify_status /v1/runs /v1/verify_now
 	}
 	handle @abierto {
 		reverse_proxy 127.0.0.1:7080 {

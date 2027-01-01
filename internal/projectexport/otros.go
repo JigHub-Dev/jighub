@@ -19,6 +19,7 @@ import (
 const (
 	markersCap       = 10000
 	incidentNotesCap = 10000
+	chapterTitlesCap = 10000
 )
 
 // Marker es un marcador vivo tal como va en marcadores.jsonl. Los guarda jig, no la base.
@@ -71,6 +72,14 @@ const incidentNotesQuery = `SELECT jsonb_build_object('tronco', COALESCE(NULLIF(
 	FROM incident_notes n LEFT JOIN users u ON u.id = n.author_id
 	WHERE n.project_id = $1 ORDER BY n.trunk, n.incident_id, n.created_at, n.id LIMIT $2`
 
+// Los títulos de capítulo escritos (historia con zoom). El nombre de una cuenta borrada o apartada no sale.
+const chapterTitlesQuery = `SELECT jsonb_build_object('desde', t.first_tx, 'hasta', t.last_tx, 'es', t.title_es, 'en', t.title_en,
+	'de_persona', t.by_person, 'actualizado', t.updated_at,
+	'autor', CASE WHEN u.id IS NULL OR u.deleted_at IS NOT NULL OR u.quarantined_at IS NOT NULL THEN '(cuenta no disponible)'
+		ELSE u.handle END)
+	FROM chapter_titles t LEFT JOIN users u ON u.id = t.written_by
+	WHERE t.project_id = $1 AND t.title_es <> '' ORDER BY t.first_tx LIMIT $2`
+
 var coverNames = map[string]string{"image/png": "portada.png", "image/jpeg": "portada.jpg", "image/webp": "portada.webp", "image/gif": "portada.gif"}
 
 func (w *writing) rest(ctx context.Context) error {
@@ -89,6 +98,13 @@ func (w *writing) rest(ctx context.Context) error {
 	}
 	if cut {
 		w.note("Solo van %d notas de incidentes.", incidentNotesCap) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
+	}
+
+	if _, cut, err = w.changeRows(ctx, tx, "historia-titulos.jsonl", chapterTitlesQuery, chapterTitlesCap); err != nil {
+		return err
+	}
+	if cut {
+		w.note("Solo van %d títulos de capítulo.", chapterTitlesCap) // idioma: no (se guarda; al pintarlo, textos.EntregaEGuardado)
 	}
 
 	var mime string

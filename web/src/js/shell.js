@@ -345,7 +345,7 @@ function limpiaIslas() {
 // ---------- guiones de una sola clase de página (ninguna es la del diff): se descargan donde hacen falta ----------
 const porPagina = [
   ['precarga', 'a'], ['passkeys', 'form[data-passkey]'], ['issues', '[data-issues], [data-issue]'], ['codigo', '#vista-codigo, .codigo'], ['mirar', '[data-bandeja]'],
-  ['citar', '[data-citar]'], ['busqueda', '[data-busqueda]'], ['telefono', '[data-telefono]'], ['adjuntar', '[data-imagenes]'], ['lineas', '.prosa a[href*="/archivo/"][href*="#L"]'], ['tramos', '.tramo'], ['cabecera-fija', '.codigo[data-ambitos]'],
+  ['citar', '[data-citar]'], ['busqueda', '[data-busqueda]'], ['telefono', '[data-telefono]'], ['adjuntar', '[data-imagenes]'], ['lineas', '.prosa a[href*="/archivo/"][href*="#L"]'], ['tramos', '.tramo'], ['cabecera-fija', '.codigo[data-ambitos]'], ['zoom', '.zoom'],
 ]
 let conPasskeys = false
 const cargaPorPagina = () =>

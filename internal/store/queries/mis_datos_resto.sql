@@ -233,3 +233,11 @@ SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
       AND NOT EXISTS (SELECT 1 FROM projects q WHERE q.id = m.project_id AND q.quarantined_at IS NOT NULL)
     ORDER BY m.at
 ) t;
+
+-- name: MisDatosTitulosDeCapitulo :one
+SELECT coalesce(jsonb_agg(t), '[]'::jsonb)::jsonb AS datos FROM (
+    SELECT c.project_id AS proyecto_id, c.first_tx AS desde, c.title_es AS titulo, c.title_en AS titulo_en, c.updated_at AS cuando
+    FROM chapter_titles c WHERE c.written_by = ANY(sqlc.arg(ids)::uuid[])
+      AND NOT EXISTS (SELECT 1 FROM projects q WHERE q.id = c.project_id AND q.quarantined_at IS NOT NULL)
+    ORDER BY c.updated_at
+) t;

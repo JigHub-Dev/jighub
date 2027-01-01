@@ -360,6 +360,7 @@ var entregaEGuardables = []idioma.Texto{
 	plantilla("Markers aren’t included: %s", "Los marcadores no van: %s"),
 	plantilla("Only %d markers are included.", "Solo van %d marcadores."),
 	plantilla("Only %d incident notes are included.", "Solo van %d notas de incidentes."),
+	plantilla("Only %d chapter titles are included.", "Solo van %d títulos de capítulo."),
 	t("The cover image isn’t included: it isn’t PNG, JPEG, WebP or GIF.", "La imagen de portada no va: no es PNG, JPEG, WebP ni GIF."),
 	plantilla("The destination address isn’t valid anymore: %s", "La dirección del destino ya no es válida: %s"),
 	t("check it.", "revísala."),

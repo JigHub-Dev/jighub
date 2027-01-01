@@ -48,6 +48,7 @@ from the issues and the trunk index, and rows point at it by issue number or by 
 | Tables | What they hold |
 |---|---|
 | `change_seen` | The `@N` a person marked as seen along with a request. It is not a review |
+| `chapter_titles` | The written title of a history chapter (both languages), with the chapter's first and last `@N`, so a closed titled chapter is not cut again |
 | `request_undos`, `request_undo_steps` | An undo of a whole request: which changes, which revert each one got, and where it stopped. The trunk is the truth of what is undone |
 | `request_files`, `request_file_versions` | What an agent left on a request: texts, tables, screenshots and files. The contents are in the rows |
 | `waiting_snoozes` | What a person left for later in the list of what waits for them. The list is computed; this belongs to the account |

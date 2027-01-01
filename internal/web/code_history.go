@@ -23,6 +23,7 @@ import (
 	"jighub/internal/textos"
 	"jighub/internal/web/vistas/vbase"
 	"jighub/internal/web/vistas/vcodigo"
+	"jighub/internal/zoom"
 )
 
 // folderRowPaths son los archivos que se nombran en cada fila de la historia de una carpeta.
@@ -85,6 +86,21 @@ func (s *Server) codeHistory(w http.ResponseWriter, r *http.Request, ref vbase.P
 		return
 	}
 	p := ref.Project
+	// La historia entera del proyecto, si tiene más de un capítulo, se abre por capítulos (code_zoom.go); filtrada o desde un
+	// punto, en lista.
+	if rel == "" && ref.Trunk == "" {
+		h, err := zoom.Compartida.Historia(ctx, s.q, ref.Org.Slug, p, upTo)
+		if err != nil {
+			s.fail(w, r, http.StatusInternalServerError, textos.CodigoVerNoHistoria.T(ctx), err.Error())
+			return
+		}
+		vm.Zoomable = len(h.Capitulos) > 1
+		if q := r.URL.Query(); hastaTip && !filter.Active() &&
+			(q.Get("vista") == "capitulos" || q.Has("capitulo") || vm.Zoomable && q.Get("vista") != "cambios") {
+			s.codeHistoryZoom(ctx, w, r, ref, vm, st, upTo, h)
+			return
+		}
+	}
 	// ¿archivo o carpeta? Si algún @N tocó exactamente esa ruta, es un archivo; si no, se busca dentro.
 	files, err := s.q.FileHistory(ctx, store.FileHistoryParams{ProjectID: p.ID, Path: rel, Tx: int64(upTo), Limit: historyPage + 1})
 	if err != nil {

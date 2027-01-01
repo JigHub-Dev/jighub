@@ -1592,6 +1592,76 @@ type ChangedFile struct {
 	OldPath string `json:"old_path,omitempty"`
 }
 
+// Chapter es el esquema `Chapter` de la API.
+type Chapter struct {
+	ID           string        `json:"id"`
+	From         int64         `json:"from"`
+	To           int64         `json:"to"`
+	StartedAt    time.Time     `json:"started_at"`
+	EndedAt      time.Time     `json:"ended_at"`
+	Changes      int64         `json:"changes"`
+	Open         bool          `json:"open"`
+	Release      string        `json:"release,omitempty"`
+	Title        *ChapterTitle `json:"title"`
+	Phrase       string        `json:"phrase,omitempty"`
+	Pending      bool          `json:"pending"`
+	TitleVersion int64         `json:"title_version"`
+}
+
+// ChapterDetail es el esquema `ChapterDetail` de la API.
+type ChapterDetail struct {
+	ID              string         `json:"id"`
+	From            int64          `json:"from"`
+	To              int64          `json:"to"`
+	StartedAt       time.Time      `json:"started_at"`
+	EndedAt         time.Time      `json:"ended_at"`
+	Changes         int64          `json:"changes"`
+	Open            bool           `json:"open"`
+	Release         string         `json:"release,omitempty"`
+	Title           *ChapterTitle  `json:"title"`
+	Phrase          string         `json:"phrase,omitempty"`
+	Pending         bool           `json:"pending"`
+	TitleVersion    int64          `json:"title_version"`
+	Parts           []ChapterPart  `json:"parts"`
+	Requests        []ChapterTopic `json:"requests"`
+	RequestsOmitted int64          `json:"requests_omitted"`
+	Tasks           []ChapterTopic `json:"tasks"`
+	TasksOmitted    int64          `json:"tasks_omitted"`
+	UntrustedText   string         `json:"untrusted_text"`
+}
+
+// ChapterPart es el esquema `ChapterPart` de la API.
+type ChapterPart struct {
+	Path    string `json:"path"`
+	Changes int64  `json:"changes"`
+}
+
+// ChapterTitle es el esquema `ChapterTitle` de la API.
+type ChapterTitle struct {
+	Es        string    `json:"es"`
+	En        string    `json:"en"`
+	ByPerson  bool      `json:"by_person"`
+	By        string    `json:"by"`
+	CoveredTo int64     `json:"covered_to"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ChapterTitleInput es el esquema `ChapterTitleInput` de la API.
+type ChapterTitleInput struct {
+	Es          string `json:"es"`
+	En          string `json:"en"`
+	Agent       string `json:"agent,omitempty"`
+	SeenVersion *int64 `json:"seen_version,omitempty"`
+	InProgress  bool   `json:"in_progress,omitempty"`
+}
+
+// ChapterTopic es el esquema `ChapterTopic` de la API.
+type ChapterTopic struct {
+	Issue   int64  `json:"issue,omitempty"`
+	Text    string `json:"text"`
+	Changes int64  `json:"changes"`
+}
+
 // Check es el esquema `Check` de la API.
 type Check struct {
 	Name       string    `json:"name"`

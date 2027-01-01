@@ -46,6 +46,7 @@ webhooks.daily_by`)
 var bajaSeQueda = map[string]string{
 	"lo que escribió o hizo, firmado por la cuenta ya sin datos": `
 help_credits.recorded_by help_offers.replied_by
+chapter_titles.written_by
 change_authorship.author_id change_authorship.merger_id change_checks.reported_by_id change_marks.merger_id
 conv_comments.author_id conv_events.charged_to conv_revisions.by_id deployment_events.actor_id
 deployments.decided_by_id deployments.requested_by_id discussions.author_id incident_notes.author_id

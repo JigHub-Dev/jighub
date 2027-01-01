@@ -375,6 +375,12 @@ func (l lecturas) TrunkRange(ctx context.Context, arg store.TrunkRangeParams) ([
 	return v, err
 }
 
+func (l lecturas) ZoomCambios(ctx context.Context, arg store.ZoomCambiosParams) ([]store.ZoomCambiosRow, error) {
+	v, err := l.Queries.ZoomCambios(ctx, arg)
+	porMiembro(ctx, arg.ProjectID, &v, "motive", "task")
+	return v, err
+}
+
 // porMiembro tapa en v, una fila o una lista, si quien lee no es miembro. La fila dice su proyecto; si no lo trae, es project.
 func porMiembro[T any](ctx context.Context, project uuid.UUID, v *T, nombres ...string) {
 	filas := reflect.ValueOf(v).Elem()

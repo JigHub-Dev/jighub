@@ -1,5 +1,5 @@
 // Punto de entrada: htmx + idiomorph + shell (tema, cabecera, atajos, islas bajo demanda). Lo de algunas pantallas
-// (passkeys, issues, codigo, mirar, busqueda, respuestas, reata) va aparte: shell.js lo pide donde hace falta (presupuesto de 50 KB).
+// (passkeys, issues, codigo, mirar, busqueda, respuestas, reata, zoom) va aparte: shell.js lo pide donde hace falta (presupuesto de 50 KB).
 import './htmx.js'
 import './estilos.js'
 import './morph.js'

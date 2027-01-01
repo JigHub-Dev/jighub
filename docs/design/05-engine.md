@@ -1,6 +1,6 @@
 # 5. The engine: `jighubd`
 
-Written against jighub `@5540`, with the jig library pinned at tag `317`.
+Written against jighub `@5540`, with the jig library pinned at tag `319`.
 
 `jighubd` is the process that stores the projects of a jighub server and applies every change to their trunks. It is a
 Rust program in `motor/` ("engine" in Spanish). The rest of jighub is Go and talks to it only through jig's protocol.
@@ -286,7 +286,7 @@ keeps part of the memory it freed.
 ### Measured
 
 Measured with jig `303`, in a Linux virtual machine with 4 CPUs and 3 GB. These measurements have not been repeated with
-jig `317`.
+jig `319`.
 
 | Situation | Resident memory | Peak |
 |---|---|---|
@@ -310,7 +310,7 @@ number of projects, and a way to release it when idle.
 From `motor/`, with the Rust version of `motor/rust-toolchain.toml`:
 
 ```sh
-JIGHUBD_JIG_N=317 cargo build -j 3 --release --locked
+JIGHUBD_JIG_N=319 cargo build -j 3 --release --locked
 cargo fetch --locked   # the tests read the dependencies of every platform offline
 cargo test -j 3 --locked -- --test-threads=3
 ./comprobar.sh

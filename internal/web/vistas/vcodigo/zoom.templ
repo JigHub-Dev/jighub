@@ -1,0 +1,399 @@
+package vcodigo
+
+import (
+	"path"
+	"strconv"
+
+	"jighub/internal/idioma"
+	"jighub/internal/textos"
+	"jighub/internal/web/ui"
+	"jighub/internal/web/vistas/vbase"
+	"jighub/internal/zoom"
+)
+
+// historyZoomPage es la historia del proyecto vista de lejos, por capítulos, o acercada a uno o a un grupo de sus cambios.
+templ historyZoomPage(vm CodeHistoryVM) {
+	{{ z := *vm.Zoom }}
+	<div class="pagina zoom">
+		// En pantallas estrechas las migas no salen: se vuelve por aquí, al mismo sitio.
+		switch z.Nivel {
+			case 2:
+				@zoomVolver(z.Href("", "")+"#"+z.Cap.ID, textos.ZoomHistoria.T(ctx))
+			case 3:
+				@zoomVolver(z.Href(z.Cap.ID, "")+"#"+z.GrupoID(), ZoomNombre(ctx, z.Cap))
+		}
+		<header class="pagina-cab">
+			<div>
+				switch z.Nivel {
+					case 2:
+						<h1>{ ZoomNombre(ctx, z.Cap) }</h1>
+						@zoomCapResumen(z)
+					case 3:
+						<h1 class="zoom-titulo">
+							if z.Sueltos {
+								{ textos.ZoomSueltos.T(ctx) }
+							} else {
+								{ grupoTitulo(ctx, z.Grupo) }
+							}
+						</h1>
+						if z.Sueltos {
+							<p>{ textos.ZoomSueltosNota.T(ctx) } { textos.CodigoVerCambios.T(ctx, len(z.Cap.Sueltos)) }.</p>
+						} else {
+							@zoomGrupoMeta(z, z.Grupo)
+						}
+					default:
+						<h1 class="mono-titulo">{ textos.CodigoVerHistoriaProyecto.T(ctx) }</h1>
+						<p>{ textos.ZoomResumen.T(ctx, textos.CodigoVerCambios.T(ctx, z.H.Cambios), textos.ZoomNCapitulos.T(ctx, len(z.H.Capitulos))) }</p>
+				}
+			</div>
+			if z.Nivel < 3 {
+				@accionesCabecera(zoomAcciones(ctx, vm, z))
+			}
+		</header>
+		if z.Nivel == 1 {
+			<div class="zoom-barra-vista">
+				@zoomVistas(vm.Proj.Base(), true)
+				<a class={ "btn", "btn-pequeno", "btn-secundario", "zoom-capa", templ.KV("zoom-capa-on", z.Caliente) } href={ templ.SafeURL(z.Alterna()) }>
+					@ui.Icon("activity")
+					<span>
+						if z.Caliente {
+							{ textos.ZoomOcultar.T(ctx) }
+						} else {
+							{ textos.ZoomCalientes.T(ctx) }
+						}
+					</span>
+				</a>
+			</div>
+		}
+		if z.Atrasado > 0 {
+			<p class="mut zoom-nota">{ textos.ZoomAtrasado.T(ctx, vbase.At(z.Atrasado)) }</p>
+		}
+		switch z.Nivel {
+			case 2:
+				@zoomCapitulo(z)
+			case 3:
+				@zoomCambios(vm, z)
+			default:
+				if z.Caliente {
+					@zoomCalientes(vm, z)
+				}
+				if len(z.H.Capitulos) == 0 {
+					@ui.EmptyState(textos.CodigoVerNoHayHistoria.T(ctx), "", nil)
+				} else {
+					<ol class="zoom-lista" aria-label={ textos.ZoomListaCaps.T(ctx) }>
+						{{ mayor := z.mayor() }}
+						for _, c := range z.H.Capitulos {
+							@zoomFilaCapitulo(z, c, mayor)
+						}
+					</ol>
+				}
+		}
+	</div>
+}
+
+templ zoomVolver(href, label string) {
+	<a class="zoom-volver" href={ templ.SafeURL(href) }>
+		@ui.Icon("chevron-left")
+		<span>{ label }</span>
+	</a>
+}
+
+// accionesCabecera son las acciones de una cabecera: botones y, en pantallas estrechas, un menú que ocupa uno.
+templ accionesCabecera(acciones []accionCabecera) {
+	<div class="pagina-acciones zoom-acciones">
+		for _, a := range acciones {
+			@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: a.Label, Href: a.Href, Icon: a.Icon})
+		}
+	</div>
+	if len(acciones) > 0 {
+		<details class="menu-mas zoom-menu">
+			<summary class="btn">
+				<span>{ textos.CodigoVerMas.T(ctx) }</span>
+				@ui.Icon("chevron-down")
+			</summary>
+			<div class="menu-mas-cuerpo">
+				for _, a := range acciones {
+					<a href={ templ.SafeURL(a.Href) }>{ a.Label }</a>
+				}
+			</div>
+		</details>
+	}
+}
+
+// zoomVistas es el conmutador entre los capítulos y la lista de siempre.
+templ zoomVistas(base string, capitulos bool) {
+	<nav class="conmutador" aria-label={ textos.ZoomVista.T(ctx) }>
+		<a href={ templ.SafeURL(base + "/historia?vista=capitulos") }
+			if capitulos {
+				aria-current="page"
+			}
+		>{ textos.ZoomCapitulos.T(ctx) }</a>
+		<a href={ templ.SafeURL(base + "/historia?vista=cambios") }
+			if !capitulos {
+				aria-current="page"
+			}
+		>{ textos.ZoomTodos.T(ctx) }</a>
+	</nav>
+}
+
+templ zoomFilaCapitulo(z ZoomVM, c zoom.Capitulo, mayor int) {
+	<li class="zoom-fila" id={ c.ID }>
+		<div class="zoom-cuando">
+			<span>{ zoomDias(ctx, c.Inicio, c.Fin) }</span>
+			<span class="mut">{ zoomHoras(c.Inicio, c.Fin) }</span>
+		</div>
+		<div class="zoom-cuerpo">
+			<h2 class="zoom-nombre">
+				<a class="zoom-abrir" href={ templ.SafeURL(z.Href(c.ID, "")) }>{ ZoomNombre(ctx, c) }</a>
+				@zoomCierre(c)
+			</h2>
+			@zoomPartes(z, c.Partes)
+			<p class="hist-meta">
+				for _, q := range primeras(c.Personas, 2) {
+					@ui.Cuenta(q.Nombre, false)
+				}
+				{{ agentes, mas := conversaciones(c) }}
+				for _, q := range agentes {
+					@ui.Agent(q.Nombre)
+				}
+				if mas > 0 {
+					<span>{ textos.ZoomMas.T(ctx, textos.ZoomConversaciones.T(ctx, mas)) }</span>
+				}
+				if c.NPedidos > 0 {
+					<span>{ textos.ZoomPedidos.T(ctx, c.NPedidos) }</span>
+				}
+			</p>
+		</div>
+		@zoomCifras(c.Cambios, c.Deshechos, mayor)
+	</li>
+}
+
+templ zoomCierre(c zoom.Capitulo) {
+	if c.Cierre == zoom.CierreAbierto {
+		@ui.Pill("info", textos.ZoomEnCurso.T(ctx))
+	} else if c.Version != "" {
+		<span class="pill pill-neutro" title={ c.VersionTitulo }>{ textos.ZoomCierraVersion.T(ctx, c.Version) }</span>
+	}
+}
+
+templ zoomPartes(z ZoomVM, partes []zoom.Parte) {
+	<ul class="zoom-partes" aria-label={ textos.ZoomPartes.T(ctx) }>
+		for _, p := range partes {
+			<li
+				class={ "zoom-parte", templ.KV("zoom-choca", z.chocan(p.Ruta)), templ.KV("zoom-deshace", z.deshacen(p.Ruta)) }
+				title={ p.Ruta }
+			>
+				if z.chocan(p.Ruta) {
+					@ui.Icon("git-merge")
+					<span class="sr">{ textos.ZoomMarcaCruce.T(ctx) }</span>
+				}
+				if z.deshacen(p.Ruta) {
+					@ui.Icon("undo-2")
+					<span class="sr">{ textos.ZoomMarcaDeshecho.T(ctx) }</span>
+				}
+				<span class="mono">{ parteNombre(partes, p) }</span>
+				<span class="zoom-parte-n">{ idioma.Numero(ctx, p.Cambios) }</span>
+			</li>
+		}
+	</ul>
+}
+
+// zoomCifras son los cambios de un tramo, los que se deshicieron y su barra a la medida del mayor.
+templ zoomCifras(cambios, deshechos, mayor int) {
+	<div class="zoom-cifras">
+		<span class="zoom-n">{ textos.CodigoVerCambios.T(ctx, cambios) }</span>
+		if deshechos > 0 {
+			<span class="zoom-des">
+				@ui.Icon("undo-2")
+				{ textos.ZoomDeshechos.T(ctx, deshechos) }
+			</span>
+		}
+		<svg class="zoom-medida" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+			<rect class="zoom-medida-fondo" width="100" height="6"></rect>
+			<rect class="zoom-medida-n" width={ ancho(cambios, mayor) } height="6"></rect>
+			<rect class="zoom-medida-des" width={ ancho(deshechos, mayor) } height="6"></rect>
+		</svg>
+	</div>
+}
+
+templ zoomCapResumen(z ZoomVM) {
+	<p class="zoom-sub">
+		<span>{ zoomTramo(ctx, z.Cap.Inicio, z.Cap.Fin) }</span>
+		<span>{ textos.CodigoVerCambios.T(ctx, z.Cap.Cambios) }</span>
+		if z.Cap.Deshechos > 0 {
+			<span>{ textos.ZoomDeshechos.T(ctx, z.Cap.Deshechos) }</span>
+		}
+		<span class="mono">{ vbase.At(z.Cap.Desde) } – { vbase.At(z.Cap.Hasta) }</span>
+		@zoomCierre(z.Cap)
+	</p>
+}
+
+templ zoomCapitulo(z ZoomVM) {
+	{{ pedidos, resto, faltan := z.grupos() }}
+	<div class="zoom-ficha">
+		@zoomPartes(z, z.Cap.Partes)
+		<p class="hist-meta">
+			for _, q := range z.Cap.Personas {
+				@ui.Cuenta(q.Nombre, false)
+			}
+			<span>{ textos.ZoomConversaciones.T(ctx, z.Cap.NAgentes) }</span>
+		</p>
+	</div>
+	if len(pedidos) > 0 {
+		<h2 class="zoom-seccion">{ textos.ZoomTitPedidos.T(ctx) } <span class="zoom-parte-n">{ idioma.Numero(ctx, z.Cap.NPedidos) }</span></h2>
+		<ol class="zoom-lista">
+			for _, g := range pedidos {
+				@zoomFilaGrupo(z, g)
+			}
+		</ol>
+	}
+	if z.Cap.SinPedido > 0 {
+		<h2 class="zoom-seccion">{ textos.ZoomTitSinPedido.T(ctx) }</h2>
+		<p class="mut zoom-nota">
+			{ textos.ZoomSinPedidoNota.T(ctx, textos.CodigoVerCambios.T(ctx, z.Cap.SinPedido), zoomSinPedidoDetalle(ctx, z)) }
+		</p>
+		<ol class="zoom-lista">
+			for _, g := range resto {
+				@zoomFilaGrupo(z, g)
+			}
+			if faltan > 0 {
+				<li class="zoom-fila zoom-fila-simple">
+					<div class="zoom-cuerpo">
+						<a class="zoom-abrir" href={ templ.SafeURL(z.todosHref()) }>{ textos.ZoomVerTodosGrupos.T(ctx, textos.ZoomGrupos.T(ctx, faltan)) }</a>
+					</div>
+				</li>
+			}
+			if len(z.Cap.Sueltos) > 0 {
+				<li class="zoom-fila zoom-fila-simple" id="sueltos">
+					<div class="zoom-cuerpo">
+						<h3 class="zoom-grupo"><a class="zoom-abrir" href={ templ.SafeURL(z.Href(z.Cap.ID, "sueltos")) }>{ textos.ZoomSueltosN.T(ctx, len(z.Cap.Sueltos)) }</a></h3>
+						<p class="hist-meta">{ textos.ZoomSueltosNota.T(ctx) }</p>
+					</div>
+				</li>
+			}
+		</ol>
+	}
+}
+
+templ zoomFilaGrupo(z ZoomVM, g zoom.Grupo) {
+	<li class="zoom-fila zoom-fila-grupo" id={ g.ID }>
+		<div class="zoom-cuerpo">
+			<h3 class="zoom-grupo">
+				<a class="zoom-abrir" href={ templ.SafeURL(z.Href(z.Cap.ID, g.ID)) }>{ grupoTitulo(ctx, g) }</a>
+			</h3>
+			@zoomGrupoMeta(z, g)
+		</div>
+		<div class="zoom-cifras">
+			<span class="zoom-n">{ textos.CodigoVerCambios.T(ctx, len(g.Cambios)) }</span>
+			if g.Deshechos > 0 {
+				<span class="zoom-des">
+					@ui.Icon("undo-2")
+					{ textos.ZoomDeshechos.T(ctx, g.Deshechos) }
+				</span>
+			}
+		</div>
+	</li>
+}
+
+// zoomGrupoMeta dice qué es un grupo, de quién, cuándo y por dónde anduvo.
+templ zoomGrupoMeta(z ZoomVM, g zoom.Grupo) {
+	<p class="hist-meta">
+		switch g.Clase {
+			case zoom.ClasePedido:
+				<a class="zoom-sobre" href={ templ.SafeURL(z.Base + "/issues/" + strconv.Itoa(g.Issue)) }>{ textos.ZoomPedidoN.T(ctx, g.Issue) }</a>
+			case zoom.ClaseEncargo:
+				if g.Agente != "" {
+					@ui.Agent(g.Agente)
+				}
+		}
+		if g.Clase != zoom.ClaseEncargo && g.Agentes > 0 {
+			<span>{ textos.ZoomConversaciones.T(ctx, g.Agentes) }</span>
+		}
+		if g.Persona != "" && g.Persona != g.Agente {
+			<span>{ textos.CodigoVerDe.T(ctx, g.Persona) }</span>
+		}
+		if g.Tareas > 1 {
+			<span>{ textos.ZoomTareas.T(ctx, g.Tareas) }</span>
+		}
+		<span>{ zoomTramo(ctx, g.Inicio, g.Fin) }</span>
+		if len(g.Partes) > 0 {
+			<span class="zoom-rutas">
+				@ui.Icon("folder")
+				for _, p := range g.Partes {
+					<span class="mono zoom-ruta" title={ p.Ruta }>{ parteNombre(g.Partes, p) }</span>
+				}
+			</span>
+		}
+	</p>
+}
+
+templ zoomCambios(vm CodeHistoryVM, z ZoomVM) {
+	<ol class="hist" aria-label={ textos.ZoomCambiosDe.T(ctx) }>
+		for i, row := range vm.Rows {
+			@histFila(vm, i, row)
+		}
+	</ol>
+	if z.Paginas > 1 {
+		<div class="mas-viejos zoom-paginas">
+			if z.Pagina > 1 {
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.ComunAnterior.T(ctx), Href: z.paginaHref(z.Pagina - 1), Icon: "chevron-left"})
+			}
+			<span class="mut">{ idioma.Numero(ctx, z.Pagina) } / { idioma.Numero(ctx, z.Paginas) }</span>
+			if z.Pagina < z.Paginas {
+				@ui.LinkButton(ui.ButtonProps{Variant: "secundario", Label: textos.CodigoVerMasAntiguos.T(ctx), Href: z.paginaHref(z.Pagina + 1), Icon: "arrow-down"})
+			}
+		</div>
+	}
+}
+
+templ zoomCalientes(vm CodeHistoryVM, z ZoomVM) {
+	<section class="zoom-calientes" aria-label={ textos.ZoomCalientes.T(ctx) }>
+		@zoomZonas(vm, textos.ZoomCruces.T(ctx), textos.ZoomCrucesNota.T(ctx, int(zoom.VentanaCruce.Minutes())), "git-merge", z.H.Calientes.Cruces, true)
+		@zoomZonas(vm, textos.ZoomDondeDeshace.T(ctx), textos.ZoomDeshaceNota.T(ctx), "undo-2", z.H.Calientes.Deshechos, false)
+	</section>
+	<p class="mut zoom-nota">{ textos.ZoomTodaHistoria.T(ctx) }</p>
+}
+
+templ zoomZonas(vm CodeHistoryVM, titulo, nota, icono string, zonas []zoom.Caliente, cruces bool) {
+	<div class="zoom-zonas">
+		<h2>
+			@ui.Icon(icono)
+			{ titulo }
+		</h2>
+		<p class="mut">{ nota }</p>
+		if len(zonas) == 0 {
+			<p>{ textos.ZoomSinCalientes.T(ctx) }</p>
+		}
+		<ol>
+			for _, c := range primeras(zonas, zoomCalientesALaVista) {
+				<li>
+					<p class="zoom-zona">
+						<a class="mono" href={ templ.SafeURL(vm.L.History(c.Ruta)) } title={ c.Ruta }>{ c.Ruta }</a>
+						<span class="zoom-zona-n">
+							if cruces {
+								{ textos.ZoomVeces.T(ctx, c.Veces) }
+							} else {
+								{ textos.ZoomDeshechos.T(ctx, c.Veces) }
+							}
+							<span class="mut">{ textos.ZoomDeCambios.T(ctx, textos.CodigoVerCambios.T(ctx, c.Cambios)) }</span>
+						</span>
+					</p>
+					<svg class="zoom-medida" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+						<rect class="zoom-medida-fondo" width="100" height="6"></rect>
+						<rect class="zoom-medida-des" width={ ancho(c.Veces, zonas[0].Veces) } height="6"></rect>
+					</svg>
+					if len(c.Archivos) > 0 {
+						<ul class="zoom-archivos">
+							for _, f := range primeras(c.Archivos, 3) {
+								<li>
+									<a class="mono" href={ templ.SafeURL(vm.L.History(f.Ruta)) } title={ f.Ruta }>{ path.Base(f.Ruta) }</a>
+									<span class="zoom-parte-n">{ idioma.Numero(ctx, f.Veces) }</span>
+								</li>
+							}
+						</ul>
+					}
+				</li>
+			}
+		</ol>
+	</div>
+}

@@ -288,6 +288,8 @@ var escrituras = map[string]struct{ api, web string }{
 	"POST /api/v1/projects/{org}/{project}/proposals/{number}/unstack":                    {"project.propose", "project.propose; la autora o quien puede unir"},
 	"PUT /api/v1/projects/{org}/{project}/proposals/{number}/viewed":                      {"project.comment", "project.comment; solo lo que marca cada quien"},
 	"PUT /api/v1/projects/{org}/{project}/changes/{tx}/viewed":                            {"project.comment", "project.comment; solo lo que marca cada quien"},
+	"DELETE /api/v1/projects/{org}/{project}/chapters/{id}/title":                         {"project.land", "sin ruta web: lo escribe el agente o la persona con jh, MCP o la API"},
+	"PUT /api/v1/projects/{org}/{project}/chapters/{id}/title":                            {"project.land", "sin ruta web: lo escribe el agente o la persona con jh, MCP o la API"},
 	"POST /api/v1/projects/{org}/{project}/proposals/import":                              {"project.settings", "project.settings; además project.propose"},
 	"POST /api/v1/projects/{org}/{project}/changes/{tx}/import-comments":                  {"project.settings", "project.settings; además project.comment"},
 	"POST /api/v1/projects/{org}/{project}/wiki/import-page":                              {"project.settings", "project.settings; además project.wiki"},

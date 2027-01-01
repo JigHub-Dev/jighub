@@ -269,6 +269,7 @@ func register(srv *mcp.Server, s *session) {
 	registerCredentialUses(srv, s)    // usos_credenciales.go
 	registerResumeStatus(srv, s)      // retomar.go
 	registerSwarmNotes(srv, s)        // notas_enjambre.go
+	registerChapters(srv, s)          // capitulos.go
 	registerVisits(srv, s)            // visitas.go
 	registerWaitFor(srv, s)           // esperar.go
 	registerWebhooks(srv, s)          // webhooks.go

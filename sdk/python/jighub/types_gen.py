@@ -1989,6 +1989,56 @@ class ChangedFile(_ChangedFileRequired, total=False):
     old_path: str
 
 
+# Esquema `Chapter` de la API.
+Chapter = TypedDict("Chapter", {"id": "str", "from": "int", "to": "int", "started_at": "str", "ended_at": "str", "changes": "int", "open": "bool", "title": "Optional[ChapterTitle]", "pending": "bool", "title_version": "int", "release": "str", "phrase": "str"}, total=False)
+
+
+# Esquema `ChapterDetail` de la API.
+ChapterDetail = TypedDict("ChapterDetail", {"id": "str", "from": "int", "to": "int", "started_at": "str", "ended_at": "str", "changes": "int", "open": "bool", "title": "Optional[ChapterTitle]", "pending": "bool", "title_version": "int", "parts": "List[ChapterPart]", "requests": "List[ChapterTopic]", "requests_omitted": "int", "tasks": "List[ChapterTopic]", "tasks_omitted": "int", "untrusted_text": "str", "release": "str", "phrase": "str"}, total=False)
+
+
+class ChapterPart(TypedDict):
+    """Esquema `ChapterPart` de la API."""
+
+    path: str
+    changes: int
+
+
+class ChapterTitle(TypedDict):
+    """Esquema `ChapterTitle` de la API."""
+
+    es: str
+    en: str
+    by_person: bool
+    by: str
+    covered_to: int
+    updated_at: str
+
+
+class _ChapterTitleInputRequired(TypedDict):
+    es: str
+    en: str
+
+
+class ChapterTitleInput(_ChapterTitleInputRequired, total=False):
+    """Esquema `ChapterTitleInput` de la API."""
+
+    agent: str
+    seen_version: Optional[int]
+    in_progress: bool
+
+
+class _ChapterTopicRequired(TypedDict):
+    text: str
+    changes: int
+
+
+class ChapterTopic(_ChapterTopicRequired, total=False):
+    """Esquema `ChapterTopic` de la API."""
+
+    issue: int
+
+
 class _CheckRequired(TypedDict):
     name: str
     state: str

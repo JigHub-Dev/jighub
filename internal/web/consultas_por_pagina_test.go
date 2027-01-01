@@ -100,10 +100,12 @@ func (c *contador) medir(f func()) (total, repeated int, detail []string) {
 // La portada del proyecto lleva una de más: las páginas de la wiki para la fila de documentos (portada_docs.go).
 // La página de una organización lleva dos para sus proyectos (los suyos y cuáles ve quien mira): así no carga la lista
 // entera de la instalación.
+// La historia del proyecto lleva cinco para saber si tiene más de un capítulo y abrirse por capítulos (internal/zoom); no
+// crecen con el número de cambios.
 // La ficha de un issue lleva una para saber si en su pedido hay algo dejado y enlazarlo.
 // Las que cuentan o listan avisos llevan una para saber qué proyectos tiene en silencio quien mira (internal/callado).
 var topeConsultas = map[string]int{
-	"/": 52, "/equipo": 45, "/equipo/jig/": 42, "/equipo/jig/arbol/": 25, "/equipo/jig/historia": 29, "/equipo/jig/cambio/1": 71,
+	"/": 52, "/equipo": 45, "/equipo/jig/": 42, "/equipo/jig/arbol/": 25, "/equipo/jig/historia": 34, "/equipo/jig/cambio/1": 71,
 	"/equipo/jig/issues": 43, "/equipo/jig/issues?q=Una": 44, "/equipo/jig/issues/1": 100, "/equipo/jig/discusiones": 32,
 	"/avisos": 19, "/u/ana": 37, "/buscar?q=Una": 18,
 	"/api/v1/projects/equipo/jig": 12, "/api/v1/projects/equipo/jig/issues": 15, "MCP list_issues": 14,

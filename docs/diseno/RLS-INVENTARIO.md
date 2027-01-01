@@ -6,7 +6,7 @@ arranque del modo cloud (`db.VerifyCloud`) exigen que toda tabla de la base est�
 tengan `org_id`, RLS activada y forzada y una política. `TestInventarioDocumentado` compara los recuentos y las filas de este documento con esas dos listas. El mecanismo está en
 `internal/rls`.
 
-## Tablas de organización (336)
+## Tablas de organización (337)
 
 Las anteriores a las que llevan `20261231000100` entraron con la migración `20261231000000`; esas 20 con `20261231000100_rls_tablas_posteriores.sql`: eran de áreas que
 landaron después de escribir la primera. Las tablas nuevas de ahora en adelante traen su propia llamada a `jighub_rls_aplicar`. Todas con `ENABLE` y `FORCE ROW LEVEL SECURITY` y la política `aislada_por_org` (`jighub_rls_ok(org_id)`; `audit_events` tiene
@@ -302,6 +302,7 @@ colecciones de la instalación).
 | `project_deploy_keys` | propia | estricta | 20261231230000 |
 | `change_marks` | copiada de `projects` por `project_id` | estricta | 20261231390200 |
 | `change_seen` | copiada de `projects` por `project_id` | estricta | 20261251000003 |
+| `chapter_titles` | copiada de `projects` por `project_id` | estricta | 20261251000500 |
 | `land_check_skips` | copiada de `projects` por `project_id` | estricta | 20261231442000 |
 | `proposal_auto_labels` | copiada de `projects` por `project_id` | estricta | 20261232830100 |
 | `proposal_file_views` | copiada de `projects` por `project_id` | estricta | 20261232820100 |

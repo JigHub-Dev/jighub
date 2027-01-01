@@ -24,7 +24,7 @@ const TOPE = 1.5
 // una página normal propia: entra en el presupuesto aunque nadie la haya clasificado.
 const PAGINAS = {
   normal: {
-    base: [], codigo: ['codigo', 'arbol', 'archivo', 'simbolos', 'diagrama'], issues: ['issues', 'adjuntar', 'diagrama', 'citar'], conversacion: ['vivo-sse', 'diagrama', 'citar'],
+    base: [], codigo: ['codigo', 'arbol', 'archivo', 'simbolos', 'diagrama', 'zoom'], issues: ['issues', 'adjuntar', 'diagrama', 'citar'], conversacion: ['vivo-sse', 'diagrama', 'citar'],
     mapa: ['codigo', 'arbol', 'archivo', 'mapa'], bandeja: ['mirar', 'vivo-sse'], busqueda: ['busqueda'], acceso: ['passkeys'], subir: ['subir'], varios: ['varios'], foto: ['recorte'], telefono: ['telefono'],
   },
   trabajo: { diff: ['diff', 'diagrama'], editor: ['edicion', 'diff', 'diagrama'], tablero: ['tablero', 'issues', 'diagrama'] },
@@ -109,7 +109,7 @@ const islaChunks = {}
 // «diagrama» (el gestor de los marcos de Mermaid): sin Preact, así que van aparte del trozo común. Con ellas van «passkeys» e
 // «issues» y los demás guiones de js/ que shell.js carga solo en sus páginas.
 {
-  const entradas = { archivo: src('islands/archivo.js'), edicion: src('islands/edicion.js'), varios: src('islands/varios.js'), arbol: src('islands/arbol.js'), diagrama: src('islands/diagrama.js'), documentos: src('js/documentos.js'), passkeys: src('js/passkeys.js'), issues: src('js/issues.js'), codigo: src('js/codigo.js'), mirar: src('js/mirar.js'), busqueda: src('js/busqueda.js'), respuestas: src('js/respuestas.js'), autocompletar: src('js/autocompletar.js'), subir: src('islands/subir.js'), recorte: src('js/recorte.js'), adjuntar: src('js/adjuntar.js'), precarga: src('js/precarga.js'), lineas: src('js/lineas.js'), porque: src('js/porque.js'), tramos: src('js/tramos.js'), 'cabecera-fija': src('js/cabecera-fija.js'), citar: src('js/citar.js'), reata: src('js/reata.js'), escribir: src('js/escribir.js'), mapa: src('islands/mapa.js') }
+  const entradas = { archivo: src('islands/archivo.js'), edicion: src('islands/edicion.js'), varios: src('islands/varios.js'), arbol: src('islands/arbol.js'), diagrama: src('islands/diagrama.js'), documentos: src('js/documentos.js'), passkeys: src('js/passkeys.js'), issues: src('js/issues.js'), codigo: src('js/codigo.js'), mirar: src('js/mirar.js'), busqueda: src('js/busqueda.js'), respuestas: src('js/respuestas.js'), autocompletar: src('js/autocompletar.js'), subir: src('islands/subir.js'), recorte: src('js/recorte.js'), adjuntar: src('js/adjuntar.js'), precarga: src('js/precarga.js'), lineas: src('js/lineas.js'), porque: src('js/porque.js'), tramos: src('js/tramos.js'), 'cabecera-fija': src('js/cabecera-fija.js'), citar: src('js/citar.js'), reata: src('js/reata.js'), escribir: src('js/escribir.js'), mapa: src('islands/mapa.js'), zoom: src('js/zoom.js') }
   const r = await esbuild.build({ ...comunes, entryPoints: entradas, entryNames: '[name]-[hash]', format: 'esm' })
   registra(r.metafile, entradas)
 }

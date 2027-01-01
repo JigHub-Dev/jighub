@@ -185,6 +185,7 @@ func (s *Service) Export(ctx context.Context, c Caller, base string) (MyData, er
 		{"actividad_de_seguridad", ours(s.q.MisDatosActividad)},
 		{"paginas_de_wiki", ours(s.q.MisDatosWiki)},
 		{"imagenes_de_wiki", ours(s.q.MisDatosImagenesDeWiki)},
+		{"titulos_de_capitulo", ours(s.q.MisDatosTitulosDeCapitulo)},
 		{"sugerencias_a_la_wiki", func() ([]byte, error) {
 			var raw []byte
 			err := s.pool.QueryRow(all, `SELECT coalesce(json_agg(json_build_object('proyecto_id', project_id, 'numero', number, 'titulo', title,

@@ -106,6 +106,7 @@ var purgeLeaves = map[string]string{
 	"release_watches":          "quién pidió aviso de versiones o marcadores: proyecto, persona y nombre; cae con el proyecto o la cuenta",
 	"security_reports":         "reporte de seguridad privado y su aviso: no son conversación; quien mantiene borra el reporte entero, de verdad",
 	"security_report_messages": "mensajes privados de un reporte de seguridad: se borran con él",
+	"chapter_titles":           "título de capítulo (hasta 80 caracteres por idioma) que escribe aparte quien puede entrar cambios; no copia texto de la conversación y se quita con jh capitulo titular --quitar",
 	"wiki_images":              "imágenes de la wiki y su nombre: no son conversación; se borran de verdad desde la wiki",
 	"request_files":            "nombre de lo que se dejó en un pedido y de quien lo dejó: no es conversación; una persona lo borra de verdad, con sus versiones, y cae con el proyecto",
 	"request_file_versions":    "contenido de cada versión de un archivo dejado en un pedido: no es conversación ni copia de ella; se borra con su archivo",

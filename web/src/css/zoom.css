@@ -1,0 +1,83 @@
+/* Historia con zoom (vcodigo/zoom.templ): el mapa de capítulos, un capítulo y sus grupos, y las zonas calientes. */
+.zoom-barra-vista { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--e2) var(--e4); margin-bottom: var(--e4) }
+.zoom-capa-on { background: var(--accion-suave); border-color: var(--accion); color: var(--accion-texto) }
+.zoom-nota { margin-bottom: var(--e3); font-size: var(--t-pequeno) }
+.zoom-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e4) }
+.zoom h1 { overflow-wrap: anywhere }
+.zoom h1.zoom-titulo { font-size: var(--t-seccion); line-height: 1.3 }
+.zoom-ficha { margin-bottom: var(--e6) }
+.zoom-seccion { margin: var(--e6) 0 var(--e2); font-size: var(--t-subtitulo); font-weight: 600 }
+
+.zoom-lista { list-style: none; border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel); overflow: clip }
+.zoom-fila { position: relative; display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) 10rem; align-items: start; gap: var(--e4); padding: var(--e4); scroll-margin-top: var(--e16) }
+.zoom-fila-grupo { grid-template-columns: minmax(0, 1fr) 7rem; padding-block: var(--e3) }
+.zoom-fila-simple { grid-template-columns: minmax(0, 1fr); padding-block: var(--e3) }
+.zoom-fila + .zoom-fila { border-top: 1px solid var(--borde) }
+.zoom-fila:has(.zoom-abrir:hover) { background: var(--sup-hover) }
+.zoom-fila:target { background: var(--accion-suave) }
+/* Toda la fila abre su nivel; lo demás que se pulse va por encima. */
+.zoom-abrir { color: var(--texto); text-decoration: none }
+.zoom-abrir::after { content: ''; position: absolute; inset: 0 }
+.zoom-abrir:focus-visible { outline: none }
+.zoom-abrir:focus-visible::after { outline: 2px solid var(--foco); outline-offset: -2px }
+.zoom-fila:has(.zoom-abrir:hover) .zoom-abrir { color: var(--accion-texto) }
+.zoom-sobre { position: relative; z-index: 1; color: var(--accion-texto) }
+.zoom-cuando { display: flex; flex-direction: column; color: var(--texto-2); font-size: var(--t-pequeno); font-variant-numeric: tabular-nums }
+.zoom-cuerpo { min-width: 0 }
+.zoom-nombre { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e3); font-size: var(--t-subtitulo); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere }
+.zoom-grupo { font-size: var(--t-cuerpo); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere }
+.zoom-ruta { font-size: var(--t-micro) }
+.zoom-rutas { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--e1) var(--e2) }
+.zoom-rutas .i { width: 13px; height: 13px }
+.zoom-volver { display: none }
+.zoom-menu { display: none }
+/* codigo.css separa cualquier .cuenta; aquí la persona va a la altura de las partes. */
+.zoom-cuerpo .hist-meta > .cuenta, .zoom-ficha .hist-meta > .cuenta { margin-left: 0 }
+
+.zoom-partes { list-style: none; display: flex; flex-wrap: wrap; gap: var(--e1) var(--e2); margin-top: var(--e2) }
+.zoom-parte { display: inline-flex; align-items: center; gap: var(--e1); max-width: 100%; padding: 1px var(--e2); border: 1px solid var(--borde); border-radius: var(--r-fila); color: var(--texto-2); font-size: var(--t-micro); overflow-wrap: anywhere }
+.zoom-parte .i { width: 12px; height: 12px; flex: none }
+.zoom-parte-n { color: var(--texto-3); font-size: var(--t-micro); font-weight: 400; font-variant-numeric: tabular-nums }
+.zoom-choca { border-color: var(--aviso-texto); background: var(--aviso-fondo); color: var(--aviso-texto) }
+.zoom-deshace { border-color: var(--peligro-texto); background: var(--peligro-fondo); color: var(--peligro-texto) }
+.zoom-choca .zoom-parte-n, .zoom-deshace .zoom-parte-n { color: inherit }
+
+.zoom-cifras { display: flex; flex-direction: column; align-items: flex-end; gap: var(--e1); font-size: var(--t-pequeno); font-variant-numeric: tabular-nums; text-align: end }
+.zoom-n { font-weight: 600 }
+.zoom-des { display: inline-flex; align-items: center; gap: var(--e1); color: var(--peligro-texto) }
+.zoom-des .i { width: 13px; height: 13px }
+.zoom-medida { display: block; width: 100%; height: 6px; border-radius: 3px }
+.zoom-medida-fondo { fill: var(--sup-hover) }
+.zoom-medida-n { fill: var(--accion) }
+.zoom-medida-des { fill: var(--peligro-texto) }
+
+.zoom-calientes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--e4); margin-bottom: var(--e2) }
+.zoom-zonas { min-width: 0; padding: var(--e4); border: 1px solid var(--borde); border-radius: var(--r-panel); background: var(--sup-panel) }
+.zoom-zonas h2 { display: flex; align-items: center; gap: var(--e2); font-size: var(--t-subtitulo); font-weight: 600 }
+.zoom-zonas > p { margin-top: var(--e1); font-size: var(--t-pequeno) }
+.zoom-zonas ol { list-style: none; margin-top: var(--e2) }
+.zoom-zonas ol > li { padding: var(--e3) 0 }
+.zoom-zonas ol > li + li { border-top: 1px solid var(--borde) }
+.zoom-zona { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--e1) var(--e3); margin-bottom: var(--e1) }
+.zoom-zona > a { min-width: 0; overflow-wrap: anywhere; color: var(--texto); font-weight: 500 }
+.zoom-zona-n { font-size: var(--t-pequeno); font-variant-numeric: tabular-nums }
+.zoom-archivos { list-style: none; display: flex; flex-wrap: wrap; gap: var(--e1) var(--e4); margin-top: var(--e2); font-size: var(--t-micro) }
+.zoom-archivos a { color: var(--texto-2); overflow-wrap: anywhere }
+.zoom-paginas { align-items: center; gap: var(--e3) }
+
+@media (max-width: 800px) {
+  .zoom-calientes { grid-template-columns: minmax(0, 1fr) }
+  .zoom-volver { display: inline-flex; align-items: center; gap: var(--e1); max-width: 100%; min-height: 44px; margin-bottom: var(--e2); color: var(--accion-texto); text-decoration: none }
+  .zoom-volver > span { min-width: 0; overflow-wrap: anywhere }
+  .zoom-fila, .zoom-fila-grupo { grid-template-columns: minmax(0, 1fr); gap: var(--e2) }
+  .zoom-cuando { flex-direction: row; gap: var(--e3) }
+  .zoom-cifras { flex-direction: row; align-items: center; flex-wrap: wrap; gap: var(--e3); text-align: start }
+  .zoom-medida { flex: 1 1 4rem; width: auto }
+  .zoom-archivos a, .zoom-zona > a, .zoom-sobre { display: inline-flex; align-items: center; min-height: 44px }
+}
+@media (max-width: 700px) {
+  .zoom-acciones { display: none }
+  .zoom-menu { display: block }
+  .zoom-menu .menu-mas-cuerpo { left: 0; right: auto }
+  .zoom-menu .menu-mas-cuerpo a { display: flex; align-items: center; min-height: 44px }
+}

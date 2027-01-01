@@ -104,6 +104,7 @@ func (a *API) SetTools(t Tools) {
 	a.handle(comparisonRoute, a.need(a.comparison))                     // comparar_proyectos.go
 	a.handle(comparisonSummaryRoute, a.need(a.comparisonReviewSummary)) // resumen_revision.go
 	a.registerSymbols()
+	a.registerChapters() // capitulos.go: la historia por capítulos y sus títulos
 	// Etiquetas del proyecto.
 	a.handle("GET "+b+"/labels", a.any(a.labelList))
 	a.handle("POST "+b+"/labels", a.need(a.labelCreate))

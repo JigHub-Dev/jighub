@@ -3,6 +3,17 @@ package terminal
 // errorFrases son los fallos que dice jh, cada uno en inglés y en español: el español es el que está escrito en la orden.
 // Una frase nueva sin su pareja aquí sale en español.
 var errorFrases = [][2]string{
+	{"The chapter is c followed by its first @N, as “capitulos” gives it: c291.", "El capítulo es c seguido de su primer @N, como lo da «capitulos»: c291."},
+	{"--visto is the title version that “capitulo ver” gave.", "--visto es la versión del título que dio «capitulo ver»."},
+	{"--quitar goes without --es or --en.", "--quitar va sin --es ni --en."},
+	{"--es and --en are missing: the title in Spanish and in English (or --quitar).", "Faltan --es y --en: el título en español y en inglés (o --quitar)."},
+	{"There is no chapter with that identifier.", "No hay ningún capítulo con ese identificador."},
+	{"No chapter starts there any more: it is %s. Look at it again before titling it.", "Ningún capítulo empieza ya ahí: es el %s. Míralo otra vez antes de titularlo."},
+	{"seen_version is the title_version you saw.", "seen_version es el title_version que viste."},
+	{"A title is one line, from 1 to 80 characters, in both languages.", "Un título es una línea, de 1 a 80 caracteres, en los dos idiomas."},
+	{"That chapter is still in progress: it is titled when it closes, unless you ask for it expressly.", "Ese capítulo sigue en curso: se titula cuando se cierra, salvo que se pida expresamente."},
+	{"A person wrote or removed that title: only a person changes it.", "Ese título lo escribió o lo quitó una persona: solo una persona lo cambia."},
+	{"The title changed since you read it: look at it again.", "El título cambió desde que lo leíste: míralo otra vez."},
 	{"assigned to %s", "asignado a %s"},
 	{"@%s: it can take it: it gets it when it asks again, unless it’s given another one first.", "@%s: puede tomarla: la recibe cuando vuelva a pedir, si antes no le toca otra."},
 	{"its change @%d was reverted in @%d", "su cambio @%d se revirtió en @%d"},

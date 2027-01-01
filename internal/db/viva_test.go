@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -50,5 +51,37 @@ func TestSoloSePreguntaPorLaConexionQueLoNecesita(t *testing.T) {
 		if err := pool.QueryRow(ctx, "SELECT 1").Scan(new(int)); err != nil {
 			t.Fatalf("se usó una conexión cerrada: %v", err)
 		}
+	}
+}
+
+// Con una lectura esperando en la conexión, como la que pgx deja tras una escritura lenta, mirar no espera: si lo hiciera, la conexión no
+// volvería nunca al grupo y acabaría por no quedar ninguna.
+func TestMirarLaConexionNoEsperaALaLecturaPendiente(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	other, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	go func() { _, _ = c.Read(make([]byte, 1)) }()
+	time.Sleep(50 * time.Millisecond) // la lectura ya espera
+	said := make(chan bool, 1)
+	go func() { said <- callada(c) }()
+	select {
+	case quiet := <-said:
+		if !quiet {
+			t.Error("una conexión sana y sin nada por leer no sale callada")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("mirar la conexión se quedó esperando a la lectura pendiente")
 	}
 }

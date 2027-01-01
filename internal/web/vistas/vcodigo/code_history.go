@@ -49,6 +49,9 @@ type CodeHistoryVM struct {
 	// CanRestore: quien mira puede dejar el archivo como estaba en una versión de la lista (code_restaurar.go).
 	CanRestore bool
 	Filter     HistFilter
+	// Zoom: la historia del proyecto por niveles, en vez de la lista (zoom.templ). Zoomable: la lista ofrece volver a ella.
+	Zoom     *ZoomVM
+	Zoomable bool
 	// Marked es la versión «hasta» que se eligió en una página más nueva y se trae para compararla con una de esta.
 	Marked uint64
 	Latest uint64 // en un archivo, el último @N que lo tocó aunque los filtros no lo enseñen
